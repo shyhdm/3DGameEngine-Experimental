@@ -1,3 +1,6 @@
 # ninja log v7
-5	2235	8124718831302782	CMakeFiles/3DGameEngineDemo.dir/src/Core/main.cpp.obj	1038019c913989c2
-2251	3193	8124718853762749	bin/3DGameEngine.exe	53be4eb087d29110
+54	2927	8124772449463374	CMakeFiles/3DGameEngineDemo.dir/src/Core/main.cpp.obj	859d97d3f0a0d83c
+2933	3952	8124772478263706	bin/3DGameEngine.exe	75d8213accb38c20
+5	58	8124775175681794	D:/Dev/.cpp/3DGameEngine/out/build/windows-debug/CMakeFiles/cmake.verify_globs	54f928d90b6d3d0b
+59	289	8124776484490440	build.ninja	ed753600c2ec04c1
+59	289	8124776484450442	D:/Dev/.cpp/3DGameEngine/out/build/windows-debug/cmake_install.cmake	ed753600c2ec04c1

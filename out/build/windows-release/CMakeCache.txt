@@ -29,8 +29,8 @@ CMAKE_AR:FILEPATH=C:/Program Files/Microsoft Visual Studio/18/Community/VC/Tools
 //No help, variable specified on the command line.
 CMAKE_BUILD_TYPE:STRING=Release
 
-//CXX compiler
-CMAKE_CXX_COMPILER:STRING=C:/Program Files/Microsoft Visual Studio/18/Community/VC/Tools/MSVC/14.51.36231/bin/Hostx64/x64/cl.exe
+//No help, variable specified on the command line.
+CMAKE_CXX_COMPILER:STRING=cl
 
 //Flags used by the CXX compiler during all build types.
 CMAKE_CXX_FLAGS:STRING=/DWIN32 /D_WINDOWS /EHsc
@@ -108,6 +108,9 @@ CMAKE_MSVC_RUNTIME_LIBRARY:STRING=MultiThreaded$<$<CONFIG:Debug>:Debug>
 
 //Path to a program.
 CMAKE_MT:FILEPATH=C:/Program Files (x86)/Windows Kits/10/bin/10.0.26100.0/x64/mt.exe
+
+//No help, variable specified on the command line.
+CMAKE_POLICY_DEFAULT_CMP0176:STRING=NEW
 
 //Value Computed by CMake
 CMAKE_PROJECT_COMPAT_VERSION:STATIC=
@@ -204,8 +207,8 @@ CMAKE_STATIC_LINKER_FLAGS_RELEASE:STRING=
 // during RELWITHDEBINFO builds.
 CMAKE_STATIC_LINKER_FLAGS_RELWITHDEBINFO:STRING=
 
-//The CMake toolchain file
-CMAKE_TOOLCHAIN_FILE:FILEPATH=C:/vcpkg/scripts/buildsystems/vcpkg.cmake
+//No help, variable specified on the command line.
+CMAKE_TOOLCHAIN_FILE:STRING=C:\Program Files\Microsoft Visual Studio\18\Community\/VC/vcpkg/scripts/buildsystems/vcpkg.cmake
 
 //If this value is on, makefiles will be generated without the
 // .SILENT directive, and all commands will be echoed to the console
@@ -213,11 +216,20 @@ CMAKE_TOOLCHAIN_FILE:FILEPATH=C:/vcpkg/scripts/buildsystems/vcpkg.cmake
 // Studio IDE projects all commands are done without /nologo.
 CMAKE_VERBOSE_MAKEFILE:BOOL=FALSE
 
+//Build Graphics rendering tests
+ENGINE_BUILD_GRAPHICS_TESTS:BOOL=OFF
+
 //OpenGL library for win32
 OPENGL_gl_LIBRARY:STRING=opengl32
 
 //GLU library for win32
 OPENGL_glu_LIBRARY:STRING=glu32
+
+//Directory containing the PhysX DLLs and import libraries
+PHYSX_BINARY_DIR:PATH=D:/Dev/.cpp/_Library/PhysX-main/physx/bin/win.x86_64.vc143.md/release
+
+//PhysX SDK directory containing include and bin
+PHYSX_ROOT:PATH=D:/Dev/.cpp/_Library/PhysX-main/physx
 
 //Automatically copy dependencies into the output directory for
 // executables.
@@ -228,7 +240,7 @@ VCPKG_BOOTSTRAP_OPTIONS:STRING=
 
 //The directory which contains the installed libraries for each
 // triplet
-VCPKG_INSTALLED_DIR:PATH=D:/Dev/.cpp/3DGameEngine/out/build/windows-release/vcpkg_installed
+VCPKG_INSTALLED_DIR:PATH=D:/Dev/.cpp/3DGameEngine/vcpkg_installed
 
 //Additional install options to pass to vcpkg
 VCPKG_INSTALL_OPTIONS:STRING=
@@ -241,7 +253,7 @@ VCPKG_MANIFEST_DIR:PATH=D:/Dev/.cpp/3DGameEngine
 //\n    See https://github.com/microsoft/vcpkg/tree/master/docs/specifications/manifests.md
 // for more info.
 //\n
-VCPKG_MANIFEST_INSTALL:BOOL=ON
+VCPKG_MANIFEST_INSTALL:BOOL=FALSE
 
 //Use manifest mode, as opposed to classic mode.
 VCPKG_MANIFEST_MODE:BOOL=ON
@@ -282,16 +294,16 @@ X_VCPKG_APPLOCAL_DEPS_SERIALIZED:BOOL=OFF
 
 //The directory which contains the installed libraries for each
 // triplet
-_VCPKG_INSTALLED_DIR:PATH=D:/Dev/.cpp/3DGameEngine/out/build/windows-release/vcpkg_installed
+_VCPKG_INSTALLED_DIR:PATH=D:/Dev/.cpp/3DGameEngine/vcpkg_installed
 
 //The directory containing a CMake configuration file for glfw3.
-glfw3_DIR:PATH=D:/Dev/.cpp/3DGameEngine/out/build/windows-release/vcpkg_installed/x64-windows-static/share/glfw3
+glfw3_DIR:PATH=D:/Dev/.cpp/3DGameEngine/vcpkg_installed/x64-windows-static/share/glfw3
 
 //The directory containing a CMake configuration file for glm.
-glm_DIR:PATH=D:/Dev/.cpp/3DGameEngine/out/build/windows-release/vcpkg_installed/x64-windows-static/share/glm
+glm_DIR:PATH=D:/Dev/.cpp/3DGameEngine/vcpkg_installed/x64-windows-static/share/glm
 
 //The directory containing a CMake configuration file for imgui.
-imgui_DIR:PATH=D:/Dev/.cpp/3DGameEngine/out/build/windows-release/vcpkg_installed/x64-windows-static/share/imgui
+imgui_DIR:PATH=D:/Dev/.cpp/3DGameEngine/vcpkg_installed/x64-windows-static/share/imgui
 
 
 ########################

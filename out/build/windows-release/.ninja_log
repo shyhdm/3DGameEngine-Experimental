@@ -1,3 +1,14 @@
 # ninja log v7
-5	2774	8124635491502786	CMakeFiles/3DGameEngineDemo.dir/src/Core/main.cpp.obj	d08e2e8fb098c19f
-2778	3120	8124635519226795	bin/3DGameEngine.exe	e749bafd6599d77
+61	4013	8124775259633910	CMakeFiles/3DGameEngineDemo.dir/src/Core/main.cpp.obj	9e4dc50a26f7b267
+4016	4960	8124775299201677	bin/3DGameEngine.exe	fc2b6a4ccbacde27
+3	54	8124776415811996	D:/Dev/.cpp/3DGameEngine/out/build/windows-release/CMakeFiles/cmake.verify_globs	d4ef43ba66aae31c
+4	58	8124785087479722	D:/Dev/.cpp/3DGameEngine/out/build/windows-release/CMakeFiles/cmake.verify_globs	d4ef43ba66aae31c
+61	4040	8124785088050200	CMakeFiles/3DGameEngineDemo.dir/src/Core/main.cpp.obj	9e4dc50a26f7b267
+4043	4898	8124785127875579	bin/3DGameEngine.exe	36783f3d2cc640ef
+4	56	8124788651308839	D:/Dev/.cpp/3DGameEngine/out/build/windows-release/CMakeFiles/cmake.verify_globs	d4ef43ba66aae31c
+3	55	8124790015159121	D:/Dev/.cpp/3DGameEngine/out/build/windows-release/CMakeFiles/cmake.verify_globs	d4ef43ba66aae31c
+3	56	8124793391277764	D:/Dev/.cpp/3DGameEngine/out/build/windows-release/CMakeFiles/cmake.verify_globs	d4ef43ba66aae31c
+58	3905	8124793391827766	CMakeFiles/3DGameEngineDemo.dir/src/Core/main.cpp.obj	9e4dc50a26f7b267
+3910	4759	8124793430343588	bin/3DGameEngine.exe	36783f3d2cc640ef
+3	56	8124794925781015	D:/Dev/.cpp/3DGameEngine/out/build/windows-release/CMakeFiles/cmake.verify_globs	d4ef43ba66aae31c
+3	54	8124795580467835	D:/Dev/.cpp/3DGameEngine/out/build/windows-release/CMakeFiles/cmake.verify_globs	d4ef43ba66aae31c

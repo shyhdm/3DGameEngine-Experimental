@@ -1,5 +1,8 @@
 #pragma once
 #include "Scene/Scene.h"
+#include "Rendering/OpenGL.h"
+#include <array>
+#include <chrono>
 #include <functional>
 #include <map>
 #include <memory>
@@ -9,6 +12,59 @@
 #include <utility>
 
 namespace engine {
+namespace detail {
+class SceneGpuTimer {
+public:
+    ~SceneGpuTimer() { if (initialized_) remove_(8, queries_.data()); }
+    SceneGpuTimer() = default;
+    SceneGpuTimer(const SceneGpuTimer&) = delete;
+    SceneGpuTimer& operator=(const SceneGpuTimer&) = delete;
+    double Milliseconds() const { return milliseconds_; }
+    bool HasResult() const { return hasResult_; }
+    void Begin() {
+        if (!supported_) return;
+        if (!initialized_) {
+            generate_ = reinterpret_cast<decltype(generate_)>(glfwGetProcAddress("glGenQueries"));
+            remove_ = reinterpret_cast<decltype(remove_)>(glfwGetProcAddress("glDeleteQueries"));
+            counter_ = reinterpret_cast<decltype(counter_)>(glfwGetProcAddress("glQueryCounter"));
+            available_ = reinterpret_cast<decltype(available_)>(glfwGetProcAddress("glGetQueryObjectiv"));
+            result_ = reinterpret_cast<decltype(result_)>(glfwGetProcAddress("glGetQueryObjectui64v"));
+            if (!generate_ || !remove_ || !counter_ || !available_ || !result_) { supported_=false; return; }
+            generate_(8, queries_.data()); initialized_ = true;
+        }
+        while (pending_) {
+            GLint ready = 0; available_(queries_[read_ * 2 + 1], 0x8867, &ready);
+            if (!ready)break;
+            unsigned long long start = 0, end = 0;
+            result_(queries_[read_ * 2], 0x8866, &start);
+            result_(queries_[read_ * 2 + 1], 0x8866, &end);
+            const double sample = double(end - start) / 1000000.0;
+            milliseconds_ = hasResult_ ? milliseconds_ * .9 + sample * .1 : sample;
+            hasResult_ = true; read_ = (read_ + 1) % 4; --pending_;
+        }
+        measuring_ = pending_ < 4;
+        if (measuring_)counter_(queries_[write_ * 2], 0x8E28);
+    }
+    void End() {
+        if (!measuring_)return;
+        counter_(queries_[write_ * 2 + 1], 0x8E28);
+        write_ = (write_ + 1) % 4; ++pending_; measuring_ = false;
+    }
+private:
+    std::array<GLuint, 8> queries_{};
+    unsigned read_ = 0, write_ = 0, pending_ = 0;
+    bool supported_ = true;
+    bool initialized_ = false, measuring_ = false, hasResult_ = false;
+    double milliseconds_ = 0;
+    void(APIENTRY* generate_)(GLsizei, GLuint*) = nullptr;
+    void(APIENTRY* remove_)(GLsizei, const GLuint*) = nullptr;
+    void(APIENTRY* counter_)(GLuint, GLenum) = nullptr;
+    void(APIENTRY* available_)(GLuint, GLenum, GLint*) = nullptr;
+    void(APIENTRY* result_)(GLuint, GLenum, unsigned long long*) = nullptr;
+};
+
+} // namespace detail
+
 // Owns scenes; use on the window thread while its GL context is current.
 class SceneManager final {
 public:
@@ -33,6 +89,16 @@ public:
         return it==scenes_.end()?nullptr:it->second.get();
     }
     [[nodiscard]] Scene* current() const noexcept { return current_; }
+    [[nodiscard]] int currentIndex() const noexcept {
+        int index=0;
+        for(const auto& entry:scenes_) { if(entry.second.get()==current_) return index; ++index; }
+        return -1;
+    }
+    [[nodiscard]] double renderGpuMilliseconds() const noexcept {
+        return renderTimer_ && renderTimer_->HasResult()?renderTimer_->Milliseconds():-1;
+    }
+    [[nodiscard]] double drawMilliseconds() const noexcept { return drawMilliseconds_; }
+    [[nodiscard]] double updateMilliseconds() const noexcept { return updateMilliseconds_; }
     [[nodiscard]] const std::string& currentName() const noexcept { return currentName_; }
 
     // Last request wins. Apply at the next frame boundary, never inside a callback.
@@ -43,6 +109,8 @@ public:
     void frame(float deltaTime,float time,int width,int height,
                const std::function<void(Scene&,float)>& beforeUpdate={}) {
         requireIdle();
+        drawMilliseconds_=0;
+        updateMilliseconds_=0;
         if (width<=0 || height<=0) return;
         struct Guard {
             bool& busy;
@@ -62,8 +130,16 @@ public:
         }
         if (current_) {
             if (beforeUpdate) beforeUpdate(*current_,deltaTime);
+            const auto updateBegin=std::chrono::steady_clock::now();
             current_->update(deltaTime);
-            current_->render(time,width,height);
+            updateMilliseconds_=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-updateBegin).count();
+            if(!renderTimer_) renderTimer_=std::make_unique<detail::SceneGpuTimer>();
+            renderTimer_->Begin();
+            const auto drawBegin=std::chrono::steady_clock::now();
+            try { current_->render(time,width,height); }
+            catch(...) { renderTimer_->End(); throw; }
+            renderTimer_->End();
+            drawMilliseconds_=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-drawBegin).count();
         }
     }
     void remove(const std::string& name) {
@@ -86,10 +162,14 @@ private:
     Scene* current_=nullptr;
     std::string currentName_,pending_;
     bool busy_=false;
+    std::unique_ptr<detail::SceneGpuTimer> renderTimer_;
+    double drawMilliseconds_=0;
+    double updateMilliseconds_=0;
     void requireIdle() const {
         if (busy_) throw std::logic_error("Scene registry cannot change during a scene callback.");
     }
     void deactivate() noexcept {
+        renderTimer_.reset();
         Scene* previous=std::exchange(current_,nullptr);
         currentName_.clear();
         if (previous) previous->onExit();

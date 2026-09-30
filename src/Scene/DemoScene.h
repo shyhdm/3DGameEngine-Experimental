@@ -5,6 +5,8 @@
 #include "Rendering/Material.h"
 #include "Rendering/ShadowMap.h"
 #include "Rendering/Graphics/Graphics.h"
+#include "Rendering/Models/ModelLibrary.h"
+#include "Physics/RigidBody.h"
 #include <cmath>
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -15,7 +17,7 @@ public:
     explicit DemoScene(const std::filesystem::path& shaderPath)
         : shader_(shaderPath,{"Lit","Shadow"}), cube_(Mesh::cube()), plane_(ground()),
           texture_(shaderPath.parent_path().parent_path()/"textures"/"checker.png"), material_(shader_), cubeMaterial_(shader_) {
-        camera_.position={4,3,5}; camera_.lookAt({0,1.8f,0});
+        camera_.position={9,7,12}; camera_.lookAt({0,2,0});
         material_.setTexture("baseTexture",texture_,0);
         material_.set("hasBaseTexture",true);
         material_.set("materialColor",glm::vec3{1,1,1});
@@ -36,44 +38,42 @@ public:
         cubeMaterial_.set("hasShadowMap",true); cubeMaterial_.set("shadowMap",1);
         cubeMaterial_.set("shadowBias",0.0002f); cubeMaterial_.set("shadowStrength",0.85f);
         cubeMaterial_.set("shadowFilterRadius",2);
-        std::vector<glm::mat4> models;
-        std::vector<glm::vec4> colors;
-        models.reserve(5000); colors.reserve(5000);
-        const auto axis=glm::normalize(glm::vec3{1,0.7f,0.3f});
-        // 18^3 lattice, retain the complete exterior and omit 832 dispersed interior
-        // cells: exactly 5000 instances with an equal-sized, intact cubic outline.
-        for (int z=0;z<18;++z) for (int y=0;y<18;++y) for (int x=0;x<18;++x) {
-            const bool interior=x>0 && x<17 && y>0 && y<17 && z>0 && z<17;
-            if (interior) {
-                const int cell=(z-1)*256+(y-1)*16+(x-1);
-                if ((cell*3011)%4096<832) continue;
-            }
-            const auto index=static_cast<int>(models.size());
-            const auto translation=glm::translate(glm::mat4{1},glm::vec3{(x-8.5f)*0.16f,0.5f+y*0.16f,(z-8.5f)*0.16f});
-            models.push_back(glm::scale(glm::rotate(translation,index*0.017f,axis),glm::vec3{0.09f}));
-            colors.emplace_back(hsv(static_cast<float>((index*3011)%5000)/5000.0f),1.0f);
-        }
-        graphics_.UploadInstances(instances_,models,colors);
+        RigidBodyDesc groundBody;
+        groundBody.isStatic=true;
+        groundBody.position={0,-0.5f,0}; groundBody.size={200,1,200};
+        groundBody_=std::make_unique<RigidBody>(physics_,groundBody);
+        // Match Opengl_Physx Scene 1's default object list and placement.
+        bodies_.reserve(14);
+        for(int row=0;row<3;++row) for(int column=0;column<3-row;++column)
+            addBody(ModelType::Box,{(column-(2-row)*0.5f)*1.05f,0.5f+row*1.02f,0},glm::vec3{1});
+        addBody(ModelType::Box,{3,5,0},glm::vec3{1});
+        for(int i=0;i<static_cast<int>(ModelType::Count);++i)
+            addBody(static_cast<ModelType>(i),{-6.0f+2.0f*i,3,-4},glm::vec3{1.3f});
+
     }
-    void render(float time,int width,int height) override {
+    void update(float deltaTime) override { physics_.Update(paused()?0.0f:deltaTime); }
+    void render(float /*time*/,int width,int height) override {
         if (width<=0 || height<=0) return;
+        struct PolygonModeGuard {
+            GLint mode[2]{};
+            PolygonModeGuard() { glGetIntegerv(GL_POLYGON_MODE,mode); }
+            ~PolygonModeGuard() { glPolygonMode(GL_FRONT_AND_BACK,static_cast<GLenum>(mode[0])); }
+        } polygonModeGuard;
+        glPolygonMode(GL_FRONT_AND_BACK,GL_FILL);
         glEnable(GL_DEPTH_TEST); glDepthFunc(GL_LESS); glDepthMask(GL_TRUE);
         const auto& cameraPosition=camera_.position;
         const auto direction=lightDirection();
         const glm::vec3 eye=direction*40.0f;
         const glm::vec3 up=std::abs(direction[1])>0.99f?glm::vec3{0,0,1}:glm::vec3{0,1,0};
         const auto lightSpace=glm::orthoRH_NO(-18.0f,18.0f,-18.0f,18.0f,1.0f,100.0f)*glm::lookAtRH(eye,glm::vec3{0},up);
-        DrawStyle cubeStyle{{1,1},0.4f,48.0f};
-        cubeStyle.instanceRotation=glm::rotate(glm::mat4{1},std::remainder(time*0.7f,6.283185307f),
-                                              glm::normalize(glm::vec3{0.4f,1,0.2f}));
-        cubeStyle.uniformScaleInstances=true;
+        const DrawStyle cubeStyle{{1,1},0.4f,48.0f};
         const DrawStyle groundStyle{{150,150},0.03f,8.0f};
         cubeMaterial_.set("lightSpaceMatrix",lightSpace);
         cubeMaterial_.set("cameraPosition",cameraPosition);
         material_.set("lightSpaceMatrix",lightSpace);
         {
             auto target=shadow_.bind();
-            graphics_.DrawMeshInstanced(cube_,cubeMaterial_,instances_,glm::mat4{1},"Shadow",cubeStyle);
+            drawBodies(glm::mat4{1},"Shadow",cubeStyle);
             graphics_.DrawMesh(plane_,material_,glm::mat4{1},glm::mat4{1},"Shadow",groundStyle);
         }
         glViewport(0,0,width,height);
@@ -82,8 +82,9 @@ public:
         const auto viewProjection=camera_.projection(static_cast<float>(width)/static_cast<float>(height))*camera_.view();
         material_.set("lightSpaceMatrix",lightSpace); material_.set("cameraPosition",cameraPosition);
         shadow_.bindTexture(1);
+        glPolygonMode(GL_FRONT_AND_BACK,wireframe()?GL_LINE:GL_FILL);
         graphics_.DrawMesh(plane_,material_,glm::mat4{1},viewProjection,"Lit",groundStyle);
-        graphics_.DrawMeshInstanced(cube_,cubeMaterial_,instances_,viewProjection,"Lit",cubeStyle);
+        drawBodies(viewProjection,"Lit",cubeStyle);
     }
     [[nodiscard]] SceneCamera* camera() noexcept override { return &camera_; }
     [[nodiscard]] Shader& shader() noexcept { return shader_; }
@@ -95,10 +96,48 @@ private:
     ShadowMap shadow_;
     Material material_,cubeMaterial_;
     Graphics graphics_;
-    GpuDrawBatch instances_;
-    static glm::vec3 hsv(float hue) {
-        const auto p=glm::abs(glm::fract(glm::vec3{hue}+glm::vec3{0,2.0f/3,1.0f/3})*6.0f-3.0f);
-        return glm::mix(glm::vec3{1},glm::clamp(p-1.0f,0.0f,1.0f),0.8f);
+    ModelLibrary models_;
+    PhysicsWorld physics_;
+    std::unique_ptr<RigidBody> groundBody_;
+    struct BodyVisual { RigidBody body; ModelType model; glm::vec3 color; };
+    std::vector<BodyVisual> bodies_;
+    void drawBodies(const glm::mat4& viewProjection,const std::string& pass,const DrawStyle& style) {
+        for(const auto& item:bodies_) {
+            cubeMaterial_.set("materialColor",item.color);
+            const auto& mesh=item.model==ModelType::Box?cube_:models_.Get(item.model);
+            auto objectStyle=style;
+            const auto surface=bodySurface(item.model);
+            objectStyle.specularStrength=surface.x; objectStyle.shininess=surface.y;
+            graphics_.DrawMesh(mesh,cubeMaterial_,item.body.GetMatrix(),viewProjection,pass,objectStyle);
+        }
+    }
+    void addBody(ModelType type,glm::vec3 position,glm::vec3 scale) {
+        RigidBodyDesc desc;
+        desc.position=position; desc.size=scale;
+        glm::vec3 color;
+        switch(type) {
+        case ModelType::Box: desc.shape=BodyShape::Box; color={0.75f,0.18f,0.10f}; break;
+        case ModelType::Plane: desc.shape=BodyShape::Plane; color={0.55f,0.60f,0.65f}; break;
+        case ModelType::Sphere: desc.shape=BodyShape::Sphere; color={0.12f,0.35f,0.85f}; break;
+        case ModelType::Cylinder: desc.shape=BodyShape::Cylinder; color={0.16f,0.60f,0.28f}; break;
+        case ModelType::Cone: desc.shape=BodyShape::Cone; color={0.85f,0.55f,0.12f}; break;
+        case ModelType::Capsule: desc.shape=BodyShape::Capsule; color={0.55f,0.22f,0.75f}; break;
+        case ModelType::Torus: desc.shape=BodyShape::Torus; color={0.12f,0.65f,0.65f}; break;
+        default: throw std::invalid_argument("Unknown default scene model.");
+        }
+        bodies_.push_back({RigidBody(physics_,desc),type,color});
+    }
+    static glm::vec2 bodySurface(ModelType type) {
+        switch(type) {
+        case ModelType::Box: return {0.25f,32};
+        case ModelType::Plane: return {0.05f,8};
+        case ModelType::Sphere: return {0.65f,96};
+        case ModelType::Cylinder: return {0.20f,24};
+        case ModelType::Cone: return {0.15f,16};
+        case ModelType::Capsule: return {0.45f,64};
+        case ModelType::Torus: return {0.50f,64};
+        default: throw std::invalid_argument("Unknown default scene model.");
+        }
     }
     static glm::vec3 lightDirection() {
         constexpr float radians=3.14159265358979323846f/180.0f;

@@ -14,7 +14,7 @@
 #############################################
 # localized /showIncludes string
 
-msvc_deps_prefix = 注意: 包含文件:  
+msvc_deps_prefix = 注意: 包含文件:
 
 
 #############################################
@@ -78,6 +78,15 @@ rule CUSTOM_COMMAND
 rule RERUN_CMAKE
   command = "C:\Program Files\Microsoft Visual Studio\18\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe" --regenerate-during-build -SD:\Dev\.cpp\3DGameEngine -BD:\Dev\.cpp\3DGameEngine\out\build\windows-debug
   description = Re-running CMake...
+  generator = 1
+
+
+#############################################
+# Rule for re-checking globbed directories.
+
+rule VERIFY_GLOBS
+  command = "C:\Program Files\Microsoft Visual Studio\18\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe" -P D:\Dev\.cpp\3DGameEngine\out\build\windows-debug\CMakeFiles\VerifyGlobs.cmake
+  description = Re-checking globbed directories...
   generator = 1
 
 

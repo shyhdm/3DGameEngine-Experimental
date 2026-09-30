@@ -9,14 +9,17 @@
 namespace engine {
 class DebugPanel final {
 public:
-    void draw(float fps) const {
-        drawPanel(fps);
+    void draw(double fps,const char* debugText="") {
+        drawPanel(fps,debugText);
         drawResources();
     }
+    [[nodiscard]] bool wireframe() const noexcept { return wireframe_; }
+    [[nodiscard]] bool paused() const noexcept { return paused_; }
 private:
+    bool wireframe_=false,paused_=false;
     SystemResourceMonitor resources_;
 
-    void drawPanel(float fps) const {
+    void drawPanel(double fps,const char* debugText) {
         const auto* viewport=ImGui::GetMainViewport();
         const float scale=ImGui::GetStyle().FontScaleDpi;
         const float width=std::min(300.0f*scale,viewport->WorkSize.x*0.45f);
@@ -37,7 +40,22 @@ private:
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12 * scale, 10 * scale));
         constexpr ImGuiWindowFlags flags=ImGuiWindowFlags_NoSavedSettings|ImGuiWindowFlags_NoScrollbar|
             ImGuiWindowFlags_NoScrollWithMouse|ImGuiWindowFlags_NoFocusOnAppearing|ImGuiWindowFlags_NoNav;
-        if (ImGui::Begin("Debug",nullptr,flags)) ImGui::Text("FPS: %.0f",fps);
+        if (ImGui::Begin("Debug",nullptr,flags)) {
+            ImGui::Text("FPS: %.1f",fps);
+            ImGui::SameLine();
+            if (ImGui::Button("复制调试信息") && debugText) {
+                std::string text=debugText;
+                text+="\nSystem resources (whole system / adapter, not this process):\n";
+                const auto snapshot=resources_.Read();
+                for(size_t i=0;i<snapshot.size();++i) {
+                    text+=SystemResourceMonitor::Format(i,snapshot[i]); text+='\n';
+                }
+                ImGui::SetClipboardText(text.c_str());
+            }
+            ImGui::Checkbox("网格显示",&wireframe_);
+            ImGui::SameLine();
+            ImGui::Checkbox("暂停",&paused_);
+        }
         ImGui::End(); ImGui::PopStyleVar(3); ImGui::PopStyleColor(9);
     }
 

@@ -1,0 +1,234 @@
+#pragma once
+// Redistribution and use in source and binary forms, with or without
+// modification, are permitted provided that the following conditions
+// are met:
+//  * Redistributions of source code must retain the above copyright
+//    notice, this list of conditions and the following disclaimer.
+//  * Redistributions in binary form must reproduce the above copyright
+//    notice, this list of conditions and the following disclaimer in the
+//    documentation and/or other materials provided with the distribution.
+//  * Neither the name of NVIDIA CORPORATION nor the names of its
+//    contributors may be used to endorse or promote products derived
+//    from this software without specific prior written permission.
+//
+// THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS ''AS IS'' AND ANY
+// EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+// IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
+// PURPOSE ARE DISCLAIMED.  IN NO EVENT SHALL THE COPYRIGHT OWNER OR
+// CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
+// EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
+// PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+// PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY
+// OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+// (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+// OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+//
+// Copyright (c) 2008-2026 NVIDIA Corporation. All rights reserved.
+// Copyright (c) 2004-2008 AGEIA Technologies, Inc. All rights reserved.
+// Copyright (c) 2001-2004 NovodeX AG. All rights reserved.
+
+
+#include <PxPhysicsAPI.h>
+#include <glm/glm.hpp>
+#include <extensions/PxMassProperties.h>
+#include <vector>
+#include <cmath>
+#include <array>
+#include <stdexcept>
+
+// 缓存单位尺寸的凸包。同一个物理世界内共享，不能比 PxPhysics 活得更久。
+namespace engine {
+enum class BodyShape { Box, Sphere, Plane, Cylinder, Cone, Capsule, Torus };
+class CollisionLibrary
+{
+public:
+    explicit CollisionLibrary(physx::PxPhysics& physics) : physics(physics) {}
+    ~CollisionLibrary() { for (auto* mesh : meshes) if (mesh) mesh->release(); }
+    CollisionLibrary(const CollisionLibrary&) = delete;
+    CollisionLibrary& operator=(const CollisionLibrary&) = delete;
+
+    void Attach(physx::PxRigidActor& actor, BodyShape type, glm::vec3 scale, physx::PxMaterial& material)
+    {
+        using namespace physx;
+        switch (type)
+        {
+        case BodyShape::Box:
+            Add(actor, PxBoxGeometry(scale.x * 0.5f, scale.y * 0.5f, scale.z * 0.5f), material); break;
+        case BodyShape::Plane:
+            // 有限平面用薄盒子碰撞，顶面位于模型的局部 y=0。
+            Add(actor, PxBoxGeometry(scale.x * 0.5f, 0.02f, scale.z * 0.5f), material, PxTransform(PxVec3(0, -0.02f, 0))); break;
+        case BodyShape::Sphere:
+            UniformScale(scale);
+            Add(actor, PxSphereGeometry(0.5f * scale.x), material); break;
+        case BodyShape::Capsule:
+            UniformScale(scale);
+            // PhysX 原生胶囊沿 X 轴，模型沿 Y 轴，形状局部旋转 90 度。
+            Add(actor, PxCapsuleGeometry(0.5f * scale.x, 0.5f * scale.x), material, PxTransform(PxQuat(PxHalfPi, PxVec3(0, 0, 1)))); break;
+        case BodyShape::Cylinder:
+        case BodyShape::Cone:
+            Add(actor, PxConvexMeshGeometry(Get(type), PxMeshScale(PxVec3(scale.x, scale.y, scale.z))), material); break;
+        case BodyShape::Torus:
+            UniformScale(scale);
+            for (unsigned int i = 0; i < 16; ++i)
+                Add(actor, PxConvexMeshGeometry(Get(type), PxMeshScale(scale.x)), material, PxTransform(PxQuat(PxTwoPi * static_cast<float>(i) / 16.0f, PxVec3(0, 1, 0))));
+            break;
+        default: throw std::invalid_argument("Unknown collision model.");
+        }
+    }
+
+    // Use the SDK's header-only mass helpers, avoiding /MD static extensions.
+    static void UpdateMass(physx::PxRigidDynamic& actor,float density) {
+        using namespace physx;
+        const PxU32 count=actor.getNbShapes();
+        std::vector<PxShape*> shapes(count);
+        actor.getShapes(shapes.data(),count);
+        std::vector<PxMassProperties> properties;
+        std::vector<PxTransform> poses;
+        properties.reserve(count); poses.reserve(count);
+        for(const auto* shape:shapes) {
+            properties.push_back(Properties(shape->getGeometry()));
+            poses.push_back(shape->getLocalPose());
+        }
+        auto total=PxMassProperties::sum(properties.data(),poses.data(),count);
+        total.mass*=density; total.inertiaTensor*=density;
+        PxQuat axes(PxIdentity);
+        const PxVec3 inertia=PxMassProperties::getMassSpaceInertia(total.inertiaTensor,axes);
+        if(!PxIsFinite(total.mass) || total.mass<=0 || !inertia.isFinite() ||
+           inertia.x<=0 || inertia.y<=0 || inertia.z<=0 || !total.centerOfMass.isFinite())
+            throw std::invalid_argument("Rigid body mass or inertia is out of range.");
+        actor.setMass(total.mass);
+        actor.setMassSpaceInertiaTensor(inertia);
+        actor.setCMassLocalPose(PxTransform(total.centerOfMass,axes));
+    }
+private:
+    static physx::PxMassProperties Properties(const physx::PxGeometry& geometry) {
+        using namespace physx;
+        PxMassProperties result;
+        auto& mass=result.mass;
+        auto& inertiaTensor=result.inertiaTensor;
+        auto& centerOfMass=result.centerOfMass;
+        // Geometry calculations from the local SDK PxMassProperties.h.
+        // Select only the supported shapes so no static convex-core extension is linked.
+        switch(geometry.getType()) {
+			case PxGeometryType::eSPHERE:
+			{
+				const PxSphereGeometry& s = static_cast<const PxSphereGeometry&>(geometry);
+				mass = (4.0f / 3.0f) * PxPi * s.radius * s.radius * s.radius;
+				inertiaTensor = PxMat33::createDiagonal(PxVec3(2.0f / 5.0f * mass * s.radius * s.radius));
+				centerOfMass = PxVec3(0.0f);
+			}
+			break;
+
+			case PxGeometryType::eBOX:
+			{
+				const PxBoxGeometry& b = static_cast<const PxBoxGeometry&>(geometry);
+				mass = b.halfExtents.x * b.halfExtents.y * b.halfExtents.z * 8.0f;
+				PxVec3 d2 = b.halfExtents.multiply(b.halfExtents);
+				inertiaTensor = PxMat33::createDiagonal(PxVec3(d2.y + d2.z, d2.x + d2.z, d2.x + d2.y)) * (mass * 1.0f / 3.0f);
+				centerOfMass = PxVec3(0.0f);
+			}
+			break;
+
+			case PxGeometryType::eCAPSULE:
+			{
+				const PxCapsuleGeometry& c = static_cast<const PxCapsuleGeometry&>(geometry);
+				PxReal r = c.radius, h = c.halfHeight;
+				mass = ((4.0f / 3.0f) * r + 2 * c.halfHeight) * PxPi * r * r;
+
+				PxReal a = r*r*r * (8.0f / 15.0f) + h*r*r * (3.0f / 2.0f) + h*h*r * (4.0f / 3.0f) + h*h*h * (2.0f / 3.0f);
+				PxReal b = r*r*r * (8.0f / 15.0f) + h*r*r;
+				inertiaTensor = PxMat33::createDiagonal(PxVec3(b, a, a) * PxPi * r * r);
+				centerOfMass = PxVec3(0.0f);
+			}
+			break;
+
+			case PxGeometryType::eCONVEXMESH:
+			{
+				const PxConvexMeshGeometry& c = static_cast<const PxConvexMeshGeometry&>(geometry);
+				PxVec3 unscaledCoM;
+				PxMat33 unscaledInertiaTensorNonCOM; // inertia tensor of convex mesh in mesh local space
+				PxMat33 unscaledInertiaTensorCOM;
+				PxReal unscaledMass;
+				c.convexMesh->getMassInformation(unscaledMass, unscaledInertiaTensorNonCOM, unscaledCoM);
+
+				// inertia tensor relative to center of mass
+				unscaledInertiaTensorCOM[0][0] = unscaledInertiaTensorNonCOM[0][0] - unscaledMass*PxReal((unscaledCoM.y*unscaledCoM.y+unscaledCoM.z*unscaledCoM.z));
+				unscaledInertiaTensorCOM[1][1] = unscaledInertiaTensorNonCOM[1][1] - unscaledMass*PxReal((unscaledCoM.z*unscaledCoM.z+unscaledCoM.x*unscaledCoM.x));
+				unscaledInertiaTensorCOM[2][2] = unscaledInertiaTensorNonCOM[2][2] - unscaledMass*PxReal((unscaledCoM.x*unscaledCoM.x+unscaledCoM.y*unscaledCoM.y));
+				unscaledInertiaTensorCOM[0][1] = unscaledInertiaTensorCOM[1][0] = (unscaledInertiaTensorNonCOM[0][1] + unscaledMass*PxReal(unscaledCoM.x*unscaledCoM.y));
+				unscaledInertiaTensorCOM[1][2] = unscaledInertiaTensorCOM[2][1] = (unscaledInertiaTensorNonCOM[1][2] + unscaledMass*PxReal(unscaledCoM.y*unscaledCoM.z));
+				unscaledInertiaTensorCOM[0][2] = unscaledInertiaTensorCOM[2][0] = (unscaledInertiaTensorNonCOM[0][2] + unscaledMass*PxReal(unscaledCoM.z*unscaledCoM.x));
+
+				const PxMeshScale& s = c.scale;
+				mass = unscaledMass * s.scale.x * s.scale.y * s.scale.z;
+				centerOfMass = s.transform(unscaledCoM);
+				inertiaTensor = PxMassProperties::scaleInertia(unscaledInertiaTensorCOM, s.rotation, s.scale);
+			}
+			break;
+
+
+        default: throw std::invalid_argument("Unsupported rigid collision geometry.");
+        }
+        return result;
+    }
+
+    physx::PxPhysics& physics;
+    std::array<physx::PxConvexMesh*, 3> meshes = {};
+
+    static void UniformScale(glm::vec3 scale)
+    {
+        if (std::abs(scale.x - scale.y) > 0.00001f || std::abs(scale.x - scale.z) > 0.00001f)
+            throw std::invalid_argument("Sphere, capsule and torus require uniform scale.");
+    }
+
+    void Add(physx::PxRigidActor& actor, const physx::PxGeometry& geometry, physx::PxMaterial& material, physx::PxTransform pose = physx::PxTransform(physx::PxIdentity))
+    {
+        auto* shape = physics.createShape(geometry, material, true);
+        if (!shape) throw std::runtime_error("Cannot create collision shape.");
+        shape->setLocalPose(pose);
+        bool attached = actor.attachShape(*shape);
+        shape->release();
+        if (!attached) throw std::runtime_error("Cannot attach collision shape.");
+    }
+
+    physx::PxConvexMesh* Get(BodyShape type)
+    {
+        using namespace physx;
+        std::size_t index = type == BodyShape::Cylinder ? 0 : type == BodyShape::Cone ? 1 : 2;
+        if (meshes[index]) return meshes[index];
+        std::vector<PxVec3> points;
+        if (type == BodyShape::Torus)
+        {
+            // 一段环管的凸包，两端各 16 点；16 段共享同一个网格。
+            for (int end : {-1, 1})
+                for (unsigned int j = 0; j < 16; ++j)
+                {
+                    float a = end * PxPi / 16.0f, b = PxTwoPi * static_cast<float>(j) / 16.0f;
+                    float r = 0.65f + 0.2f * std::cos(b);
+                    points.emplace_back(r * std::cos(a), 0.2f * std::sin(b), r * std::sin(a));
+                }
+        }
+        else
+        {
+            for (unsigned int i = 0; i < 32; ++i)
+            {
+                float angle = PxTwoPi * static_cast<float>(i) / 32.0f;
+                points.emplace_back(0.5f * std::cos(angle), -0.5f, 0.5f * std::sin(angle));
+                if (type == BodyShape::Cylinder) points.emplace_back(points.back().x, 0.5f, points.back().z);
+            }
+            if (type == BodyShape::Cone) points.emplace_back(0.0f, 0.5f, 0.0f);
+        }
+        PxConvexMeshDesc description;
+        description.points.count = static_cast<PxU32>(points.size());
+        description.points.stride = sizeof(PxVec3);
+        description.points.data = points.data();
+        description.flags = PxConvexFlag::eCOMPUTE_CONVEX;
+        PxCookingParams params(physics.getTolerancesScale());
+        params.buildGPUData = true;
+        meshes[index] = PxCreateConvexMesh(params, description, physics.getPhysicsInsertionCallback());
+        if (!meshes[index]) throw std::runtime_error("Cannot cook convex collision mesh.");
+        return meshes[index];
+    }
+};
+
+} // namespace engine

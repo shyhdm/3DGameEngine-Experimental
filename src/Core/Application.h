@@ -7,6 +7,8 @@
 #include "Imgui/ImGuiSystem.h"
 #include "Imgui/DebugPanel.h"
 #include "Diagnostics/Debuger.h"
+#include "Physics/PhysicsWorld.h"
+#include <chrono>
 
 #include <cstdio>
 #include <stdexcept>
@@ -38,6 +40,7 @@ public:
 
         double previousTime=glfwGetTime();
         while (!window_.shouldClose()) {
+            const auto frameBegin=std::chrono::steady_clock::now();
             input_.beginFrame();
             window_.pollEvents();
             if (window_.shouldClose()) {
@@ -49,10 +52,13 @@ public:
                 releaseActiveCamera();
                 window_.waitEvents();
                 previousTime=glfwGetTime();
+                debuger_.Reset();
+                previousRecordMs_=0;
                 continue;
             }
 
             // Framebuffer pixels (rather than window coordinates) handle DPI and resizing.
+            PhysicsWorld::ResetFrameTiming();
             glViewport(0, 0, width, height);
             glClearColor(color_.red, color_.green, color_.blue, color_.alpha);
             glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
@@ -62,15 +68,34 @@ public:
 
             imgui_.beginFrame();
             try {
-                debuger_.draw(deltaTime);
-                debugPanel_.draw(debuger_.fps());
+                if(ImGui::IsKeyPressed(ImGuiKey_F1,false)) showDebug_=!showDebug_;
+                if(showDebug_) {
+                    debuger_.Draw();
+                    debugPanel_.draw(debuger_.fps(),debuger_.GetText());
+                }
                 if (!scenes_.current()) releaseActiveCamera();
                 scenes_.frame(deltaTime,static_cast<float>(now),width,height,
-                    [this](Scene& scene,float dt) { updateSceneCamera(scene,dt); });
+                    [this](Scene& scene,float dt) {
+                        scene.setDebugOptions(debugPanel_.wireframe(),debugPanel_.paused());
+                        updateSceneCamera(scene,dt);
+                    });
                 if (render) render(static_cast<float>(now), width, height);
                 imgui_.render();
             } catch (...) { imgui_.cancelFrame(); releaseActiveCamera(); throw; }
+            const auto presentBegin=std::chrono::steady_clock::now();
             window_.swapBuffers();
+            const auto frameEnd=std::chrono::steady_clock::now();
+            const auto physics=PhysicsWorld::CurrentFrameTiming();
+            const auto milliseconds=[](auto duration) { return std::chrono::duration<double,std::milli>(duration).count(); };
+            // Include the preceding sampling overhead in the next frame's total,
+            // matching start-to-start FPS while retaining each frame's own steps.
+            const double frameMs=milliseconds(frameEnd-frameBegin)+previousRecordMs_;
+            const auto recordBegin=std::chrono::steady_clock::now();
+            debuger_.Record(scenes_.currentName(),physics.rigid,width,height,
+                {{frameMs,milliseconds(presentBegin-frameBegin),scenes_.updateMilliseconds(),scenes_.drawMilliseconds(),
+                    milliseconds(frameEnd-presentBegin),physics.milliseconds,physics.submit,physics.fetch},physics.steps},scenes_.currentIndex(),scenes_.renderGpuMilliseconds(),
+                    physics.worlds>0 && physics.gpuWorlds==physics.worlds);
+            previousRecordMs_=milliseconds(std::chrono::steady_clock::now()-recordBegin);
 
         }
         releaseActiveCamera();
@@ -88,6 +113,8 @@ private:
     ImGuiSystem imgui_;
     Debuger debuger_;
     DebugPanel debugPanel_;
+    bool showDebug_=true;
+    double previousRecordMs_=0;
     SceneCamera* activeCamera_=nullptr;
     ClearColor color_;
     // Scene GPU resources are destroyed before the window/context.

@@ -11,3 +11,5 @@
 #include "Tools/Input.h"
 #include "Scene/Scene.h"
 #include "Scene/SceneManager.h"
+#include "Physics/PhysicsWorld.h"
+#include "Physics/RigidBody.h"

@@ -1,7 +1,7 @@
 [
 {
   "directory": "D:/Dev/.cpp/3DGameEngine/out/build/windows-debug",
-  "command": "C:\\PROGRA~1\\MIB055~1\\18\\COMMUN~1\\VC\\Tools\\MSVC\\1451~1.362\\bin\\Hostx64\\x64\\cl.exe  /nologo /TP -DENGINE_ASSET_DIR=\\\"D:/Dev/.cpp/3DGameEngine/assets\\\" -ID:\\Dev\\.cpp\\3DGameEngine\\src -external:ID:\\Dev\\.cpp\\3DGameEngine\\out\\build\\windows-debug\\vcpkg_installed\\x64-windows-static\\include -external:W0 /DWIN32 /D_WINDOWS /EHsc /Zi /Ob0 /Od /RTC1 -std:c++20 -MTd /W4 /permissive- /utf-8 /FoCMakeFiles\\3DGameEngineDemo.dir\\src\\Core\\main.cpp.obj /FdCMakeFiles\\3DGameEngineDemo.dir\\ /FS -c D:\\Dev\\.cpp\\3DGameEngine\\src\\Core\\main.cpp",
+  "command": "C:\\PROGRA~1\\MIB055~1\\18\\COMMUN~1\\VC\\Tools\\MSVC\\1451~1.362\\bin\\Hostx64\\x64\\cl.exe  /nologo /TP -DENGINE_ASSET_DIR=\\\"D:/Dev/.cpp/3DGameEngine/assets\\\" -ID:\\Dev\\.cpp\\3DGameEngine\\src -external:ID:\\Dev\\.cpp\\3DGameEngine\\vcpkg_installed\\x64-windows-static\\include -external:ID:\\Dev\\.cpp\\_Library\\PhysX-main\\physx\\include -external:W0 /DWIN32 /D_WINDOWS /EHsc /Zi /Ob0 /Od /RTC1 -std:c++20 -MTd /W4 /permissive- /utf-8 /FoCMakeFiles\\3DGameEngineDemo.dir\\src\\Core\\main.cpp.obj /FdCMakeFiles\\3DGameEngineDemo.dir\\ /FS -c D:\\Dev\\.cpp\\3DGameEngine\\src\\Core\\main.cpp",
   "file": "D:/Dev/.cpp/3DGameEngine/src/Core/main.cpp",
   "output": "D:/Dev/.cpp/3DGameEngine/out/build/windows-debug/CMakeFiles/3DGameEngineDemo.dir/src/Core/main.cpp.obj"
 }
