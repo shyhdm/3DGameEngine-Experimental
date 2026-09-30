@@ -51,7 +51,15 @@ public:
     RigidBody& operator=(const RigidBody&)=delete;
     RigidBody(RigidBody&&)=default;
     // Keep the old world's lifetime until its actor has been released.
-    RigidBody& operator=(RigidBody&&)=delete;
+    RigidBody& operator=(RigidBody&& other) noexcept {
+        if(this!=&other) {
+            actor_.reset();
+            state_=std::move(other.state_); size_=other.size_;
+            actor_=std::move(other.actor_);
+        }
+        return *this;
+    }
+    [[nodiscard]] const physx::PxRigidActor* GetActor() const noexcept { return actor_.get(); }
     [[nodiscard]] glm::vec3 GetPosition() const {
         const auto p=actor_->getGlobalPose().p;
         return {p.x,p.y,p.z};
@@ -60,6 +68,39 @@ public:
         const auto pose=actor_->getGlobalPose();
         const glm::quat q{pose.q.w,pose.q.x,pose.q.y,pose.q.z};
         return glm::scale(glm::translate(glm::mat4{1},glm::vec3{pose.p.x,pose.p.y,pose.p.z})*glm::mat4_cast(q),size_);
+    }
+    struct Properties {
+        glm::vec3 position{0},rotationDegrees{0},scale{1},velocity{0},angularVelocity{0};
+        float mass=0,staticFriction=0,dynamicFriction=0,restitution=0,linearDamping=0,angularDamping=0;
+        bool isStatic=true,sleeping=false;
+    };
+    [[nodiscard]] Properties GetProperties() const {
+        Properties value;
+        const auto pose=actor_->getGlobalPose();
+        value.position={pose.p.x,pose.p.y,pose.p.z};
+        value.rotationDegrees=glm::degrees(glm::eulerAngles(glm::quat{pose.q.w,pose.q.x,pose.q.y,pose.q.z}));
+        value.scale=size_;
+        if(const auto* dynamic=actor_->is<physx::PxRigidDynamic>()) {
+            value.isStatic=false; value.sleeping=dynamic->isSleeping(); value.mass=dynamic->getMass();
+            const auto v=dynamic->getLinearVelocity(),w=dynamic->getAngularVelocity();
+            value.velocity={v.x,v.y,v.z}; value.angularVelocity={w.x,w.y,w.z};
+            value.linearDamping=dynamic->getLinearDamping(); value.angularDamping=dynamic->getAngularDamping();
+        }
+        physx::PxShape* shape=nullptr;
+        if(actor_->getShapes(&shape,1)==1) {
+            physx::PxMaterial* material=nullptr;
+            if(shape->getMaterials(&material,1)==1) {
+                value.staticFriction=material->getStaticFriction(); value.dynamicFriction=material->getDynamicFriction();
+                value.restitution=material->getRestitution();
+            }
+        }
+        return value;
+    }
+    void SetMass(float mass) {
+        auto* dynamic=actor_->is<physx::PxRigidDynamic>();
+        if(!dynamic || !std::isfinite(mass) || mass<=0) throw std::invalid_argument("Invalid dynamic body mass.");
+        const auto inertia=dynamic->getMassSpaceInertiaTensor()*(mass/dynamic->getMass());
+        dynamic->setMass(mass); dynamic->setMassSpaceInertiaTensor(inertia);
     }
     void SetVelocity(glm::vec3 velocity) {
         auto* dynamic=actor_->is<physx::PxRigidDynamic>();

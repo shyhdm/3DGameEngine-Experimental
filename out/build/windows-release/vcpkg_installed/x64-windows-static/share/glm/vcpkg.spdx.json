@@ -3,13 +3,13 @@
   "spdxVersion": "SPDX-2.3",
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
-  "documentNamespace": "https://spdx.org/spdxdocs/glm-x64-windows-static-1.0.3-ceed00c9-aa0d-4ce1-8aec-f55fb4f55fe6",
-  "name": "glm:x64-windows-static@1.0.3 57ea1b8cbeb3ed395a29b5c8157326c647330598568635a052c3ddee203dd763",
+  "documentNamespace": "https://spdx.org/spdxdocs/glm-x64-windows-static-1.0.3-2bf7f3f7-89e4-4a0d-a2cb-806d35a9ca79",
+  "name": "glm:x64-windows-static@1.0.3 9efecf1ed6621c0c19072bec920719bd31b81c931a3e10862977d8676a2effc2",
   "creationInfo": {
     "creators": [
       "Tool: vcpkg-2026-07-27-98d7cb0cf1f4686a3e43aa5672b6230c1d56bce8"
     ],
-    "created": "2026-09-30T09:22:24Z"
+    "created": "2026-09-30T06:52:38Z"
   },
   "relationships": [
     {
@@ -2253,7 +2253,7 @@
       "name": "glm",
       "SPDXID": "SPDXRef-port",
       "versionInfo": "1.0.3",
-      "downloadLocation": "git+https://github.com/Microsoft/vcpkg@fbe815929bda5a29c7d1890ddae28f31e8fe4f5d",
+      "downloadLocation": "git+https://github.com/microsoft/vcpkg@fbe815929bda5a29c7d1890ddae28f31e8fe4f5d",
       "homepage": "https://glm.g-truc.net",
       "licenseConcluded": "MIT",
       "licenseDeclared": "NOASSERTION",
@@ -2264,7 +2264,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:vcpkg/glm@1.0.3?triplet=x64-windows-static&vcs_url=git%2Bhttps%3A%2F%2Fgithub.com%2FMicrosoft%2Fvcpkg%40fbe815929bda5a29c7d1890ddae28f31e8fe4f5d"
+          "referenceLocator": "pkg:vcpkg/glm@1.0.3?triplet=x64-windows-static&vcs_url=git%2Bhttps%3A%2F%2Fgithub.com%2Fmicrosoft%2Fvcpkg%40fbe815929bda5a29c7d1890ddae28f31e8fe4f5d"
         },
         {
           "referenceCategory": "PERSISTENT-ID",
@@ -2276,7 +2276,7 @@
     {
       "name": "glm:x64-windows-static",
       "SPDXID": "SPDXRef-binary",
-      "versionInfo": "57ea1b8cbeb3ed395a29b5c8157326c647330598568635a052c3ddee203dd763",
+      "versionInfo": "9efecf1ed6621c0c19072bec920719bd31b81c931a3e10862977d8676a2effc2",
       "downloadLocation": "NONE",
       "licenseConcluded": "MIT",
       "licenseDeclared": "NOASSERTION",
@@ -2353,7 +2353,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "cbb8753b51292bd8006b33c3571979bc53cbbc9bb3ae98423805f4555186b7d7"
+          "checksumValue": "15c844727376041ca1d90e7e3f1571d62b0d0089643223e8afd6b4f70e26772e"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -7549,7 +7549,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "840e22503f9f14e12142e5724eb64bd03024ad7a412ac28fed5acdf2ac47f56e"
+          "checksumValue": "93d274be0466b9d71b26bc4385fba1077f6e8e0a119266f439110d57be93d7a7"
         }
       ],
       "licenseConcluded": "NOASSERTION",

@@ -14,9 +14,19 @@
 #include <mutex>
 #include <stdexcept>
 #include <thread>
+#include <string>
 #include <vector>
 
 namespace engine {
+struct PhysicsSettings {
+    bool collisionGrid=false,useGpu=true,middleLaunch=false;
+    // Reserved for future soft-body support; rigid bodies do not use these values.
+    unsigned softIterations=8,softResolution=4;
+    bool softSelfCollision=false;
+    int projectile=0;
+    float launchSpeed=20.0f,launchSize=1.0f,launchMass=10.0f;
+    std::string error;
+};
 namespace physics_detail {
 template<class T> struct Release { void operator()(T* value) const noexcept { if(value) value->release(); } };
 template<class T> using Owner=std::unique_ptr<T,Release<T>>;
@@ -133,6 +143,25 @@ public:
     PhysicsWorld& operator=(const PhysicsWorld&)=delete;
     [[nodiscard]] bool UsesGpu() const noexcept {
         return state_->scene->getFlags().isSet(physx::PxSceneFlag::eENABLE_GPU_DYNAMICS);
+    }
+    [[nodiscard]] physx::PxScene& GetScene() noexcept { return *state_->scene; }
+    [[nodiscard]] physx::PxPhysics& GetPhysics() noexcept { return *state_->context->physics; }
+    // Read after Update has completed; includes each shape's local pose.
+    template<class Visitor> void ForEachCollisionShape(Visitor&& visitor) const {
+        const auto types=physx::PxActorTypeFlag::eRIGID_STATIC|physx::PxActorTypeFlag::eRIGID_DYNAMIC;
+        std::vector<physx::PxActor*> actors(state_->scene->getNbActors(types));
+        const auto count=state_->scene->getActors(types,actors.data(),static_cast<physx::PxU32>(actors.size()));
+        std::vector<physx::PxShape*> shapes;
+        for(physx::PxU32 i=0;i<count;++i) {
+            const auto* actor=static_cast<const physx::PxRigidActor*>(actors[i]);
+            shapes.resize(actor->getNbShapes());
+            const auto shapeCount=actor->getShapes(shapes.data(),static_cast<physx::PxU32>(shapes.size()));
+            for(physx::PxU32 j=0;j<shapeCount;++j) {
+                const auto* shape=shapes[j];
+                if(shape->getFlags().isSet(physx::PxShapeFlag::eSIMULATION_SHAPE))
+                    visitor(shape->getGeometry(),actor->getGlobalPose()*shape->getLocalPose());
+            }
+        }
     }
     // Render-thread total across all worlds and substeps in the current frame.
     struct FrameTiming {

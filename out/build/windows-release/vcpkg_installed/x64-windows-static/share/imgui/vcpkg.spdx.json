@@ -3,13 +3,13 @@
   "spdxVersion": "SPDX-2.3",
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
-  "documentNamespace": "https://spdx.org/spdxdocs/imgui-x64-windows-static-1.92.9-1ce9c260-0dc8-43f1-8e34-5f2b9202d928",
-  "name": "imgui:x64-windows-static@1.92.9 4ab061f6de2da77b6efc797b34c5e8e6a1e1721235953108ef7b2c67ce4e9d33",
+  "documentNamespace": "https://spdx.org/spdxdocs/imgui-x64-windows-static-1.92.9-01727a51-1016-4813-b70f-652d486123c7",
+  "name": "imgui:x64-windows-static@1.92.9 8adc82344dcc433d7cf3e7c3a98f3a56c2c24e927abc797331cfb4eaa976bfe0",
   "creationInfo": {
     "creators": [
       "Tool: vcpkg-2026-07-27-98d7cb0cf1f4686a3e43aa5672b6230c1d56bce8"
     ],
-    "created": "2026-09-30T09:22:32Z"
+    "created": "2026-09-30T15:56:28Z"
   },
   "relationships": [
     {
@@ -143,7 +143,7 @@
       "name": "imgui",
       "SPDXID": "SPDXRef-port",
       "versionInfo": "1.92.9",
-      "downloadLocation": "git+https://github.com/Microsoft/vcpkg@0529e7d45250a7e9f73a7f4163658a0a263d4871",
+      "downloadLocation": "git+https://github.com/microsoft/vcpkg@0529e7d45250a7e9f73a7f4163658a0a263d4871",
       "homepage": "https://github.com/ocornut/imgui",
       "licenseConcluded": "MIT",
       "licenseDeclared": "NOASSERTION",
@@ -154,7 +154,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:vcpkg/imgui@1.92.9?triplet=x64-windows-static&vcs_url=git%2Bhttps%3A%2F%2Fgithub.com%2FMicrosoft%2Fvcpkg%400529e7d45250a7e9f73a7f4163658a0a263d4871"
+          "referenceLocator": "pkg:vcpkg/imgui@1.92.9?triplet=x64-windows-static&vcs_url=git%2Bhttps%3A%2F%2Fgithub.com%2Fmicrosoft%2Fvcpkg%400529e7d45250a7e9f73a7f4163658a0a263d4871"
         },
         {
           "referenceCategory": "PERSISTENT-ID",
@@ -166,7 +166,7 @@
     {
       "name": "imgui:x64-windows-static",
       "SPDXID": "SPDXRef-binary",
-      "versionInfo": "4ab061f6de2da77b6efc797b34c5e8e6a1e1721235953108ef7b2c67ce4e9d33",
+      "versionInfo": "8adc82344dcc433d7cf3e7c3a98f3a56c2c24e927abc797331cfb4eaa976bfe0",
       "downloadLocation": "NONE",
       "licenseConcluded": "MIT",
       "licenseDeclared": "NOASSERTION",
@@ -178,11 +178,11 @@
       "checksums": [
         {
           "algorithm": "SHA512",
-          "checksumValue": "1a8fc7e4d7fe8926289ed9598f39dd5b601baffa3b2a7a0889ed0f9a8f252c85710f4ba65b2a6801bb5b46a17d1fd30b5542e11f67b8989c6640b498ef68bb2d"
+          "checksumValue": "7eddcdb475f1db1fc8242d918533b955c964d2267abe713bdf23f8e2444770946d3c79c7855e360bab6168e36231b95bd05a84106c08f876dcd53daac9caccac"
         }
       ],
       "copyrightText": "NOASSERTION",
-      "downloadLocation": "git+https://github.com/ocornut/imgui@v1.92.9b",
+      "downloadLocation": "git+https://github.com/ocornut/imgui@v1.92.9b-docking",
       "licenseConcluded": "NOASSERTION",
       "licenseDeclared": "NOASSERTION",
       "name": "ocornut/imgui"
@@ -255,7 +255,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "8c03d27b1f1f44563304ebbc94613213394e4213fcec7633a5e6b5f9143322fc"
+          "checksumValue": "89c24162b8dad50f6a136f181d17047514cda1f9fd43f5996ada0bfbc74d4abd"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -279,7 +279,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "0d8db1045db01d908853adfd26ae07c5bc5ab4789d4515f6ea34234a69ade0ca"
+          "checksumValue": "ed9911193dcbe641830ad1052e3f69e87182f876b1133484e69b082506da9a9c"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -291,7 +291,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "ec95fe696c025dbf5fe6d24b958d7531d8cfbac0cb306a5435899d3526f64c4e"
+          "checksumValue": "8a78ac98dc05f8b71ef817118d984537b4ef5cd570a84ab9ad99eed221dfe937"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -303,7 +303,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "f8b452e0af80969e7d2a5c55c5bef42055f0686404e92bbd9d7ccc8a20754e7a"
+          "checksumValue": "f2d77843bd2d067a20c9915d15cec305d5510e4bfee0df0cd474a51278516a14"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -327,7 +327,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "efba9bccc971cc49ec3da3168968ba412c7ea89745c104a7f5c004c8349bc71f"
+          "checksumValue": "0e94755a322e1e4c0b09e1f86e29a08ea121c99cbd71e4785ed22173665086b2"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -387,7 +387,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "d68a600d531945d0e855ecbf37d7a0eac741570a177d32941234a9ace0b82bca"
+          "checksumValue": "366a9cdca61f1910baa947605d5eed1aa3b9cb2934562c512d19bb8d3aab839c"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -459,7 +459,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "8061f80041101e5e2293aaa7ed5bd7ac2eed5ca4f43b5a814cb8e7ad7a2eff84"
+          "checksumValue": "66e4ca8f18858ff26b2fd127c5f02c6ad9a83839df0db8c129aae5b00eb71e79"
         }
       ],
       "licenseConcluded": "NOASSERTION",

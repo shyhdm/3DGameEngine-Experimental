@@ -71,13 +71,16 @@ public:
                 if(ImGui::IsKeyPressed(ImGuiKey_F1,false)) showDebug_=!showDebug_;
                 if(showDebug_) {
                     debuger_.Draw();
-                    debugPanel_.draw(debuger_.fps(),debuger_.GetText());
+                    debugPanel_.draw(debuger_.fps(),debuger_.GetText(),imgui_,scenes_.current(),scenes_.currentName());
                 }
                 if (!scenes_.current()) releaseActiveCamera();
                 scenes_.frame(deltaTime,static_cast<float>(now),width,height,
                     [this](Scene& scene,float dt) {
                         scene.setDebugOptions(debugPanel_.wireframe(),debugPanel_.paused());
+                        scene.setRenderSettings(debugPanel_.renderSettings());
+                        scene.configurePhysics(debugPanel_.physicsSettings());
                         updateSceneCamera(scene,dt);
+                        scene.handleInput(input_,imgui_.capturesMouse());
                     });
                 if (render) render(static_cast<float>(now), width, height);
                 imgui_.render();

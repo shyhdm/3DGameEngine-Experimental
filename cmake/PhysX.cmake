@@ -35,3 +35,17 @@ function(engine_copy_physx_runtime target)
             "$<TARGET_FILE_DIR:${target}>"
         VERBATIM)
 endfunction()
+
+# Compile only the local SDK's D6 joint support with the engine's runtime library.
+add_library(engine_physx_drag STATIC
+    "${PHYSX_ROOT}/source/physxextensions/src/ExtD6Joint.cpp"
+    "${PHYSX_ROOT}/source/physxextensions/src/ExtJoint.cpp")
+target_include_directories(engine_physx_drag PRIVATE
+    "${PHYSX_ROOT}/source/common/include"
+    "${PHYSX_ROOT}/source/common/src"
+    "${PHYSX_ROOT}/source/geomutils/include"
+    "${PHYSX_ROOT}/source/geomutils/src"
+    "${PHYSX_ROOT}/source/physxextensions/src")
+target_compile_definitions(engine_physx_drag PRIVATE PX_SUPPORT_PVD=0 PX_SUPPORT_OMNI_PVD=0)
+target_link_libraries(engine_physx_drag PUBLIC PhysX::PhysX PhysX::PhysXCommon PhysX::PhysXFoundation)
+set_target_properties(engine_physx_drag PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")

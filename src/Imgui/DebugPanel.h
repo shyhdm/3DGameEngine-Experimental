@@ -1,6 +1,11 @@
 #pragma once
 #include "Diagnostics/SystemResourceMonitor.h"
+#include "Imgui/EditorConfig.h"
+#include "Imgui/RenderConfig.h"
+#include "Imgui/PhysicsConfig.h"
+#include "Imgui/ObjectPanels.h"
 #include <imgui.h>
+#include <imgui_internal.h>
 #include <algorithm>
 #include <array>
 #include <cfloat>
@@ -9,38 +14,44 @@
 namespace engine {
 class DebugPanel final {
 public:
-    void draw(double fps,const char* debugText="") {
-        drawPanel(fps,debugText);
+    void draw(double fps,const char* debugText,ImGuiSystem& imgui,Scene* scene=nullptr,const std::string& sceneName={}) {
+        drawPanel(fps,debugText,imgui,scene,sceneName);
         drawResources();
     }
-    [[nodiscard]] bool wireframe() const noexcept { return wireframe_; }
+    [[nodiscard]] bool wireframe() const noexcept { return physicsSettings_.collisionGrid; }
     [[nodiscard]] bool paused() const noexcept { return paused_; }
+    [[nodiscard]] PhysicsSettings& physicsSettings() noexcept { return physicsSettings_; }
+    [[nodiscard]] const RenderSettings& renderSettings() const noexcept { return renderSettings_; }
 private:
-    bool wireframe_=false,paused_=false;
+    bool paused_=false;
+    bool dockInitialized_=false;
+    PhysicsSettings physicsSettings_;
     SystemResourceMonitor resources_;
+    RenderSettings renderSettings_;
 
-    void drawPanel(double fps,const char* debugText) {
+    void drawPanel(double fps,const char* debugText,ImGuiSystem& imgui,Scene* scene,const std::string& sceneName) {
         const auto* viewport=ImGui::GetMainViewport();
         const float scale=ImGui::GetStyle().FontScaleDpi;
         const float width=std::min(300.0f*scale,viewport->WorkSize.x*0.45f);
-        ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x+viewport->WorkSize.x-width,viewport->WorkPos.y),ImGuiCond_Once);
-        ImGui::SetNextWindowSize(ImVec2(width,viewport->WorkSize.y),ImGuiCond_Once);
+        const bool initialize=!dockInitialized_;
+        if(initialize) {
+            const ImGuiID dockId=ImHashStr("EngineEditorDock");
+            ImGui::DockBuilderRemoveNode(dockId);
+            ImGui::DockBuilderAddNode(dockId);
+            ImGui::DockBuilderSetNodePos(dockId,ImVec2(viewport->WorkPos.x+viewport->WorkSize.x-width,viewport->WorkPos.y));
+            ImGui::DockBuilderSetNodeSize(dockId,ImVec2(width,viewport->WorkSize.y));
+            ImGui::DockBuilderDockWindow("Debug",dockId);
+            ImGui::DockBuilderDockWindow("Hierarchy",dockId);
+            ImGui::DockBuilderDockWindow("Properties",dockId);
+            ImGui::DockBuilderFinish(dockId);
+            dockInitialized_=true;
+        }
+        // Initialize once: later undocking, splitting and docking belong to the user.
+        constexpr ImGuiWindowFlags flags=ImGuiWindowFlags_NoFocusOnAppearing|ImGuiWindowFlags_NoNav;
+        ImGui::PushStyleVar(ImGuiStyleVar_TabBarBorderSize,0.0f);
+        if(initialize) ImGui::SetNextWindowFocus();
         ImGui::SetNextWindowSizeConstraints(ImVec2(120*scale,60*scale),ImVec2(FLT_MAX,FLT_MAX));
-        ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.065f, 0.070f, 0.078f, 0.68f));
-        ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.20f, 0.22f, 0.24f, 0.55f));
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.92f, 0.93f, 0.94f, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_TitleBg, ImVec4(0.045f, 0.050f, 0.058f, 0.92f));
-        ImGui::PushStyleColor(ImGuiCol_TitleBgActive, ImVec4(0.080f, 0.088f, 0.100f, 0.96f));
-        ImGui::PushStyleColor(ImGuiCol_TitleBgCollapsed, ImVec4(0.045f, 0.050f, 0.058f, 0.90f));
-        ImGui::PushStyleColor(ImGuiCol_ResizeGrip, ImVec4(0.25f, 0.34f, 0.43f, 0.45f));
-        ImGui::PushStyleColor(ImGuiCol_ResizeGripHovered, ImVec4(0.32f, 0.44f, 0.56f, 0.70f));
-        ImGui::PushStyleColor(ImGuiCol_ResizeGripActive, ImVec4(0.38f, 0.52f, 0.66f, 0.85f));
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12 * scale, 10 * scale));
-        constexpr ImGuiWindowFlags flags=ImGuiWindowFlags_NoSavedSettings|ImGuiWindowFlags_NoScrollbar|
-            ImGuiWindowFlags_NoScrollWithMouse|ImGuiWindowFlags_NoFocusOnAppearing|ImGuiWindowFlags_NoNav;
-        if (ImGui::Begin("Debug",nullptr,flags)) {
+        if(ImGui::Begin("Debug",nullptr,flags)) {
             ImGui::Text("FPS: %.1f",fps);
             ImGui::SameLine();
             if (ImGui::Button("复制调试信息") && debugText) {
@@ -52,11 +63,19 @@ private:
                 }
                 ImGui::SetClipboardText(text.c_str());
             }
-            ImGui::Checkbox("网格显示",&wireframe_);
-            ImGui::SameLine();
             ImGui::Checkbox("暂停",&paused_);
+            EditorConfig::draw(imgui);
+            RenderConfig::draw(renderSettings_);
+            PhysicsConfig::draw(physicsSettings_,renderSettings_.wireframe);
         }
-        ImGui::End(); ImGui::PopStyleVar(3); ImGui::PopStyleColor(9);
+        ImGui::End();
+        ImGui::SetNextWindowSizeConstraints(ImVec2(120*scale,60*scale),ImVec2(FLT_MAX,FLT_MAX));
+        if(ImGui::Begin("Hierarchy",nullptr,flags)) ObjectPanels::drawHierarchy(scene,sceneName);
+        ImGui::End();
+        ImGui::SetNextWindowSizeConstraints(ImVec2(120*scale,60*scale),ImVec2(FLT_MAX,FLT_MAX));
+        if(ImGui::Begin("Properties",nullptr,flags)) ObjectPanels::drawProperties(scene);
+        ImGui::End();
+        ImGui::PopStyleVar();
     }
 
     void drawResources() const {

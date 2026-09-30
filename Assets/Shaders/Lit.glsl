@@ -32,6 +32,9 @@ void main()
     vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);
     gl_Position=vec4(p*2.0-1.0,0.0,1.0);
 }
+#elif defined(PASS_WIREFRAME)
+uniform mat4 mvp;
+void main() { gl_Position=mvp*vec4(position,1.0); }
 #elif defined(PASS_SELECTION)
 uniform mat4 mvp;
 void main() { gl_Position=mvp*vec4(position,1.0); }
@@ -95,6 +98,9 @@ void main()
 in vec3 collisionColor;
 out vec4 outputColor;
 void main() { outputColor=vec4(collisionColor,1.0); }
+#elif defined(PASS_WIREFRAME)
+out vec4 outputColor;
+void main() { outputColor=vec4(0.0,0.0,0.0,1.0); }
 #elif defined(PASS_SELECTION)
 out vec4 outputColor;
 void main() { outputColor=vec4(1.0); }

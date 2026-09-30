@@ -2,14 +2,14 @@ Package: vcpkg-cmake-config
 Version: 2026-07-21
 Architecture: x64-windows
 Multi-Arch: same
-Abi: 1ce3ec39d11f02e363402d580af4ae621036decb38e72036c4d51a492d8711de
+Abi: b0b5f419e1b6d4ef6060267c9beb26078883ea83be1f1372125387c62b453a46
 Status: install ok installed
 
 Package: vcpkg-cmake
 Version: 2025-08-07
 Architecture: x64-windows
 Multi-Arch: same
-Abi: 429a4d78fb5b0d086d890b7521326f2aa4d65dc24cb450e58a99aea3ae41f79f
+Abi: 8d656677ec4b75baa3c400bae7f28434b1c4212a7f1a03e7cd3be1ec99959ed5
 Status: install ok installed
 
 Package: glfw3
@@ -17,7 +17,7 @@ Version: 3.5.1
 Depends: vcpkg-cmake:x64-windows, vcpkg-cmake-config:x64-windows
 Architecture: x64-windows-static
 Multi-Arch: same
-Abi: 774ce048d3bb47215019a38a670e741d4f8b2577eb5f1db5c97ac9e747208606
+Abi: b3c41fd34a0cd46ce8d5daaeeae7dc87fd9223e4b939cd4c5d82ba8e334392de
 Description: GLFW is a free, Open Source, multi-platform library for OpenGL, OpenGL ES and Vulkan application development. It provides a simple, platform-independent API for creating windows, contexts and surfaces, reading input, handling events, etc.
 Status: install ok installed
 
@@ -26,7 +26,7 @@ Version: 1.0.3
 Depends: vcpkg-cmake:x64-windows, vcpkg-cmake-config:x64-windows
 Architecture: x64-windows-static
 Multi-Arch: same
-Abi: 57ea1b8cbeb3ed395a29b5c8157326c647330598568635a052c3ddee203dd763
+Abi: 9efecf1ed6621c0c19072bec920719bd31b81c931a3e10862977d8676a2effc2
 Description: OpenGL Mathematics (GLM)
 Status: install ok installed
 
@@ -35,8 +35,15 @@ Version: 1.92.9
 Depends: vcpkg-cmake:x64-windows, vcpkg-cmake-config:x64-windows
 Architecture: x64-windows-static
 Multi-Arch: same
-Abi: 4ab061f6de2da77b6efc797b34c5e8e6a1e1721235953108ef7b2c67ce4e9d33
+Abi: 8adc82344dcc433d7cf3e7c3a98f3a56c2c24e927abc797331cfb4eaa976bfe0
 Description: Bloat-free Immediate Mode Graphical User interface for C++ with minimal dependencies.
+Status: install ok installed
+
+Package: imgui
+Feature: docking-experimental
+Architecture: x64-windows-static
+Multi-Arch: same
+Description: Build with docking support
 Status: install ok installed
 
 Package: imgui

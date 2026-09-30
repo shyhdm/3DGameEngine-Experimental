@@ -5985,3 +5985,910 @@ events:
         - "C:/Program Files (x86)/3DGameEngine"
       CMAKE_FIND_ROOT_PATH: "D:/Dev/.cpp/3DGameEngine/vcpkg_installed/x64-windows-static/debug;D:/Dev/.cpp/3DGameEngine/vcpkg_installed/x64-windows-static"
 ...
+
+---
+events:
+  -
+    kind: "find_package-v1"
+    backtrace:
+      - "C:/Program Files/Microsoft Visual Studio/18/Community/VC/vcpkg/scripts/buildsystems/vcpkg.cmake:939 (_find_package)"
+      - "CMakeLists.txt:84 (find_package)"
+    name: "glfw3"
+    configs:
+      -
+        filename: "glfw3.cps"
+        kind: "cps"
+      -
+        filename: "glfw3Config.cmake"
+        kind: "cmake"
+      -
+        filename: "glfw3-config.cmake"
+        kind: "cmake"
+    version_request:
+      exact: false
+    settings:
+      required: "required_explicit"
+      quiet: false
+      global: false
+      policy_scope: true
+      bypass_provider: false
+      names:
+        - "glfw3"
+      path_suffixes:
+        - ""
+      paths:
+        CMAKE_FIND_USE_CMAKE_PATH: true
+        CMAKE_FIND_USE_CMAKE_ENVIRONMENT_PATH: true
+        CMAKE_FIND_USE_SYSTEM_ENVIRONMENT_PATH: true
+        CMAKE_FIND_USE_CMAKE_SYSTEM_PATH: true
+        CMAKE_FIND_USE_INSTALL_PREFIX: true
+        CMAKE_FIND_USE_PACKAGE_ROOT_PATH: true
+        CMAKE_FIND_USE_CMAKE_PACKAGE_REGISTRY: true
+        CMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY: true
+        CMAKE_FIND_ROOT_PATH_MODE: "BOTH"
+    candidates:
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/vcpkg_installed/x64-windows-static/debug/glfw3Config.cmake"
+        mode: "config"
+        reason: "no_exist"
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/vcpkg_installed/x64-windows-static/debug/glfw3-config.cmake"
+        mode: "config"
+        reason: "no_exist"
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/vcpkg_installed/x64-windows-static/debug/lib/cps/glfw3.cps"
+        mode: "cps"
+        reason: "no_exist"
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/vcpkg_installed/x64-windows-static/debug/share/cps/glfw3.cps"
+        mode: "cps"
+        reason: "no_exist"
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/vcpkg_installed/x64-windows-static/debug/glfw3Config.cmake"
+        mode: "config"
+        reason: "no_exist"
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/vcpkg_installed/x64-windows-static/debug/glfw3-config.cmake"
+        mode: "config"
+        reason: "no_exist"
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/vcpkg_installed/x64-windows-static/debug/lib/cps/glfw3.cps"
+        mode: "cps"
+        reason: "no_exist"
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/vcpkg_installed/x64-windows-static/debug/share/cps/glfw3.cps"
+        mode: "cps"
+        reason: "no_exist"
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/vcpkg_installed/x64-windows-static/glfw3Config.cmake"
+        mode: "config"
+        reason: "no_exist"
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/vcpkg_installed/x64-windows-static/glfw3-config.cmake"
+        mode: "config"
+        reason: "no_exist"
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/vcpkg_installed/x64-windows-static/lib/cps/glfw3.cps"
+        mode: "cps"
+        reason: "no_exist"
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/vcpkg_installed/x64-windows-static/share/cps/glfw3.cps"
+        mode: "cps"
+        reason: "no_exist"
+    found:
+      path: "D:/Dev/.cpp/3DGameEngine/vcpkg_installed/x64-windows-static/share/glfw3/glfw3Config.cmake"
+      mode: "config"
+      version: "3.5.1"
+    search_context:
+      CMAKE_PREFIX_PATH:
+        - "D:/Dev/.cpp/3DGameEngine/vcpkg_installed/x64-windows-static/debug"
+        - "D:/Dev/.cpp/3DGameEngine/vcpkg_installed/x64-windows-static"
+      ENV{PATH}:
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\VC\\Tools\\MSVC\\14.51.36231\\bin\\HostX64\\x64"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\IDE\\VC\\VCPackages"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\IDE\\CommonExtensions\\Microsoft\\TestWindow"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\IDE\\CommonExtensions\\Microsoft\\TeamFoundation\\Team Explorer"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\MSBuild\\Current\\bin\\Roslyn"
+        - "C:\\Program Files (x86)\\Microsoft SDKs\\Windows\\v10.0A\\bin\\NETFX 4.8 Tools\\x64\\"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\IDE\\CommonExtensions\\Microsoft\\FSharp\\Tools"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Team Tools\\DiagnosticsHub\\Collector"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\IDE\\Extensions\\Microsoft\\CodeCoverage.Console"
+        - "C:\\Program Files (x86)\\Windows Kits\\10\\bin\\10.0.26100.0\\\\x64"
+        - "C:\\Program Files (x86)\\Windows Kits\\10\\bin\\\\x64"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\\\MSBuild\\Current\\Bin\\amd64"
+        - "C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\IDE\\"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\Tools\\"
+        - "C:\\Users\\Shyhdm\\.cache\\codex-runtimes\\codex-primary-runtime\\dependencies\\native\\powershell"
+        - "C:\\Users\\Shyhdm\\.codex\\tmp\\arg0\\codex-arg0Ct3JnL"
+        - "C:\\Users\\Shyhdm\\.cache\\codex-runtimes\\codex-primary-runtime\\dependencies\\native\\libheif\\libheif\\bin"
+        - "C:\\Users\\Shyhdm\\.cache\\codex-runtimes\\codex-primary-runtime\\dependencies\\native\\jxrlib\\jxrlib\\bin"
+        - "C:\\Users\\Shyhdm\\.cache\\codex-runtimes\\codex-primary-runtime\\dependencies\\native\\poppler\\Library\\bin"
+        - "C:\\Users\\Shyhdm\\.cache\\codex-runtimes\\codex-primary-runtime\\dependencies\\bin\\override"
+        - "C:\\VulkanSDK\\1.4.357.0\\Bin"
+        - "C:\\Program Files\\Microsoft\\jdk-25.0.4.101-hotspot\\bin"
+        - "C:\\Program Files\\NVIDIA GPU Computing Toolkit\\CUDA\\v12.8\\bin"
+        - "C:\\Program Files\\NVIDIA GPU Computing Toolkit\\CUDA\\v12.8\\libnvvp"
+        - "C:\\Windows\\system32"
+        - "C:\\Windows"
+        - "C:\\Windows\\System32\\Wbem"
+        - "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\"
+        - "C:\\Windows\\System32\\OpenSSH\\"
+        - "C:\\Program Files\\dotnet\\"
+        - "C:\\Program Files (x86)\\Windows Kits\\10\\Windows Performance Toolkit\\"
+        - "C:\\Program Files\\NVIDIA Corporation\\NVIDIA App\\NvDLISR"
+        - "C:\\Program Files (x86)\\NVIDIA Corporation\\PhysX\\Common"
+        - "C:\\Program Files\\Git\\cmd"
+        - "C:\\Program Files\\NVIDIA Corporation\\Nsight Compute 2025.1.1\\"
+        - "C:\\Users\\Shyhdm\\.cache\\codex-runtimes\\codex-primary-runtime\\dependencies\\native\\powershell"
+        - "C:\\Users\\Shyhdm\\AppData\\Local\\Microsoft\\WindowsApps"
+        - "C:\\Users\\Shyhdm\\AppData\\Local\\Python\\bin"
+        - "C:\\Users\\Shyhdm\\.dotnet\\tools"
+        - "C:\\Users\\Shyhdm\\AppData\\Local\\Programs\\Microsoft VS Code\\bin"
+        - "C:\\Users\\Shyhdm\\AppData\\Local\\GitHubDesktop\\bin"
+        - "C:\\Users\\Shyhdm\\.cache\\codex-runtimes\\codex-primary-runtime\\dependencies\\bin\\fallback"
+        - "C:\\Users\\Shyhdm\\.cache\\codex-runtimes\\codex-primary-runtime\\dependencies\\node\\bin"
+        - "C:\\Users\\Shyhdm\\.cache\\codex-runtimes\\codex-primary-runtime\\dependencies\\native\\git\\cmd"
+        - "C:\\Users\\Shyhdm\\AppData\\Local\\OpenAI\\Codex\\bin\\56d1c54034a4a372"
+        - "C:\\Users\\Shyhdm\\AppData\\Local\\OpenAI\\Codex\\bin\\c6fe824d725f02d7"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\IDE\\CommonExtensions\\Microsoft\\CMake\\CMake\\bin"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\IDE\\CommonExtensions\\Microsoft\\CMake\\Ninja"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\IDE\\VC\\Linux\\bin\\ConnectionManagerExe"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\VC\\vcpkg"
+      CMAKE_INSTALL_PREFIX: "C:/Program Files (x86)/3DGameEngine"
+      CMAKE_SYSTEM_PREFIX_PATH:
+        - "C:/Program Files"
+        - "C:/Program Files (x86)"
+        - "C:/Program Files/Microsoft Visual Studio/18/Community/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake"
+        - "C:/Program Files (x86)/3DGameEngine"
+      CMAKE_FIND_ROOT_PATH: "D:/Dev/.cpp/3DGameEngine/vcpkg_installed/x64-windows-static/debug;D:/Dev/.cpp/3DGameEngine/vcpkg_installed/x64-windows-static"
+  -
+    kind: "find_package-v1"
+    backtrace:
+      - "C:/Program Files/Microsoft Visual Studio/18/Community/VC/vcpkg/scripts/buildsystems/vcpkg.cmake:939 (_find_package)"
+      - "CMakeLists.txt:85 (find_package)"
+    name: "glm"
+    configs:
+      -
+        filename: "glm.cps"
+        kind: "cps"
+      -
+        filename: "glmConfig.cmake"
+        kind: "cmake"
+      -
+        filename: "glm-config.cmake"
+        kind: "cmake"
+    version_request:
+      exact: false
+    settings:
+      required: "required_explicit"
+      quiet: false
+      global: false
+      policy_scope: true
+      bypass_provider: false
+      names:
+        - "glm"
+      path_suffixes:
+        - ""
+      paths:
+        CMAKE_FIND_USE_CMAKE_PATH: true
+        CMAKE_FIND_USE_CMAKE_ENVIRONMENT_PATH: true
+        CMAKE_FIND_USE_SYSTEM_ENVIRONMENT_PATH: true
+        CMAKE_FIND_USE_CMAKE_SYSTEM_PATH: true
+        CMAKE_FIND_USE_INSTALL_PREFIX: true
+        CMAKE_FIND_USE_PACKAGE_ROOT_PATH: true
+        CMAKE_FIND_USE_CMAKE_PACKAGE_REGISTRY: true
+        CMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY: true
+        CMAKE_FIND_ROOT_PATH_MODE: "BOTH"
+    candidates:
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/vcpkg_installed/x64-windows-static/debug/glmConfig.cmake"
+        mode: "config"
+        reason: "no_exist"
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/vcpkg_installed/x64-windows-static/debug/glm-config.cmake"
+        mode: "config"
+        reason: "no_exist"
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/vcpkg_installed/x64-windows-static/debug/lib/cps/glm.cps"
+        mode: "cps"
+        reason: "no_exist"
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/vcpkg_installed/x64-windows-static/debug/share/cps/glm.cps"
+        mode: "cps"
+        reason: "no_exist"
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/vcpkg_installed/x64-windows-static/debug/glmConfig.cmake"
+        mode: "config"
+        reason: "no_exist"
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/vcpkg_installed/x64-windows-static/debug/glm-config.cmake"
+        mode: "config"
+        reason: "no_exist"
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/vcpkg_installed/x64-windows-static/debug/lib/cps/glm.cps"
+        mode: "cps"
+        reason: "no_exist"
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/vcpkg_installed/x64-windows-static/debug/share/cps/glm.cps"
+        mode: "cps"
+        reason: "no_exist"
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/vcpkg_installed/x64-windows-static/glmConfig.cmake"
+        mode: "config"
+        reason: "no_exist"
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/vcpkg_installed/x64-windows-static/glm-config.cmake"
+        mode: "config"
+        reason: "no_exist"
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/vcpkg_installed/x64-windows-static/lib/cps/glm.cps"
+        mode: "cps"
+        reason: "no_exist"
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/vcpkg_installed/x64-windows-static/share/cps/glm.cps"
+        mode: "cps"
+        reason: "no_exist"
+    found:
+      path: "D:/Dev/.cpp/3DGameEngine/vcpkg_installed/x64-windows-static/share/glm/glmConfig.cmake"
+      mode: "config"
+      version: "1.0.3"
+    search_context:
+      CMAKE_PREFIX_PATH:
+        - "D:/Dev/.cpp/3DGameEngine/vcpkg_installed/x64-windows-static/debug"
+        - "D:/Dev/.cpp/3DGameEngine/vcpkg_installed/x64-windows-static"
+      ENV{PATH}:
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\VC\\Tools\\MSVC\\14.51.36231\\bin\\HostX64\\x64"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\IDE\\VC\\VCPackages"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\IDE\\CommonExtensions\\Microsoft\\TestWindow"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\IDE\\CommonExtensions\\Microsoft\\TeamFoundation\\Team Explorer"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\MSBuild\\Current\\bin\\Roslyn"
+        - "C:\\Program Files (x86)\\Microsoft SDKs\\Windows\\v10.0A\\bin\\NETFX 4.8 Tools\\x64\\"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\IDE\\CommonExtensions\\Microsoft\\FSharp\\Tools"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Team Tools\\DiagnosticsHub\\Collector"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\IDE\\Extensions\\Microsoft\\CodeCoverage.Console"
+        - "C:\\Program Files (x86)\\Windows Kits\\10\\bin\\10.0.26100.0\\\\x64"
+        - "C:\\Program Files (x86)\\Windows Kits\\10\\bin\\\\x64"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\\\MSBuild\\Current\\Bin\\amd64"
+        - "C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\IDE\\"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\Tools\\"
+        - "C:\\Users\\Shyhdm\\.cache\\codex-runtimes\\codex-primary-runtime\\dependencies\\native\\powershell"
+        - "C:\\Users\\Shyhdm\\.codex\\tmp\\arg0\\codex-arg0Ct3JnL"
+        - "C:\\Users\\Shyhdm\\.cache\\codex-runtimes\\codex-primary-runtime\\dependencies\\native\\libheif\\libheif\\bin"
+        - "C:\\Users\\Shyhdm\\.cache\\codex-runtimes\\codex-primary-runtime\\dependencies\\native\\jxrlib\\jxrlib\\bin"
+        - "C:\\Users\\Shyhdm\\.cache\\codex-runtimes\\codex-primary-runtime\\dependencies\\native\\poppler\\Library\\bin"
+        - "C:\\Users\\Shyhdm\\.cache\\codex-runtimes\\codex-primary-runtime\\dependencies\\bin\\override"
+        - "C:\\VulkanSDK\\1.4.357.0\\Bin"
+        - "C:\\Program Files\\Microsoft\\jdk-25.0.4.101-hotspot\\bin"
+        - "C:\\Program Files\\NVIDIA GPU Computing Toolkit\\CUDA\\v12.8\\bin"
+        - "C:\\Program Files\\NVIDIA GPU Computing Toolkit\\CUDA\\v12.8\\libnvvp"
+        - "C:\\Windows\\system32"
+        - "C:\\Windows"
+        - "C:\\Windows\\System32\\Wbem"
+        - "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\"
+        - "C:\\Windows\\System32\\OpenSSH\\"
+        - "C:\\Program Files\\dotnet\\"
+        - "C:\\Program Files (x86)\\Windows Kits\\10\\Windows Performance Toolkit\\"
+        - "C:\\Program Files\\NVIDIA Corporation\\NVIDIA App\\NvDLISR"
+        - "C:\\Program Files (x86)\\NVIDIA Corporation\\PhysX\\Common"
+        - "C:\\Program Files\\Git\\cmd"
+        - "C:\\Program Files\\NVIDIA Corporation\\Nsight Compute 2025.1.1\\"
+        - "C:\\Users\\Shyhdm\\.cache\\codex-runtimes\\codex-primary-runtime\\dependencies\\native\\powershell"
+        - "C:\\Users\\Shyhdm\\AppData\\Local\\Microsoft\\WindowsApps"
+        - "C:\\Users\\Shyhdm\\AppData\\Local\\Python\\bin"
+        - "C:\\Users\\Shyhdm\\.dotnet\\tools"
+        - "C:\\Users\\Shyhdm\\AppData\\Local\\Programs\\Microsoft VS Code\\bin"
+        - "C:\\Users\\Shyhdm\\AppData\\Local\\GitHubDesktop\\bin"
+        - "C:\\Users\\Shyhdm\\.cache\\codex-runtimes\\codex-primary-runtime\\dependencies\\bin\\fallback"
+        - "C:\\Users\\Shyhdm\\.cache\\codex-runtimes\\codex-primary-runtime\\dependencies\\node\\bin"
+        - "C:\\Users\\Shyhdm\\.cache\\codex-runtimes\\codex-primary-runtime\\dependencies\\native\\git\\cmd"
+        - "C:\\Users\\Shyhdm\\AppData\\Local\\OpenAI\\Codex\\bin\\56d1c54034a4a372"
+        - "C:\\Users\\Shyhdm\\AppData\\Local\\OpenAI\\Codex\\bin\\c6fe824d725f02d7"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\IDE\\CommonExtensions\\Microsoft\\CMake\\CMake\\bin"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\IDE\\CommonExtensions\\Microsoft\\CMake\\Ninja"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\IDE\\VC\\Linux\\bin\\ConnectionManagerExe"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\VC\\vcpkg"
+      CMAKE_INSTALL_PREFIX: "C:/Program Files (x86)/3DGameEngine"
+      CMAKE_SYSTEM_PREFIX_PATH:
+        - "C:/Program Files"
+        - "C:/Program Files (x86)"
+        - "C:/Program Files/Microsoft Visual Studio/18/Community/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake"
+        - "C:/Program Files (x86)/3DGameEngine"
+      CMAKE_FIND_ROOT_PATH: "D:/Dev/.cpp/3DGameEngine/vcpkg_installed/x64-windows-static/debug;D:/Dev/.cpp/3DGameEngine/vcpkg_installed/x64-windows-static"
+  -
+    kind: "find_package-v1"
+    backtrace:
+      - "C:/Program Files/Microsoft Visual Studio/18/Community/VC/vcpkg/scripts/buildsystems/vcpkg.cmake:939 (_find_package)"
+      - "CMakeLists.txt:87 (find_package)"
+    name: "imgui"
+    configs:
+      -
+        filename: "imgui.cps"
+        kind: "cps"
+      -
+        filename: "imguiConfig.cmake"
+        kind: "cmake"
+      -
+        filename: "imgui-config.cmake"
+        kind: "cmake"
+    version_request:
+      exact: false
+    settings:
+      required: "required_explicit"
+      quiet: false
+      global: false
+      policy_scope: true
+      bypass_provider: false
+      names:
+        - "imgui"
+      path_suffixes:
+        - ""
+      paths:
+        CMAKE_FIND_USE_CMAKE_PATH: true
+        CMAKE_FIND_USE_CMAKE_ENVIRONMENT_PATH: true
+        CMAKE_FIND_USE_SYSTEM_ENVIRONMENT_PATH: true
+        CMAKE_FIND_USE_CMAKE_SYSTEM_PATH: true
+        CMAKE_FIND_USE_INSTALL_PREFIX: true
+        CMAKE_FIND_USE_PACKAGE_ROOT_PATH: true
+        CMAKE_FIND_USE_CMAKE_PACKAGE_REGISTRY: true
+        CMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY: true
+        CMAKE_FIND_ROOT_PATH_MODE: "BOTH"
+    candidates:
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/vcpkg_installed/x64-windows-static/debug/imguiConfig.cmake"
+        mode: "config"
+        reason: "no_exist"
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/vcpkg_installed/x64-windows-static/debug/imgui-config.cmake"
+        mode: "config"
+        reason: "no_exist"
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/vcpkg_installed/x64-windows-static/debug/lib/cps/imgui.cps"
+        mode: "cps"
+        reason: "no_exist"
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/vcpkg_installed/x64-windows-static/debug/share/cps/imgui.cps"
+        mode: "cps"
+        reason: "no_exist"
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/vcpkg_installed/x64-windows-static/debug/imguiConfig.cmake"
+        mode: "config"
+        reason: "no_exist"
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/vcpkg_installed/x64-windows-static/debug/imgui-config.cmake"
+        mode: "config"
+        reason: "no_exist"
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/vcpkg_installed/x64-windows-static/debug/lib/cps/imgui.cps"
+        mode: "cps"
+        reason: "no_exist"
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/vcpkg_installed/x64-windows-static/debug/share/cps/imgui.cps"
+        mode: "cps"
+        reason: "no_exist"
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/vcpkg_installed/x64-windows-static/imguiConfig.cmake"
+        mode: "config"
+        reason: "no_exist"
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/vcpkg_installed/x64-windows-static/imgui-config.cmake"
+        mode: "config"
+        reason: "no_exist"
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/vcpkg_installed/x64-windows-static/lib/cps/imgui.cps"
+        mode: "cps"
+        reason: "no_exist"
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/vcpkg_installed/x64-windows-static/share/cps/imgui.cps"
+        mode: "cps"
+        reason: "no_exist"
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/vcpkg_installed/x64-windows-static/share/imgui/imguiConfig.cmake"
+        mode: "config"
+        reason: "no_exist"
+    found:
+      path: "D:/Dev/.cpp/3DGameEngine/vcpkg_installed/x64-windows-static/share/imgui/imgui-config.cmake"
+      mode: "config"
+      version: ""
+    search_context:
+      CMAKE_PREFIX_PATH:
+        - "D:/Dev/.cpp/3DGameEngine/vcpkg_installed/x64-windows-static/debug"
+        - "D:/Dev/.cpp/3DGameEngine/vcpkg_installed/x64-windows-static"
+      ENV{PATH}:
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\VC\\Tools\\MSVC\\14.51.36231\\bin\\HostX64\\x64"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\IDE\\VC\\VCPackages"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\IDE\\CommonExtensions\\Microsoft\\TestWindow"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\IDE\\CommonExtensions\\Microsoft\\TeamFoundation\\Team Explorer"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\MSBuild\\Current\\bin\\Roslyn"
+        - "C:\\Program Files (x86)\\Microsoft SDKs\\Windows\\v10.0A\\bin\\NETFX 4.8 Tools\\x64\\"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\IDE\\CommonExtensions\\Microsoft\\FSharp\\Tools"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Team Tools\\DiagnosticsHub\\Collector"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\IDE\\Extensions\\Microsoft\\CodeCoverage.Console"
+        - "C:\\Program Files (x86)\\Windows Kits\\10\\bin\\10.0.26100.0\\\\x64"
+        - "C:\\Program Files (x86)\\Windows Kits\\10\\bin\\\\x64"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\\\MSBuild\\Current\\Bin\\amd64"
+        - "C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\IDE\\"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\Tools\\"
+        - "C:\\Users\\Shyhdm\\.cache\\codex-runtimes\\codex-primary-runtime\\dependencies\\native\\powershell"
+        - "C:\\Users\\Shyhdm\\.codex\\tmp\\arg0\\codex-arg0Ct3JnL"
+        - "C:\\Users\\Shyhdm\\.cache\\codex-runtimes\\codex-primary-runtime\\dependencies\\native\\libheif\\libheif\\bin"
+        - "C:\\Users\\Shyhdm\\.cache\\codex-runtimes\\codex-primary-runtime\\dependencies\\native\\jxrlib\\jxrlib\\bin"
+        - "C:\\Users\\Shyhdm\\.cache\\codex-runtimes\\codex-primary-runtime\\dependencies\\native\\poppler\\Library\\bin"
+        - "C:\\Users\\Shyhdm\\.cache\\codex-runtimes\\codex-primary-runtime\\dependencies\\bin\\override"
+        - "C:\\VulkanSDK\\1.4.357.0\\Bin"
+        - "C:\\Program Files\\Microsoft\\jdk-25.0.4.101-hotspot\\bin"
+        - "C:\\Program Files\\NVIDIA GPU Computing Toolkit\\CUDA\\v12.8\\bin"
+        - "C:\\Program Files\\NVIDIA GPU Computing Toolkit\\CUDA\\v12.8\\libnvvp"
+        - "C:\\Windows\\system32"
+        - "C:\\Windows"
+        - "C:\\Windows\\System32\\Wbem"
+        - "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\"
+        - "C:\\Windows\\System32\\OpenSSH\\"
+        - "C:\\Program Files\\dotnet\\"
+        - "C:\\Program Files (x86)\\Windows Kits\\10\\Windows Performance Toolkit\\"
+        - "C:\\Program Files\\NVIDIA Corporation\\NVIDIA App\\NvDLISR"
+        - "C:\\Program Files (x86)\\NVIDIA Corporation\\PhysX\\Common"
+        - "C:\\Program Files\\Git\\cmd"
+        - "C:\\Program Files\\NVIDIA Corporation\\Nsight Compute 2025.1.1\\"
+        - "C:\\Users\\Shyhdm\\.cache\\codex-runtimes\\codex-primary-runtime\\dependencies\\native\\powershell"
+        - "C:\\Users\\Shyhdm\\AppData\\Local\\Microsoft\\WindowsApps"
+        - "C:\\Users\\Shyhdm\\AppData\\Local\\Python\\bin"
+        - "C:\\Users\\Shyhdm\\.dotnet\\tools"
+        - "C:\\Users\\Shyhdm\\AppData\\Local\\Programs\\Microsoft VS Code\\bin"
+        - "C:\\Users\\Shyhdm\\AppData\\Local\\GitHubDesktop\\bin"
+        - "C:\\Users\\Shyhdm\\.cache\\codex-runtimes\\codex-primary-runtime\\dependencies\\bin\\fallback"
+        - "C:\\Users\\Shyhdm\\.cache\\codex-runtimes\\codex-primary-runtime\\dependencies\\node\\bin"
+        - "C:\\Users\\Shyhdm\\.cache\\codex-runtimes\\codex-primary-runtime\\dependencies\\native\\git\\cmd"
+        - "C:\\Users\\Shyhdm\\AppData\\Local\\OpenAI\\Codex\\bin\\56d1c54034a4a372"
+        - "C:\\Users\\Shyhdm\\AppData\\Local\\OpenAI\\Codex\\bin\\c6fe824d725f02d7"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\IDE\\CommonExtensions\\Microsoft\\CMake\\CMake\\bin"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\IDE\\CommonExtensions\\Microsoft\\CMake\\Ninja"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\IDE\\VC\\Linux\\bin\\ConnectionManagerExe"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\VC\\vcpkg"
+      CMAKE_INSTALL_PREFIX: "C:/Program Files (x86)/3DGameEngine"
+      CMAKE_SYSTEM_PREFIX_PATH:
+        - "C:/Program Files"
+        - "C:/Program Files (x86)"
+        - "C:/Program Files/Microsoft Visual Studio/18/Community/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake"
+        - "C:/Program Files (x86)/3DGameEngine"
+      CMAKE_FIND_ROOT_PATH: "D:/Dev/.cpp/3DGameEngine/vcpkg_installed/x64-windows-static/debug;D:/Dev/.cpp/3DGameEngine/vcpkg_installed/x64-windows-static"
+...
+
+---
+events:
+  -
+    kind: "find_package-v1"
+    backtrace:
+      - "C:/Program Files/Microsoft Visual Studio/18/Community/VC/vcpkg/scripts/buildsystems/vcpkg.cmake:939 (_find_package)"
+      - "CMakeLists.txt:20 (find_package)"
+    name: "glfw3"
+    configs:
+      -
+        filename: "glfw3.cps"
+        kind: "cps"
+      -
+        filename: "glfw3Config.cmake"
+        kind: "cmake"
+      -
+        filename: "glfw3-config.cmake"
+        kind: "cmake"
+    version_request:
+      exact: false
+    settings:
+      required: "required_explicit"
+      quiet: false
+      global: false
+      policy_scope: true
+      bypass_provider: false
+      names:
+        - "glfw3"
+      path_suffixes:
+        - ""
+      paths:
+        CMAKE_FIND_USE_CMAKE_PATH: true
+        CMAKE_FIND_USE_CMAKE_ENVIRONMENT_PATH: true
+        CMAKE_FIND_USE_SYSTEM_ENVIRONMENT_PATH: true
+        CMAKE_FIND_USE_CMAKE_SYSTEM_PATH: true
+        CMAKE_FIND_USE_INSTALL_PREFIX: true
+        CMAKE_FIND_USE_PACKAGE_ROOT_PATH: true
+        CMAKE_FIND_USE_CMAKE_PACKAGE_REGISTRY: true
+        CMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY: true
+        CMAKE_FIND_ROOT_PATH_MODE: "BOTH"
+    candidates:
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/out/build/windows-debug/vcpkg_installed/x64-windows-static/debug/glfw3Config.cmake"
+        mode: "config"
+        reason: "no_exist"
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/out/build/windows-debug/vcpkg_installed/x64-windows-static/debug/glfw3-config.cmake"
+        mode: "config"
+        reason: "no_exist"
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/out/build/windows-debug/vcpkg_installed/x64-windows-static/debug/lib/cps/glfw3.cps"
+        mode: "cps"
+        reason: "no_exist"
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/out/build/windows-debug/vcpkg_installed/x64-windows-static/debug/share/cps/glfw3.cps"
+        mode: "cps"
+        reason: "no_exist"
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/out/build/windows-debug/vcpkg_installed/x64-windows-static/debug/glfw3Config.cmake"
+        mode: "config"
+        reason: "no_exist"
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/out/build/windows-debug/vcpkg_installed/x64-windows-static/debug/glfw3-config.cmake"
+        mode: "config"
+        reason: "no_exist"
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/out/build/windows-debug/vcpkg_installed/x64-windows-static/debug/lib/cps/glfw3.cps"
+        mode: "cps"
+        reason: "no_exist"
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/out/build/windows-debug/vcpkg_installed/x64-windows-static/debug/share/cps/glfw3.cps"
+        mode: "cps"
+        reason: "no_exist"
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/out/build/windows-debug/vcpkg_installed/x64-windows-static/glfw3Config.cmake"
+        mode: "config"
+        reason: "no_exist"
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/out/build/windows-debug/vcpkg_installed/x64-windows-static/glfw3-config.cmake"
+        mode: "config"
+        reason: "no_exist"
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/out/build/windows-debug/vcpkg_installed/x64-windows-static/lib/cps/glfw3.cps"
+        mode: "cps"
+        reason: "no_exist"
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/out/build/windows-debug/vcpkg_installed/x64-windows-static/share/cps/glfw3.cps"
+        mode: "cps"
+        reason: "no_exist"
+    found:
+      path: "D:/Dev/.cpp/3DGameEngine/out/build/windows-debug/vcpkg_installed/x64-windows-static/share/glfw3/glfw3Config.cmake"
+      mode: "config"
+      version: "3.5.1"
+    search_context:
+      CMAKE_PREFIX_PATH:
+        - "D:/Dev/.cpp/3DGameEngine/out/build/windows-debug/vcpkg_installed/x64-windows-static/debug"
+        - "D:/Dev/.cpp/3DGameEngine/out/build/windows-debug/vcpkg_installed/x64-windows-static"
+      ENV{PATH}:
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\VC\\Tools\\MSVC\\14.51.36231\\bin\\HostX64\\x64"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\IDE\\VC\\VCPackages"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\IDE\\CommonExtensions\\Microsoft\\TestWindow"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\IDE\\CommonExtensions\\Microsoft\\TeamFoundation\\Team Explorer"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\MSBuild\\Current\\bin\\Roslyn"
+        - "C:\\Program Files (x86)\\Microsoft SDKs\\Windows\\v10.0A\\bin\\NETFX 4.8 Tools\\x64\\"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\IDE\\CommonExtensions\\Microsoft\\FSharp\\Tools"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Team Tools\\DiagnosticsHub\\Collector"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\IDE\\Extensions\\Microsoft\\CodeCoverage.Console"
+        - "C:\\Program Files (x86)\\Windows Kits\\10\\bin\\10.0.26100.0\\\\x64"
+        - "C:\\Program Files (x86)\\Windows Kits\\10\\bin\\\\x64"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\\\MSBuild\\Current\\Bin\\amd64"
+        - "C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\IDE\\"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\Tools\\"
+        - "C:\\VulkanSDK\\1.4.357.0\\Bin"
+        - "C:\\Program Files\\Microsoft\\jdk-25.0.4.101-hotspot\\bin"
+        - "C:\\Program Files\\NVIDIA GPU Computing Toolkit\\CUDA\\v12.8\\bin"
+        - "C:\\Program Files\\NVIDIA GPU Computing Toolkit\\CUDA\\v12.8\\libnvvp"
+        - "C:\\Windows\\system32"
+        - "C:\\Windows"
+        - "C:\\Windows\\System32\\Wbem"
+        - "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\"
+        - "C:\\Windows\\System32\\OpenSSH\\"
+        - "C:\\Program Files\\dotnet\\"
+        - "C:\\Program Files (x86)\\Windows Kits\\10\\Windows Performance Toolkit\\"
+        - "C:\\Program Files\\NVIDIA Corporation\\NVIDIA App\\NvDLISR"
+        - "C:\\Program Files (x86)\\NVIDIA Corporation\\PhysX\\Common"
+        - "C:\\Program Files\\Git\\cmd"
+        - "C:\\Program Files\\NVIDIA Corporation\\Nsight Compute 2025.1.1\\"
+        - "C:\\Users\\Shyhdm\\AppData\\Local\\Microsoft\\WindowsApps"
+        - "C:\\Users\\Shyhdm\\AppData\\Local\\Python\\bin"
+        - "C:\\Users\\Shyhdm\\.dotnet\\tools"
+        - "C:\\Users\\Shyhdm\\AppData\\Local\\Programs\\Microsoft VS Code\\bin"
+        - "C:\\Users\\Shyhdm\\AppData\\Local\\GitHubDesktop\\bin"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\IDE\\PrivateAssemblies\\runtimes\\win-x64\\native"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\IDE\\CommonExtensions\\Microsoft\\CMake\\CMake\\bin"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\IDE\\CommonExtensions\\Microsoft\\CMake\\Ninja"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\IDE\\VC\\Linux\\bin\\ConnectionManagerExe"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\VC\\vcpkg"
+      CMAKE_INSTALL_PREFIX: "C:/Program Files (x86)/3DGameEngine"
+      CMAKE_SYSTEM_PREFIX_PATH:
+        - "C:/Program Files"
+        - "C:/Program Files (x86)"
+        - "C:/Program Files/Microsoft Visual Studio/18/Community/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake"
+        - "C:/Program Files (x86)/3DGameEngine"
+      CMAKE_FIND_ROOT_PATH: "D:/Dev/.cpp/3DGameEngine/out/build/windows-debug/vcpkg_installed/x64-windows-static/debug;D:/Dev/.cpp/3DGameEngine/out/build/windows-debug/vcpkg_installed/x64-windows-static"
+  -
+    kind: "find_package-v1"
+    backtrace:
+      - "C:/Program Files/Microsoft Visual Studio/18/Community/VC/vcpkg/scripts/buildsystems/vcpkg.cmake:939 (_find_package)"
+      - "CMakeLists.txt:21 (find_package)"
+    name: "glm"
+    configs:
+      -
+        filename: "glm.cps"
+        kind: "cps"
+      -
+        filename: "glmConfig.cmake"
+        kind: "cmake"
+      -
+        filename: "glm-config.cmake"
+        kind: "cmake"
+    version_request:
+      exact: false
+    settings:
+      required: "required_explicit"
+      quiet: false
+      global: false
+      policy_scope: true
+      bypass_provider: false
+      names:
+        - "glm"
+      path_suffixes:
+        - ""
+      paths:
+        CMAKE_FIND_USE_CMAKE_PATH: true
+        CMAKE_FIND_USE_CMAKE_ENVIRONMENT_PATH: true
+        CMAKE_FIND_USE_SYSTEM_ENVIRONMENT_PATH: true
+        CMAKE_FIND_USE_CMAKE_SYSTEM_PATH: true
+        CMAKE_FIND_USE_INSTALL_PREFIX: true
+        CMAKE_FIND_USE_PACKAGE_ROOT_PATH: true
+        CMAKE_FIND_USE_CMAKE_PACKAGE_REGISTRY: true
+        CMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY: true
+        CMAKE_FIND_ROOT_PATH_MODE: "BOTH"
+    candidates:
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/out/build/windows-debug/vcpkg_installed/x64-windows-static/debug/glmConfig.cmake"
+        mode: "config"
+        reason: "no_exist"
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/out/build/windows-debug/vcpkg_installed/x64-windows-static/debug/glm-config.cmake"
+        mode: "config"
+        reason: "no_exist"
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/out/build/windows-debug/vcpkg_installed/x64-windows-static/debug/lib/cps/glm.cps"
+        mode: "cps"
+        reason: "no_exist"
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/out/build/windows-debug/vcpkg_installed/x64-windows-static/debug/share/cps/glm.cps"
+        mode: "cps"
+        reason: "no_exist"
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/out/build/windows-debug/vcpkg_installed/x64-windows-static/debug/glmConfig.cmake"
+        mode: "config"
+        reason: "no_exist"
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/out/build/windows-debug/vcpkg_installed/x64-windows-static/debug/glm-config.cmake"
+        mode: "config"
+        reason: "no_exist"
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/out/build/windows-debug/vcpkg_installed/x64-windows-static/debug/lib/cps/glm.cps"
+        mode: "cps"
+        reason: "no_exist"
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/out/build/windows-debug/vcpkg_installed/x64-windows-static/debug/share/cps/glm.cps"
+        mode: "cps"
+        reason: "no_exist"
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/out/build/windows-debug/vcpkg_installed/x64-windows-static/glmConfig.cmake"
+        mode: "config"
+        reason: "no_exist"
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/out/build/windows-debug/vcpkg_installed/x64-windows-static/glm-config.cmake"
+        mode: "config"
+        reason: "no_exist"
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/out/build/windows-debug/vcpkg_installed/x64-windows-static/lib/cps/glm.cps"
+        mode: "cps"
+        reason: "no_exist"
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/out/build/windows-debug/vcpkg_installed/x64-windows-static/share/cps/glm.cps"
+        mode: "cps"
+        reason: "no_exist"
+    found:
+      path: "D:/Dev/.cpp/3DGameEngine/out/build/windows-debug/vcpkg_installed/x64-windows-static/share/glm/glmConfig.cmake"
+      mode: "config"
+      version: "1.0.3"
+    search_context:
+      CMAKE_PREFIX_PATH:
+        - "D:/Dev/.cpp/3DGameEngine/out/build/windows-debug/vcpkg_installed/x64-windows-static/debug"
+        - "D:/Dev/.cpp/3DGameEngine/out/build/windows-debug/vcpkg_installed/x64-windows-static"
+      ENV{PATH}:
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\VC\\Tools\\MSVC\\14.51.36231\\bin\\HostX64\\x64"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\IDE\\VC\\VCPackages"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\IDE\\CommonExtensions\\Microsoft\\TestWindow"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\IDE\\CommonExtensions\\Microsoft\\TeamFoundation\\Team Explorer"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\MSBuild\\Current\\bin\\Roslyn"
+        - "C:\\Program Files (x86)\\Microsoft SDKs\\Windows\\v10.0A\\bin\\NETFX 4.8 Tools\\x64\\"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\IDE\\CommonExtensions\\Microsoft\\FSharp\\Tools"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Team Tools\\DiagnosticsHub\\Collector"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\IDE\\Extensions\\Microsoft\\CodeCoverage.Console"
+        - "C:\\Program Files (x86)\\Windows Kits\\10\\bin\\10.0.26100.0\\\\x64"
+        - "C:\\Program Files (x86)\\Windows Kits\\10\\bin\\\\x64"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\\\MSBuild\\Current\\Bin\\amd64"
+        - "C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\IDE\\"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\Tools\\"
+        - "C:\\VulkanSDK\\1.4.357.0\\Bin"
+        - "C:\\Program Files\\Microsoft\\jdk-25.0.4.101-hotspot\\bin"
+        - "C:\\Program Files\\NVIDIA GPU Computing Toolkit\\CUDA\\v12.8\\bin"
+        - "C:\\Program Files\\NVIDIA GPU Computing Toolkit\\CUDA\\v12.8\\libnvvp"
+        - "C:\\Windows\\system32"
+        - "C:\\Windows"
+        - "C:\\Windows\\System32\\Wbem"
+        - "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\"
+        - "C:\\Windows\\System32\\OpenSSH\\"
+        - "C:\\Program Files\\dotnet\\"
+        - "C:\\Program Files (x86)\\Windows Kits\\10\\Windows Performance Toolkit\\"
+        - "C:\\Program Files\\NVIDIA Corporation\\NVIDIA App\\NvDLISR"
+        - "C:\\Program Files (x86)\\NVIDIA Corporation\\PhysX\\Common"
+        - "C:\\Program Files\\Git\\cmd"
+        - "C:\\Program Files\\NVIDIA Corporation\\Nsight Compute 2025.1.1\\"
+        - "C:\\Users\\Shyhdm\\AppData\\Local\\Microsoft\\WindowsApps"
+        - "C:\\Users\\Shyhdm\\AppData\\Local\\Python\\bin"
+        - "C:\\Users\\Shyhdm\\.dotnet\\tools"
+        - "C:\\Users\\Shyhdm\\AppData\\Local\\Programs\\Microsoft VS Code\\bin"
+        - "C:\\Users\\Shyhdm\\AppData\\Local\\GitHubDesktop\\bin"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\IDE\\PrivateAssemblies\\runtimes\\win-x64\\native"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\IDE\\CommonExtensions\\Microsoft\\CMake\\CMake\\bin"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\IDE\\CommonExtensions\\Microsoft\\CMake\\Ninja"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\IDE\\VC\\Linux\\bin\\ConnectionManagerExe"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\VC\\vcpkg"
+      CMAKE_INSTALL_PREFIX: "C:/Program Files (x86)/3DGameEngine"
+      CMAKE_SYSTEM_PREFIX_PATH:
+        - "C:/Program Files"
+        - "C:/Program Files (x86)"
+        - "C:/Program Files/Microsoft Visual Studio/18/Community/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake"
+        - "C:/Program Files (x86)/3DGameEngine"
+      CMAKE_FIND_ROOT_PATH: "D:/Dev/.cpp/3DGameEngine/out/build/windows-debug/vcpkg_installed/x64-windows-static/debug;D:/Dev/.cpp/3DGameEngine/out/build/windows-debug/vcpkg_installed/x64-windows-static"
+  -
+    kind: "find_package-v1"
+    backtrace:
+      - "C:/Program Files/Microsoft Visual Studio/18/Community/VC/vcpkg/scripts/buildsystems/vcpkg.cmake:939 (_find_package)"
+      - "CMakeLists.txt:23 (find_package)"
+    name: "imgui"
+    configs:
+      -
+        filename: "imgui.cps"
+        kind: "cps"
+      -
+        filename: "imguiConfig.cmake"
+        kind: "cmake"
+      -
+        filename: "imgui-config.cmake"
+        kind: "cmake"
+    version_request:
+      exact: false
+    settings:
+      required: "required_explicit"
+      quiet: false
+      global: false
+      policy_scope: true
+      bypass_provider: false
+      names:
+        - "imgui"
+      path_suffixes:
+        - ""
+      paths:
+        CMAKE_FIND_USE_CMAKE_PATH: true
+        CMAKE_FIND_USE_CMAKE_ENVIRONMENT_PATH: true
+        CMAKE_FIND_USE_SYSTEM_ENVIRONMENT_PATH: true
+        CMAKE_FIND_USE_CMAKE_SYSTEM_PATH: true
+        CMAKE_FIND_USE_INSTALL_PREFIX: true
+        CMAKE_FIND_USE_PACKAGE_ROOT_PATH: true
+        CMAKE_FIND_USE_CMAKE_PACKAGE_REGISTRY: true
+        CMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY: true
+        CMAKE_FIND_ROOT_PATH_MODE: "BOTH"
+    candidates:
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/out/build/windows-debug/vcpkg_installed/x64-windows-static/debug/imguiConfig.cmake"
+        mode: "config"
+        reason: "no_exist"
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/out/build/windows-debug/vcpkg_installed/x64-windows-static/debug/imgui-config.cmake"
+        mode: "config"
+        reason: "no_exist"
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/out/build/windows-debug/vcpkg_installed/x64-windows-static/debug/lib/cps/imgui.cps"
+        mode: "cps"
+        reason: "no_exist"
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/out/build/windows-debug/vcpkg_installed/x64-windows-static/debug/share/cps/imgui.cps"
+        mode: "cps"
+        reason: "no_exist"
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/out/build/windows-debug/vcpkg_installed/x64-windows-static/debug/imguiConfig.cmake"
+        mode: "config"
+        reason: "no_exist"
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/out/build/windows-debug/vcpkg_installed/x64-windows-static/debug/imgui-config.cmake"
+        mode: "config"
+        reason: "no_exist"
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/out/build/windows-debug/vcpkg_installed/x64-windows-static/debug/lib/cps/imgui.cps"
+        mode: "cps"
+        reason: "no_exist"
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/out/build/windows-debug/vcpkg_installed/x64-windows-static/debug/share/cps/imgui.cps"
+        mode: "cps"
+        reason: "no_exist"
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/out/build/windows-debug/vcpkg_installed/x64-windows-static/imguiConfig.cmake"
+        mode: "config"
+        reason: "no_exist"
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/out/build/windows-debug/vcpkg_installed/x64-windows-static/imgui-config.cmake"
+        mode: "config"
+        reason: "no_exist"
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/out/build/windows-debug/vcpkg_installed/x64-windows-static/lib/cps/imgui.cps"
+        mode: "cps"
+        reason: "no_exist"
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/out/build/windows-debug/vcpkg_installed/x64-windows-static/share/cps/imgui.cps"
+        mode: "cps"
+        reason: "no_exist"
+      -
+        path: "D:/Dev/.cpp/3DGameEngine/out/build/windows-debug/vcpkg_installed/x64-windows-static/share/imgui/imguiConfig.cmake"
+        mode: "config"
+        reason: "no_exist"
+    found:
+      path: "D:/Dev/.cpp/3DGameEngine/out/build/windows-debug/vcpkg_installed/x64-windows-static/share/imgui/imgui-config.cmake"
+      mode: "config"
+      version: ""
+    search_context:
+      CMAKE_PREFIX_PATH:
+        - "D:/Dev/.cpp/3DGameEngine/out/build/windows-debug/vcpkg_installed/x64-windows-static/debug"
+        - "D:/Dev/.cpp/3DGameEngine/out/build/windows-debug/vcpkg_installed/x64-windows-static"
+      ENV{PATH}:
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\VC\\Tools\\MSVC\\14.51.36231\\bin\\HostX64\\x64"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\IDE\\VC\\VCPackages"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\IDE\\CommonExtensions\\Microsoft\\TestWindow"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\IDE\\CommonExtensions\\Microsoft\\TeamFoundation\\Team Explorer"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\MSBuild\\Current\\bin\\Roslyn"
+        - "C:\\Program Files (x86)\\Microsoft SDKs\\Windows\\v10.0A\\bin\\NETFX 4.8 Tools\\x64\\"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\IDE\\CommonExtensions\\Microsoft\\FSharp\\Tools"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Team Tools\\DiagnosticsHub\\Collector"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\IDE\\Extensions\\Microsoft\\CodeCoverage.Console"
+        - "C:\\Program Files (x86)\\Windows Kits\\10\\bin\\10.0.26100.0\\\\x64"
+        - "C:\\Program Files (x86)\\Windows Kits\\10\\bin\\\\x64"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\\\MSBuild\\Current\\Bin\\amd64"
+        - "C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\IDE\\"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\Tools\\"
+        - "C:\\VulkanSDK\\1.4.357.0\\Bin"
+        - "C:\\Program Files\\Microsoft\\jdk-25.0.4.101-hotspot\\bin"
+        - "C:\\Program Files\\NVIDIA GPU Computing Toolkit\\CUDA\\v12.8\\bin"
+        - "C:\\Program Files\\NVIDIA GPU Computing Toolkit\\CUDA\\v12.8\\libnvvp"
+        - "C:\\Windows\\system32"
+        - "C:\\Windows"
+        - "C:\\Windows\\System32\\Wbem"
+        - "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\"
+        - "C:\\Windows\\System32\\OpenSSH\\"
+        - "C:\\Program Files\\dotnet\\"
+        - "C:\\Program Files (x86)\\Windows Kits\\10\\Windows Performance Toolkit\\"
+        - "C:\\Program Files\\NVIDIA Corporation\\NVIDIA App\\NvDLISR"
+        - "C:\\Program Files (x86)\\NVIDIA Corporation\\PhysX\\Common"
+        - "C:\\Program Files\\Git\\cmd"
+        - "C:\\Program Files\\NVIDIA Corporation\\Nsight Compute 2025.1.1\\"
+        - "C:\\Users\\Shyhdm\\AppData\\Local\\Microsoft\\WindowsApps"
+        - "C:\\Users\\Shyhdm\\AppData\\Local\\Python\\bin"
+        - "C:\\Users\\Shyhdm\\.dotnet\\tools"
+        - "C:\\Users\\Shyhdm\\AppData\\Local\\Programs\\Microsoft VS Code\\bin"
+        - "C:\\Users\\Shyhdm\\AppData\\Local\\GitHubDesktop\\bin"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\IDE\\PrivateAssemblies\\runtimes\\win-x64\\native"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\IDE\\CommonExtensions\\Microsoft\\CMake\\CMake\\bin"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\IDE\\CommonExtensions\\Microsoft\\CMake\\Ninja"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\IDE\\VC\\Linux\\bin\\ConnectionManagerExe"
+        - "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\VC\\vcpkg"
+      CMAKE_INSTALL_PREFIX: "C:/Program Files (x86)/3DGameEngine"
+      CMAKE_SYSTEM_PREFIX_PATH:
+        - "C:/Program Files"
+        - "C:/Program Files (x86)"
+        - "C:/Program Files/Microsoft Visual Studio/18/Community/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake"
+        - "C:/Program Files (x86)/3DGameEngine"
+      CMAKE_FIND_ROOT_PATH: "D:/Dev/.cpp/3DGameEngine/out/build/windows-debug/vcpkg_installed/x64-windows-static/debug;D:/Dev/.cpp/3DGameEngine/out/build/windows-debug/vcpkg_installed/x64-windows-static"
+...

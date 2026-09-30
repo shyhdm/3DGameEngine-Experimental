@@ -1,0 +1,11 @@
+# ninja log v7
+64	825	8124869830482229	CMakeFiles/imgui.dir/backends/imgui_impl_opengl3.cpp.obj	da5f1ef3b2ffa5ef
+49	894	8124869830332241	CMakeFiles/imgui.dir/misc/cpp/imgui_stdlib.cpp.obj	f314c34996991e9b
+56	988	8124869830402237	CMakeFiles/imgui.dir/backends/imgui_impl_glfw.cpp.obj	bda7f223e56be9f3
+21	1917	8124869830042237	CMakeFiles/imgui.dir/imgui_demo.cpp.obj	3a456da3c9d694cb
+35	2125	8124869830192230	CMakeFiles/imgui.dir/imgui_tables.cpp.obj	2f01533dc64e0e5a
+28	2931	8124869830122234	CMakeFiles/imgui.dir/imgui_draw.cpp.obj	a182b4537d73f212
+42	3558	8124869830262236	CMakeFiles/imgui.dir/imgui_widgets.cpp.obj	85820551666a4ba1
+11	5056	8124869829962233	CMakeFiles/imgui.dir/imgui.cpp.obj	76912ae996b6fb0e
+5057	5141	8124869880408316	imgui.lib	f3aa426573b78398
+5142	5308	8124869881258317	CMakeFiles/install.util	86ec432a2402d13b

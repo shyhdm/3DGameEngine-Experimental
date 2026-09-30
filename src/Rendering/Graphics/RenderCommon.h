@@ -5,6 +5,13 @@
 #include <optional>
 
 namespace engine {
+// Main scene settings; shadow and UI passes keep their own render state.
+struct RenderSettings {
+    bool wireframe=false;
+    bool depthTest=true,depthWrite=true,cullBackFaces=false;
+    float lineWidth=1.0f;
+    glm::vec3 background{0.10f,0.16f,0.24f};
+};
 // Per-object values shared by ordinary, instanced and batched rendering.
 struct DrawStyle {
     glm::vec2 textureTiling{1.0f};

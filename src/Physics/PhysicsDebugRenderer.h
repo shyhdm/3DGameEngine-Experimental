@@ -1,0 +1,140 @@
+#pragma once
+#include "Physics/PhysicsWorld.h"
+#include "Rendering/Shader.h"
+#include "Rendering/Graphics/GpuBuffer.h"
+#include <cmath>
+#include <limits>
+
+namespace engine {
+// Read actual collision geometry, including each part of compound shapes.
+// This also works while paused and with PhysX Release libraries.
+class PhysicsDebugRenderer final {
+public:
+    PhysicsDebugRenderer()=default;
+    PhysicsDebugRenderer(const PhysicsDebugRenderer&)=delete;
+    PhysicsDebugRenderer& operator=(const PhysicsDebugRenderer&)=delete;
+    ~PhysicsDebugRenderer() { if(vao_) gl::DeleteVertexArrays(1,&vao_); }
+    void Draw(const PhysicsWorld& world,const glm::mat4& viewProjection) {
+        vertices_.clear();
+        world.ForEachCollisionShape([this](const physx::PxGeometry& geometry,const physx::PxTransform& pose) {
+            append(geometry,pose);
+        });
+        if(vertices_.empty()) return;
+        if(vertices_.size()>static_cast<size_t>(std::numeric_limits<GLsizei>::max()))
+            throw std::length_error("Physics debug mesh is too large.");
+        struct State {
+            GLint program=0,vao=0,buffer=0,depthFunc=GL_LESS;
+            GLboolean depth=glIsEnabled(GL_DEPTH_TEST),write=GL_TRUE;
+            State() {
+                glGetIntegerv(gl::CurrentProgram,&program);
+                glGetIntegerv(gl::VertexArrayBinding,&vao);
+                glGetIntegerv(gl::ArrayBufferBinding,&buffer);
+                glGetBooleanv(GL_DEPTH_WRITEMASK,&write);
+                glGetIntegerv(GL_DEPTH_FUNC,&depthFunc);
+            }
+            ~State() {
+                if(depth) glEnable(GL_DEPTH_TEST); else glDisable(GL_DEPTH_TEST);
+                glDepthMask(write); glDepthFunc(static_cast<GLenum>(depthFunc));
+                gl::BindVertexArray(vao); gl::BindBuffer(gl::ArrayBuffer,buffer);
+                gl::UseProgram(program);
+            }
+        } restore;
+        if(!vao_) {
+            shader_.loadSource(R"(#version 330 core
+#ifdef VERTEX_SHADER
+layout(location=0) in vec3 position;
+uniform mat4 viewProjection;
+void main() { gl_Position=viewProjection*vec4(position,1.0); }
+#endif
+#ifdef FRAGMENT_SHADER
+out vec4 color;
+void main() {
+    // Small bounded bias keeps coincident collision edges visible without disabling occlusion.
+    float bias=clamp(fwidth(gl_FragCoord.z),0.000001,0.00002);
+    gl_FragDepth=max(0.0,gl_FragCoord.z-bias);
+    color=vec4(0.2,1.0,0.35,1.0);
+}
+#endif
+)");
+            gl::GenVertexArrays(1,&vao_);
+            if(!vao_) throw std::runtime_error("Cannot allocate physics debug VAO.");
+        }
+        buffer_.Upload(vertices_.data(),vertices_.size()*sizeof(glm::vec3));
+        gl::BindVertexArray(vao_);
+        gl::BindBuffer(gl::ArrayBuffer,buffer_.id());
+        gl::EnableVertexAttribArray(0);
+        gl::VertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,sizeof(glm::vec3),nullptr);
+        shader_.use(); shader_.setMatrix4("viewProjection",viewProjection);
+        glEnable(GL_DEPTH_TEST); glDepthFunc(GL_LEQUAL); glDepthMask(GL_FALSE);
+        glDrawArrays(GL_LINES,0,static_cast<GLsizei>(vertices_.size()));
+    }
+private:
+    Shader shader_;
+    GpuBuffer buffer_;
+    GLuint vao_=0;
+    std::vector<glm::vec3> vertices_;
+    void line(const physx::PxTransform& pose,physx::PxVec3 a,physx::PxVec3 b) {
+        a=pose.transform(a); b=pose.transform(b);
+        vertices_.emplace_back(a.x,a.y,a.z); vertices_.emplace_back(b.x,b.y,b.z);
+    }
+    template<class Point> void curve(const physx::PxTransform& pose,Point point,float begin,float end,int segments=64) {
+        auto previous=point(begin);
+        for(int i=1;i<=segments;++i) {
+            auto next=point(begin+(end-begin)*static_cast<float>(i)/segments);
+            line(pose,previous,next); previous=next;
+        }
+    }
+    void append(const physx::PxGeometry& geometry,const physx::PxTransform& pose) {
+        using namespace physx;
+        constexpr float pi=3.14159265358979323846f;
+        switch(geometry.getType()) {
+        case PxGeometryType::eBOX: {
+            const auto half=static_cast<const PxBoxGeometry&>(geometry).halfExtents;
+            PxVec3 points[8];
+            for(int i=0;i<8;++i) points[i]={(i&1)?half.x:-half.x,(i&2)?half.y:-half.y,(i&4)?half.z:-half.z};
+            for(int i=0;i<8;++i) for(int bit=1;bit<=4;bit*=2)
+                if(!(i&bit)) line(pose,points[i],points[i|bit]);
+            break;
+        }
+        case PxGeometryType::eSPHERE: {
+            const float r=static_cast<const PxSphereGeometry&>(geometry).radius;
+            for(int axis=0;axis<3;++axis) curve(pose,[=](float t) {
+                PxVec3 p(0); p[(axis+1)%3]=r*std::cos(t); p[(axis+2)%3]=r*std::sin(t); return p;
+            },0,2*pi);
+            break;
+        }
+        case PxGeometryType::eCAPSULE: {
+            const auto& capsule=static_cast<const PxCapsuleGeometry&>(geometry);
+            const float r=capsule.radius,h=capsule.halfHeight;
+            for(float sign:{-1.0f,1.0f}) {
+                curve(pose,[=](float t) { return PxVec3(sign*h,r*std::cos(t),r*std::sin(t)); },0,2*pi);
+                for(int axis=1;axis<=2;++axis) curve(pose,[=](float t) {
+                    PxVec3 p(sign*(h+r*std::cos(t)),0,0); p[axis]=r*std::sin(t); return p;
+                },-pi/2,pi/2,64);
+            }
+            for(int i=0;i<4;++i) {
+                const float angle=i*pi/2,y=r*std::cos(angle),z=r*std::sin(angle);
+                line(pose,{-h,y,z},{h,y,z});
+            }
+            break;
+        }
+        case PxGeometryType::eCONVEXMESH: {
+            const auto& convex=static_cast<const PxConvexMeshGeometry&>(geometry);
+            const auto* points=convex.convexMesh->getVertices();
+            const auto* indices=convex.convexMesh->getIndexBuffer();
+            for(PxU32 i=0;i<convex.convexMesh->getNbPolygons();++i) {
+                PxHullPolygon polygon;
+                if(!convex.convexMesh->getPolygonData(i,polygon)) continue;
+                for(PxU32 j=0;j<polygon.mNbVerts;++j) {
+                    const auto a=indices[polygon.mIndexBase+j];
+                    const auto b=indices[polygon.mIndexBase+(j+1)%polygon.mNbVerts];
+                    line(pose,convex.scale.transform(points[a]),convex.scale.transform(points[b]));
+                }
+            }
+            break;
+        }
+        default: break;
+        }
+    }
+};
+} // namespace engine

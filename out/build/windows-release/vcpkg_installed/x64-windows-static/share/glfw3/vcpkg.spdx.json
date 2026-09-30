@@ -3,13 +3,13 @@
   "spdxVersion": "SPDX-2.3",
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
-  "documentNamespace": "https://spdx.org/spdxdocs/glfw3-x64-windows-static-3.5.1-94c89bfe-7605-4da2-819b-c491bee50e98",
-  "name": "glfw3:x64-windows-static@3.5.1 774ce048d3bb47215019a38a670e741d4f8b2577eb5f1db5c97ac9e747208606",
+  "documentNamespace": "https://spdx.org/spdxdocs/glfw3-x64-windows-static-3.5.1-9dad808a-6217-4948-aaf6-0181b3d9675f",
+  "name": "glfw3:x64-windows-static@3.5.1 b3c41fd34a0cd46ce8d5daaeeae7dc87fd9223e4b939cd4c5d82ba8e334392de",
   "creationInfo": {
     "creators": [
       "Tool: vcpkg-2026-07-27-98d7cb0cf1f4686a3e43aa5672b6230c1d56bce8"
     ],
-    "created": "2026-09-30T09:22:16Z"
+    "created": "2026-09-30T05:09:18Z"
   },
   "relationships": [
     {
@@ -113,7 +113,7 @@
       "name": "glfw3",
       "SPDXID": "SPDXRef-port",
       "versionInfo": "3.5.1",
-      "downloadLocation": "git+https://github.com/Microsoft/vcpkg@983a9c6ea042da294d61cb405600725dd7c22bbd",
+      "downloadLocation": "git+https://github.com/microsoft/vcpkg@983a9c6ea042da294d61cb405600725dd7c22bbd",
       "homepage": "https://github.com/glfw/glfw",
       "licenseConcluded": "Zlib",
       "licenseDeclared": "NOASSERTION",
@@ -124,7 +124,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:vcpkg/glfw3@3.5.1?triplet=x64-windows-static&vcs_url=git%2Bhttps%3A%2F%2Fgithub.com%2FMicrosoft%2Fvcpkg%40983a9c6ea042da294d61cb405600725dd7c22bbd"
+          "referenceLocator": "pkg:vcpkg/glfw3@3.5.1?triplet=x64-windows-static&vcs_url=git%2Bhttps%3A%2F%2Fgithub.com%2Fmicrosoft%2Fvcpkg%40983a9c6ea042da294d61cb405600725dd7c22bbd"
         },
         {
           "referenceCategory": "PERSISTENT-ID",
@@ -136,7 +136,7 @@
     {
       "name": "glfw3:x64-windows-static",
       "SPDXID": "SPDXRef-binary",
-      "versionInfo": "774ce048d3bb47215019a38a670e741d4f8b2577eb5f1db5c97ac9e747208606",
+      "versionInfo": "b3c41fd34a0cd46ce8d5daaeeae7dc87fd9223e4b939cd4c5d82ba8e334392de",
       "downloadLocation": "NONE",
       "licenseConcluded": "Zlib",
       "licenseDeclared": "NOASSERTION",
@@ -213,7 +213,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "0ceb523286b9f41d4b5aa914a0aa3d5fad3b7c6668810c5af0a14fa9272569c4"
+          "checksumValue": "a8e9c80e68a92e3b95ed864ac31cec337b314694649ef31fab9d191c5f33a593"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -261,7 +261,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "1cb8ab209c5164a6ada3d93c3479fab2c0457acea3b726e127caa44dcbb6367e"
+          "checksumValue": "44faef3bf7e0d02705abe78fc40d243ebdf5523c05a692020019848be5d6df35"
         }
       ],
       "licenseConcluded": "NOASSERTION",
