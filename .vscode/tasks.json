@@ -1,0 +1,13 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Build 3DGameEngine",
+      "type": "cmake",
+      "command": "build",
+      "targets": ["3DGameEngineDemo"],
+      "group": { "kind": "build", "isDefault": true },
+      "problemMatcher": []
+    }
+  ]
+}
