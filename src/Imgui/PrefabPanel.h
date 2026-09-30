@@ -22,7 +22,7 @@ public:
         }
         if(!error_.empty()) ImGui::TextWrapped("%s",error_.c_str());
         if(ImGui::TreeNode("Lua")) {
-            ImGui::InputText("Script path",path_.data(),path_.size());
+            ImGui::InputTextWithHint("Script path","Empty = current scene script",path_.data(),path_.size());
             if(ImGui::Button("Load / Reload")) {
                 try { scene->loadScript(std::filesystem::u8path(path_.data())); error_.clear(); }
                 catch(const std::exception& e) { error_=e.what(); }

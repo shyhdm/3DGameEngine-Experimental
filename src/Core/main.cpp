@@ -20,7 +20,10 @@ int main() {
             assets = std::filesystem::path(executable).parent_path() / "assets";
         }
 #endif
-        app.scenes().emplace<engine::DemoScene>("Demo",assets / "shaders" / "Lit.glsl");
+        // Read the editable project script during development; use packaged assets when deployed.
+        auto script=std::filesystem::path(ENGINE_ASSET_DIR)/"Scripts"/"Game.lua";
+        if(!std::filesystem::exists(script)) script=assets/"Scripts"/"Game.lua";
+        app.scenes().emplace<engine::DemoScene>("Demo",assets / "shaders" / "Lit.glsl",script);
         app.scenes().requestSwitch("Demo");
         return app.run();
     } catch (const std::exception& error) {

@@ -20,9 +20,9 @@
 namespace engine {
 class DemoScene final : public Scene {
 public:
-    explicit DemoScene(const std::filesystem::path& shaderPath)
+    explicit DemoScene(const std::filesystem::path& shaderPath,const std::filesystem::path& scriptPath)
         : shader_(shaderPath,{"Lit","Shadow","Wireframe"}), cube_(Mesh::cube()), plane_(ground()),
-          texture_(shaderPath.parent_path().parent_path()/"textures"/"checker.png"), material_(shader_), cubeMaterial_(shader_), outline_(shaderPath) {
+          texture_(shaderPath.parent_path().parent_path()/"textures"/"checker.png"), material_(shader_), cubeMaterial_(shader_), outline_(shaderPath), scriptPath_(scriptPath) {
         camera_.position={9,7,12}; camera_.lookAt({0,2,0});
         material_.setTexture("baseTexture",texture_,0);
         material_.set("hasBaseTexture",true);
@@ -48,7 +48,7 @@ public:
     }
     void configurePhysics(PhysicsSettings& settings) override {
         if(settings.useGpu!=physics_->UsesGpu()) {
-            try { resetPhysics(settings.useGpu); settings.error.clear(); }
+            try { resetPhysics(settings.useGpu); loadScript({}); settings.error.clear(); }
             catch(const std::exception& error) {
                 settings.useGpu=physics_->UsesGpu();
                 settings.error=std::string("切换失败，保留原场景：")+error.what();
@@ -62,6 +62,7 @@ public:
         settings.launchMass=valid(settings.launchMass,launchSettings_.launchMass,0.01f,10000.0f);
         launchSettings_=settings;
     }
+    void onEnter() override { loadScript({}); }
     void onExit() noexcept override { script_.stop(); selectedId_=0; picker_.Clear(); leftWasDown_=middleWasDown_=true; firing_=false; }
     void handleInput(const Input& input,bool mouseBlocked) override {
         const auto revision=input.focusRevision();
@@ -116,7 +117,7 @@ public:
         physics_->Update(paused()?0.0f:deltaTime);
         std::erase_if(bodies_,[this](const Object& item) {
             const auto p=item.body->GetPosition();
-            const bool remove=!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z) || p.y<-30.0f || glm::dot(p,p)>100.0f*100.0f;
+            const bool remove=!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z);
             if(remove) {
                 picker_.Forget(item.body->GetActor());
                 if(selectedId_==item.id()) selectedId_=0;
@@ -151,14 +152,12 @@ public:
         const glm::vec3 up=std::abs(direction[1])>0.99f?glm::vec3{0,0,1}:glm::vec3{0,1,0};
         const auto lightSpace=glm::orthoRH_NO(-18.0f,18.0f,-18.0f,18.0f,1.0f,100.0f)*glm::lookAtRH(eye,glm::vec3{0},up);
         const DrawStyle cubeStyle{{1,1},0.4f,48.0f};
-        const DrawStyle groundStyle{{150,150},0.03f,8.0f};
         cubeMaterial_.set("lightSpaceMatrix",lightSpace);
         cubeMaterial_.set("cameraPosition",cameraPosition);
         material_.set("lightSpaceMatrix",lightSpace);
         if(!settings.wireframe) {
             auto target=shadow_.bind();
             drawBodies(glm::mat4{1},"Shadow",cubeStyle);
-            graphics_.DrawMesh(plane_,material_,glm::mat4{1},glm::mat4{1},"Shadow",groundStyle);
         }
         glViewport(0,0,width,height);
         glClearColor(settings.background.x,settings.background.y,settings.background.z,1);
@@ -174,31 +173,26 @@ public:
             glLineWidth(std::clamp(settings.lineWidth,range[0],range[1]));
             glPolygonMode(GL_FRONT_AND_BACK,GL_LINE);
             shader_.usePass("Wireframe");
-            graphics_.DrawMesh(plane_,shader_,glm::mat4{1},viewProjection);
             for(const auto& item:bodies_) {
-                const auto& mesh=item.model==ModelType::Box?cube_:models_.Get(item.model);
-                graphics_.DrawMesh(mesh,shader_,item.body->GetMatrix(),viewProjection);
+                const auto& mesh=objectMesh(item);
+                graphics_.DrawMesh(mesh,shader_,objectMatrix(item),viewProjection);
             }
             return;
         }
         shadow_.bindTexture(1);
-        graphics_.DrawMesh(plane_,material_,glm::mat4{1},viewProjection,"Lit",groundStyle);
         drawBodies(viewProjection,"Lit",cubeStyle);
         if(wireframe()) physicsDebug_.Draw(*physics_,viewProjection);
-        if(groundObject_ && selectedId_==groundObject_->id())
-            outline_.Draw(plane_,camera_,width,height,glm::mat4{1});
         for(const auto& item:bodies_) if(selectedId_==item.id()) {
-            const auto& mesh=item.model==ModelType::Box?cube_:models_.Get(item.model);
-            outline_.Draw(mesh,camera_,width,height,item.body->GetMatrix());
+            const auto& mesh=objectMesh(item);
+            outline_.Draw(mesh,camera_,width,height,objectMatrix(item));
             break;
         }
     }
-    [[nodiscard]] std::size_t objectCount() const noexcept override { return bodies_.size()+3; }
+    [[nodiscard]] std::size_t objectCount() const noexcept override { return bodies_.size()+2; }
     [[nodiscard]] Object* objectAt(std::size_t index) noexcept override {
         if(index==0) return &cameraObject_;
         if(index==1) return &lightObject_;
-        if(index==2) return groundObject_.get();
-        return index-3<bodies_.size()?&bodies_[index-3]:nullptr;
+        return index-2<bodies_.size()?&bodies_[index-2]:nullptr;
     }
     [[nodiscard]] Object* selectedObject() noexcept override {
         for(std::size_t i=0;i<objectCount();++i) {
@@ -226,7 +220,12 @@ public:
         if(selectedId_==id) selectedId_=0;
         bodies_.erase(it); return true;
     }
-    bool loadScript(const std::filesystem::path& path) override { return script_.load(path); }
+    bool loadScript(const std::filesystem::path& path) override {
+        if(!path.empty()) scriptPath_=path;
+        // Reload replaces scene contents instead of duplicating script-created objects.
+        clearObjects();
+        return script_.load(scriptPath_);
+    }
     void stopScript() noexcept override { script_.stop(); }
     const std::string& scriptError() const noexcept override { return script_.error(); }
     [[nodiscard]] SceneCamera* camera() noexcept override { return &camera_; }
@@ -250,19 +249,35 @@ private:
     double nextShot_=0;
     unsigned launchFocusRevision_=0;
     PhysicsDebugRenderer physicsDebug_;
-    std::unique_ptr<Object> groundObject_;
     std::vector<Object> bodies_;
     MousePicker picker_; // Destroy the joint before its actors/world.
     bool leftWasDown_=false,wasPaused_=false;
+    std::filesystem::path scriptPath_;
     LuaScript script_{*this};
+    const Mesh& objectMesh(const Object& object) {
+        if(object.checkerGround) return plane_;
+        return object.model==ModelType::Box?cube_:models_.Get(object.model);
+    }
+    static glm::mat4 objectMatrix(const Object& object) {
+        auto matrix=object.body->GetMatrix();
+        if(object.checkerGround) {
+            // The reusable plane is 200 units wide; the collider is a one-unit-thick box.
+            matrix=glm::translate(matrix,glm::vec3{0,0.5f,0});
+            matrix=glm::scale(matrix,glm::vec3{0.005f,1,0.005f});
+        }
+        return matrix;
+    }
     void drawBodies(const glm::mat4& viewProjection,const std::string& pass,const DrawStyle& style) {
         for(const auto& item:bodies_) {
-            cubeMaterial_.set("materialColor",item.color);
-            const auto& mesh=item.model==ModelType::Box?cube_:models_.Get(item.model);
             auto objectStyle=style;
-            const auto surface=bodySurface(item.model);
-            objectStyle.specularStrength=surface.x; objectStyle.shininess=surface.y;
-            graphics_.DrawMesh(mesh,cubeMaterial_,item.body->GetMatrix(),viewProjection,pass,objectStyle);
+            if(item.checkerGround) objectStyle=DrawStyle{{150,150},0.03f,8.0f};
+            else {
+                cubeMaterial_.set("materialColor",item.color);
+                const auto surface=bodySurface(item.model);
+                objectStyle.specularStrength=surface.x; objectStyle.shininess=surface.y;
+            }
+            auto& material=item.checkerGround?material_:cubeMaterial_;
+            graphics_.DrawMesh(objectMesh(item),material,objectMatrix(item),viewProjection,pass,objectStyle);
         }
     }
     static Object makeBody(PhysicsWorld& world,ModelType type,glm::vec3 position,glm::vec3 scale) {
@@ -276,23 +291,17 @@ private:
         for(const auto& vertex:model.vertices) radiusSquared=std::max(radiusSquared,glm::dot(vertex.position,vertex.position));
         return std::sqrt(radiusSquared)*launchSettings_.launchSize;
     }
-    void resetPhysics(bool useGpu) {
-        // Build a complete replacement first; initialization failure leaves the active scene intact.
-        auto world=std::make_unique<PhysicsWorld>(useGpu);
-        RigidBodyDesc ground;
-        ground.isStatic=true; ground.position={0,-0.5f,0}; ground.size={200,1,200};
-        auto groundObject=std::make_unique<Object>(*world,ground,ModelType::Plane,glm::vec3{1},"Ground");
-        std::vector<Object> bodies;
-        bodies.reserve(14);
-        for(int row=0;row<3;++row) for(int column=0;column<3-row;++column)
-            bodies.push_back(makeBody(*world,ModelType::Box,{(column-(2-row)*0.5f)*1.05f,0.5f+row*1.02f,0},glm::vec3{1}));
-        bodies.push_back(makeBody(*world,ModelType::Box,{3,5,0},glm::vec3{1}));
-        for(int i=0;i<static_cast<int>(ModelType::Count);++i)
-            bodies.push_back(makeBody(*world,static_cast<ModelType>(i),{-6.0f+2.0f*i,3,-4},glm::vec3{1.3f}));
-        picker_.Clear(); selectedId_=0; leftWasDown_=true;
+    void clearObjects() {
         script_.stop();
-        bodies_.swap(bodies); groundObject_.swap(groundObject); physics_.swap(world);
+        picker_.Clear(); selectedId_=0; leftWasDown_=true;
+        bodies_.clear();
         firing_=false; middleWasDown_=true;
+    }
+    void resetPhysics(bool useGpu) {
+        // Only initialize the physics world. Lua owns scene population.
+        auto world=std::make_unique<PhysicsWorld>(useGpu);
+        clearObjects();
+        physics_=std::move(world);
     }
     static glm::vec2 bodySurface(ModelType type) {
         switch(type) {

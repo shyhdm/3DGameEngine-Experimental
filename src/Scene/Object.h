@@ -41,6 +41,7 @@ public:
     Kind kind=Kind::RigidBody;
     ModelType model=ModelType::Box;
     glm::vec3 color{1};
+    bool checkerGround=false;
     std::unique_ptr<RigidBody> body;
     SceneCamera* camera=nullptr; // Non-owning; the scene owns the camera.
     glm::vec3 lightDirection{0,-1,0};
