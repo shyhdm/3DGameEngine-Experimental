@@ -1,4 +1,0 @@
-D:/Dev/.cpp/3DGameEngine/out/build/windows-release/vcpkg_installed/vcpkg/pkgs/imgui_x64-windows-static/debug/lib/imguid.lib
-D:/Dev/.cpp/3DGameEngine/out/build/windows-release/vcpkg_installed/vcpkg/pkgs/imgui_x64-windows-static/debug/share/imgui/imgui-config.cmake
-D:/Dev/.cpp/3DGameEngine/out/build/windows-release/vcpkg_installed/vcpkg/pkgs/imgui_x64-windows-static/debug/share/imgui/imgui-targets.cmake
-D:/Dev/.cpp/3DGameEngine/out/build/windows-release/vcpkg_installed/vcpkg/pkgs/imgui_x64-windows-static/debug/share/imgui/imgui-targets-debug.cmake

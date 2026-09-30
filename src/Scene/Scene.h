@@ -1,6 +1,9 @@
 #pragma once
 #include "Rendering/Graphics/RenderCommon.h"
 #include "Physics/PhysicsWorld.h"
+#include "Scene/Object.h"
+#include <filesystem>
+#include <string_view>
 
 namespace engine {
 class SceneCamera;
@@ -21,6 +24,18 @@ public:
     [[nodiscard]] virtual Object* objectAt(std::size_t) noexcept { return nullptr; }
     [[nodiscard]] virtual Object* selectedObject() noexcept { return nullptr; }
     virtual void selectObject(Object*) noexcept {}
+    [[nodiscard]] Object* findObject(Object::Id id) noexcept {
+        for(std::size_t i=0;i<objectCount();++i) {
+            auto* object=objectAt(i);
+            if(object && object->id()==id) return object;
+        }
+        return nullptr;
+    }
+    virtual Object* spawnPrefab(std::string_view,glm::vec3,float) { return nullptr; }
+    virtual bool destroyObject(Object::Id) { return false; }
+    virtual bool loadScript(const std::filesystem::path&) { return false; }
+    virtual void stopScript() noexcept {}
+    virtual const std::string& scriptError() const noexcept { static const std::string empty; return empty; }
     virtual void onEnter() {}
     virtual void onExit() noexcept {}
     virtual void update(float deltaTime) { (void)deltaTime; }

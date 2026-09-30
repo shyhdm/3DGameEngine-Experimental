@@ -14,3 +14,5 @@
 #include "Scene/SceneManager.h"
 #include "Physics/PhysicsWorld.h"
 #include "Physics/RigidBody.h"
+#include "Scene/Prefab.h"
+#include "Scripting/LuaScript.h"

@@ -3,5 +3,5 @@
   "version-string": "0.1.0",
   "description": "Header-only C++ engine foundation with a GLFW window",
   "builtin-baseline": "1577f17ee57f42a0ef6d75bbb82cb37d0b76d7e8",
-  "dependencies": ["glfw3", "glm", { "name": "imgui", "features": ["glfw-binding", "opengl3-binding", "docking-experimental"] }]
+  "dependencies": ["glfw3", "glm", "lua", { "name": "imgui", "features": ["glfw-binding", "opengl3-binding", "docking-experimental"] }]
 }

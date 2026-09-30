@@ -22,13 +22,15 @@ find_package(glm CONFIG REQUIRED)
 find_package(OpenGL REQUIRED)
 find_package(imgui CONFIG REQUIRED)
 find_package(Threads REQUIRED)
+find_package(Lua REQUIRED)
 include(cmake/PhysX.cmake)
 
 # All engine implementation lives in headers; consumers inherit dependencies.
 add_library(3DGameEngine INTERFACE)
 add_library(3DGameEngine::Engine ALIAS 3DGameEngine)
 target_compile_features(3DGameEngine INTERFACE cxx_std_20)
-target_include_directories(3DGameEngine INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_include_directories(3DGameEngine INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/src" ${LUA_INCLUDE_DIR})
+target_link_libraries(3DGameEngine INTERFACE ${LUA_LIBRARIES})
 target_link_libraries(3DGameEngine INTERFACE glfw OpenGL::GL glm::glm imgui::imgui Threads::Threads)
 target_link_libraries(3DGameEngine INTERFACE PhysX::PhysX PhysX::PhysXCommon PhysX::PhysXFoundation PhysX::PhysXCooking engine_physx_drag)
 

@@ -4,6 +4,7 @@
 #include "Imgui/RenderConfig.h"
 #include "Imgui/PhysicsConfig.h"
 #include "Imgui/ObjectPanels.h"
+#include "Imgui/PrefabPanel.h"
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <algorithm>
@@ -23,6 +24,7 @@ public:
     [[nodiscard]] PhysicsSettings& physicsSettings() noexcept { return physicsSettings_; }
     [[nodiscard]] const RenderSettings& renderSettings() const noexcept { return renderSettings_; }
 private:
+    PrefabPanel prefabs_;
     bool paused_=false;
     bool dockInitialized_=false;
     PhysicsSettings physicsSettings_;
@@ -43,6 +45,7 @@ private:
             ImGui::DockBuilderDockWindow("Debug",dockId);
             ImGui::DockBuilderDockWindow("Hierarchy",dockId);
             ImGui::DockBuilderDockWindow("Properties",dockId);
+            ImGui::DockBuilderDockWindow("Prefabs",dockId);
             ImGui::DockBuilderFinish(dockId);
             dockInitialized_=true;
         }
@@ -74,6 +77,9 @@ private:
         ImGui::End();
         ImGui::SetNextWindowSizeConstraints(ImVec2(120*scale,60*scale),ImVec2(FLT_MAX,FLT_MAX));
         if(ImGui::Begin("Properties",nullptr,flags)) ObjectPanels::drawProperties(scene);
+        ImGui::End();
+        ImGui::SetNextWindowSizeConstraints(ImVec2(120*scale,60*scale),ImVec2(FLT_MAX,FLT_MAX));
+        if(ImGui::Begin("Prefabs",nullptr,flags)) prefabs_.draw(scene);
         ImGui::End();
         ImGui::PopStyleVar();
     }

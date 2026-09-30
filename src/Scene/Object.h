@@ -12,7 +12,7 @@ public:
     using Id=std::uint64_t;
     enum class Kind { RigidBody,Camera,Light };
     Object(PhysicsWorld& world,const RigidBodyDesc& desc,ModelType type,glm::vec3 tint,std::string label={})
-        : name(label.empty()?std::string(ModelName(type))+" "+std::to_string(id_):std::move(label)),
+        : name(label.empty()?std::string("Object"):std::move(label)),
           model(type),color(tint),body(std::make_unique<RigidBody>(world,desc)) {}
     Object(std::string label,SceneCamera& value):name(std::move(label)),kind(Kind::Camera),camera(&value) {}
     Object(std::string label,glm::vec3 direction):name(std::move(label)),kind(Kind::Light),lightDirection(direction) {}
@@ -23,14 +23,14 @@ public:
     [[nodiscard]] Id id() const noexcept { return id_; }
     static const char* ModelName(ModelType type) {
         switch(type) {
-        case ModelType::Box: return "方块";
-        case ModelType::Plane: return "平面";
-        case ModelType::Sphere: return "球体";
-        case ModelType::Cylinder: return "圆柱";
-        case ModelType::Cone: return "圆锥";
-        case ModelType::Capsule: return "胶囊";
-        case ModelType::Torus: return "圆环";
-        default: return "未知";
+        case ModelType::Box: return "Cube";
+        case ModelType::Plane: return "Plane";
+        case ModelType::Sphere: return "Sphere";
+        case ModelType::Cylinder: return "Cylinder";
+        case ModelType::Cone: return "Cone";
+        case ModelType::Capsule: return "Capsule";
+        case ModelType::Torus: return "Torus";
+        default: return "Unknown";
         }
     }
 private:

@@ -1,6 +1,8 @@
 #pragma once
 #include "Scene/Scene.h"
 #include "Scene/Object.h"
+#include "Scene/Prefab.h"
+#include "Scripting/LuaScript.h"
 #include "Tools/Camera.h"
 #include "Rendering/Mesh.h"
 #include "Rendering/Material.h"
@@ -60,7 +62,7 @@ public:
         settings.launchMass=valid(settings.launchMass,launchSettings_.launchMass,0.01f,10000.0f);
         launchSettings_=settings;
     }
-    void onExit() noexcept override { selectedId_=0; picker_.Clear(); leftWasDown_=middleWasDown_=true; firing_=false; }
+    void onExit() noexcept override { script_.stop(); selectedId_=0; picker_.Clear(); leftWasDown_=middleWasDown_=true; firing_=false; }
     void handleInput(const Input& input,bool mouseBlocked) override {
         const auto revision=input.focusRevision();
         const bool middleDown=input.mouseDown(GLFW_MOUSE_BUTTON_MIDDLE);
@@ -110,6 +112,7 @@ public:
         leftWasDown_=leftDown;
     }
     void update(float deltaTime) override {
+        if(!paused()) script_.update(deltaTime);
         physics_->Update(paused()?0.0f:deltaTime);
         std::erase_if(bodies_,[this](const Object& item) {
             const auto p=item.body->GetPosition();
@@ -210,12 +213,28 @@ public:
             selectedId_=object->id(); break;
         }
     }
+    Object* spawnPrefab(std::string_view name,glm::vec3 position,float size) override {
+        const auto* prefab=Prefab::find(name);
+        if(!prefab) return nullptr;
+        bodies_.push_back(prefab->instantiate(*physics_,position,glm::vec3{size}));
+        return &bodies_.back();
+    }
+    bool destroyObject(Object::Id id) override {
+        const auto it=std::find_if(bodies_.begin(),bodies_.end(),[id](const Object& object){ return object.id()==id; });
+        if(it==bodies_.end()) return false;
+        picker_.Forget(it->body->GetActor());
+        if(selectedId_==id) selectedId_=0;
+        bodies_.erase(it); return true;
+    }
+    bool loadScript(const std::filesystem::path& path) override { return script_.load(path); }
+    void stopScript() noexcept override { script_.stop(); }
+    const std::string& scriptError() const noexcept override { return script_.error(); }
     [[nodiscard]] SceneCamera* camera() noexcept override { return &camera_; }
     [[nodiscard]] Shader& shader() noexcept { return shader_; }
 private:
     SceneCamera camera_;
-    Object cameraObject_{"相机",camera_};
-    Object lightObject_{"平行光",-lightDirection()};
+    Object cameraObject_{"Camera",camera_};
+    Object lightObject_{"Light",-lightDirection()};
     Object::Id selectedId_=0;
     Shader shader_;
     Mesh cube_,plane_;
@@ -235,6 +254,7 @@ private:
     std::vector<Object> bodies_;
     MousePicker picker_; // Destroy the joint before its actors/world.
     bool leftWasDown_=false,wasPaused_=false;
+    LuaScript script_{*this};
     void drawBodies(const glm::mat4& viewProjection,const std::string& pass,const DrawStyle& style) {
         for(const auto& item:bodies_) {
             cubeMaterial_.set("materialColor",item.color);
@@ -246,21 +266,10 @@ private:
         }
     }
     static Object makeBody(PhysicsWorld& world,ModelType type,glm::vec3 position,glm::vec3 scale) {
-        RigidBodyDesc desc;
-        desc.position=position; desc.size=scale;
-        glm::vec3 color;
-        switch(type) {
-        case ModelType::Box: desc.shape=BodyShape::Box; color={0.75f,0.18f,0.10f}; break;
-        case ModelType::Plane: desc.shape=BodyShape::Plane; color={0.55f,0.60f,0.65f}; break;
-        case ModelType::Sphere: desc.shape=BodyShape::Sphere; color={0.12f,0.35f,0.85f}; break;
-        case ModelType::Cylinder: desc.shape=BodyShape::Cylinder; color={0.16f,0.60f,0.28f}; break;
-        case ModelType::Cone: desc.shape=BodyShape::Cone; color={0.85f,0.55f,0.12f}; break;
-        case ModelType::Capsule: desc.shape=BodyShape::Capsule; color={0.55f,0.22f,0.75f}; break;
-        case ModelType::Torus: desc.shape=BodyShape::Torus; color={0.12f,0.65f,0.65f}; break;
-        default: throw std::invalid_argument("Unknown default scene model.");
-        }
-        return Object(world,desc,type,color);
+        for(const auto& prefab:Prefab::all()) if(prefab.model==type) return prefab.instantiate(world,position,scale);
+        throw std::invalid_argument("Unknown prefab model.");
     }
+
     float launchRadius() const {
         const auto model=ModelBuilder::Create(static_cast<ModelType>(launchSettings_.projectile));
         float radiusSquared=0;
@@ -272,7 +281,7 @@ private:
         auto world=std::make_unique<PhysicsWorld>(useGpu);
         RigidBodyDesc ground;
         ground.isStatic=true; ground.position={0,-0.5f,0}; ground.size={200,1,200};
-        auto groundObject=std::make_unique<Object>(*world,ground,ModelType::Plane,glm::vec3{1},"地面");
+        auto groundObject=std::make_unique<Object>(*world,ground,ModelType::Plane,glm::vec3{1},"Ground");
         std::vector<Object> bodies;
         bodies.reserve(14);
         for(int row=0;row<3;++row) for(int column=0;column<3-row;++column)
@@ -281,6 +290,7 @@ private:
         for(int i=0;i<static_cast<int>(ModelType::Count);++i)
             bodies.push_back(makeBody(*world,static_cast<ModelType>(i),{-6.0f+2.0f*i,3,-4},glm::vec3{1.3f}));
         picker_.Clear(); selectedId_=0; leftWasDown_=true;
+        script_.stop();
         bodies_.swap(bodies); groundObject_.swap(groundObject); physics_.swap(world);
         firing_=false; middleWasDown_=true;
     }
