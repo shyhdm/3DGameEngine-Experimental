@@ -23,6 +23,15 @@ public:
         return std::isfinite(direction.x) && std::isfinite(direction.y) && std::isfinite(direction.z);
     }
 
+    void Configure(float strength,float damping,float forceLimit) {
+        const auto valid=[](float value,float previous,float maximum) {
+            return std::isfinite(value)?std::clamp(value,0.0f,maximum):previous;
+        };
+        strength=valid(strength,strength_,2000); damping=valid(damping,damping_,200); forceLimit=valid(forceLimit,forceLimit_,10000);
+        if(strength==strength_ && damping==damping_ && forceLimit==forceLimit_) return;
+        strength_=strength; damping_=damping; forceLimit_=forceLimit;
+        if(joint && selected) ApplyDrive();
+    }
     bool Begin(PhysicsWorld& world, glm::vec3 origin, glm::vec3 direction)
     {
         using namespace physx;
@@ -39,12 +48,8 @@ public:
         joint = PxD6JointCreate(world.GetPhysics(), nullptr, PxTransform(hit.block.position), body, PxTransform(pose.transformInv(hit.block.position)));
         if (!joint) throw std::runtime_error("Cannot create mouse drag joint.");
         for (int axis = 0; axis < 6; ++axis) joint->setMotion(static_cast<PxD6Axis::Enum>(axis), PxD6Motion::eFREE);
-        float mass = body->getMass();
-        PxD6JointDrive drive(120.0f * mass, 22.0f * mass, 200.0f * mass);
-        joint->setDrive(PxD6Drive::eX, drive);
-        joint->setDrive(PxD6Drive::eY, drive);
-        joint->setDrive(PxD6Drive::eZ, drive);
         selected = body;
+        ApplyDrive();
         distance = hit.block.distance;
         body->wakeUp();
         return true;
@@ -67,6 +72,14 @@ public:
     bool IsDragging() const { return joint != nullptr; }
 
 private:
+    float strength_=120,damping_=22,forceLimit_=200;
+    void ApplyDrive() {
+        const float mass=selected->getMass();
+        const physx::PxD6JointDrive drive(strength_*mass,damping_*mass,forceLimit_*mass);
+        joint->setDrive(physx::PxD6Drive::eX,drive);
+        joint->setDrive(physx::PxD6Drive::eY,drive);
+        joint->setDrive(physx::PxD6Drive::eZ,drive);
+    }
     physx::PxRigidDynamic* selected = nullptr;
     physx::PxD6Joint* joint = nullptr;
     float distance = 0;

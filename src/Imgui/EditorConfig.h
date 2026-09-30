@@ -12,16 +12,30 @@ public:
 
         auto style=imgui.editorStyle();
         bool changed=false;
-        ImGui::TextUnformatted("配色预设");
-        ImGui::SetNextItemWidth(-FLT_MIN);
-        if (ImGui::BeginCombo("##Theme","选择配色")) {
-            if (ImGui::Selectable("默认")) {
-                for(int i=0;i<ImGuiCol_COUNT;++i) style.Colors[i]=imgui.defaultEditorStyle().Colors[i];
-                changed=true;
+        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x*0.60f);
+        static constexpr const char* themes[]={"默认","深色","浅色","紫色"};
+        const ImGuiID themeId=ImGui::GetID("SelectedTheme");
+        auto* storage=ImGui::GetStateStorage();
+        int selectedTheme=storage->GetInt(themeId,0);
+        if (ImGui::BeginCombo("配色预设",themes[selectedTheme])) {
+            for(int i=0;i<4;++i) {
+                const bool selected=selectedTheme==i;
+                if(ImGui::Selectable(themes[i],selected)) {
+                    selectedTheme=i;
+                    storage->SetInt(themeId,i);
+                    switch(i) {
+                    case 0:
+                        for(int color=0;color<ImGuiCol_COUNT;++color)
+                            style.Colors[color]=imgui.defaultEditorStyle().Colors[color];
+                        break;
+                    case 1: ImGui::StyleColorsDark(&style); break;
+                    case 2: ImGui::StyleColorsLight(&style); break;
+                    case 3: ImGui::StyleColorsClassic(&style); break;
+                    }
+                    changed=true;
+                }
+                if(selected) ImGui::SetItemDefaultFocus();
             }
-            if (ImGui::Selectable("深色")) { ImGui::StyleColorsDark(&style); changed=true; }
-            if (ImGui::Selectable("浅色")) { ImGui::StyleColorsLight(&style); changed=true; }
-            if (ImGui::Selectable("紫色")) { ImGui::StyleColorsClassic(&style); changed=true; }
             ImGui::EndCombo();
         }
         changed|=slider("字体大小",style.FontSizeBase,10.0f,28.0f);
@@ -91,23 +105,26 @@ public:
             ImGui::TreePop();
         }
         if (changed) imgui.setEditorStyle(style);
-        if (ImGui::Button("恢复默认")) imgui.resetEditorStyle();
+        if (ImGui::Button("恢复默认")) {
+            imgui.resetEditorStyle();
+            storage->SetInt(themeId,0);
+        }
         ImGui::PopID();
     }
 private:
     static bool slider(const char* label,float& value,float minimum,float maximum,const char* format="%.1f") {
         ImGui::PushID(label);
-        ImGui::TextWrapped("%s",label);
-        ImGui::SetNextItemWidth(-FLT_MIN);
+        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x*0.60f);
         const bool changed=ImGui::SliderFloat("##Value",&value,minimum,maximum,format,ImGuiSliderFlags_AlwaysClamp);
+        ImGui::SameLine(); ImGui::TextWrapped("%s",label);
         ImGui::PopID();
         return changed;
     }
     static bool spacing(const char* label,ImVec2& value,float minimum,float maximum) {
         ImGui::PushID(label);
-        ImGui::TextWrapped("%s",label);
-        ImGui::SetNextItemWidth(-FLT_MIN);
+        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x*0.60f);
         const bool changed=ImGui::SliderFloat2("##Value",&value.x,minimum,maximum,"%.1f",ImGuiSliderFlags_AlwaysClamp);
+        ImGui::SameLine(); ImGui::TextWrapped("%s",label);
         ImGui::PopID();
         return changed;
     }

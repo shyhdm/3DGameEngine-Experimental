@@ -29,6 +29,9 @@
 
 
 #include <PxPhysicsAPI.h>
+#include "Physics/CollisionMesh.h"
+#include <memory>
+#include <algorithm>
 #include <glm/glm.hpp>
 #include <extensions/PxMassProperties.h>
 #include <vector>
@@ -38,16 +41,17 @@
 
 // 缓存单位尺寸的凸包。同一个物理世界内共享，不能比 PxPhysics 活得更久。
 namespace engine {
-enum class BodyShape { Box, Sphere, Plane, Cylinder, Cone, Capsule, Torus };
+enum class BodyShape { Box, Sphere, Plane, Cylinder, Cone, Capsule, Torus, ConvexMesh };
 class CollisionLibrary
 {
 public:
     explicit CollisionLibrary(physx::PxPhysics& physics) : physics(physics) {}
-    ~CollisionLibrary() { for (auto* mesh : meshes) if (mesh) mesh->release(); }
+    ~CollisionLibrary()=default;
     CollisionLibrary(const CollisionLibrary&) = delete;
     CollisionLibrary& operator=(const CollisionLibrary&) = delete;
 
-    void Attach(physx::PxRigidActor& actor, BodyShape type, glm::vec3 scale, physx::PxMaterial& material)
+    void Attach(physx::PxRigidActor& actor, BodyShape type, glm::vec3 scale, physx::PxMaterial& material,
+        std::span<const glm::vec3> vertices={},physx::PxU16 maxVertices=64,bool buildGPUData=true)
     {
         using namespace physx;
         switch (type)
@@ -67,6 +71,8 @@ public:
         case BodyShape::Cylinder:
         case BodyShape::Cone:
             Add(actor, PxConvexMeshGeometry(Get(type), PxMeshScale(PxVec3(scale.x, scale.y, scale.z))), material); break;
+        case BodyShape::ConvexMesh:
+            Add(actor,PxConvexMeshGeometry(GetImported(vertices,maxVertices,buildGPUData),PxMeshScale(PxVec3(scale.x,scale.y,scale.z))),material); break;
         case BodyShape::Torus:
             UniformScale(scale);
             for (unsigned int i = 0; i < 16; ++i)
@@ -173,7 +179,23 @@ private:
     }
 
     physx::PxPhysics& physics;
-    std::array<physx::PxConvexMesh*, 3> meshes = {};
+    std::array<std::unique_ptr<CollisionMesh>,3> meshes;
+    struct ImportedMesh {
+        std::vector<glm::vec3> vertices;
+        physx::PxU16 maxVertices;
+        bool buildGPUData;
+        std::unique_ptr<CollisionMesh> mesh;
+    };
+    std::vector<ImportedMesh> importedMeshes_;
+    physx::PxConvexMesh* GetImported(std::span<const glm::vec3> vertices,physx::PxU16 maxVertices,bool buildGPUData) {
+        // 比较完整顶点数据与生成参数，避免同名模型或哈希碰撞复用错误网格。
+        for(const auto& entry:importedMeshes_)
+            if(entry.maxVertices==maxVertices && entry.buildGPUData==buildGPUData && entry.vertices.size()==vertices.size() &&
+               std::equal(entry.vertices.begin(),entry.vertices.end(),vertices.begin())) return entry.mesh->Get();
+        auto mesh=std::make_unique<CollisionMesh>(physics,vertices,maxVertices,buildGPUData);
+        importedMeshes_.push_back({std::vector<glm::vec3>(vertices.begin(),vertices.end()),maxVertices,buildGPUData,std::move(mesh)});
+        return importedMeshes_.back().mesh->Get();
+    }
 
     static void UniformScale(glm::vec3 scale)
     {
@@ -195,8 +217,8 @@ private:
     {
         using namespace physx;
         std::size_t index = type == BodyShape::Cylinder ? 0 : type == BodyShape::Cone ? 1 : 2;
-        if (meshes[index]) return meshes[index];
-        std::vector<PxVec3> points;
+        if (meshes[index]) return meshes[index]->Get();
+        std::vector<glm::vec3> points;
         if (type == BodyShape::Torus)
         {
             // 一段环管的凸包，两端各 16 点；16 段共享同一个网格。
@@ -218,16 +240,8 @@ private:
             }
             if (type == BodyShape::Cone) points.emplace_back(0.0f, 0.5f, 0.0f);
         }
-        PxConvexMeshDesc description;
-        description.points.count = static_cast<PxU32>(points.size());
-        description.points.stride = sizeof(PxVec3);
-        description.points.data = points.data();
-        description.flags = PxConvexFlag::eCOMPUTE_CONVEX;
-        PxCookingParams params(physics.getTolerancesScale());
-        params.buildGPUData = true;
-        meshes[index] = PxCreateConvexMesh(params, description, physics.getPhysicsInsertionCallback());
-        if (!meshes[index]) throw std::runtime_error("Cannot cook convex collision mesh.");
-        return meshes[index];
+        meshes[index]=std::make_unique<CollisionMesh>(physics,points,255,true);
+        return meshes[index]->Get();
     }
 };
 

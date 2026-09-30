@@ -1,19 +1,14 @@
 #pragma once
-#include "Rendering/Mesh.h"
+#include "Rendering/Models/ModelImporter.h"
 #include <memory>
+#include <map>
 #include <glm/glm.hpp>
 #include <cmath>
 
 namespace engine {
 
-// CPU 模型数据：可以在创建窗口之前生成、修改，之后再上传为 Mesh。
-struct ModelData
-{
-    std::vector<Vertex> vertices;
-    std::vector<std::uint32_t> indices;
-};
 
-enum class ModelType { Box, Plane, Sphere, Cylinder, Cone, Capsule, Torus, Count };
+enum class ModelType { Box, Plane, Sphere, Cylinder, Cone, Capsule, Torus, Imported, Count };
 
 class ModelBuilder
 {
@@ -165,6 +160,15 @@ public:
     ModelLibrary& operator=(const ModelLibrary&)=delete;
     ModelLibrary(ModelLibrary&&)=delete;
     ModelLibrary& operator=(ModelLibrary&&)=delete;
+    const Mesh& Get(const std::shared_ptr<const ModelData>& data) {
+        gl::requireContext();
+        if(!data) throw std::invalid_argument("Missing imported model data.");
+        if(context_ && context_!=glfwGetCurrentContext()) throw std::logic_error("Model library belongs to a different OpenGL context.");
+        auto& mesh=imported_[data];
+        if(!mesh) mesh=std::make_unique<Mesh>(data->vertices,data->indices);
+        context_=glfwGetCurrentContext();
+        return *mesh;
+    }
     const Mesh& Get(ModelType type)
     {
         gl::requireContext();
@@ -182,6 +186,7 @@ public:
     }
 
 private:
+    std::map<std::shared_ptr<const ModelData>,std::unique_ptr<Mesh>,std::owner_less<std::shared_ptr<const ModelData>>> imported_;
     GLFWwindow* context_=nullptr;
     std::array<std::unique_ptr<Mesh>, static_cast<std::size_t>(ModelType::Count)> models;
 };

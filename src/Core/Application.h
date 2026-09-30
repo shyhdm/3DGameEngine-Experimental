@@ -70,12 +70,15 @@ public:
             try {
                 if(ImGui::IsKeyPressed(ImGuiKey_F1,false)) showDebug_=!showDebug_;
                 if(showDebug_) {
-                    debuger_.Draw();
                     debugPanel_.draw(debuger_.fps(),debuger_.GetText(),imgui_,scenes_.current(),scenes_.currentName());
+                    if(debugPanel_.showDebugInfo()) debuger_.Draw();
                 }
+                if (!showDebug_ && scenes_.current()) scenes_.current()->cancelPrefabPreview();
                 if (!scenes_.current()) releaseActiveCamera();
                 scenes_.frame(deltaTime,static_cast<float>(now),width,height,
                     [this](Scene& scene,float dt) {
+                        scene.setMouseTool(debugPanel_.mouseTool(),showDebug_);
+                        scene.setMouseOptions(debugPanel_.mouseOptions());
                         scene.setDebugOptions(debugPanel_.wireframe(),debugPanel_.paused());
                         scene.setRenderSettings(debugPanel_.renderSettings());
                         scene.configurePhysics(debugPanel_.physicsSettings());
@@ -125,7 +128,7 @@ private:
     void updateSceneCamera(Scene& scene,float deltaTime) {
         SceneCamera* camera=scene.camera();
         if (camera!=activeCamera_) { releaseActiveCamera(); activeCamera_=camera; }
-        if (camera) camera->update(input_,deltaTime,imgui_.capturesMouse(),imgui_.capturesKeyboard());
+        if (camera) camera->update(input_,deltaTime,imgui_.capturesMouse()||scene.manipulatingObject(),imgui_.capturesKeyboard()||scene.manipulatingObject());
         else releaseActiveCamera();
     }
     void releaseActiveCamera() noexcept {

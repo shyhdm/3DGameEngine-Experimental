@@ -1,0 +1,65 @@
+#pragma once
+#include "Scene/Scene.h"
+#include <imgui.h>
+
+namespace engine {
+class MouseTools final {
+public:
+    const Scene::MouseOptions& options() const noexcept { return options_; }
+    Scene::MouseTool selected() const noexcept { return selected_; }
+    void draw(ImVec2 panelPosition) {
+        const float dpi=ImGui::GetStyle().FontScaleDpi;
+        ImGui::SetNextWindowPos(ImVec2(panelPosition.x,ImGui::GetMainViewport()->WorkPos.y),ImGuiCond_FirstUseEver,ImVec2(1,0));
+        constexpr auto flags=ImGuiWindowFlags_AlwaysAutoResize|ImGuiWindowFlags_NoDocking|ImGuiWindowFlags_NoSavedSettings;
+        if(ImGui::Begin("MouseTools",nullptr,flags)) {
+            icon(Scene::MouseTool::Drag,"拖拽工具",dpi);
+            ImGui::SameLine();
+            icon(Scene::MouseTool::Move,"移动工具",dpi);
+            ImGui::PushItemWidth(105*dpi);
+            if(selected_==Scene::MouseTool::Drag) {
+                ImGui::DragFloat("强度",&options_.dragStrength,1.0f,0,2000,"%.1f",ImGuiSliderFlags_AlwaysClamp);
+                if(ImGui::IsItemHovered()) ImGui::SetTooltip("弹簧强度系数，越大越贴近鼠标；实际刚度按物体质量缩放");
+                ImGui::DragFloat("阻尼",&options_.dragDamping,0.1f,0,200,"%.1f",ImGuiSliderFlags_AlwaysClamp);
+                if(ImGui::IsItemHovered()) ImGui::SetTooltip("抑制拖拽振荡；实际阻尼按物体质量缩放");
+                ImGui::DragFloat("拉力上限",&options_.dragForceLimit,1.0f,0,10000,"%.1f",ImGuiSliderFlags_AlwaysClamp);
+                if(ImGui::IsItemHovered()) ImGui::SetTooltip("每个轴的驱动力上限系数；实际力上限为该值乘以物体质量");
+            } else {
+                int space=options_.localSpace?1:0;
+                if(ImGui::Combo("坐标系",&space,"全局\0局部\0")) options_.localSpace=space==1;
+            }
+            ImGui::PopItemWidth();
+        }
+        ImGui::End();
+    }
+private:
+    Scene::MouseOptions options_;
+    Scene::MouseTool selected_=Scene::MouseTool::Drag;
+    void icon(Scene::MouseTool tool,const char* tip,float dpi) {
+        ImGui::PushID(static_cast<int>(tool));
+        const auto p=ImGui::GetCursorScreenPos();
+        if(tool==selected_) ImGui::PushStyleColor(ImGuiCol_Button,ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+        const bool pressed=ImGui::Button("##Tool",ImVec2(36*dpi,32*dpi));
+        if(tool==selected_) ImGui::PopStyleColor();
+        if(pressed) selected_=tool;
+        auto* draw=ImGui::GetWindowDrawList();
+        const auto pt=[p,dpi](float x,float y){ return ImVec2(p.x+x*dpi,p.y+y*dpi); };
+        const auto color=ImGui::GetColorU32(ImGuiCol_Text);
+        if(tool==Scene::MouseTool::Drag) {
+            // Hand outline, drawn without a font icon or texture dependency.
+            const ImVec2 hand[]={pt(12,25),pt(7,17),pt(8,15),pt(12,18),pt(12,8),pt(15,7),pt(16,16),
+                pt(16,5),pt(19,5),pt(20,16),pt(20,7),pt(23,8),pt(23,17),pt(24,11),pt(27,12),pt(27,22),pt(23,27),pt(14,27)};
+            draw->AddPolyline(hand,IM_ARRAYSIZE(hand),color,ImDrawFlags_Closed,1.5f*dpi);
+        } else {
+            const auto center=pt(18,19);
+            draw->AddLine(center,pt(18,7),IM_COL32(70,150,245,255),2*dpi);
+            draw->AddTriangleFilled(pt(18,4),pt(14,10),pt(22,10),IM_COL32(70,150,245,255));
+            draw->AddLine(center,pt(7,25),IM_COL32(235,70,75,255),2*dpi);
+            draw->AddTriangleFilled(pt(4,27),pt(12,26),pt(8,21),IM_COL32(235,70,75,255));
+            draw->AddLine(center,pt(28,24),IM_COL32(115,205,65,255),2*dpi);
+            draw->AddTriangleFilled(pt(32,26),pt(26,20),pt(24,26),IM_COL32(115,205,65,255));
+        }
+        if(ImGui::IsItemHovered()) ImGui::SetTooltip("%s",tip);
+        ImGui::PopID();
+    }
+};
+} // namespace engine

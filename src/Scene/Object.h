@@ -1,5 +1,6 @@
 #pragma once
 #include "Physics/RigidBody.h"
+#include "Rendering/Material.h"
 #include "Rendering/Models/ModelLibrary.h"
 #include "Tools/Camera.h"
 #include <cstdint>
@@ -30,6 +31,7 @@ public:
         case ModelType::Cone: return "Cone";
         case ModelType::Capsule: return "Capsule";
         case ModelType::Torus: return "Torus";
+        case ModelType::Imported: return "Imported";
         default: return "Unknown";
         }
     }
@@ -41,7 +43,11 @@ public:
     Kind kind=Kind::RigidBody;
     ModelType model=ModelType::Box;
     glm::vec3 color{1};
-    bool checkerGround=false;
+    glm::vec2 surface{.25f,32};
+    MaterialSettings material;
+    std::string modelLabel;
+    std::shared_ptr<const ModelData> importedModel;
+    bool groundSlab=false;
     std::unique_ptr<RigidBody> body;
     SceneCamera* camera=nullptr; // Non-owning; the scene owns the camera.
     glm::vec3 lightDirection{0,-1,0};

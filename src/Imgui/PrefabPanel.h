@@ -1,43 +1,59 @@
 #pragma once
 #include "Scene/Scene.h"
 #include "Scene/Prefab.h"
+#include "Imgui/PrefabPreview.h"
 #include <imgui.h>
-#include <array>
+#include <string>
+#include <cstring>
+#include <exception>
+#include <cstdio>
 
 namespace engine {
 class PrefabPanel final {
 public:
-    void draw(Scene* scene) {
-        if(!scene) { ImGui::TextUnformatted("No active scene."); return; }
-        ImGui::InputFloat3("Position",&position_.x);
-        ImGui::DragFloat("Size",&size_,.05f,.1f,10.0f);
-        for(const auto& prefab:Prefab::all()) {
-            if(ImGui::Button(prefab.name,ImVec2(-1,0))) {
-                try {
-                    auto* object=scene->spawnPrefab(prefab.name,position_,size_);
-                    if(object) { scene->selectObject(object); error_.clear(); }
-                    else error_="This scene does not support prefabs.";
-                } catch(const std::exception& e) { error_=e.what(); }
+    void drawPreview() { preview_.draw(); }
+    void draw(Scene*) {
+        const auto& prefabs=Prefab::all();
+        ImGui::Text("Prefabs: %zu",prefabs.size());
+        ImGui::Separator();
+        if(ImGui::BeginChild("PrefabObjects",ImVec2(0,0))) {
+            for(const auto& prefab:prefabs) {
+                if(ImGui::Selectable(prefab.name.c_str(),selected_==prefab.name,ImGuiSelectableFlags_AllowDoubleClick)) {
+                    selected_=prefab.name;
+                    if(ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) preview_.open(prefab);
+                }
+                if(ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceNoPreviewTooltip)) {
+                    ImGui::SetDragDropPayload("ENGINE_PREFAB",prefab.name.c_str(),prefab.name.size()+1);
+                    ImGui::EndDragDropSource();
+                }
             }
         }
-        if(!error_.empty()) ImGui::TextWrapped("%s",error_.c_str());
-        if(ImGui::TreeNode("Lua")) {
-            ImGui::InputTextWithHint("Script path","Empty = current scene script",path_.data(),path_.size());
-            if(ImGui::Button("Load / Reload")) {
-                try { scene->loadScript(std::filesystem::u8path(path_.data())); error_.clear(); }
-                catch(const std::exception& e) { error_=e.what(); }
-            }
-            ImGui::SameLine();
-            if(ImGui::Button("Stop")) scene->stopScript();
-            ImGui::TextWrapped("on_start() / on_update(dt)");
-            if(!scene->scriptError().empty()) ImGui::TextWrapped("%s",scene->scriptError().c_str());
-            ImGui::TreePop();
-        }
+        ImGui::EndChild();
+    }
+    // Called after all editor windows: the scene is the uncovered main viewport.
+    void drop(Scene* scene) {
+        const auto* payload=ImGui::GetDragDropPayload();
+        if(!payload || !payload->IsDataType("ENGINE_PREFAB")) { if(scene) scene->cancelPrefabPreview(); return; }
+        if(!scene) return;
+        if(ImGui::GetIO().AppFocusLost) { scene->cancelPrefabPreview(); return; }
+        if(ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow|ImGuiHoveredFlags_AllowWhenBlockedByActiveItem)) { scene->cancelPrefabPreview(); return; }
+        const auto* viewport=ImGui::GetMainViewport();
+        const auto mouse=ImGui::GetMousePos();
+        const float x=mouse.x-viewport->Pos.x,y=mouse.y-viewport->Pos.y;
+        if(x<0 || y<0 || x>=viewport->Size.x || y>=viewport->Size.y) { scene->cancelPrefabPreview(); return; }
+        const char* name=static_cast<const char*>(payload->Data);
+        if(payload->DataSize<=0 || name[payload->DataSize-1]!='\0' || !Prefab::find(name)) return;
+        try {
+            const int width=static_cast<int>(viewport->Size.x),height=static_cast<int>(viewport->Size.y);
+            if(ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
+                scene->dropPrefab(name,x,y,width,height);
+            } else if(ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+                scene->previewPrefab(name,x,y,width,height);
+            } else scene->cancelPrefabPreview();
+        } catch(const std::exception& e) { scene->cancelPrefabPreview(); std::fprintf(stderr,"Prefab placement: %s\n",e.what()); }
     }
 private:
-    glm::vec3 position_{0,5,0};
-    float size_=1;
-    std::array<char,1024> path_{};
-    std::string error_;
+    PrefabPreview preview_;
+    std::string selected_;
 };
 } // namespace engine

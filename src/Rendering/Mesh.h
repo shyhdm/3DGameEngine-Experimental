@@ -2,6 +2,7 @@
 #include "Rendering/OpenGL.h"
 #include <glm/glm.hpp>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <limits>
 #include <span>
@@ -74,6 +75,36 @@ public:
     }
     [[nodiscard]] GLsizei vertexCount() const noexcept { return vertexCount_; }
     [[nodiscard]] GLsizei indexCount() const noexcept { return indexCount_; }
+    std::span<const Vertex> vertices() const noexcept { return vertices_; }
+    bool raycast(const glm::mat4& model,glm::vec3 origin,glm::vec3 ray,float& distance,glm::vec3& normal) const {
+        return raycastTriangles(vertices_,indices_,model,origin,ray,distance,normal);
+    }
+    // Hit the displayed triangles, including holes and non-convex surfaces.
+    static bool raycastTriangles(std::span<const Vertex> vertices,std::span<const std::uint32_t> indices,
+        const glm::mat4& model,glm::vec3 origin,glm::vec3 ray,float& distance,glm::vec3& normal) {
+        bool found=false;
+        const auto count=indices.empty()?vertices.size():indices.size();
+        for(std::size_t i=0;i+2<count;i+=3) {
+            const auto point=[&](std::size_t j) { return glm::vec3(model*glm::vec4(vertices[indices.empty()?j:indices[j]].position,1)); };
+            const auto a=point(i),e1=point(i+1)-a,e2=point(i+2)-a;
+            const auto p=glm::cross(ray,e2);
+            const float determinant=glm::dot(e1,p);
+            if(std::abs(determinant)<1e-8f) continue;
+            const float inverse=1.0f/determinant;
+            const auto offset=origin-a;
+            const float u=glm::dot(offset,p)*inverse;
+            if(u<0 || u>1) continue;
+            const auto q=glm::cross(offset,e1);
+            const float v=glm::dot(ray,q)*inverse;
+            if(v<0 || u+v>1) continue;
+            const float hit=glm::dot(e2,q)*inverse;
+            if(hit<=0 || hit>=distance) continue;
+            distance=hit; normal=glm::normalize(glm::cross(e1,e2));
+            if(glm::dot(normal,ray)>0) normal=-normal;
+            found=true;
+        }
+        return found;
+    }
     static Mesh plane(float halfSize=3.0f) {
         if (!(halfSize>0)) throw std::invalid_argument("Plane size must be positive.");
         const std::array<Vertex,4> vertices{{

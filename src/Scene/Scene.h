@@ -11,7 +11,18 @@ class Input;
 class Object;
 class Scene {
 public:
+    enum class MouseTool { Drag,Move };
+    struct MouseOptions {
+        bool localSpace=false;
+        float dragStrength=120,dragDamping=22,dragForceLimit=200;
+    };
+    void setMouseOptions(const MouseOptions& options) noexcept { mouseOptions_=options; }
+    const MouseOptions& mouseOptions() const noexcept { return mouseOptions_; }
     virtual ~Scene() = default;
+    void setMouseTool(MouseTool tool,bool visible) noexcept { mouseTool_=tool; toolsVisible_=visible; }
+    MouseTool mouseTool() const noexcept { return mouseTool_; }
+    bool toolsVisible() const noexcept { return toolsVisible_; }
+    virtual bool manipulatingObject() const noexcept { return false; }
     void setRenderSettings(const RenderSettings& settings) noexcept { renderSettings_=settings; }
     [[nodiscard]] const RenderSettings& renderSettings() const noexcept { return renderSettings_; }
     void setDebugOptions(bool wireframe,bool paused) noexcept { wireframe_=wireframe; paused_=paused; }
@@ -32,6 +43,9 @@ public:
         return nullptr;
     }
     virtual Object* spawnPrefab(std::string_view,glm::vec3,float) { return nullptr; }
+    virtual void cancelPrefabPreview() noexcept {}
+    virtual bool previewPrefab(std::string_view,float,float,int,int) { return false; }
+    virtual bool dropPrefab(std::string_view,float,float,int,int) { return false; }
     virtual bool destroyObject(Object::Id) { return false; }
     virtual bool loadScript(const std::filesystem::path&) { return false; }
     virtual void stopScript() noexcept {}
@@ -41,6 +55,9 @@ public:
     virtual void update(float deltaTime) { (void)deltaTime; }
     virtual void render(float time,int width,int height) = 0;
 private:
+    MouseOptions mouseOptions_;
+    MouseTool mouseTool_=MouseTool::Drag;
+    bool toolsVisible_=true;
     RenderSettings renderSettings_;
     bool wireframe_=false,paused_=false;
 };

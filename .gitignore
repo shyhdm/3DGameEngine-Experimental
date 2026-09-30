@@ -403,3 +403,6 @@ FodyWeavers.xsd
 # CMake build output and local vcpkg dependencies
 /out/
 /vcpkg_installed/
+
+# OBJ model assets are source files, not compiler object files.
+!/Assets/Models/*.obj

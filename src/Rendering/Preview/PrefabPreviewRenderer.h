@@ -1,0 +1,120 @@
+#pragma once
+#include "Scene/Prefab.h"
+#include "Rendering/Graphics/Graphics.h"
+#include "Rendering/ShadowMap.h"
+#include "Tools/Camera.h"
+
+namespace engine {
+// 独立离屏预览；不创建场景对象或物理刚体。
+class PrefabPreviewRenderer final {
+public:
+    explicit PrefabPreviewRenderer(const std::filesystem::path& assets)
+        :shader_(assets/"Shaders"/"Lit.glsl",{"Lit","Shadow"}),checker_(assets/"Textures"/"checker.png"),
+         floor_(Mesh::plane(.5f)),shadow_(1024),material_(shader_),floorMaterial_(shader_) {
+        for(auto* material:{&material_,&floorMaterial_}) {
+            material->set("hasShadowMap",true);material->set("shadowMap",1);
+            material->set("lightDirection",glm::normalize(glm::vec3{-.6f,-1,-.4f}));
+            material->set("lightColor",glm::vec3{1});material->set("ambientStrength",.25f);material->set("diffuseStrength",.75f);
+            material->set("metallic",0.f);material->set("roughness",.3f);
+            material->set("shadowBias",.0003f);material->set("shadowStrength",.8f);material->set("shadowFilterRadius",2);
+        }
+        material_.set("hasBaseTexture",false);
+        floorMaterial_.setTexture("baseTexture",checker_,0);floorMaterial_.set("hasBaseTexture",true);
+        floorMaterial_.set("materialColor",glm::vec3{1});
+    }
+    ~PrefabPreviewRenderer(){releaseTarget();}
+    PrefabPreviewRenderer(const PrefabPreviewRenderer&)=delete;
+    PrefabPreviewRenderer& operator=(const PrefabPreviewRenderer&)=delete;
+    void setModel(const Prefab& prefab) {
+        auto data=prefab.imported?*prefab.imported:ModelBuilder::Create(prefab.model);
+        glm::vec3 low{std::numeric_limits<float>::max()},high{-std::numeric_limits<float>::max()};
+        for(const auto& v:data.vertices){low=glm::min(low,v.position);high=glm::max(high,v.position);}
+        auto mesh=std::make_unique<Mesh>(data.vertices,data.indices);
+        vertices_=data.vertices.size();triangles_=(data.indices.empty()?data.vertices.size():data.indices.size())/3;
+        dimensions_=high-low;center_=(low+high)*.5f;bottom_=low.y;
+        radius_=std::max(glm::length(dimensions_)*.5f,.01f);mesh_=std::move(mesh);
+    }
+    std::size_t vertices()const{return vertices_;}
+    std::size_t triangles()const{return triangles_;}
+    glm::vec3 dimensions()const{return dimensions_;}
+    GLuint render(const Prefab& prefab,int width,int height,float yaw,float pitch,float zoom) {
+        if(!mesh_) setModel(prefab);
+        State state;
+        resize(std::clamp(width,64,2048),std::clamp(height,64,2048));
+        glDisable(GL_SCISSOR_TEST);glDisable(GL_BLEND);glDisable(GL_CULL_FACE);glDisable(0x8DB9 /* FRAMEBUFFER_SRGB */);
+        glEnable(GL_DEPTH_TEST);glDepthFunc(GL_LESS);glDepthMask(GL_TRUE);glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);
+        glPolygonMode(GL_FRONT_AND_BACK,GL_FILL);
+        Camera camera;
+        const float aspect=float(width_)/height_;
+        const float distance=radius_*3.3f*zoom/std::min(aspect,1.f);
+        camera.position=center_+glm::vec3(std::cos(pitch)*std::sin(yaw),std::sin(pitch),std::cos(pitch)*std::cos(yaw))*distance;
+        camera.nearPlane=radius_*.01f;camera.farPlane=radius_*60;camera.lookAt(center_);
+        const float extent=radius_*4;
+        const auto light=glm::normalize(glm::vec3{.6f,1,.4f});
+        const auto lightSpace=glm::orthoRH_NO(-extent,extent,-extent,extent,radius_*.01f,radius_*30)*
+            glm::lookAtRH(center_+light*radius_*10.f,center_,glm::vec3{0,1,0});
+        for(auto* material:{&material_,&floorMaterial_}) {material->set("lightSpaceMatrix",lightSpace);material->set("cameraPosition",camera.position);}
+        material_.set("materialColor",prefab.color);
+        material_.set("hasBaseTexture",prefab.material.kind==MaterialKind::Checkerboard);
+        material_.set("metallic",prefab.material.metallic);material_.set("roughness",prefab.material.roughness);
+        material_.set("ambientStrength",prefab.material.ambient);material_.set("diffuseStrength",prefab.material.diffuse);
+        if(prefab.material.kind==MaterialKind::Checkerboard) material_.setTexture("baseTexture",checker_,0);
+        const float floorSize=std::max({dimensions_.x,dimensions_.z,radius_})*3;
+        const auto floorModel=glm::scale(glm::translate(glm::mat4{1},glm::vec3{center_.x,bottom_-radius_*.15f,center_.z}),glm::vec3{floorSize,1,floorSize});
+        DrawStyle objectStyle;objectStyle.textureTiling=prefab.material.tiling;objectStyle.specularStrength=prefab.surface.x;objectStyle.shininess=prefab.surface.y;
+        DrawStyle groundStyle{{6,6},.03f,8.f};
+        {auto scope=shadow_.bind();
+         graphics_.DrawMesh(*mesh_,material_,glm::mat4{1},glm::mat4{1},"Shadow",objectStyle);
+         graphics_.DrawMesh(floor_,floorMaterial_,floorModel,glm::mat4{1},"Shadow",groundStyle);}
+        gl::BindFramebuffer(gl::Framebuffer,framebuffer_);glViewport(0,0,width_,height_);
+        glClearColor(.085f,.105f,.135f,1);glClearDepth(1);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+        shadow_.bindTexture(1);
+        const auto vp=camera.projection(aspect)*camera.view();
+        graphics_.DrawMesh(floor_,floorMaterial_,floorModel,vp,"Lit",groundStyle);
+        graphics_.DrawMesh(*mesh_,material_,glm::mat4{1},vp,"Lit",objectStyle);
+        return color_;
+    }
+private:
+    struct State {
+        GLint draw=0,read=0,viewport[4]{},program=0,active=0,textures[2]{},depthFunc=0,polygon[2]{};
+        GLboolean depth,blend,cull,scissor,srgb,depthWrite,colorWrite[4];GLfloat clear[4];GLdouble clearDepth;
+        State():depth(glIsEnabled(GL_DEPTH_TEST)),blend(glIsEnabled(GL_BLEND)),cull(glIsEnabled(GL_CULL_FACE)),scissor(glIsEnabled(GL_SCISSOR_TEST)),srgb(glIsEnabled(0x8DB9)) {
+            glGetIntegerv(gl::FramebufferBinding,&draw);glGetIntegerv(0x8CAA,&read);glGetIntegerv(GL_VIEWPORT,viewport);
+            glGetIntegerv(gl::CurrentProgram,&program);glGetIntegerv(0x84E0,&active);
+            for(int i=0;i<2;++i){gl::ActiveTexture(gl::Texture0+i);glGetIntegerv(GL_TEXTURE_BINDING_2D,&textures[i]);}
+            gl::ActiveTexture(active);glGetIntegerv(GL_DEPTH_FUNC,&depthFunc);glGetIntegerv(GL_POLYGON_MODE,polygon);
+            glGetBooleanv(GL_DEPTH_WRITEMASK,&depthWrite);glGetBooleanv(GL_COLOR_WRITEMASK,colorWrite);
+            glGetFloatv(GL_COLOR_CLEAR_VALUE,clear);glGetDoublev(GL_DEPTH_CLEAR_VALUE,&clearDepth);
+        }
+        ~State(){
+            gl::BindFramebuffer(0x8CA9,draw);gl::BindFramebuffer(0x8CA8,read);glViewport(viewport[0],viewport[1],viewport[2],viewport[3]);
+            gl::UseProgram(program);for(int i=0;i<2;++i){gl::ActiveTexture(gl::Texture0+i);glBindTexture(GL_TEXTURE_2D,textures[i]);}gl::ActiveTexture(active);
+            restore(GL_DEPTH_TEST,depth);restore(GL_BLEND,blend);restore(GL_CULL_FACE,cull);restore(GL_SCISSOR_TEST,scissor);restore(0x8DB9,srgb);
+            glDepthFunc(depthFunc);glDepthMask(depthWrite);glColorMask(colorWrite[0],colorWrite[1],colorWrite[2],colorWrite[3]);
+            glPolygonMode(GL_FRONT_AND_BACK,polygon[0]);glClearColor(clear[0],clear[1],clear[2],clear[3]);glClearDepth(clearDepth);
+        }
+        static void restore(GLenum flag,GLboolean on){if(on)glEnable(flag);else glDisable(flag);}
+    };
+    Shader shader_;Texture checker_;Mesh floor_;ShadowMap shadow_;Material material_,floorMaterial_;Graphics graphics_;
+    std::unique_ptr<Mesh> mesh_;glm::vec3 center_{0},dimensions_{1};float radius_=1,bottom_=0;
+    std::size_t vertices_=0,triangles_=0;
+    GLuint framebuffer_=0,color_=0,depth_=0;int width_=0,height_=0;
+    void releaseTarget(){if(framebuffer_)gl::DeleteFramebuffers(1,&framebuffer_);if(color_)glDeleteTextures(1,&color_);if(depth_)glDeleteTextures(1,&depth_);framebuffer_=color_=depth_=0;}
+    void resize(int width,int height){
+        if(width==width_ && height==height_ && framebuffer_)return;
+        releaseTarget();width_=width;height_=height;gl::ActiveTexture(gl::Texture0);
+        glGenTextures(1,&color_);glBindTexture(GL_TEXTURE_2D,color_);
+        glTexImage2D(GL_TEXTURE_2D,0,gl::Rgba8,width,height,0,GL_RGBA,GL_UNSIGNED_BYTE,nullptr);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,gl::ClampToEdge);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,gl::ClampToEdge);
+        glGenTextures(1,&depth_);glBindTexture(GL_TEXTURE_2D,depth_);
+        glTexImage2D(GL_TEXTURE_2D,0,gl::DepthComponent24,width,height,0,GL_DEPTH_COMPONENT,GL_FLOAT,nullptr);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
+        gl::GenFramebuffers(1,&framebuffer_);gl::BindFramebuffer(gl::Framebuffer,framebuffer_);
+        gl::FramebufferTexture2D(gl::Framebuffer,0x8CE0,GL_TEXTURE_2D,color_,0);
+        gl::FramebufferTexture2D(gl::Framebuffer,gl::DepthAttachment,GL_TEXTURE_2D,depth_,0);
+        glDrawBuffer(0x8CE0);glReadBuffer(0x8CE0);
+        if(gl::CheckFramebufferStatus(gl::Framebuffer)!=gl::FramebufferComplete){releaseTarget();throw std::runtime_error("Preview framebuffer is incomplete.");}
+    }
+};
+} // namespace engine

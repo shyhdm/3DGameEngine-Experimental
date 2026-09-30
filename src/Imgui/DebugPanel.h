@@ -5,6 +5,7 @@
 #include "Imgui/PhysicsConfig.h"
 #include "Imgui/ObjectPanels.h"
 #include "Imgui/PrefabPanel.h"
+#include "Imgui/MouseTools.h"
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <algorithm>
@@ -17,15 +18,24 @@ class DebugPanel final {
 public:
     void draw(double fps,const char* debugText,ImGuiSystem& imgui,Scene* scene=nullptr,const std::string& sceneName={}) {
         drawPanel(fps,debugText,imgui,scene,sceneName);
-        drawResources();
+        mouseTools_.draw(panelPosition_);
+        if(showDebugInfo_) drawResources();
+        prefabs_.drawPreview();
+        prefabs_.drop(scene);
     }
     [[nodiscard]] bool wireframe() const noexcept { return physicsSettings_.collisionGrid; }
+    [[nodiscard]] const Scene::MouseOptions& mouseOptions() const noexcept { return mouseTools_.options(); }
+    [[nodiscard]] Scene::MouseTool mouseTool() const noexcept { return mouseTools_.selected(); }
     [[nodiscard]] bool paused() const noexcept { return paused_; }
+    [[nodiscard]] bool showDebugInfo() const noexcept { return showDebugInfo_; }
     [[nodiscard]] PhysicsSettings& physicsSettings() noexcept { return physicsSettings_; }
     [[nodiscard]] const RenderSettings& renderSettings() const noexcept { return renderSettings_; }
 private:
     PrefabPanel prefabs_;
+    MouseTools mouseTools_;
+    ImVec2 panelPosition_{0,0};
     bool paused_=false;
+    bool showDebugInfo_=true;
     bool dockInitialized_=false;
     PhysicsSettings physicsSettings_;
     SystemResourceMonitor resources_;
@@ -67,15 +77,22 @@ private:
                 ImGui::SetClipboardText(text.c_str());
             }
             ImGui::Checkbox("暂停",&paused_);
+            ImGui::SameLine();
+            ImGui::Checkbox("调试信息",&showDebugInfo_);
             EditorConfig::draw(imgui);
             RenderConfig::draw(renderSettings_);
             PhysicsConfig::draw(physicsSettings_,renderSettings_.wireframe);
         }
+        // Anchor beside the docking panel itself, including its top tab bar.
+        const auto* panelDock=ImGui::GetWindowDockNode();
+        panelPosition_=panelDock?panelDock->Pos:ImGui::GetWindowPos();
         ImGui::End();
         ImGui::SetNextWindowSizeConstraints(ImVec2(120*scale,60*scale),ImVec2(FLT_MAX,FLT_MAX));
-        if(ImGui::Begin("Hierarchy",nullptr,flags)) ObjectPanels::drawHierarchy(scene,sceneName);
+        bool openProperties=false;
+        if(ImGui::Begin("Hierarchy",nullptr,flags)) openProperties=ObjectPanels::drawHierarchy(scene,sceneName);
         ImGui::End();
         ImGui::SetNextWindowSizeConstraints(ImVec2(120*scale,60*scale),ImVec2(FLT_MAX,FLT_MAX));
+        if(openProperties) ImGui::SetNextWindowFocus();
         if(ImGui::Begin("Properties",nullptr,flags)) ObjectPanels::drawProperties(scene);
         ImGui::End();
         ImGui::SetNextWindowSizeConstraints(ImVec2(120*scale,60*scale),ImVec2(FLT_MAX,FLT_MAX));
