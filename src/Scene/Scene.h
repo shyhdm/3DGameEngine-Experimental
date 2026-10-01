@@ -28,13 +28,36 @@ public:
     void setDebugOptions(bool wireframe,bool paused) noexcept { wireframe_=wireframe; paused_=paused; }
     [[nodiscard]] bool wireframe() const noexcept { return wireframe_; }
     [[nodiscard]] bool paused() const noexcept { return paused_; }
-    [[nodiscard]] virtual SceneCamera* camera() noexcept { return nullptr; }
+    [[nodiscard]] virtual SceneCamera* camera() noexcept {
+        if(auto* object=findObject(activeCameraId_);object&&object->camera) return object->camera.get();
+        for(const auto& object:objects_) if(object->camera) {activeCameraId_=object->id();return object->camera.get();}
+        return nullptr;
+    }
+    [[nodiscard]] DirectionalLight* light() noexcept {
+        if(auto* object=findObject(activeLightId_);object&&object->light) return object->light.get();
+        for(const auto& object:objects_) if(object->light) {activeLightId_=object->id();return object->light.get();}
+        return nullptr;
+    }
+    bool setActiveCamera(Object::Id id) noexcept {
+        const auto* object=findObject(id);if(!object||!object->camera)return false;
+        activeCameraId_=id;return true;
+    }
+    bool setActiveLight(Object::Id id) noexcept {
+        const auto* object=findObject(id);if(!object||!object->light)return false;
+        activeLightId_=id;return true;
+    }
+    Object& addObject(std::unique_ptr<Object> object) {
+        if(!object) throw std::invalid_argument("Cannot add a null object.");
+        objects_.push_back(std::move(object));return *objects_.back();
+    }
+    Object& createObject(std::string name) { return addObject(std::make_unique<Object>(std::move(name))); }
+    const auto& objects() const noexcept { return objects_; }
     virtual void configurePhysics(PhysicsSettings&) {}
     virtual void handleInput(const Input&,bool /*mouseBlocked*/) {}
-    [[nodiscard]] virtual std::size_t objectCount() const noexcept { return 0; }
-    [[nodiscard]] virtual Object* objectAt(std::size_t) noexcept { return nullptr; }
-    [[nodiscard]] virtual Object* selectedObject() noexcept { return nullptr; }
-    virtual void selectObject(Object*) noexcept {}
+    [[nodiscard]] virtual std::size_t objectCount() const noexcept { return objects_.size(); }
+    [[nodiscard]] virtual Object* objectAt(std::size_t index) noexcept { return index<objects_.size()?objects_[index].get():nullptr; }
+    [[nodiscard]] virtual Object* selectedObject() noexcept { return findObject(selectedId_); }
+    virtual void selectObject(Object* object) noexcept { selectedId_=object&&findObject(object->id())==object?object->id():0; }
     [[nodiscard]] Object* findObject(Object::Id id) noexcept {
         for(std::size_t i=0;i<objectCount();++i) {
             auto* object=objectAt(i);
@@ -46,7 +69,14 @@ public:
     virtual void cancelPrefabPreview() noexcept {}
     virtual bool previewPrefab(std::string_view,float,float,int,int) { return false; }
     virtual bool dropPrefab(std::string_view,float,float,int,int) { return false; }
-    virtual bool destroyObject(Object::Id) { return false; }
+    virtual bool destroyObject(Object::Id id) {
+        const auto it=std::find_if(objects_.begin(),objects_.end(),[id](const auto& object){return object->id()==id;});
+        if(it==objects_.end())return false;
+        if(selectedId_==id)selectedId_=0;
+        if(activeCameraId_==id)activeCameraId_=0;
+        if(activeLightId_==id)activeLightId_=0;
+        objects_.erase(it);return true;
+    }
     virtual bool loadScript(const std::filesystem::path&) { return false; }
     virtual void stopScript() noexcept {}
     virtual const std::string& scriptError() const noexcept { static const std::string empty; return empty; }
@@ -54,7 +84,12 @@ public:
     virtual void onExit() noexcept {}
     virtual void update(float deltaTime) { (void)deltaTime; }
     virtual void render(float time,int width,int height) = 0;
+protected:
+    // unique_ptr 保证增加、删除其他对象时，对象和组件地址仍然稳定。
+    std::vector<std::unique_ptr<Object>> objects_;
+    Object::Id selectedId_=0;
 private:
+    Object::Id activeCameraId_=0,activeLightId_=0;
     MouseOptions mouseOptions_;
     MouseTool mouseTool_=MouseTool::Drag;
     bool toolsVisible_=true;

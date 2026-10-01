@@ -1,0 +1,25 @@
+#pragma once
+#include "Rendering/Material.h"
+#include "Rendering/Models/ModelLibrary.h"
+#include <glm/gtc/quaternion.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+
+namespace engine {
+// 可选的可视网格组件；不要求对象同时拥有刚体。
+struct MeshRenderer {
+    ModelType model=ModelType::Box;
+    glm::vec3 color{1};
+    glm::vec2 surface{.25f,32};
+    MaterialSettings material;
+    std::string modelLabel;
+    std::shared_ptr<const ModelData> importedModel;
+    bool groundSlab=false;
+};
+struct Transform {
+    glm::vec3 position{0},rotationDegrees{0},scale{1};
+    [[nodiscard]] glm::mat4 matrix() const {
+        return glm::scale(glm::translate(glm::mat4{1},position)*
+            glm::mat4_cast(glm::quat(glm::radians(rotationDegrees))),scale);
+    }
+};
+} // namespace engine

@@ -1,5 +1,5 @@
 #include "Core/Application.h"
-#include "Scene/DemoScene.h"
+#include "Scene/StandardScene.h"
 
 #include <exception>
 #include <iostream>
@@ -23,8 +23,8 @@ int main() {
         // Read the editable project script during development; use packaged assets when deployed.
         auto script=std::filesystem::path(ENGINE_ASSET_DIR)/"Scripts"/"Game.lua";
         if(!std::filesystem::exists(script)) script=assets/"Scripts"/"Game.lua";
-        app.scenes().emplace<engine::DemoScene>("Demo",assets / "shaders" / "Lit.glsl",script);
-        app.scenes().requestSwitch("Demo");
+        app.scenes().emplace<engine::StandardScene>("Scene",assets / "shaders" / "Lit.glsl",script);
+        app.scenes().requestSwitch("Scene");
         return app.run();
     } catch (const std::exception& error) {
 #ifdef _WIN32

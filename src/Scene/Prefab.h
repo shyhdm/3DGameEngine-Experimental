@@ -38,8 +38,8 @@ struct Prefab {
             for(const auto& vertex:data->vertices) desc.collisionVertices.push_back(vertex.position);
         }
         Object object(world,desc,model,color,name);
-        object.groundSlab=groundSlab; object.importedModel=imported;
-        object.modelLabel=modelName; object.surface=surface; object.material=material;
+        object.meshRenderer->groundSlab=groundSlab; object.meshRenderer->importedModel=imported;
+        object.meshRenderer->modelLabel=modelName; object.meshRenderer->surface=surface; object.meshRenderer->material=material;
         return object;
     }
     static const std::vector<Prefab>& all() { return entries(); }

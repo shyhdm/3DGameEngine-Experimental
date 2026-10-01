@@ -1,0 +1,116 @@
+#pragma once
+#include "Scene/Scene.h"
+#include "Scene/Prefab.h"
+#include "Scripting/LuaScript.h"
+#include "Rendering/SceneRenderer.h"
+#include "Editor/SceneInteraction.h"
+#include "Editor/PrefabPlacement.h"
+#include "Physics/DebugTools/PhysicsLauncher.h"
+
+namespace engine {
+// 通用可运行场景：默认相机和灯光，场景内容及游戏逻辑由 Lua 创建。
+class StandardScene : public Scene {
+public:
+    explicit StandardScene(const std::filesystem::path& shaderPath,const std::filesystem::path& scriptPath={},bool useGpu=true)
+        :renderer_(*this,shaderPath),interaction_(*this),placement_(*this,renderer_),scriptPath_(scriptPath) {
+        auto prefabPath=scriptPath.parent_path()/"Prefabs.lua";
+        if(scriptPath.empty()||!std::filesystem::exists(prefabPath))prefabPath=shaderPath.parent_path().parent_path()/"Scripts"/"Prefabs.lua";
+        Prefab::load(prefabPath,prefabPath.parent_path().parent_path());
+        physics_=std::make_unique<PhysicsWorld>(useGpu);settings_.useGpu=useGpu;
+        ensureDefaults();
+    }
+    ~StandardScene() override { onExit();objects_.clear(); }
+    void onEnter() override { if(!loadScript({}))throw std::runtime_error(script_.error()); }
+    void onExit() noexcept override {
+        placement_.cancel();interaction_.clear();launcher_.reset();script_.stop();selectedId_=0;
+        for(const auto& object:objects_)if(object->camera)object->camera->reset();
+    }
+    void configurePhysics(PhysicsSettings& settings) override {
+        if(settings.useGpu!=physics_->UsesGpu()) {
+            try {
+                auto replacement=std::make_unique<PhysicsWorld>(settings.useGpu);
+                clearContents();physics_=std::move(replacement);
+                if(!loadScript({}))settings.error=script_.error();else settings.error.clear();
+            } catch(const std::exception& error) {
+                settings.useGpu=physics_->UsesGpu();settings.error=error.what();
+            }
+        }
+        const auto valid=[](float value,float previous,float low,float high){
+            return std::isfinite(value)?std::clamp(value,low,high):previous;
+        };
+        settings.launchSpeed=valid(settings.launchSpeed,settings_.launchSpeed,0,100);
+        settings.launchSize=valid(settings.launchSize,settings_.launchSize,.1f,10);
+        settings.launchMass=valid(settings.launchMass,settings_.launchMass,.01f,10000);
+        settings_=settings;
+    }
+    void handleInput(const Input& input,bool mouseBlocked) override {
+        script_.setInput(input,mouseBlocked,ImGui::GetCurrentContext()&&ImGui::GetIO().WantCaptureKeyboard);
+        launcher_.handleInput(*this,settings_,input,mouseBlocked);
+        interaction_.handleInput(input,mouseBlocked,*physics_);
+    }
+    void update(float dt) override {
+        script_.input(dt);
+        if(!paused())script_.update(dt);
+        physics_->Update(paused()?0.f:dt);
+        placement_.update(*physics_);
+        std::vector<Object::Id> invalid;
+        for(const auto& object:objects_)if(object->body){
+            const auto p=object->body->GetPosition();
+            if(!std::isfinite(p.x)||!std::isfinite(p.y)||!std::isfinite(p.z))invalid.push_back(object->id());
+        }
+        for(auto id:invalid)destroyObject(id);
+    }
+    void render(float,int width,int height) override {
+        interaction_.drawMoveGizmo();renderer_.render(*physics_,width,height,placement_.object());
+    }
+    void selectObject(Object* object) noexcept override {
+        interaction_.clear();Scene::selectObject(object);
+    }
+    Object* spawnPrefab(std::string_view name,glm::vec3 position,float size) override {
+        const auto* prefab=Prefab::find(name);if(!prefab)return nullptr;
+        return &addObject(std::make_unique<Object>(prefab->instantiate(*physics_,position,glm::vec3{size})));
+    }
+    bool destroyObject(Object::Id id) override {
+        auto* object=findObject(id);if(!object)return false;
+        interaction_.forget(*object);return Scene::destroyObject(id);
+    }
+    void cancelPrefabPreview() noexcept override { placement_.cancel(); }
+    bool previewPrefab(std::string_view name,float x,float y,int w,int h) override { return placement_.preview(*physics_,name,x,y,w,h); }
+    bool dropPrefab(std::string_view name,float x,float y,int w,int h) override { return placement_.drop(*physics_,name,x,y,w,h); }
+    bool manipulatingObject() const noexcept override { return interaction_.active(); }
+    bool loadScript(const std::filesystem::path& path) override {
+        if(!path.empty())scriptPath_=path;
+        clearContents();ensureDefaults();
+        return scriptPath_.empty()||script_.load(scriptPath_);
+    }
+    void stopScript() noexcept override { script_.stop(); }
+    const std::string& scriptError() const noexcept override { return script_.error(); }
+    Shader& shader() noexcept { return renderer_.shader(); }
+private:
+    SceneRenderer renderer_;
+    std::unique_ptr<PhysicsWorld> physics_;
+    SceneInteraction interaction_;
+    PrefabPlacement placement_;
+    PhysicsSettings settings_;
+    PhysicsLauncher launcher_;
+    std::filesystem::path scriptPath_;
+    LuaScript script_{*this};
+    Object::Id defaultCamera_=0,defaultLight_=0;
+    void ensureDefaults() {
+        if(auto* object=findObject(defaultCamera_);!object||!object->camera){
+            auto& camera=createObject("Camera");camera.camera=std::make_unique<SceneCamera>();
+            camera.camera->position={9,7,12};camera.camera->lookAt({0,2,0});defaultCamera_=camera.id();
+        }
+        if(auto* object=findObject(defaultLight_);!object||!object->light){
+            auto& light=createObject("Light");light.light=std::make_unique<DirectionalLight>();defaultLight_=light.id();
+        }
+    }
+    void clearContents() {
+        onExit();
+        // 只保留两个默认对象；脚本额外创建的相机和灯光也随内容一起清理。
+        std::erase_if(objects_,[this](const auto& object){
+            return object->body||(object->id()!=defaultCamera_&&object->id()!=defaultLight_);
+        });
+    }
+};
+} // namespace engine

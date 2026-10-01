@@ -132,8 +132,15 @@ private:
         else releaseActiveCamera();
     }
     void releaseActiveCamera() noexcept {
-        if (activeCamera_) activeCamera_->releaseInput(input_);
-        else input_.releaseCursor();
+        // 相机组件可能已被脚本删除；先从当前场景确认其仍然存活。
+        if(auto* scene=scenes_.current();scene&&activeCamera_) {
+            if(scene->camera()==activeCamera_) activeCamera_->reset();
+            else for(std::size_t i=0;i<scene->objectCount();++i) {
+                auto* object=scene->objectAt(i);
+                if(object&&object->camera.get()==activeCamera_) {object->camera->reset();break;}
+            }
+        }
+        input_.releaseCursor();
         activeCamera_=nullptr;
     }
 };

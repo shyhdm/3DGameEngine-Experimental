@@ -85,13 +85,12 @@ private:
         ImGui::InputText("名称",&object.name);
         readOnlyText("ID",id.c_str());
         if(object.body) {
+            ImGui::PushID("RigidBody");
             auto p=object.body->GetProperties();
             readOnlyText("类型",p.isStatic?"静态刚体":"动态刚体");
-            readOnlyText("模型",object.modelLabel.empty()?Object::ModelName(object.model):object.modelLabel.c_str());
             if(editVector("位置",p.position)) object.body->SetPose(p.position,p.rotationDegrees);
             if(editVector("旋转（度）",p.rotationDegrees,0.5f)) object.body->SetPose(p.position,p.rotationDegrees);
             readOnlyVector("缩放",p.scale);
-            MaterialEditor::draw(object.material,object.color,object.surface);
             if(!p.isStatic) {
                 if(editFloat("质量（kg）",p.mass,0.001f,1000000.0f,0.1f)) object.body->SetMass(p.mass);
                 if(editVector("线速度",p.velocity)) object.body->SetVelocity(p.velocity);
@@ -105,7 +104,10 @@ private:
             material|=editFloat("动摩擦",p.dynamicFriction,0,1000);
             material|=editFloat("恢复系数",p.restitution,0,1);
             if(material) object.body->SetMaterial(p.staticFriction,p.dynamicFriction,p.restitution);
-        } else if(object.camera) {
+            ImGui::PopID();
+        }
+        if(object.camera) {
+            ImGui::PushID("Camera");
             auto& camera=*object.camera;
             readOnlyText("类型","相机");
             auto position=camera.position;
@@ -117,12 +119,40 @@ private:
             float nearPlane=camera.nearPlane,farPlane=camera.farPlane;
             if(editFloat("近裁剪",nearPlane,0.001f,camera.farPlane-0.001f)) camera.nearPlane=nearPlane;
             if(editFloat("远裁剪",farPlane,camera.nearPlane+0.001f,1000000,1)) camera.farPlane=farPlane;
-        } else {
+            ImGui::PopID();
+        }
+        if(object.light) {
+            ImGui::PushID("DirectionalLight");
+            auto& light=*object.light;
             readOnlyText("类型","平行光");
-            float azimuth=object.lightAzimuth,elevation=object.lightElevation;
-            if(editFloat("光源方位（度）",azimuth,0,0,0.5f)) object.lightAzimuth=azimuth;
-            if(editFloat("光源仰角（度）",elevation,0,0,0.5f)) object.lightElevation=elevation;
-            ImGui::ColorEdit3("颜色 RGB",&object.color.x);
+            float azimuth=light.azimuth,elevation=light.elevation;
+            if(editFloat("光源方位（度）",azimuth,0,0,0.5f)) light.azimuth=azimuth;
+            if(editFloat("光源仰角（度）",elevation,0,0,0.5f)) light.elevation=elevation;
+            ImGui::ColorEdit3("颜色 RGB",&light.color.x);
+            float intensity=light.intensity;
+            if(editFloat("光照强度",intensity,0,1000,0.01f)) light.intensity=intensity;
+            ImGui::PopID();
+        }
+        if(object.meshRenderer) {
+            ImGui::PushID("MeshRenderer");
+            auto& mesh=*object.meshRenderer;
+            readOnlyText("模型",mesh.modelLabel.empty()?Object::ModelName(mesh.model):mesh.modelLabel.c_str());
+            if(!object.body&&!object.camera) {
+                auto transform=object.transform();
+                bool changed=editVector("位置",transform.position);
+                changed|=editVector("旋转（度）",transform.rotationDegrees,0.5f);
+                changed|=editVector("缩放",transform.scale);
+                if(changed)object.setTransform(transform);
+            }
+            MaterialEditor::draw(mesh.material,mesh.color,mesh.surface);
+            ImGui::PopID();
+        } else if(!object.body&&!object.camera&&!object.light) {
+            readOnlyText("类型","对象");
+            auto transform=object.transform();
+            bool changed=editVector("位置",transform.position);
+            changed|=editVector("旋转（度）",transform.rotationDegrees,0.5f);
+            changed|=editVector("缩放",transform.scale);
+            if(changed)object.setTransform(transform);
         }
         ImGui::PopItemWidth();
         ImGui::PopID();

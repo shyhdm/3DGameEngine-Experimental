@@ -1,11 +1,9 @@
 #pragma once
 #include "Physics/RigidBody.h"
-#include "Rendering/Material.h"
-#include "Rendering/Models/ModelLibrary.h"
+#include "Scene/Components.h"
 #include "Tools/Camera.h"
+#include "Rendering/Lights/DirectionalLight.h"
 #include <cstdint>
-#include <cmath>
-#include <algorithm>
 #include <string>
 
 namespace engine {
@@ -13,24 +11,40 @@ namespace engine {
 class Object final {
 public:
     using Id=std::uint64_t;
-    enum class Kind { RigidBody,Camera,Light };
+    explicit Object(std::string label="Object"):name(std::move(label)) {}
     Object(PhysicsWorld& world,const RigidBodyDesc& desc,ModelType type,glm::vec3 tint,std::string label={})
-        : name(label.empty()?std::string("Object"):std::move(label)),
-          model(type),color(tint),body(std::make_unique<RigidBody>(world,desc)) {}
-    Object(std::string label,SceneCamera& value):name(std::move(label)),kind(Kind::Camera),camera(&value) {}
-    Object(std::string label,glm::vec3 direction):name(std::move(label)),kind(Kind::Light) {
-        if(glm::dot(direction,direction)>1e-8f) {
-            const auto towardLight=-glm::normalize(direction);
-            lightAzimuth=glm::degrees(std::atan2(towardLight.x,towardLight.z));
-            if(lightAzimuth<0) lightAzimuth+=360.f;
-            lightElevation=glm::degrees(std::asin(std::clamp(towardLight.y,-1.f,1.f)));
+        :Object(label.empty()?"Object":std::move(label)) {
+        meshRenderer=std::make_unique<MeshRenderer>();
+        meshRenderer->model=type;meshRenderer->color=tint;
+        body=std::make_unique<RigidBody>(world,desc);
+    }
+    // 通过统一入口读取当前姿态；物理和相机继续负责各自的运行时姿态，
+    // 避免维护第二份可能过时的位置数据。
+    [[nodiscard]] Transform transform() const {
+        auto value=transform_;
+        if(body) {
+            const auto p=body->GetProperties();
+            value.position=p.position;value.rotationDegrees=p.rotationDegrees;value.scale=p.scale;
+        } else if(camera) {
+            value.position=camera->position;value.rotationDegrees={camera->pitch,-camera->yaw-90.f,0};
+        } else if(light) value.rotationDegrees={-light->elevation,light->azimuth,0};
+        return value;
+    }
+    void setTransform(const Transform& value) {
+        const auto finite=[](glm::vec3 v){return std::isfinite(v.x)&&std::isfinite(v.y)&&std::isfinite(v.z);};
+        if(!finite(value.position)||!finite(value.rotationDegrees)||!finite(value.scale))
+            throw std::invalid_argument("Invalid object transform.");
+        if(body) {
+            if(value.scale!=body->GetProperties().scale) throw std::invalid_argument("Rigid body scaling is read-only.");
+            body->SetPose(value.position,value.rotationDegrees);
         }
+        if(camera) {
+            camera->position=value.position;camera->pitch=value.rotationDegrees.x;camera->yaw=-value.rotationDegrees.y-90.f;
+        }
+        if(light) {light->elevation=-value.rotationDegrees.x;light->azimuth=value.rotationDegrees.y;}
+        transform_=value;
     }
-    [[nodiscard]] glm::vec3 lightDirection() const noexcept {
-        const float azimuth=glm::radians(std::remainder(lightAzimuth,360.f)),elevation=glm::radians(std::remainder(lightElevation,360.f));
-        // 方位从 +Z 朝 +X 增加；仰角为光源相对水平面的角度，返回光线传播方向。
-        return -glm::vec3{std::sin(azimuth)*std::cos(elevation),std::sin(elevation),std::cos(azimuth)*std::cos(elevation)};
-    }
+    [[nodiscard]] glm::mat4 matrix() const { return body?body->GetMatrix():transform().matrix(); }
     Object(const Object&)=delete;
     Object& operator=(const Object&)=delete;
     Object(Object&&)=default;
@@ -52,18 +66,12 @@ public:
 private:
     inline static Id nextId_=0;
     Id id_=++nextId_;
+    Transform transform_;
 public:
     std::string name;
-    Kind kind=Kind::RigidBody;
-    ModelType model=ModelType::Box;
-    glm::vec3 color{1};
-    glm::vec2 surface{.25f,32};
-    MaterialSettings material;
-    std::string modelLabel;
-    std::shared_ptr<const ModelData> importedModel;
-    bool groundSlab=false;
+    std::unique_ptr<MeshRenderer> meshRenderer;
     std::unique_ptr<RigidBody> body;
-    SceneCamera* camera=nullptr; // Non-owning; the scene owns the camera.
-    float lightAzimuth=0,lightElevation=90;
+    std::unique_ptr<SceneCamera> camera;
+    std::unique_ptr<DirectionalLight> light;
 };
 } // namespace engine

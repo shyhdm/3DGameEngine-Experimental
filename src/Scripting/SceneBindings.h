@@ -1,0 +1,218 @@
+#pragma once
+#include "Scene/Scene.h"
+#include "Scene/Prefab.h"
+#include "Tools/Input.h"
+#include <lua.hpp>
+namespace engine {
+// Lua 只操作场景接口和组件；GPU、物理及资源所有权仍由 C++ 管理。
+class SceneBindings final {
+public:
+    explicit SceneBindings(Scene& scene):scene_(scene){}
+    void setInput(const Input& input,bool mouseBlocked,bool keyboardBlocked){input_=&input;mouseBlocked_=mouseBlocked;keyboardBlocked_=keyboardBlocked;}
+    void clearInput() noexcept { input_=nullptr; }
+    void registerAll(lua_State* L){
+        lua_newtable(L);
+        bind(L,"spawn",guarded<spawn,true>);
+        bind(L,"destroy",guarded<destroy,true>);
+        bind(L,"position",guarded<position>);
+        bind(L,"set_velocity",guarded<velocity,true>);
+        bind(L,"find",guarded<find>);
+        bind(L,"camera",guarded<camera>);
+        bind(L,"light",guarded<light>);
+        bind(L,"create_camera",guarded<createCamera,true>);
+        bind(L,"create_light",guarded<createLight,true>);
+        bind(L,"set_active_camera",guarded<activeCamera,true>);
+        bind(L,"set_active_light",guarded<activeLight,true>);
+        bind(L,"set_position",guarded<setPosition,true>);
+        bind(L,"set_rotation",guarded<setRotation,true>);
+        bind(L,"forward",guarded<forward>);
+        bind(L,"set_mass",guarded<mass,true>);
+        bind(L,"set_material",guarded<material,true>);
+        bind(L,"set_camera",guarded<setCamera,true>);
+        bind(L,"set_light",guarded<setLight,true>);
+        lua_setglobal(L,"scene");
+        lua_newtable(L);
+        bind(L,"enabled",guarded<inputEnabled>);bind(L,"mouse_down",guarded<mouseDown>);
+        bind(L,"key_down",guarded<keyDown>);bind(L,"time",guarded<time>);
+        lua_setglobal(L,"input");
+    }
+private:
+    Scene& scene_;const Input* input_=nullptr;bool mouseBlocked_=true,keyboardBlocked_=true;
+    void bind(lua_State* L,const char* name,lua_CFunction fn){
+        lua_pushlightuserdata(L,this);lua_pushstring(L,name);lua_pushcclosure(L,fn,2);lua_setfield(L,-2,name);
+    }
+    static Scene& scene(lua_State* L) { return static_cast<SceneBindings*>(lua_touserdata(L,lua_upvalueindex(1)))->scene_; }
+    static Object::Id id(lua_State* L) { return static_cast<Object::Id>(luaL_checkinteger(L,1)); }
+    static glm::vec3 vector(lua_State* L,int first) {
+        return {static_cast<float>(luaL_checknumber(L,first)),static_cast<float>(luaL_checknumber(L,first+1)),static_cast<float>(luaL_checknumber(L,first+2))};
+    }
+    // No C++ exception may cross the Lua C boundary; errors return nil/false + message.
+    static int spawn(lua_State* L) {
+        const char* name=luaL_checkstring(L,1);
+        const auto p=vector(L,2);
+        const float size=static_cast<float>(luaL_optnumber(L,5,1));
+        try {
+            if(auto* object=scene(L).spawnPrefab(name,p,size)) { lua_pushinteger(L,static_cast<lua_Integer>(object->id())); return 1; }
+            lua_pushnil(L); lua_pushliteral(L,"Unknown prefab or unsupported scene.");
+        } catch(const std::exception& e) { lua_pushnil(L); lua_pushstring(L,e.what()); }
+        return 2;
+    }
+    static int destroy(lua_State* L) {
+        const auto value=id(L);
+        try { lua_pushboolean(L,scene(L).destroyObject(value)); return 1; }
+        catch(const std::exception& e) { lua_pushboolean(L,false); lua_pushstring(L,e.what()); return 2; }
+    }
+    static int position(lua_State* L) {
+        auto* object=scene(L).findObject(id(L));
+        if(!object) { lua_pushnil(L); return 1; }
+        const auto p=object->transform().position;
+        lua_pushnumber(L,p.x); lua_pushnumber(L,p.y); lua_pushnumber(L,p.z); return 3;
+    }
+    static int velocity(lua_State* L) {
+        const auto value=id(L); const auto v=vector(L,2);
+        auto* object=scene(L).findObject(value);
+        if(!object || !object->body) { lua_pushboolean(L,false); lua_pushliteral(L,"Object is unavailable."); return 2; }
+        try { object->body->SetVelocity(v); lua_pushboolean(L,true); return 1; }
+        catch(const std::exception& e) { lua_pushboolean(L,false); lua_pushstring(L,e.what()); return 2; }
+    }
+
+    static SceneBindings& self(lua_State* L) { return *static_cast<SceneBindings*>(lua_touserdata(L,lua_upvalueindex(1))); }
+    template<int(*Function)(lua_State*),bool RequireSuccess=false> static int guarded(lua_State* L) {
+        int count=0;
+        bool failed=false;
+        try {
+            count=Function(L);
+            // 兼容旧接口的 nil/false + 错误消息返回形式。
+            failed=count==2&&!lua_toboolean(L,-2)&&lua_type(L,-1)==LUA_TSTRING;
+            if(!failed&&RequireSuccess&&count==1&&!lua_toboolean(L,-1)) {
+                lua_pushliteral(L,"Operation failed: object or component is unavailable.");failed=true;
+            }
+        } catch(const std::exception& error) {
+            lua_pushstring(L,error.what());failed=true;
+        } catch(...) {
+            lua_pushliteral(L,"Unknown C++ exception.");failed=true;
+        }
+        // 已离开 catch，C++ 临时对象已析构，再交给 Lua 的错误机制。
+        if(failed)return luaL_error(L,"%s: %s",lua_tostring(L,lua_upvalueindex(2)),lua_tostring(L,-1));
+        return count;
+    }
+    static Object& object(lua_State* L) {
+        auto* value=scene(L).findObject(id(L));if(!value)throw std::runtime_error("Object is unavailable.");return *value;
+    }
+    static int success(lua_State* L){lua_pushboolean(L,true);return 1;}
+    static int identifier(lua_State* L,const Object* value){if(value)lua_pushinteger(L,static_cast<lua_Integer>(value->id()));else lua_pushnil(L);return 1;}
+    static int find(lua_State* L){
+        const char* name=luaL_checkstring(L,1);
+        for(const auto& value:scene(L).objects())if(value->name==name)return identifier(L,value.get());
+        return identifier(L,nullptr);
+    }
+    static int camera(lua_State* L){
+        auto* active=scene(L).camera();
+        for(const auto& value:scene(L).objects())if(active&&value->camera.get()==active)return identifier(L,value.get());
+        return identifier(L,nullptr);
+    }
+    static int light(lua_State* L){
+        auto* active=scene(L).light();
+        for(const auto& value:scene(L).objects())if(active&&value->light.get()==active)return identifier(L,value.get());
+        return identifier(L,nullptr);
+    }
+    static int createCamera(lua_State* L){
+        const char* name=luaL_optstring(L,1,"Camera");auto value=std::make_unique<Object>(name);
+        value->camera=std::make_unique<SceneCamera>();return identifier(L,&scene(L).addObject(std::move(value)));
+    }
+    static int createLight(lua_State* L){
+        const char* name=luaL_optstring(L,1,"Light");auto value=std::make_unique<Object>(name);
+        value->light=std::make_unique<DirectionalLight>();return identifier(L,&scene(L).addObject(std::move(value)));
+    }
+    static int activeCamera(lua_State* L){lua_pushboolean(L,scene(L).setActiveCamera(id(L)));return 1;}
+    static int activeLight(lua_State* L){lua_pushboolean(L,scene(L).setActiveLight(id(L)));return 1;}
+    static int setPosition(lua_State* L){
+        const auto value=id(L);const auto position=vector(L,2);
+        auto* item=scene(L).findObject(value);if(!item)throw std::runtime_error("Object is unavailable.");
+        auto transform=item->transform();transform.position=position;item->setTransform(transform);return success(L);
+    }
+    static int setRotation(lua_State* L){
+        const auto value=id(L);const auto rotation=vector(L,2);
+        auto* item=scene(L).findObject(value);if(!item)throw std::runtime_error("Object is unavailable.");
+        auto transform=item->transform();transform.rotationDegrees=rotation;item->setTransform(transform);return success(L);
+    }
+    static int forward(lua_State* L){
+        const auto& item=object(L);glm::vec3 direction;
+        if(item.camera)direction=item.camera->forward();
+        else if(item.light)direction=item.light->direction();
+        else direction=glm::normalize(glm::vec3(item.matrix()*glm::vec4(0,0,-1,0)));
+        lua_pushnumber(L,direction.x);lua_pushnumber(L,direction.y);lua_pushnumber(L,direction.z);return 3;
+    }
+    static int mass(lua_State* L){
+        const auto value=id(L);const float mass=static_cast<float>(luaL_checknumber(L,2));
+        auto* item=scene(L).findObject(value);if(!item||!item->body)throw std::runtime_error("Rigid body is unavailable.");
+        item->body->SetMass(mass);return success(L);
+    }
+    static int material(lua_State* L){
+        const auto value=id(L);const char* name=luaL_checkstring(L,2);
+        auto* item=scene(L).findObject(value);const auto* definition=MaterialLibrary::find(name);
+        if(!item||!item->meshRenderer||!definition)throw std::runtime_error("Object mesh or material is unavailable.");
+        auto& mesh=*item->meshRenderer;mesh.material=definition->settings;mesh.color=definition->color;mesh.surface=definition->surface;
+        return success(L);
+    }
+    static float numberField(lua_State* L,const char* key,float old,float low,float high){
+        lua_getfield(L,2,key);
+        if(lua_isnil(L,-1)){lua_pop(L,1);return old;}
+        if(lua_type(L,-1)!=LUA_TNUMBER)throw std::runtime_error(std::string("Expected number: ")+key);
+        const auto value=lua_tonumber(L,-1);lua_pop(L,1);
+        if(!std::isfinite(value)||value<low||value>high)throw std::runtime_error(std::string("Out of range: ")+key);
+        return static_cast<float>(value);
+    }
+    static glm::vec3 vectorField(lua_State* L,const char* key,glm::vec3 old,float low=-1e8f,float high=1e8f){
+        lua_getfield(L,2,key);if(lua_isnil(L,-1)){lua_pop(L,1);return old;}
+        if(!lua_istable(L,-1)||lua_rawlen(L,-1)!=3)throw std::runtime_error(std::string("Expected three numbers: ")+key);
+        for(int i=0;i<3;++i){
+            lua_rawgeti(L,-1,i+1);
+            if(lua_type(L,-1)!=LUA_TNUMBER)throw std::runtime_error("Invalid vector component.");
+            const auto value=lua_tonumber(L,-1);lua_pop(L,1);
+            if(!std::isfinite(value)||value<low||value>high)throw std::runtime_error("Vector component out of range.");
+            old[i]=static_cast<float>(value);
+        }
+        lua_pop(L,1);return old;
+    }
+    static int setCamera(lua_State* L){
+        const auto idValue=id(L);luaL_checktype(L,2,LUA_TTABLE);
+        auto* item=scene(L).findObject(idValue);if(!item||!item->camera)throw std::runtime_error("Camera is unavailable.");
+        auto value=*item->camera;
+        value.position=vectorField(L,"position",value.position);
+        value.yaw=numberField(L,"yaw",value.yaw,-1e8f,1e8f);value.pitch=numberField(L,"pitch",value.pitch,-89,89);
+        lua_getfield(L,2,"target");const bool hasTarget=!lua_isnil(L,-1);lua_pop(L,1);
+        if(hasTarget)value.lookAt(vectorField(L,"target",value.position+value.forward()));
+        value.fieldOfView=numberField(L,"fov",value.fieldOfView,1,120);
+        value.nearPlane=numberField(L,"near",value.nearPlane,.0001f,1e7f);
+        value.farPlane=numberField(L,"far",value.farPlane,.001f,1e8f);
+        value.moveSpeed=numberField(L,"move_speed",value.moveSpeed,0,10000);
+        if(value.farPlane<=value.nearPlane)throw std::runtime_error("far must be greater than near.");
+        *item->camera=value;return success(L);
+    }
+    static int setLight(lua_State* L){
+        const auto idValue=id(L);luaL_checktype(L,2,LUA_TTABLE);
+        auto* item=scene(L).findObject(idValue);if(!item||!item->light)throw std::runtime_error("Light is unavailable.");
+        auto value=*item->light;
+        value.azimuth=numberField(L,"azimuth",value.azimuth,-std::numeric_limits<float>::max(),std::numeric_limits<float>::max());
+        value.elevation=numberField(L,"elevation",value.elevation,-std::numeric_limits<float>::max(),std::numeric_limits<float>::max());
+        value.color=vectorField(L,"color",value.color,0,1);
+        value.intensity=numberField(L,"intensity",value.intensity,0,1000);*item->light=value;return success(L);
+    }
+    static int inputEnabled(lua_State* L){const auto& ctx=self(L);lua_pushboolean(L,ctx.input_&&ctx.input_->focused()&&!ctx.mouseBlocked_);return 1;}
+    static int mouseDown(lua_State* L){
+        const char* name=luaL_checkstring(L,1);int button;
+        if(std::string_view(name)=="left")button=GLFW_MOUSE_BUTTON_LEFT;
+        else if(std::string_view(name)=="middle")button=GLFW_MOUSE_BUTTON_MIDDLE;
+        else if(std::string_view(name)=="right")button=GLFW_MOUSE_BUTTON_RIGHT;
+        else throw std::runtime_error("Unknown mouse button.");
+        const auto& ctx=self(L);lua_pushboolean(L,ctx.input_&&ctx.input_->focused()&&!ctx.mouseBlocked_&&ctx.input_->mouseDown(button));return 1;
+    }
+    static int keyDown(lua_State* L){
+        const auto key=luaL_checkinteger(L,1);if(key<GLFW_KEY_SPACE||key>GLFW_KEY_LAST)throw std::runtime_error("Invalid GLFW key code.");
+        const auto& ctx=self(L);lua_pushboolean(L,ctx.input_&&ctx.input_->focused()&&!ctx.keyboardBlocked_&&ctx.input_->keyDown(static_cast<int>(key)));return 1;
+    }
+    static int time(lua_State* L){lua_pushnumber(L,glfwGetTime());return 1;}
+
+};
+} // namespace engine
