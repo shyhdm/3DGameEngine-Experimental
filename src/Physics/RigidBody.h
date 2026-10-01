@@ -57,7 +57,8 @@ private:
         if(desc.createCollisionShape && desc.generation.mode!=CollisionMode::None) {
             if(desc.generation.mode==CollisionMode::Authored) {
                 if(!desc.generatedHulls||desc.generatedHulls->empty())throw std::runtime_error("No authored collision proxies for this model node.");
-                for(const auto& hull:*desc.generatedHulls)state_->collisions->Attach(*actor_,BodyShape::ConvexMesh,size_,*material,hull,desc.generation.maxVertices,desc.collisionGPUData);
+                // Authored geometry is independent of the automatic-generation simplification limit.
+                for(const auto& hull:*desc.generatedHulls)state_->collisions->Attach(*actor_,BodyShape::ConvexMesh,size_,*material,hull,255,desc.collisionGPUData);
             } else if(desc.generation.mode==CollisionMode::Decomposition) {
                 const auto hulls=desc.generatedHulls?desc.generatedHulls:ConvexDecomposition::generate(desc.collisionVertices,desc.collisionIndices,desc.generation);
                 sourceDesc_.generatedHulls=hulls;

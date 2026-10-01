@@ -14,7 +14,7 @@ public:
             }
             ImGui::EndCombo();
         }
-        if(value.mode==CollisionMode::SingleConvex||value.mode==CollisionMode::Decomposition||value.mode==CollisionMode::Authored) {
+        if(value.mode==CollisionMode::SingleConvex||value.mode==CollisionMode::Decomposition) {
             ImGui::DragInt("凸包顶点上限",&value.maxVertices,1,4,255,"%d",ImGuiSliderFlags_AlwaysClamp);
             changed|=ImGui::IsItemDeactivatedAfterEdit();
         }
