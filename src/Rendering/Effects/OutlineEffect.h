@@ -26,6 +26,10 @@ public:
 
     void Draw(const Mesh& mesh, const Camera& camera, int width, int height, const glm::mat4& model)
     {
+        const std::array<std::pair<const Mesh*,glm::mat4>,1> meshes{{{&mesh,model}}};
+        DrawGroup(meshes,camera,width,height);
+    }
+    void DrawGroup(std::span<const std::pair<const Mesh*,glm::mat4>> meshes,const Camera& camera,int width,int height) {
         if (width <= 0 || height <= 0) return;
         State saved; // 即使发生异常，也恢复当前场景的渲染状态。
         glPolygonMode(GL_FRONT_AND_BACK,GL_FILL);
@@ -63,8 +67,7 @@ public:
         glEnable(GL_DEPTH_TEST);
         glDepthFunc(GL_LESS);
         shader.usePass("selection");
-        shader.setMatrix4("mvp", camera.projection(float(width) / height) * camera.view() * model);
-        mesh.draw();
+        for(const auto& [mesh,model]:meshes){shader.setMatrix4("mvp", camera.projection(float(width) / height) * camera.view() * model);mesh->draw();}
 
         gl::BindFramebuffer(0x8CA9, static_cast<GLuint>(saved.draw));
         gl::BindFramebuffer(0x8CA8, static_cast<GLuint>(saved.read));

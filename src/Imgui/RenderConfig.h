@@ -24,9 +24,28 @@ public:
             ImGui::EndDisabled();
         }
         ImGui::ColorEdit3("背景颜色",&settings.background.x,ImGuiColorEditFlags_NoInputs);
-        if(ImGui::Button("恢复默认")) settings=RenderSettings{};
+        if(ImGui::Button("恢复默认")) {
+            const auto previous=settings;settings=RenderSettings{};
+            settings.lightingModel=previous.lightingModel;settings.blinnPhong=previous.blinnPhong;settings.cookTorranceGGX=previous.cookTorranceGGX;
+        }
         ImGui::PopItemWidth();
         ImGui::PopID();
+    }
+    static void drawLighting(RenderSettings& settings) {
+        if(!ImGui::CollapsingHeader("光照配置")) return;
+        ImGui::PushID("LightingConfig");
+        ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x*0.60f);
+        int model=static_cast<int>(settings.lightingModel);
+        if(ImGui::Combo("光照模型",&model,"Lambert + Blinn-Phong\0Cook-Torrance GGX\0"))
+            settings.lightingModel=static_cast<LightingModel>(model);
+        auto& lighting=settings.lighting();
+        ImGui::SliderFloat("曝光（EV）",&lighting.exposureEV,-6,6,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+        ImGui::SliderFloat("环境光强度",&lighting.environmentStrength,0,4,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+        if(ImGui::Button("恢复默认")) {
+            RenderSettings defaults;defaults.lightingModel=settings.lightingModel;
+            lighting=defaults.lighting();
+        }
+        ImGui::PopItemWidth();ImGui::PopID();
     }
 };
 } // namespace engine

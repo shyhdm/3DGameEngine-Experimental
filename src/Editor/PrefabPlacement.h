@@ -2,10 +2,11 @@
 #include "Scene/Prefab.h"
 #include "Rendering/SceneRenderer.h"
 #include "Physics/MousePicker.h"
+#include "Editor/PlacementCollision.h"
 namespace engine {
 class PrefabPlacement final {
 public:
-    PrefabPlacement(Scene& scene,SceneRenderer& renderer):scene_(scene),renderer_(renderer){}
+    PrefabPlacement(Scene& scene,SceneRenderer&):scene_(scene){}
     void cancel() noexcept { prefabPreview_.reset(); }
     const Object* object() const noexcept { return prefabPreview_.get(); }
     void update(PhysicsWorld& physics) {
@@ -20,9 +21,9 @@ public:
         const auto origin=(*scene_.camera()).position;
         float distance=(*scene_.camera()).farPlane;
         glm::vec3 normal{0};
-        bool found=false;
-        for(const auto& object:scene_.objects()) if(object->meshRenderer)
-            found=renderer_.objectMesh(*object).raycast(SceneRenderer::objectMatrix(*object),origin,ray,distance,normal)||found;
+        physx::PxRaycastBuffer hit;
+        const bool found=physics.GetScene().raycast({origin.x,origin.y,origin.z},{ray.x,ray.y,ray.z},distance,hit)&&hit.hasBlock;
+        if(found){distance=hit.block.distance;normal={hit.block.normal.x,hit.block.normal.y,hit.block.normal.z};}
         if(!found) {
             // Continue placing over empty space instead of rejecting the drop.
             const float groundDistance=std::abs(ray.y)>1e-6f?-origin.y/ray.y:-1;
@@ -33,63 +34,32 @@ public:
             cancel();
             prefabPreview_=std::make_unique<Object>(prefab->instantiate(physics,glm::vec3{0},glm::vec3{1}));
             // Keep the preview out of simulation and ray queries, so it cannot hit itself.
-            prefabPreview_->body->SetSceneEnabled(false);
+            prefabPreview_->setSceneEnabled(false);
         }
         previewMouse_={x,y}; previewSize_={width,height};
         const glm::vec3 position=origin+ray*distance;
-        auto& body=*prefabPreview_->body;
-        body.SetEditorPosition(position);
-        // Use the preview's visible mesh support point, not its collision bounds.
-        const auto matrix=SceneRenderer::objectMatrix(*prefabPreview_);
-        float lowest=std::numeric_limits<float>::max();
-        for(const auto& vertex:renderer_.objectMesh(*prefabPreview_).vertices())
-            lowest=std::min(lowest,glm::dot(glm::vec3(matrix*glm::vec4(vertex.position,1))-position,normal));
-        body.SetEditorPosition(position+normal*(.005f-lowest));
+        moveTo(position);
+        float minimum=std::numeric_limits<float>::max();
+        prefabPreview_->forEachCollisionBody([&](const RigidBody& collider){minimum=std::min(minimum,collider.MinimumProjection(normal));});
+        if(std::isfinite(minimum)&&minimum!=std::numeric_limits<float>::max())
+            moveTo(position+normal*(glm::dot(position,normal)+clearance_-minimum));
         return true;
     }
     bool drop(PhysicsWorld& physics,std::string_view name,float x,float y,int width,int height) {
         if(!preview(physics,name,x,y,width,height)) return false;
-        // Resolve only the detached preview before enabling physical contacts.
-        auto& body=*prefabPreview_->body;
-        const auto initial=body.GetPosition();
-        bool clear=false,needsLift=false;
-        for(int attempt=0;attempt<24 && !needsLift;++attempt) {
-            clear=true;
-            for(const auto& owned:scene_.objects()) {
-                const auto& existing=*owned;
-                if(!existing.body)continue;
-                glm::vec3 correction{0};
-                if(!body.PlacementSeparation(*existing.body,correction)) continue;
-                clear=false;
-                const auto next=body.GetPosition()+correction;
-                if(!std::isfinite(next.x) || !std::isfinite(next.y) || !std::isfinite(next.z) || glm::length(next-initial)>1.0f) { needsLift=true; break; }
-                body.SetEditorPosition(next);
-            }
-            if(clear) break;
-        }
-        if(!clear) {
-            // A crowded corner may not converge. Lift above the overlapping column
-            // rather than rejecting placement or moving any existing object.
-            body.SetEditorPosition(initial);
-            const auto bounds=body.GetActor()->getWorldBounds(1.0f);
-            float lift=0;
-            for(const auto& owned:scene_.objects()) {
-                const auto& existing=*owned;
-                if(!existing.body)continue;
-                const auto other=existing.body->GetActor()->getWorldBounds(1.0f);
-                if(bounds.maximum.x<other.minimum.x || bounds.minimum.x>other.maximum.x ||
-                   bounds.maximum.z<other.minimum.z || bounds.minimum.z>other.maximum.z) continue;
-                lift=std::max(lift,other.maximum.y-bounds.minimum.y+.01f);
-            }
-            body.SetEditorPosition(initial+glm::vec3{0,lift,0});
-        }
-        body.SetSceneEnabled(true);
+        PlacementCollision::resolve(*prefabPreview_,scene_);
+        prefabPreview_->setSceneEnabled(true);
         auto* object=&scene_.addObject(std::move(prefabPreview_));
         scene_.selectObject(object);
         return true;
     }
 private:
-    Scene& scene_;SceneRenderer& renderer_;
+    static constexpr float clearance_=.01f;
+    Scene& scene_;
+    void moveTo(glm::vec3 position) {
+        prefabPreview_->body->SetEditorPosition(position);
+        if(prefabPreview_->assembly)prefabPreview_->assembly->sync();
+    }
     std::unique_ptr<Object> prefabPreview_;
     glm::vec2 previewMouse_{0};glm::ivec2 previewSize_{0};
 };

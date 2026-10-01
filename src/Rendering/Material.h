@@ -4,12 +4,20 @@
 #include <glm/glm.hpp>
 #include <map>
 #include <variant>
+#include <array>
+#include <memory>
 
 namespace engine {
 // 每个模板和实例各自持有参数，切换材质不修改模型或碰撞。
 struct MaterialSettings {
-    std::string name="Solid";
-    std::filesystem::path texture;
+    std::string id="material.standard";
+    std::string name="Standard";
+    std::array<std::shared_ptr<const std::vector<std::uint8_t>>,6> images{};
+    int metallicChannel=0,roughnessChannel=0;
+    bool doubleSided=false;
+    std::filesystem::path texture,normalTexture,metallicTexture,roughnessTexture,aoTexture,emissiveTexture;
+    glm::vec3 emissiveColor{1};
+    float normalScale=1,aoStrength=1,emissiveStrength=0;
     glm::vec2 tiling{1};
     float metallic=0,roughness=.3f,ambient=.2f,diffuse=.8f;
 };
@@ -23,6 +31,7 @@ public:
     void setTexture(const std::string& name,const Texture& texture,unsigned int unit) {
         textures_.insert_or_assign(name,TextureBinding{&texture,unit});
     }
+    void clearTexture(const std::string& name) { textures_.erase(name); }
     void use(const std::string& pass="Default") {
         shader_.usePass(pass);
         for (const auto& [name,value] : uniforms_) std::visit([&](const auto& v) { apply(name,v); },value);

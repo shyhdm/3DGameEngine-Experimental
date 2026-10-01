@@ -149,6 +149,12 @@ in VS_OUT
 
 uniform sampler2D baseTexture;
 uniform bool hasBaseTexture;
+uniform sampler2D normalTexture,metallicTexture,roughnessTexture,aoTexture,emissiveTexture;
+uniform bool hasNormalTexture,hasMetallicTexture,hasRoughnessTexture,hasAoTexture,hasEmissiveTexture;
+uniform float normalScale = 1.0;
+uniform float aoStrength = 1.0;
+uniform vec3 emissiveColor = vec3(1.0);
+uniform float emissiveStrength = 0.0;
 uniform vec2 textureTiling;
 uniform vec2 texturePatternCells;
 uniform sampler2D shadowMap;
@@ -167,12 +173,71 @@ uniform float shininess;
 uniform bool dynamicBatch;
 uniform float metallic;
 uniform float roughness;
+uniform int metallicChannel=0,roughnessChannel=0;
+// 0: Lambert + Blinn-Phong; 1: metallic-roughness Cook-Torrance GGX.
+uniform int lightingModel = 1;
+uniform float exposureEV = 0.76;
+uniform float environmentStrength = 0.60;
 
 out vec4 outputColor;
 
 vec3 SafeNormalize(vec3 value)
 {
     return value * inversesqrt(max(dot(value, value), 0.00000001));
+}
+
+vec3 SrgbToLinear(vec3 c)
+{
+    return mix(c/12.92,pow((c+0.055)/1.055,vec3(2.4)),step(vec3(0.04045),c));
+}
+vec3 LinearToSrgb(vec3 c)
+{
+    return mix(12.92*c,1.055*pow(c,vec3(1.0/2.4))-0.055,step(vec3(0.0031308),c));
+}
+float GeometryGGX(float cosine,float alpha2)
+{
+    return 2.0*cosine/max(cosine+sqrt(alpha2+(1.0-alpha2)*cosine*cosine),0.000001);
+}
+
+// Low-frequency sky/ground approximation; not a cubemap or prefiltered IBL.
+vec3 EnvironmentColor(float up)
+{
+    return mix(vec3(0.12,0.10,0.08),vec3(0.25,0.30,0.40),clamp(up*0.5+0.5,0.0,1.0));
+}
+vec3 EnvironmentLight(vec3 N,vec3 V,vec3 albedo,vec3 f0,float metal,float r)
+{
+    float nv=max(dot(N,V),0.0);
+    vec3 F=f0+(max(vec3(1.0-r),f0)-f0)*pow(1.0-nv,5.0);
+    vec3 diffuse=(1.0-F)*(1.0-metal)*albedo*EnvironmentColor(N.y)*max(ambientStrength,0.0);
+    vec3 R=reflect(-V,N);
+    vec3 reflected=mix(EnvironmentColor(R.y),EnvironmentColor(0.0),r*r);
+    vec3 specular=reflected*F*(1.0-0.5*r);
+    return (diffuse+specular)*max(environmentStrength,0.0);
+}
+vec3 DisplayColor(vec3 radiance)
+{
+    vec3 exposed=max(radiance,vec3(0.0))*exp2(clamp(exposureEV,-6.0,6.0));
+    return LinearToSrgb(exposed/(1.0+exposed));
+}
+
+vec3 MaterialNormal(vec3 N,vec2 uv)
+{
+    // Reconstruct a tangent frame from position/UV derivatives, including mirrored UVs.
+    vec3 dx=dFdx(i.worldPosition),dy=dFdy(i.worldPosition);
+    vec2 tx=dFdx(uv),ty=dFdy(uv);
+    float determinant=tx.x*ty.y-tx.y*ty.x;
+    if(!hasNormalTexture || abs(determinant)<1e-10) return N;
+    vec3 T=(dx*ty.y-dy*tx.y)/determinant;
+    vec3 B=(dy*tx.x-dx*ty.x)/determinant;
+    T-=N*dot(N,T);
+    if(dot(T,T)<1e-12 || dot(B,B)<1e-12) return N;
+    T=SafeNormalize(T);
+    float handedness=dot(cross(N,T),B)<0.0?-1.0:1.0;
+    B=cross(N,T)*handedness;
+    vec3 mapped=texture(normalTexture,uv).xyz*2.0-1.0;
+    mapped.xy*=max(normalScale,0.0);
+    if(dot(mapped,mapped)<1e-12) return N;
+    return SafeNormalize(mat3(T,B,N)*mapped);
 }
 
 float CalculateShadow(vec3 N, vec3 L)
@@ -214,66 +279,53 @@ float CalculateShadow(vec3 N, vec3 L)
 }
 void main()
 {
-    vec3 N = SafeNormalize(i.worldNormal);
-    if (!gl_FrontFacing) N = -N;
-
-    // lightDirection 是光线传播方向，L 指向光源。
-    vec3 L = SafeNormalize(-lightDirection);
-    vec3 V = SafeNormalize(cameraPosition - i.worldPosition);
-    vec3 H = SafeNormalize(L + V);
-
-    vec3 baseColor = max(materialColor * i.tint, vec3(0.0));
-    if (hasBaseTexture)
+    vec3 geometricNormal=SafeNormalize(i.worldNormal);
+    if(!gl_FrontFacing) geometricNormal=-geometricNormal;
+    vec2 uv=i.uv*textureTiling;
+    vec3 N=MaterialNormal(geometricNormal,uv);
+    vec3 L=SafeNormalize(-lightDirection);
+    vec3 V=SafeNormalize(cameraPosition-i.worldPosition);
+    vec3 H=SafeNormalize(L+V);
+    // Color, normal, AO and emissive maps are usable by either model.
+    vec3 albedo=SrgbToLinear(clamp(materialColor*i.tint,0.0,1.0));
+    if(hasBaseTexture) albedo*=SrgbToLinear(texture(baseTexture,uv).rgb);
+    float ao=hasAoTexture?mix(1.0,texture(aoTexture,uv).r,clamp(aoStrength,0.0,1.0)):1.0;
+    vec3 emission=SrgbToLinear(clamp(emissiveColor,0.0,1.0))*max(emissiveStrength,0.0);
+    if(hasEmissiveTexture) emission*=SrgbToLinear(texture(emissiveTexture,uv).rgb);
+    vec3 illumination=max(lightColor,vec3(0.0));
+    float nl=max(dot(N,L),0.0),nv=max(dot(N,V),0.0);
+    float nh=max(dot(N,H),0.0),vh=max(dot(V,H),0.0);
+    float shadow=CalculateShadow(geometricNormal,L);
+    if(lightingModel==0)
     {
-        vec2 uv = i.uv * textureTiling;
-        vec3 texColor = texture(baseTexture, uv).rgb;
-        baseColor *= texColor;
+        // Traditional Lambert diffuse + Blinn-Phong highlight. No metallic/roughness conversion.
+        float exponent=dynamicBatch?i.surface.y:shininess;
+        float strength=dynamicBatch?i.surface.x:specularStrength;
+        float highlight=nl>0.0?pow(nh,max(exponent,1.0)):0.0;
+        vec3 diffuse=max(diffuseStrength,0.0)*albedo*illumination*nl;
+        vec3 specular=max(strength,0.0)*highlight*illumination;
+        vec3 ambient=(max(ambientStrength,0.0)*albedo*illumination+
+                      EnvironmentLight(N,V,albedo,vec3(0.04),0.0,0.5))*ao;
+        outputColor=vec4(DisplayColor(ambient+(1.0-shadow)*(diffuse+specular)+emission),1.0);
+        return;
     }
-    vec3 illumination = max(lightColor, vec3(0.0));
-
-    vec3 ambient = max(ambientStrength, 0.0) * baseColor * illumination;
-
-    // 标准 Lambert 漫反射：背光面没有直接光。
-    float NdotL = max(dot(N, L), 0.0);
-    vec3 diffuse = max(diffuseStrength, 0.0) * NdotL * baseColor * illumination;
-
-    // Blinn-Phong 高光：光照面才产生高光，不乘物体底色。
-    float objectShininess = dynamicBatch ? i.surface.y : shininess;
-    float objectSpecular = dynamicBatch ? i.surface.x : specularStrength;
-    float highlight = NdotL > 0.0 ? pow(max(dot(N, H), 0.0), max(objectShininess, 1.0)) : 0.0;
-    vec3 specular = max(objectSpecular, 0.0) * highlight * illumination;
-
-    if (metallic > 0.0)
-    {
-        float metal = clamp(metallic, 0.0, 1.0);
-        float r = clamp(roughness, 0.08, 1.0);
-        float nv = max(dot(N, V), 0.0001);
-        float nh = max(dot(N, H), 0.0);
-        float vh = max(dot(V, H), 0.0);
-        vec3 f0 = mix(vec3(0.04), clamp(baseColor, 0.0, 1.0), metal);
-        vec3 F = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
-        float a2 = pow(r, 4.0);
-        float denominator = nh * nh * (a2 - 1.0) + 1.0;
-        float D = a2 / max(3.14159265 * denominator * denominator, 0.000001);
-        float k = (r + 1.0) * (r + 1.0) / 8.0;
-        float G = (nv / (nv * (1.0 - k) + k)) *
-                  (NdotL / max(NdotL * (1.0 - k) + k, 0.0001));
-        diffuse *= (1.0 - metal) * (1.0 - F);
-        specular = F * D * G / max(4.0 * nv, 0.0001) * illumination;
-
-        // Lightweight analytic sky/ground reflection, not a scene reflection map.
-        vec3 R = reflect(-V, N);
-        vec3 environment = mix(vec3(0.42, 0.44, 0.48), vec3(0.85, 0.94, 1.0),
-                               smoothstep(-0.3, 0.6, R.y));
-        float broadHighlight = pow(max(dot(R, normalize(vec3(-0.4, 0.8, 0.3))), 0.0),
-                                   mix(48.0, 3.0, r));
-        environment += vec3(0.8) * broadHighlight;
-        vec3 viewFresnel = f0 + (max(vec3(1.0 - r), f0) - f0) * pow(1.0 - nv, 5.0);
-        ambient = ambient * (1.0 - metal) + environment * viewFresnel * (1.0 - 0.4 * r);
-    }
-
-    float shadow = CalculateShadow(N,L);
-    outputColor = vec4(ambient + (1.0-shadow)*(diffuse+specular), 1.0);
+    float metal=clamp(metallic*(hasMetallicTexture?texture(metallicTexture,uv)[clamp(metallicChannel,0,3)]:1.0),0.0,1.0);
+    float r=clamp(roughness*(hasRoughnessTexture?texture(roughnessTexture,uv)[clamp(roughnessChannel,0,3)]:1.0),0.08,1.0);
+    vec3 f0=mix(vec3(0.04),albedo,metal);
+    vec3 F=f0+(1.0-f0)*pow(1.0-vh,5.0);
+    vec3 kD=(1.0-F)*(1.0-metal);
+    float alpha2=pow(r,4.0);
+    float denominator=nh*nh*(alpha2-1.0)+1.0;
+    float D=alpha2/(3.14159265*denominator*denominator);
+    float G=GeometryGGX(nv,alpha2)*GeometryGGX(nl,alpha2);
+    vec3 specular=D*G*F/max(4.0*nv*nl,0.000001);
+    vec3 direct=(kD*albedo/3.14159265+specular)*illumination*nl;
+    // AO affects ambient only; emissive is independent of light, shadows and AO.
+    vec3 ambientF=f0+(1.0-f0)*pow(1.0-nv,5.0);
+    vec3 ambient=max(ambientStrength,0.0)*(1.0-ambientF)*(1.0-metal)*albedo*illumination*ao;
+    ambient += EnvironmentLight(N,V,albedo,f0,metal,r)*ao;
+    vec3 linearColor=max(ambient+(1.0-shadow)*direct+emission,vec3(0.0));
+    outputColor=vec4(DisplayColor(linearColor),1.0);
 }
 
 #endif

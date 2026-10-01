@@ -22,6 +22,17 @@ public:
         if(object.meshRenderer->importedModel) return models_.Get(object.meshRenderer->importedModel);
         return object.meshRenderer->model==ModelType::Box?cube_:models_.Get(object.meshRenderer->model);
     }
+    template<class Visitor> void visitMeshes(const Object& object,Visitor&& visitor) {
+        if(object.assembly)object.assembly->sync();
+        const auto data=object.meshRenderer->importedModel;
+        if(data&&!data->parts.empty()) {
+            for(const auto& part:data->parts){const auto fallback=objectMatrix(object)*part.transform;
+                visitor(models_.Get(part.mesh),object.assembly?object.assembly->matrix(part.node,fallback):fallback,&part);}
+        } else visitor(objectMesh(object),objectMatrix(object),static_cast<const ImportedPart*>(nullptr));
+    }
+    bool raycastObject(const Object& object,glm::vec3 origin,glm::vec3 ray,float& distance,glm::vec3& normal) {
+        bool hit=false;visitMeshes(object,[&](const Mesh& mesh,const glm::mat4& matrix,const ImportedPart*){hit=mesh.raycast(matrix,origin,ray,distance,normal)||hit;});return hit;
+    }
     static glm::mat4 objectMatrix(const Object& object) {
         auto matrix=object.matrix();
         if(object.meshRenderer->groundSlab) {
@@ -40,7 +51,7 @@ public:
         }
         struct RenderStateGuard {
             GLint mode[2]{},depthFunc=GL_LESS,cullMode=GL_BACK,frontFace=GL_CCW;
-            GLboolean depth=glIsEnabled(GL_DEPTH_TEST),cull=glIsEnabled(GL_CULL_FACE),write=GL_TRUE;
+            GLboolean srgb=glIsEnabled(0x8DB9),depth=glIsEnabled(GL_DEPTH_TEST),cull=glIsEnabled(GL_CULL_FACE),write=GL_TRUE;
             GLfloat width=1;
             RenderStateGuard() {
                 glGetIntegerv(GL_POLYGON_MODE,mode); glGetIntegerv(GL_DEPTH_FUNC,&depthFunc);
@@ -48,6 +59,7 @@ public:
                 glGetBooleanv(GL_DEPTH_WRITEMASK,&write); glGetFloatv(GL_LINE_WIDTH,&width);
             }
             ~RenderStateGuard() {
+                if(srgb) glEnable(0x8DB9); else glDisable(0x8DB9);
                 glPolygonMode(GL_FRONT_AND_BACK,static_cast<GLenum>(mode[0]));
                 if(depth) glEnable(GL_DEPTH_TEST); else glDisable(GL_DEPTH_TEST);
                 if(cull) glEnable(GL_CULL_FACE); else glDisable(GL_CULL_FACE);
@@ -55,6 +67,10 @@ public:
             }
         } renderStateGuard;
         const auto& settings=scene_.renderSettings();
+        material_.set("lightingModel",static_cast<int>(settings.lightingModel));
+        material_.set("exposureEV",settings.lighting().exposureEV);
+        material_.set("environmentStrength",settings.lighting().environmentStrength);
+        glDisable(0x8DB9 /* FRAMEBUFFER_SRGB: shader encodes the final color */);
         glPolygonMode(GL_FRONT_AND_BACK,GL_FILL);
         glEnable(GL_DEPTH_TEST); glDepthFunc(GL_LESS); glDepthMask(GL_TRUE);
         const auto& cameraPosition=(*scene_.camera()).position;
@@ -89,8 +105,7 @@ public:
             for(const auto& owned:scene_.objects()) {
                 const auto& item=*owned;
                 if(!item.meshRenderer)continue;
-                const auto& mesh=objectMesh(item);
-                graphics_.DrawMesh(mesh,shader_,objectMatrix(item),viewProjection);
+                visitMeshes(item,[&](const Mesh& mesh,const glm::mat4& matrix,const ImportedPart*){graphics_.DrawMesh(mesh,shader_,matrix,viewProjection);});
             }
             return;
         }
@@ -99,8 +114,11 @@ public:
         if(scene_.wireframe()) physicsDebug_.Draw(physics,viewProjection);
         for(const auto& owned:scene_.objects()) if(scene_.selectedObject()==owned.get()&&owned->meshRenderer) {
             const auto& item=*owned;
-            const auto& mesh=objectMesh(item);
-            outline_.Draw(mesh,(*scene_.camera()),width,height,objectMatrix(item));
+            std::vector<std::pair<const Mesh*,glm::mat4>> meshes;
+            visitMeshes(item,[&](const Mesh& mesh,const glm::mat4& matrix,const ImportedPart* part){
+                if(scene_.selectedNode()==Scene::noNode||!part||part->node==scene_.selectedNode())meshes.emplace_back(&mesh,matrix);
+            });
+            outline_.DrawGroup(meshes,(*scene_.camera()),width,height);
             break;
         }
     }
@@ -122,12 +140,18 @@ private:
             objectStyle.textureTiling=item.meshRenderer->material.tiling;
             objectStyle.specularStrength=item.meshRenderer->surface.x;objectStyle.shininess=item.meshRenderer->surface.y;
             auto& material=material_;
-            material.set("hasBaseTexture",!item.meshRenderer->material.texture.empty());
-            if(!item.meshRenderer->material.texture.empty()) material.setTexture("baseTexture",materialTextures_.get(item.meshRenderer->material.texture),0);
-            material.set("materialColor",item.meshRenderer->color);
-            material.set("metallic",item.meshRenderer->material.metallic);material.set("roughness",item.meshRenderer->material.roughness);
-            material.set("ambientStrength",item.meshRenderer->material.ambient);material.set("diffuseStrength",item.meshRenderer->material.diffuse);
-            graphics_.DrawMesh(objectMesh(item),material,objectMatrix(item),viewProjection,pass,objectStyle);
+            visitMeshes(item,[&](const Mesh& mesh,const glm::mat4& matrix,const ImportedPart* part) {
+                const auto slotIndex=part?static_cast<std::size_t>(part-item.meshRenderer->importedModel->parts.data()):0;
+                const auto* slot=part&&slotIndex<item.meshRenderer->materialSlots.size()?&item.meshRenderer->materialSlots[slotIndex]:nullptr;
+                const auto& settings=slot?slot->material:(part?part->material:item.meshRenderer->material);
+                const auto color=part?(slot?slot->color:part->color)*item.meshRenderer->color:item.meshRenderer->color;
+                auto drawStyle=objectStyle;drawStyle.textureTiling=settings.tiling;
+                if(slot){drawStyle.specularStrength=slot->surface.x;drawStyle.shininess=slot->surface.y;}
+                materialTextures_.apply(material,settings,color);
+                const auto cull=glIsEnabled(GL_CULL_FACE);if(settings.doubleSided)glDisable(GL_CULL_FACE);
+                graphics_.DrawMesh(mesh,material,matrix,viewProjection,pass,drawStyle);
+                if(cull)glEnable(GL_CULL_FACE);
+            });
         };
         for(const auto& item:scene_.objects()) drawObject(*item);
         if(preview) drawObject(*preview);

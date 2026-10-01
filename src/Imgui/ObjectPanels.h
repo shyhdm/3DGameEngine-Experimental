@@ -13,22 +13,36 @@ class ObjectPanels final {
 public:
     static bool drawHierarchy(Scene* scene,const std::string& sceneName) {
         bool openProperties=false;
-        ImGui::TextWrapped("Scene: %s    Objects: %zu",scene?sceneName.c_str():"None",scene?scene->objectCount():std::size_t{0});
+        std::size_t count=scene?scene->objectCount():0;
+        if(scene)for(const auto& object:scene->objects())if(object->assembly)count+=object->assembly->parts().size();
+        ImGui::TextWrapped("Scene: %s    Objects: %zu",scene?sceneName.c_str():"None",count);
         ImGui::Separator();
         if(ImGui::BeginChild("HierarchyObjects",ImVec2(0,0))) {
             if(scene) {
                 auto* selected=scene->selectedObject();
                 const auto selectedId=selected?selected->id():0;
-                ImGuiListClipper clipper;
-                clipper.Begin(static_cast<int>(std::min(scene->objectCount(),static_cast<std::size_t>(std::numeric_limits<int>::max()))));
-                while(clipper.Step()) for(int i=clipper.DisplayStart;i<clipper.DisplayEnd;++i) {
-                    auto* object=scene->objectAt(static_cast<std::size_t>(i));
-                    if(!object) continue;
-                    const auto id=std::to_string(object->id());
+                for(const auto& owned:scene->objects()) {
+                    auto* object=owned.get();const auto id=std::to_string(object->id());
                     ImGui::PushID(id.c_str());
-                    if(ImGui::Selectable(object->name.c_str(),selectedId==object->id(),ImGuiSelectableFlags_AllowDoubleClick)) {
-                        scene->selectObject(object);
-                        openProperties=ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
+                    if(object->assembly) {
+                        const auto flags=ImGuiTreeNodeFlags_OpenOnArrow|ImGuiTreeNodeFlags_OpenOnDoubleClick|ImGuiTreeNodeFlags_SpanAvailWidth|
+                            ((selectedId==object->id()&&scene->selectedNode()==Scene::noNode)?ImGuiTreeNodeFlags_Selected:0);
+                        const bool open=ImGui::TreeNodeEx("Assembly",flags,"%s",object->name.c_str());
+                        if(ImGui::IsItemClicked()&&!ImGui::IsItemToggledOpen())scene->selectObject(object);
+                        if(ImGui::IsItemHovered()&&ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)){scene->selectObject(object);openProperties=true;}
+                        if(open) {
+                            auto& parts=object->assembly->parts();
+                            for(std::size_t j=0;j<parts.size();++j) {
+                                ImGui::PushID(static_cast<int>(j));
+                                if(hierarchyLeaf(parts[j].name.c_str(),selectedId==object->id()&&scene->selectedNode()==j)) {
+                                    scene->selectNode(object,j);openProperties=ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
+                                }
+                                ImGui::PopID();
+                            }
+                            ImGui::TreePop();
+                        }
+                    } else if(hierarchyLeaf(object->name.c_str(),selectedId==object->id())) {
+                        scene->selectObject(object);openProperties=ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
                     }
                     ImGui::PopID();
                 }
@@ -40,10 +54,52 @@ public:
     static void drawProperties(Scene* scene) {
         auto* object=scene?scene->selectedObject():nullptr;
         if(!object) ImGui::TextUnformatted("未选中对象");
-        else properties(*object);
+        else if(object->assembly&&scene->selectedNode()<object->assembly->parts().size()) {
+            const auto node=scene->selectedNode();auto& part=object->assembly->parts()[node];
+            object->assembly->sync();
+            ImGui::PushID(static_cast<int>(node));ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x*.60f);
+            ImGui::InputText("名称",&part.name);
+            readOnlyText("所属对象",object->name.c_str());
+            staticControl(scene,object);
+            bodyProperties(*part.body,false);
+            if(part.hinge) {
+                auto low=part.joint?part.joint->lowerDegrees():part.hinge->lowerDegrees;
+                auto high=part.joint?part.joint->upperDegrees():part.hinge->upperDegrees;
+                bool changed=editFloat("最小角度（度）",low,-179.f,high-.01f,.1f);
+                changed|=editFloat("最大角度（度）",high,low+.01f,179.f,.1f);
+                if(changed){part.hinge->lowerDegrees=low;part.hinge->upperDegrees=high;if(part.joint)part.joint->setLimits(low,high);}
+            }
+            materialSlots(*object,scene->renderSettings().lightingModel==LightingModel::CookTorranceGGX,node);
+            ImGui::PopItemWidth();ImGui::PopID();
+        } else properties(scene,*object,scene->renderSettings().lightingModel==LightingModel::CookTorranceGGX);
     }
 
 private:
+    inline static std::string staticError_;
+    static void staticControl(Scene* scene,Object* object) {
+        if(object&&object->body) {
+            const auto node=scene->selectedNode();
+            const bool child=object->assembly&&node<object->assembly->parts().size();
+            bool value=child?object->assembly->parts()[node].body->GetProperties().isStatic:object->body->GetProperties().isStatic;
+            readOnlyText("类型",!child&&object->assembly?"预制件组":(value?"静态刚体":"动态刚体"));
+            ImGui::BeginDisabled(object->meshRenderer&&object->meshRenderer->groundSlab);
+            if(ImGui::Checkbox("静态",&value)) {
+                try {
+                    if(child){scene->selectNode(object,node);object->assembly->setNodeStatic(node,value);}
+                    else {scene->selectObject(object);if(object->assembly)object->assembly->setStatic(value);else object->body->SetStatic(value);}
+                    staticError_.clear();
+                }catch(const std::exception& e){staticError_=e.what();}
+            }
+            ImGui::EndDisabled();
+            if(!staticError_.empty())ImGui::TextWrapped("%s",staticError_.c_str());
+        }
+    }
+    static bool hierarchyLeaf(const char* name,bool selected) {
+        const auto flags=ImGuiTreeNodeFlags_Leaf|ImGuiTreeNodeFlags_NoTreePushOnOpen|ImGuiTreeNodeFlags_SpanAvailWidth|
+            (selected?ImGuiTreeNodeFlags_Selected:0);
+        ImGui::TreeNodeEx("Object",flags,"%s",name);
+        return ImGui::IsItemClicked(ImGuiMouseButton_Left);
+    }
     static void beginReadOnly(const char* label) {
         ImGui::PushID(label);
         ImGui::BeginDisabled();
@@ -78,33 +134,53 @@ private:
         ImGui::SameLine(); ImGui::TextWrapped("%s",label);
         ImGui::PopID(); return changed && std::isfinite(value);
     }
-    static void properties(Object& object) {
+    static void bodyProperties(RigidBody& body,bool editablePose=true,bool anchor=false) {
+            ImGui::PushID("RigidBody");
+            auto p=body.GetProperties();
+            if(editablePose) {
+                if(editVector("位置",p.position)) body.SetPose(p.position,p.rotationDegrees);
+                if(editVector("旋转（度）",p.rotationDegrees,0.5f)) body.SetPose(p.position,p.rotationDegrees);
+            } else {readOnlyVector("位置",p.position);readOnlyVector("旋转（度）",p.rotationDegrees); }
+            readOnlyVector("缩放",p.scale);
+            if(!p.isStatic&&!anchor) {
+                if(editFloat("质量（kg）",p.mass,0.001f,1000000.0f,0.1f)) body.SetMass(p.mass);
+                if(editVector("线速度",p.velocity)) body.SetVelocity(p.velocity);
+                if(editVector("角速度（rad/s）",p.angularVelocity)) body.SetAngularVelocity(p.angularVelocity);
+                bool damping=editFloat("线性阻尼",p.linearDamping,0,1000);
+                damping|=editFloat("角阻尼",p.angularDamping,0,1000);
+                if(damping) body.SetDamping(p.linearDamping,p.angularDamping);
+                readOnlyText("状态",p.sleeping?"休眠":"活动");
+            }
+            if(!anchor) {
+            bool material=editFloat("静摩擦",p.staticFriction,0,1000);
+            material|=editFloat("动摩擦",p.dynamicFriction,0,1000);
+            material|=editFloat("恢复系数",p.restitution,0,1);
+            if(material) body.SetMaterial(p.staticFriction,p.dynamicFriction,p.restitution);
+            }
+            ImGui::PopID();
+        }
+    static void materialSlots(Object& object,bool pbr,std::size_t node=Scene::noNode) {
+        auto& mesh=*object.meshRenderer;
+        for(std::size_t i=0;i<mesh.materialSlots.size();++i) {
+            const auto& source=mesh.importedModel->parts[i];
+            if(node!=Scene::noNode&&source.node!=node)continue;
+            auto& slot=mesh.materialSlots[i];ImGui::PushID(static_cast<int>(i));
+            if(ImGui::TreeNodeEx("MaterialSlot",ImGuiTreeNodeFlags_DefaultOpen,"%s",source.material.name.c_str())) {
+                MaterialEditor::draw(slot.material,slot.color,slot.surface,pbr,&source);
+                ImGui::TreePop();
+            }
+            ImGui::PopID();
+        }
+    }
+    static void properties(Scene* scene,Object& object,bool pbr) {
         const auto id=std::to_string(object.id());
         ImGui::PushID(id.c_str());
         ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x*0.60f);
         ImGui::InputText("名称",&object.name);
         readOnlyText("ID",id.c_str());
         if(object.body) {
-            ImGui::PushID("RigidBody");
-            auto p=object.body->GetProperties();
-            readOnlyText("类型",p.isStatic?"静态刚体":"动态刚体");
-            if(editVector("位置",p.position)) object.body->SetPose(p.position,p.rotationDegrees);
-            if(editVector("旋转（度）",p.rotationDegrees,0.5f)) object.body->SetPose(p.position,p.rotationDegrees);
-            readOnlyVector("缩放",p.scale);
-            if(!p.isStatic) {
-                if(editFloat("质量（kg）",p.mass,0.001f,1000000.0f,0.1f)) object.body->SetMass(p.mass);
-                if(editVector("线速度",p.velocity)) object.body->SetVelocity(p.velocity);
-                if(editVector("角速度（rad/s）",p.angularVelocity)) object.body->SetAngularVelocity(p.angularVelocity);
-                bool damping=editFloat("线性阻尼",p.linearDamping,0,1000);
-                damping|=editFloat("角阻尼",p.angularDamping,0,1000);
-                if(damping) object.body->SetDamping(p.linearDamping,p.angularDamping);
-                readOnlyText("状态",p.sleeping?"休眠":"活动");
-            }
-            bool material=editFloat("静摩擦",p.staticFriction,0,1000);
-            material|=editFloat("动摩擦",p.dynamicFriction,0,1000);
-            material|=editFloat("恢复系数",p.restitution,0,1);
-            if(material) object.body->SetMaterial(p.staticFriction,p.dynamicFriction,p.restitution);
-            ImGui::PopID();
+            staticControl(scene,&object);
+            bodyProperties(*object.body,true,object.assembly!=nullptr);
         }
         if(object.camera) {
             ImGui::PushID("Camera");
@@ -144,7 +220,9 @@ private:
                 changed|=editVector("缩放",transform.scale);
                 if(changed)object.setTransform(transform);
             }
-            MaterialEditor::draw(mesh.material,mesh.color,mesh.surface);
+            if(mesh.importedModel&&!mesh.importedModel->parts.empty()) {
+                ImGui::ColorEdit3("整体颜色",&mesh.color.x,ImGuiColorEditFlags_Float);
+            } else MaterialEditor::draw(mesh.material,mesh.color,mesh.surface,pbr);
             ImGui::PopID();
         } else if(!object.body&&!object.camera&&!object.light) {
             readOnlyText("类型","对象");

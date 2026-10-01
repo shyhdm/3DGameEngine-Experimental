@@ -1,5 +1,6 @@
 #pragma once
 #include "Scene/Object.h"
+#include "Rendering/Models/GlbImporter.h"
 #include "Rendering/MaterialLibrary.h"
 #include <lua.hpp>
 #include <algorithm>
@@ -25,21 +26,66 @@ struct Prefab {
     physx::PxU16 maxVertices=64;
     int order=0;
     std::shared_ptr<const ModelData> imported;
+    PrefabPhysics physics;
+    std::vector<PrefabPhysics> nodePhysics;
+    std::vector<MaterialSlot> materialSlots;
+    std::string parameterModel;
+    void initializeParameters() {
+        if(parameterModel!=modelName)physics.collision.mode=imported?CollisionMode::SingleConvex:CollisionMode::Primitive;
+        if(imported)collision=BodyShape::ConvexMesh;
+        if(!imported||imported->parts.empty()){nodePhysics.clear();materialSlots.clear();parameterModel=modelName;return;}
+        if(parameterModel==modelName&&nodePhysics.size()==imported->nodes.size()&&materialSlots.size()==imported->parts.size())return;
+        parameterModel=modelName;nodePhysics.clear();materialSlots.clear();
+        for(const auto& node:imported->nodes) {
+            auto p=physics;p.density=density;const auto hinge=PrefabAssembly::hingeDescription(node,glm::vec3(1));
+            p.isStatic=isStatic&&!hinge;
+            p.collision.mode=node.collisionHulls.empty()?CollisionMode::SingleConvex:CollisionMode::Authored;
+            if(hinge){p.linearDamping=.05f;p.angularDamping=1.5f;p.lowerDegrees=hinge->lowerDegrees;p.upperDegrees=hinge->upperDegrees;}
+            nodePhysics.push_back(p);
+        }
+        for(const auto& part:imported->parts)materialSlots.push_back({part.material,part.color,surface});
+    }
+    void setStatic(bool value) {
+        if(groundSlab)return;initializeParameters();isStatic=value;
+        for(std::size_t i=0;i<nodePhysics.size();++i)if(!value||!PrefabAssembly::hingeDescription(imported->nodes[i],glm::vec3(1)))nodePhysics[i].isStatic=value;
+    }
+    // Shared source for physics, background cooking and the collision preview.
+    void collisionInput(int node,std::vector<glm::vec3>& points,std::vector<std::uint32_t>& indices) const {
+        glm::mat3 transform{1};ModelData primitive;const ModelData* data=imported.get();
+        if(node>=0) {
+            const auto& part=imported->nodes.at(static_cast<std::size_t>(node));data=part.mesh.get();
+            if(!PrefabAssembly::hingeDescription(part,glm::vec3(1)))transform=glm::mat3(part.transform);
+        } else if(!data) {
+            primitive=ModelBuilder::Create(groundSlab||model==ModelType::Plane?ModelType::Box:model);
+            if(!groundSlab&&model==ModelType::Plane)for(auto& vertex:primitive.vertices)vertex.position.y=vertex.position.y*.04f-.02f;
+            data=&primitive;
+        }
+        points.clear();points.reserve(data->vertices.size());
+        for(const auto& vertex:data->vertices)points.push_back(transform*vertex.position);
+        indices=data->indices;
+        if(indices.empty()){indices.resize(points.size());for(std::size_t i=0;i<indices.size();++i)indices[i]=static_cast<std::uint32_t>(i);}
+    }
     Object instantiate(PhysicsWorld& world,glm::vec3 position,glm::vec3 scale) const {
         RigidBodyDesc desc;
-        desc.shape=collision; desc.position=position; desc.size=scale;
+        desc.shape=imported?BodyShape::ConvexMesh:collision; desc.position=position; desc.size=scale;
+        desc.generation=physics.collision;desc.generation.maxVertices=maxVertices;
+        desc.primitiveCollision=!imported;
         desc.density=density; desc.isStatic=isStatic; desc.collisionMaxVertices=maxVertices;
         if(groundSlab) {
             desc.isStatic=true; desc.position.y-=.5f; desc.size={scale.x,1,scale.z};
         }
-        if(collision==BodyShape::ConvexMesh) {
-            const auto data=imported?imported:std::make_shared<ModelData>(ModelBuilder::Create(model));
-            desc.collisionVertices.reserve(data->vertices.size());
-            for(const auto& vertex:data->vertices) desc.collisionVertices.push_back(vertex.position);
-        }
+        const bool assembly=imported&&!imported->parts.empty();
+        if(assembly) {
+            desc=PrefabAssembly::rootDescription(std::move(desc));
+        } else collisionInput(-1,desc.collisionVertices,desc.collisionIndices);
         Object object(world,desc,model,color,name);
         object.meshRenderer->groundSlab=groundSlab; object.meshRenderer->importedModel=imported;
         object.meshRenderer->modelLabel=modelName; object.meshRenderer->surface=surface; object.meshRenderer->material=material;
+        if(assembly) {
+            object.meshRenderer->materialSlots=materialSlots;
+            if(materialSlots.empty())for(const auto& part:imported->parts)object.meshRenderer->materialSlots.push_back({part.material,part.color,surface});
+        } else physics.apply(*object.body);
+        if(assembly)object.assembly=std::make_unique<PrefabAssembly>(world,*object.body,*imported,scale,density,nodePhysics);
         return object;
     }
     static const std::vector<Prefab>& all() { return entries(); }
@@ -62,12 +108,15 @@ struct Prefab {
                 auto path=std::filesystem::u8path(draft.modelName);
                 auto extension=path.extension().string();
                 std::transform(extension.begin(),extension.end(),extension.begin(),[](unsigned char c){return static_cast<char>(std::tolower(c));});
-                if(extension!=".obj") throw std::runtime_error("Choose a built-in model or an OBJ path.");
-                draft.imported=std::make_shared<ModelData>(ModelImporter::LoadObj(assets_/path));
+                if(extension!=".obj"&&extension!=".glb") throw std::runtime_error("Choose a built-in model, OBJ or GLB path.");
+                draft.imported=std::make_shared<ModelData>(extension==".glb"?GlbImporter::Load(assets_/path):ModelImporter::LoadObj(assets_/path));
                 draft.model=ModelType::Imported;
             }
         }
         if(draft.model!=ModelType::Plane || draft.collision!=BodyShape::Box) draft.groundSlab=false;
+        draft.physics.collision.maxVertices=draft.maxVertices;
+        draft.initializeParameters();draft.physics.validate();
+        for(const auto& p:draft.nodePhysics)p.validate();
         return draft;
     }
     static void load(const std::filesystem::path& path,const std::filesystem::path& assets) {
@@ -87,6 +136,10 @@ struct Prefab {
         if(it==candidate.end()) candidate.push_back(std::move(draft)); else *it=std::move(draft);
         // Validate in memory; saving never writes or replaces configuration files.
         auto verified=parse(serialize(candidate),assets_);
+        for(auto& value:verified)for(const auto& source:candidate)if(value.templateId==source.templateId) {
+            source.physics.validate();for(const auto& p:source.nodePhysics)p.validate();
+            value.physics=source.physics;value.nodePhysics=source.nodePhysics;value.materialSlots=source.materialSlots;value.parameterModel=source.parameterModel;value.initializeParameters();
+        }
         auto effective=merge(defaults_,verified);
         overrides_=std::move(verified);entries()=std::move(effective);
     }
@@ -113,6 +166,9 @@ private:
         }
         return result+'\"';
     }
+    static std::string utf8Path(const std::filesystem::path& path) {
+        const auto text=path.generic_u8string();return {reinterpret_cast<const char*>(text.data()),text.size()};
+    }
     static std::string serialize(const std::vector<Prefab>& values) {
         const char* shapes[]={"Box","Sphere","Plane","Cylinder","Cone","Capsule","Torus","ConvexMesh"};
         std::ostringstream out;out.imbue(std::locale::classic());out<<std::setprecision(9)<<"-- Runtime prefab values.\nreturn {\n";
@@ -121,7 +177,12 @@ private:
             if(shape>=std::size(shapes)) throw std::runtime_error("Invalid collision shape.");
             out<<"  ["<<quote(p.templateId)<<"] = { name="<<quote(p.name)<<", model="<<quote(p.modelName)<<", collision="<<quote(shapes[shape])
                <<", order="<<p.order<<", density="<<p.density<<", static="<<(p.isStatic?"true":"false")<<", groundSlab="<<(p.groundSlab?"true":"false")
-               <<", material="<<quote(p.material.name)
+               <<", material="<<quote(p.material.id)
+               <<", texture="<<quote(utf8Path(p.material.texture))<<", normalTexture="<<quote(utf8Path(p.material.normalTexture))
+               <<", metallicTexture="<<quote(utf8Path(p.material.metallicTexture))<<", roughnessTexture="<<quote(utf8Path(p.material.roughnessTexture))
+               <<", aoTexture="<<quote(utf8Path(p.material.aoTexture))<<", emissiveTexture="<<quote(utf8Path(p.material.emissiveTexture))
+               <<", normalScale="<<p.material.normalScale<<", aoStrength="<<p.material.aoStrength<<", emissiveStrength="<<p.material.emissiveStrength
+               <<", emissiveColor={"<<p.material.emissiveColor.x<<","<<p.material.emissiveColor.y<<","<<p.material.emissiveColor.z<<"}"
                <<", metallic="<<p.material.metallic<<", roughness="<<p.material.roughness<<", ambient="<<p.material.ambient<<", diffuse="<<p.material.diffuse
                <<", tilingX="<<p.material.tiling.x<<", tilingY="<<p.material.tiling.y
                <<", maxVertices="<<p.maxVertices<<", specular="<<p.surface.x<<", shininess="<<p.surface.y<<", color={"<<p.color.x<<","<<p.color.y<<","<<p.color.z<<"} },\n";
@@ -166,10 +227,10 @@ private:
                     auto modelPath=std::filesystem::u8path(entry.modelName);
                     auto extension=modelPath.extension().string();
                     std::transform(extension.begin(),extension.end(),extension.begin(),[](unsigned char c){return static_cast<char>(std::tolower(c));});
-                    if(extension!=".obj") throw std::runtime_error("Model must be a built-in shape or OBJ file.");
+                    if(extension!=".obj"&&extension!=".glb") throw std::runtime_error("Model must be a built-in shape, OBJ or GLB file.");
                     modelPath=std::filesystem::absolute(assets/modelPath).lexically_normal();
                     auto& data=models[modelPath];
-                    if(!data) data=std::make_shared<ModelData>(ModelImporter::LoadObj(modelPath));
+                    if(!data) data=std::make_shared<ModelData>(extension==".glb"?GlbImporter::Load(modelPath):ModelImporter::LoadObj(modelPath));
                     entry.imported=data; entry.model=ModelType::Imported;
                 }
                 const std::pair<const char*,BodyShape> shapes[]={{"Box",BodyShape::Box},{"Plane",BodyShape::Plane},{"Sphere",BodyShape::Sphere},
@@ -187,18 +248,17 @@ private:
                 entry.groundSlab=boolean(L,"groundSlab",boolean(L,"checkerGround",false));
                 if(entry.groundSlab && (entry.model!=ModelType::Plane || entry.collision!=BodyShape::Box))
                     throw std::runtime_error("groundSlab requires Plane model and Box collision.");
-                std::string materialName=entry.groundSlab?"Checkerboard":"Solid";
+                std::string materialName=entry.groundSlab?"material.checkerboard":"material.standard";
                 lua_getfield(L,-1,"material");
                 if(!lua_isnil(L,-1)) {
-                    if(lua_type(L,-1)!=LUA_TSTRING) throw std::runtime_error("material must be a material name.");
+                    if(lua_type(L,-1)!=LUA_TSTRING) throw std::runtime_error("material must be a stable material id.");
                     std::size_t length=0;const char* text=lua_tolstring(L,-1,&length);materialName.assign(text,length);
                 }
                 lua_pop(L,1);
                 const auto* definition=MaterialLibrary::find(materialName,materials);
-                if(!definition) throw std::runtime_error("Unknown material: "+materialName);
+                if(!definition) throw std::runtime_error("Unknown material id: "+materialName);
                 entry.material=definition->settings;entry.color=definition->color;entry.surface=definition->surface;
-                entry.material.metallic=number(L,"metallic",entry.material.metallic,0,1);
-                entry.material.roughness=number(L,"roughness",entry.material.roughness,.08f,1);
+                MaterialLibrary::readSettings(L,assets,entry.material);
                 entry.material.ambient=number(L,"ambient",entry.material.ambient,0,2);
                 entry.material.diffuse=number(L,"diffuse",entry.material.diffuse,0,2);
                 entry.material.tiling={number(L,"tilingX",entry.material.tiling.x,.001f,10000),number(L,"tilingY",entry.material.tiling.y,.001f,10000)};
@@ -216,6 +276,7 @@ private:
                 }
                 lua_pop(L,1);
             } catch(const std::exception& e) { throw std::runtime_error("Prefab "+entry.name+": "+e.what()); }
+            entry.initializeParameters();
             loaded.push_back(std::move(entry)); lua_pop(L,1);
         }
         std::sort(loaded.begin(),loaded.end(),[](const Prefab& a,const Prefab& b){return a.order==b.order?a.name<b.name:a.order<b.order;});

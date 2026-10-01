@@ -1,5 +1,6 @@
 #pragma once
 #include "Physics/RigidBody.h"
+#include "Scene/PrefabAssembly.h"
 #include "Scene/Components.h"
 #include "Tools/Camera.h"
 #include "Rendering/Lights/DirectionalLight.h"
@@ -73,5 +74,16 @@ public:
     std::unique_ptr<RigidBody> body;
     std::unique_ptr<SceneCamera> camera;
     std::unique_ptr<DirectionalLight> light;
+    std::unique_ptr<PrefabAssembly> assembly; // Destroy joints before the root body.
+    template<class Visitor> void forEachCollisionBody(Visitor&& visitor) const {
+        if(assembly){for(const auto& part:assembly->parts())visitor(*part.body);}
+        else if(body)visitor(*body);
+    }
+    bool ownsActor(const physx::PxRigidActor* actor)const { return body&&(body->GetActor()==actor||(assembly&&assembly->owns(actor))); }
+    void setSceneEnabled(bool enabled) {
+        if(!enabled&&assembly)assembly->setEnabled(false);
+        if(body)body->SetSceneEnabled(enabled);
+        if(enabled&&assembly)assembly->setEnabled(true);
+    }
 };
 } // namespace engine

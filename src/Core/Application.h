@@ -86,6 +86,13 @@ public:
                         scene.handleInput(input_,imgui_.capturesMouse());
                     });
                 if (render) render(static_cast<float>(now), width, height);
+                if(auto* scene=scenes_.current();showDebug_ && scene && scene->camera()) {
+                    const auto* viewport=ImGui::GetMainViewport();
+                    const ImVec2 center{viewport->Pos.x+viewport->Size.x*.5f,viewport->Pos.y+viewport->Size.y*.5f};
+                    const float dpi=ImGui::GetStyle().FontScaleDpi;
+                    auto* draw=ImGui::GetBackgroundDrawList();
+                    draw->AddCircleFilled(center,2.f*dpi,IM_COL32(255,255,255,110),16);
+                }
                 imgui_.render();
             } catch (...) { imgui_.cancelFrame(); releaseActiveCamera(); throw; }
             const auto presentBegin=std::chrono::steady_clock::now();
@@ -128,7 +135,10 @@ private:
     void updateSceneCamera(Scene& scene,float deltaTime) {
         SceneCamera* camera=scene.camera();
         if (camera!=activeCamera_) { releaseActiveCamera(); activeCamera_=camera; }
-        if (camera) camera->update(input_,deltaTime,imgui_.capturesMouse()||scene.manipulatingObject(),imgui_.capturesKeyboard()||scene.manipulatingObject());
+        if (camera) camera->update(input_,deltaTime,imgui_.capturesMouse()||scene.manipulatingObject(),imgui_.capturesKeyboard()||scene.manipulatingObject(),!debugPanel_.physicsSettings().middleLaunch,[&scene,camera] {
+            float distance=camera->farPlane;
+            return scene.raycastSurface(camera->position,camera->forward(),distance)?distance:0.f;
+        });
         else releaseActiveCamera();
     }
     void releaseActiveCamera() noexcept {

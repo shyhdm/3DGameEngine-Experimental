@@ -96,9 +96,12 @@ private:
         }
     }
 };
-inline physx::PxFilterFlags Filter(physx::PxFilterObjectAttributes a,physx::PxFilterData,
-                                  physx::PxFilterObjectAttributes b,physx::PxFilterData,
+inline physx::PxFilterFlags Filter(physx::PxFilterObjectAttributes a,physx::PxFilterData fa,
+                                  physx::PxFilterObjectAttributes b,physx::PxFilterData fb,
                                   physx::PxPairFlags& flags,const void*,physx::PxU32) {
+    // A family may exclude contacts against its static supports while retaining external contacts.
+    if((fa.word0||fa.word1)&&fa.word0==fb.word0&&fa.word1==fb.word1&&(fa.word2||fb.word2))
+        return physx::PxFilterFlag::eSUPPRESS;
     if(physx::PxFilterObjectIsTrigger(a) || physx::PxFilterObjectIsTrigger(b))
         flags=physx::PxPairFlag::eTRIGGER_DEFAULT;
     else flags=physx::PxPairFlag::eCONTACT_DEFAULT | physx::PxPairFlag::eDETECT_CCD_CONTACT;
@@ -159,7 +162,7 @@ public:
             for(physx::PxU32 j=0;j<shapeCount;++j) {
                 const auto* shape=shapes[j];
                 if(shape->getFlags().isSet(physx::PxShapeFlag::eSIMULATION_SHAPE))
-                    visitor(shape->getGeometry(),actor->getGlobalPose()*shape->getLocalPose());
+                    visitor(shape->getGeometry(),actor->getGlobalPose()*shape->getLocalPose(),actor->is<physx::PxRigidStatic>()!=nullptr);
             }
         }
     }

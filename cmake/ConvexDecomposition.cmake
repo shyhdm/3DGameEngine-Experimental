@@ -1,0 +1,10 @@
+# Reuse the V-HACD sources shipped with the already configured PhysX/Blast SDK.
+set(ENGINE_VHACD_ROOT "${PHYSX_ROOT}/../blast/source/sdk/extensions/authoring/VHACD" CACHE PATH "V-HACD source directory")
+if(NOT EXISTS "${ENGINE_VHACD_ROOT}/public/VHACD.h")
+    message(FATAL_ERROR "V-HACD sources missing. Set ENGINE_VHACD_ROOT to the SDK's VHACD directory.")
+endif()
+file(GLOB _vhacd_sources CONFIGURE_DEPENDS "${ENGINE_VHACD_ROOT}/src/*.cpp")
+add_library(engine_convex_decomposition STATIC ${_vhacd_sources})
+target_include_directories(engine_convex_decomposition PUBLIC "${ENGINE_VHACD_ROOT}/public" PRIVATE "${ENGINE_VHACD_ROOT}/inc")
+target_compile_features(engine_convex_decomposition PUBLIC cxx_std_11)
+set_target_properties(engine_convex_decomposition PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")

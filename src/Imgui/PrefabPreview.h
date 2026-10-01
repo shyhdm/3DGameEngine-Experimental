@@ -1,6 +1,8 @@
 #pragma once
 #include "Rendering/Preview/PrefabPreviewRenderer.h"
 #include "Imgui/MaterialEditor.h"
+#include "Imgui/CollisionEditor.h"
+#include "Imgui/PrefabPhysicsEditor.h"
 #include <imgui.h>
 #include <imgui_stdlib.h>
 #include <cfloat>
@@ -9,10 +11,10 @@ namespace engine {
 class PrefabPreview final {
 public:
     void open(const Prefab& prefab) {
-        draft_=prefab;open_=true;center_=true;refresh_=true;error_.clear();
-        yaw_=.6f;pitch_=.3f;zoom_=1;
+        draft_=prefab;draft_.initializeParameters();selectedNode_=-1;open_=true;center_=true;refresh_=true;error_.clear();
+        yaw_=.6f;pitch_=.3f;zoom_=1;collisionJobs_.clear();
     }
-    void draw() {
+    void draw(LightingModel lighting=LightingModel::CookTorranceGGX,float exposureEV=0.76f,float environmentStrength=0.60f) {
         if(!open_)return;
         const auto* viewport=ImGui::GetMainViewport();
         const float dpi=ImGui::GetStyle().FontScaleDpi;
@@ -29,21 +31,48 @@ public:
                 ImGui::TableSetupColumn("Parameters",ImGuiTableColumnFlags_WidthStretch,1.f);
                 ImGui::TableNextColumn();
                 if(ImGui::BeginChild("PreviewView",ImVec2(0,0))) {
-                    ImGui::TextWrapped("模型资源：%s",draft_.modelName.c_str());
+                    const float controls=ImGui::GetFrameHeight()*3+ImGui::CalcTextSize("地面线框只显示碰撞网格").x+ImGui::GetStyle().ItemInnerSpacing.x*3+ImGui::GetStyle().ItemSpacing.x*2;
+                    const float headerHeight=std::max(ImGui::GetTextLineHeightWithSpacing()*3,ImGui::GetFrameHeightWithSpacing()*2);
+                    const float leftWidth=std::max(1.f,ImGui::GetContentRegionAvail().x-controls-ImGui::GetStyle().ItemSpacing.x);
+                    if(ImGui::BeginChild("ModelInformation",ImVec2(leftWidth,headerHeight),ImGuiChildFlags_None,ImGuiWindowFlags_NoScrollbar|ImGuiWindowFlags_NoScrollWithMouse)) {
+                        ImGui::Text("模型资源：%s",draft_.modelName.c_str());
+                        if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",draft_.modelName.c_str());
+                        if(renderer_) {
+                            ImGui::Text("顶点数：%zu    三角形数：%zu",renderer_->vertices(),renderer_->triangles());
+                            ImGui::SameLine();
+                            const auto count=renderer_->collisionTriangles();
+                            if(count)ImGui::Text("碰撞网格三角形数：%zu",*count);
+                            else ImGui::TextUnformatted("碰撞网格三角形数：—");
+                            if(ImGui::IsItemHovered())ImGui::SetTooltip("统计碰撞网格表面的三角形；方盒计 12，球体和胶囊等解析形状不计入。" );
+                            const auto d=renderer_->dimensions();ImGui::Text("尺寸：%.3f × %.3f × %.3f",d.x,d.y,d.z);
+                        }
+                    }
+                    ImGui::EndChild();ImGui::SameLine();
+                    if(ImGui::BeginChild("PreviewDisplayOptions",ImVec2(controls,headerHeight),ImGuiChildFlags_None,ImGuiWindowFlags_NoScrollbar|ImGuiWindowFlags_NoScrollWithMouse)) {
+                        ImGui::Checkbox("地面",&showGround_);ImGui::SameLine();ImGui::Checkbox("线框",&wireframe_);ImGui::SameLine();
+                        const float collisionX=ImGui::GetCursorPosX();
+                        ImGui::Checkbox("碰撞网格",&showCollision_);
+                        if(!showCollision_)collisionOnly_=false;
+                        ImGui::SetCursorPosX(collisionX);ImGui::BeginDisabled(!showCollision_);
+                        ImGui::Checkbox("只显示碰撞网格",&collisionOnly_);ImGui::EndDisabled();
+                    }
+                    ImGui::EndChild();
                     if(renderer_) {
-                        ImGui::Text("顶点数：%zu    三角形数：%zu",renderer_->vertices(),renderer_->triangles());
-                        const auto d=renderer_->dimensions();ImGui::Text("尺寸：%.3f × %.3f × %.3f",d.x,d.y,d.z);
+                        if(showCollision_&&!renderer_->collisionError().empty())ImGui::TextWrapped("%s",renderer_->collisionError().c_str());
                         const auto size=ImGui::GetContentRegionAvail();
                         if(size.x>1 && size.y>1) {
                             const auto position=ImGui::GetCursorScreenPos();
-                            ImGui::InvisibleButton("OrbitModel",size,ImGuiButtonFlags_MouseButtonLeft|ImGuiButtonFlags_MouseButtonRight);
-                            if(ImGui::IsItemActive() && (ImGui::IsMouseDragging(ImGuiMouseButton_Left,0)||ImGui::IsMouseDragging(ImGuiMouseButton_Right,0))) {
-                                const auto delta=ImGui::GetIO().MouseDelta;yaw_-=delta.x*.009f;pitch_=std::clamp(pitch_+delta.y*.009f,-1.35f,1.35f);
+                            ImGui::InvisibleButton("OrbitModel",size,ImGuiButtonFlags_MouseButtonLeft|ImGuiButtonFlags_MouseButtonRight|ImGuiButtonFlags_MouseButtonMiddle);
+                            if(ImGui::IsItemActive() && (ImGui::IsMouseDragging(ImGuiMouseButton_Left,0)||ImGui::IsMouseDragging(ImGuiMouseButton_Right,0)||ImGui::IsMouseDragging(ImGuiMouseButton_Middle,0))) {
+                                const auto delta=ImGui::GetIO().MouseDelta;
+                                const float turn=glm::radians(360.f);
+                                yaw_=std::remainder(yaw_-delta.x*.009f,turn);
+                                pitch_=std::remainder(pitch_+delta.y*.009f,turn);
                             }
-                            if(ImGui::IsItemHovered()) zoom_=std::clamp(zoom_*std::exp(-ImGui::GetIO().MouseWheel*.12f),.45f,4.f);
+                            if(ImGui::IsItemHovered()) zoom_=std::clamp(zoom_*std::exp(-ImGui::GetIO().MouseWheel*.12f),.15f,4.f);
                             try {
                                 const auto scale=ImGui::GetIO().DisplayFramebufferScale;
-                                const auto texture=renderer_->render(draft_,static_cast<int>(size.x*scale.x),static_cast<int>(size.y*scale.y),yaw_,pitch_,zoom_);
+                                const auto texture=renderer_->render(draft_,static_cast<int>(size.x*scale.x),static_cast<int>(size.y*scale.y),yaw_,pitch_,zoom_,lighting,exposureEV,environmentStrength,showGround_,wireframe_,showCollision_,!ImGui::IsAnyItemActive(),collisionOnly_);
                                 ImGui::GetWindowDrawList()->AddImage(ImTextureRef(static_cast<ImTextureID>(texture)),position,ImVec2(position.x+size.x,position.y+size.y),ImVec2(0,1),ImVec2(1,0));
                             } catch(const std::exception& e) {error_="预览绘制失败，请检查模型资源。";std::fprintf(stderr,"Preview: %s\n",e.what());}
                         }
@@ -62,30 +91,62 @@ public:
                         if(modelIndex<7){draft_.modelName=Object::ModelName(static_cast<ModelType>(modelIndex));refresh_=true;}
                         else {draft_.model=ModelType::Imported;draft_.modelName="Models/";refresh_=false;error_.clear();}
                     }
-                    int collision=static_cast<int>(draft_.collision);
-                    if(ImGui::Combo("碰撞形状",&collision,"方盒\0球体\0平面\0圆柱\0圆锥\0胶囊\0圆环\0自动凸包\0"))draft_.collision=static_cast<BodyShape>(collision);
-                    ImGui::BeginDisabled(draft_.groundSlab);
-                    ImGui::Checkbox("静态",&draft_.isStatic);
-                    ImGui::EndDisabled();
-                    ImGui::BeginDisabled(draft_.isStatic||draft_.groundSlab);
-                    ImGui::DragFloat("密度",&draft_.density,.05f,.0001f,1000000.f,"%.3f",ImGuiSliderFlags_AlwaysClamp);
-                    ImGui::EndDisabled();
-                    int limit=draft_.maxVertices;
-                    ImGui::BeginDisabled(draft_.collision!=BodyShape::ConvexMesh);
-                    if(ImGui::DragInt("凸包顶点上限",&limit,1,4,255,"%d",ImGuiSliderFlags_AlwaysClamp))draft_.maxVertices=static_cast<physx::PxU16>(limit);
-                    ImGui::EndDisabled();
-                    MaterialEditor::draw(draft_.material,draft_.color,draft_.surface);
+                    const bool assembly=draft_.imported&&!draft_.imported->parts.empty();
+                    draft_.initializeParameters();
+                    if(assembly) {
+                        const char* label=selectedNode_>=0&&selectedNode_<static_cast<int>(draft_.nodePhysics.size())?draft_.imported->nodes[selectedNode_].name.c_str():"整体";
+                        if(ImGui::BeginCombo("编辑对象",label)) {
+                            if(ImGui::Selectable("整体",selectedNode_<0))selectedNode_=-1;
+                            for(std::size_t i=0;i<draft_.nodePhysics.size();++i) {
+                                ImGui::PushID(static_cast<int>(i));
+                                if(ImGui::Selectable(draft_.imported->nodes[i].name.c_str(),selectedNode_==static_cast<int>(i)))selectedNode_=static_cast<int>(i);
+                                ImGui::PopID();
+                            }
+                            ImGui::EndCombo();
+                        }
+                        if(selectedNode_>=static_cast<int>(draft_.nodePhysics.size()))selectedNode_=-1;
+                        if(selectedNode_<0) {
+                            bool value=draft_.isStatic;if(ImGui::Checkbox("静态",&value))draft_.setStatic(value);
+                            ImGui::ColorEdit3("整体颜色",&draft_.color.x,ImGuiColorEditFlags_Float);
+                        } else {
+                            auto& physics=draft_.nodePhysics[selectedNode_];
+                            ImGui::Checkbox("静态",&physics.isStatic);
+                            collisionOptions(physics.collision,selectedNode_);
+                            PrefabPhysicsEditor::draw(physics,PrefabAssembly::hingeDescription(draft_.imported->nodes[selectedNode_],glm::vec3(1)).has_value());
+                            for(std::size_t i=0;i<draft_.materialSlots.size();++i)if(draft_.imported->parts[i].node==static_cast<std::size_t>(selectedNode_)) {
+                                ImGui::PushID(static_cast<int>(i));auto& slot=draft_.materialSlots[i];
+                                if(ImGui::TreeNodeEx("Material",ImGuiTreeNodeFlags_DefaultOpen,"%s",draft_.imported->parts[i].material.name.c_str())) {
+                                    MaterialEditor::draw(slot.material,slot.color,slot.surface,lighting==LightingModel::CookTorranceGGX,&draft_.imported->parts[i]);ImGui::TreePop();
+                                }
+                                ImGui::PopID();
+                            }
+                        }
+                    } else {
+                        ImGui::BeginDisabled(draft_.groundSlab);
+                        ImGui::Checkbox("静态",&draft_.isStatic);ImGui::EndDisabled();
+                        draft_.physics.isStatic=draft_.isStatic||draft_.groundSlab;draft_.physics.density=draft_.density;
+                        PrefabPhysicsEditor::draw(draft_.physics);draft_.density=draft_.physics.density;
+                        collisionOptions(draft_.physics.collision,-1);
+                        if(!draft_.imported && draft_.physics.collision.mode==CollisionMode::Primitive) {
+                        int collision=static_cast<int>(draft_.collision);
+                        if(ImGui::Combo("基础碰撞体",&collision,"方盒\0球体\0平面\0圆柱\0圆锥\0胶囊\0圆环\0"))draft_.collision=static_cast<BodyShape>(collision);
+                        }
+                        draft_.maxVertices=static_cast<physx::PxU16>(draft_.physics.collision.maxVertices);
+                        MaterialEditor::draw(draft_.material,draft_.color,draft_.surface,lighting==LightingModel::CookTorranceGGX);
+                    }
                     ImGui::PopItemWidth();
                 }
                 ImGui::EndChild();
                 if(ImGui::Button("恢复默认")) {
-                    if(const auto* value=Prefab::defaults(draft_.templateId)){draft_=*value;refresh_=true;error_.clear();}
+                    if(const auto* value=Prefab::defaults(draft_.templateId)){draft_=*value;refresh_=true;error_.clear();collisionJobs_.clear();}
                 }
                 ImGui::SameLine();
+                ImGui::BeginDisabled(collisionBusy());
                 if(ImGui::Button("保存")) {
                     try {draft_=Prefab::prepare(draft_);Prefab::save(draft_);refresh_=true;error_="已保存到运行缓存";}
                     catch(const std::exception& e){error_="保存失败，请检查名称是否重复、模型路径及参数是否有效。";std::fprintf(stderr,"Save prefab: %s\n",e.what());}
                 }
+                ImGui::EndDisabled();
                 if(!error_.empty())ImGui::TextWrapped("%s",error_.c_str());
                 ImGui::EndTable();
             }
@@ -93,7 +154,35 @@ public:
         ImGui::End();
     }
 private:
+    struct CollisionJob {CollisionSettings settings;std::string model;ConvexDecomposition::Job job;};
+    std::map<int,CollisionJob> collisionJobs_;
+    bool collisionBusy() const {
+        for(const auto& [node,item]:collisionJobs_) {
+            if(!ConvexDecomposition::ready(item.job))return true;
+            try {item.job.get();}catch(...){return true;}
+        }
+        return false;
+    }
+    void collisionOptions(CollisionSettings& settings,int node) {
+        const bool authored=node>=0&&draft_.imported&&!draft_.imported->nodes.at(static_cast<std::size_t>(node)).collisionHulls.empty();
+        const bool changed=CollisionEditor::draw(settings,node<0&&!draft_.imported,authored);
+        if(settings.mode!=CollisionMode::Decomposition){collisionJobs_.erase(node);return;}
+        try {
+            auto it=collisionJobs_.find(node);
+            if(changed || (!ImGui::IsAnyItemActive() && (it==collisionJobs_.end() || it->second.model!=draft_.modelName || !(it->second.settings==settings)))) {
+                std::vector<glm::vec3> points;std::vector<std::uint32_t> indices;
+                draft_.collisionInput(node,points,indices);
+                collisionJobs_[node]={settings,draft_.modelName,ConvexDecomposition::request(points,indices,settings)};
+            }
+            if(!collisionJobs_.contains(node))return;
+            auto& job=collisionJobs_.at(node).job;
+            if(ConvexDecomposition::ready(job))ImGui::Text("已生成 %zu 个凸包",job.get()->size());
+            else ImGui::TextUnformatted("正在生成碰撞网格…");
+        }catch(const std::exception& e){error_=e.what();}
+    }
+    int selectedNode_=-1;
     Prefab draft_;bool open_=false,center_=false,refresh_=false;
+    bool showGround_=true,wireframe_=false,showCollision_=false,collisionOnly_=false;
     float yaw_=.6f,pitch_=.3f,zoom_=1;
     std::string error_;std::unique_ptr<PrefabPreviewRenderer> renderer_;
     void refresh() {

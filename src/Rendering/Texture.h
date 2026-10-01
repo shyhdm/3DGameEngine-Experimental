@@ -27,6 +27,31 @@ public:
     Texture(int width,int height,std::span<const std::uint8_t> rgba,TextureOptions options={}) {
         upload(width,height,rgba,options);
     }
+    explicit Texture(std::span<const std::uint8_t> encoded) { loadEncoded(encoded); }
+    void loadEncoded(std::span<const std::uint8_t> encoded) {
+#ifdef _WIN32
+        const HRESULT init=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
+        struct Com { HRESULT value;~Com(){if(SUCCEEDED(value))CoUninitialize();} } com{init};
+        if(FAILED(init)&&init!=RPC_E_CHANGED_MODE)throw std::runtime_error("Cannot initialize image decoder.");
+        const auto check=[](HRESULT value){if(FAILED(value))throw std::runtime_error("Cannot decode embedded GLB image.");};
+        using Microsoft::WRL::ComPtr;
+        ComPtr<IWICImagingFactory> factory;check(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(factory.GetAddressOf())));
+        ComPtr<IWICStream> stream;check(factory->CreateStream(stream.GetAddressOf()));
+        if(encoded.empty()||encoded.size()>std::numeric_limits<DWORD>::max())throw std::runtime_error("Invalid embedded image size.");
+        check(stream->InitializeFromMemory(const_cast<BYTE*>(encoded.data()),static_cast<DWORD>(encoded.size())));
+        ComPtr<IWICBitmapDecoder> decoder;check(factory->CreateDecoderFromStream(stream.Get(),nullptr,WICDecodeMetadataCacheOnLoad,decoder.GetAddressOf()));
+        ComPtr<IWICBitmapFrameDecode> frame;check(decoder->GetFrame(0,frame.GetAddressOf()));
+        ComPtr<IWICFormatConverter> converter;check(factory->CreateFormatConverter(converter.GetAddressOf()));
+        check(converter->Initialize(frame.Get(),GUID_WICPixelFormat32bppRGBA,WICBitmapDitherTypeNone,nullptr,0,WICBitmapPaletteTypeCustom));
+        UINT width=0,height=0;check(converter->GetSize(&width,&height));
+        GLint limit=0;glGetIntegerv(GL_MAX_TEXTURE_SIZE,&limit);const auto count=std::uint64_t(width)*height*4;
+        if(!width||!height||width>static_cast<UINT>(limit)||height>static_cast<UINT>(limit)||count>256*1024*1024)throw std::runtime_error("Embedded image exceeds limits.");
+        std::vector<std::uint8_t> pixels(static_cast<std::size_t>(count));check(converter->CopyPixels(nullptr,width*4,static_cast<UINT>(count),pixels.data()));
+        TextureOptions options;options.flipVertically=false;upload(width,height,pixels,options);
+#else
+        throw std::runtime_error("Embedded image decoding requires Windows WIC.");
+#endif
+    }
     ~Texture() { release(); }
     Texture(const Texture&)=delete;
     Texture& operator=(const Texture&)=delete;

@@ -43,6 +43,12 @@ public:
         settings.launchMass=valid(settings.launchMass,settings_.launchMass,.01f,10000);
         settings_=settings;
     }
+    bool raycastSurface(glm::vec3 origin,glm::vec3 direction,float& distance) override {
+        bool hit=false;glm::vec3 normal;
+        for(const auto& object:objects_) if(object->meshRenderer)
+            hit=renderer_.raycastObject(*object,origin,direction,distance,normal)||hit;
+        return hit;
+    }
     void handleInput(const Input& input,bool mouseBlocked) override {
         script_.setInput(input,mouseBlocked,ImGui::GetCurrentContext()&&ImGui::GetIO().WantCaptureKeyboard);
         launcher_.handleInput(*this,settings_,input,mouseBlocked);
@@ -51,6 +57,7 @@ public:
     void update(float dt) override {
         script_.input(dt);
         if(!paused())script_.update(dt);
+        for(const auto& object:objects_)if(object->assembly)object->assembly->sync();
         physics_->Update(paused()?0.f:dt);
         placement_.update(*physics_);
         std::vector<Object::Id> invalid;

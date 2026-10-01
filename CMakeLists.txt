@@ -23,16 +23,18 @@ find_package(OpenGL REQUIRED)
 find_package(imgui CONFIG REQUIRED)
 find_package(Threads REQUIRED)
 find_package(Lua REQUIRED)
+find_package(nlohmann_json CONFIG REQUIRED)
 include(cmake/PhysX.cmake)
+include(cmake/ConvexDecomposition.cmake)
 
 # All engine implementation lives in headers; consumers inherit dependencies.
 add_library(3DGameEngine INTERFACE)
 add_library(3DGameEngine::Engine ALIAS 3DGameEngine)
 target_compile_features(3DGameEngine INTERFACE cxx_std_20)
 target_include_directories(3DGameEngine INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/src" ${LUA_INCLUDE_DIR})
-target_link_libraries(3DGameEngine INTERFACE ${LUA_LIBRARIES})
+target_link_libraries(3DGameEngine INTERFACE ${LUA_LIBRARIES} nlohmann_json::nlohmann_json)
 target_link_libraries(3DGameEngine INTERFACE glfw OpenGL::GL glm::glm imgui::imgui Threads::Threads)
-target_link_libraries(3DGameEngine INTERFACE PhysX::PhysX PhysX::PhysXCommon PhysX::PhysXFoundation PhysX::PhysXCooking engine_physx_drag)
+target_link_libraries(3DGameEngine INTERFACE PhysX::PhysX PhysX::PhysXCommon PhysX::PhysXFoundation PhysX::PhysXCooking engine_physx_drag engine_convex_decomposition)
 
 # The engine is header-only. Track its headers explicitly as object inputs too:
 # localized MSVC /showIncludes may lose dependencies in the Visual Studio host.
@@ -72,6 +74,9 @@ if(WIN32)
 endif()
 target_link_libraries(3DGameEngineDemo PRIVATE 3DGameEngine::Engine)
 engine_copy_physx_runtime(3DGameEngineDemo)
+add_custom_command(TARGET 3DGameEngineDemo POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:3DGameEngineDemo>/Licenses"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/Licenses/VHACD.txt" "$<TARGET_FILE_DIR:3DGameEngineDemo>/Licenses/VHACD.txt")
 target_compile_definitions(3DGameEngineDemo PRIVATE ENGINE_ASSET_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets")
 add_custom_command(TARGET 3DGameEngineDemo POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/assets" "$<TARGET_FILE_DIR:3DGameEngineDemo>/assets")

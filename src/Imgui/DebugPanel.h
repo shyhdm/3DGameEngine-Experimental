@@ -20,7 +20,7 @@ public:
         drawPanel(fps,debugText,imgui,scene,sceneName);
         mouseTools_.draw(panelPosition_);
         if(showDebugInfo_) drawResources();
-        prefabs_.drawPreview();
+        prefabs_.drawPreview(renderSettings_);
         prefabs_.drop(scene);
     }
     [[nodiscard]] bool wireframe() const noexcept { return physicsSettings_.collisionGrid; }
@@ -81,6 +81,7 @@ private:
             ImGui::Checkbox("调试信息",&showDebugInfo_);
             EditorConfig::draw(imgui);
             RenderConfig::draw(renderSettings_);
+            RenderConfig::drawLighting(renderSettings_);
             PhysicsConfig::draw(physicsSettings_,renderSettings_.wireframe);
         }
         // Anchor beside the docking panel itself, including its top tab bar.

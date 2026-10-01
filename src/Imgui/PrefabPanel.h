@@ -11,7 +11,7 @@
 namespace engine {
 class PrefabPanel final {
 public:
-    void drawPreview() { preview_.draw(); }
+    void drawPreview(const RenderSettings& settings) { preview_.draw(settings.lightingModel,settings.lighting().exposureEV,settings.lighting().environmentStrength); }
     void draw(Scene*) {
         const auto& prefabs=Prefab::all();
         ImGui::Text("Prefabs: %zu",prefabs.size());

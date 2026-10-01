@@ -82,6 +82,14 @@ public:
         }
     }
 
+    void AttachTriangles(physx::PxRigidActor& actor,glm::vec3 scale,physx::PxMaterial& material,
+                         std::span<const glm::vec3> vertices,std::span<const std::uint32_t> indices,bool buildGPUData=true) {
+        using namespace physx;
+        if(!actor.is<PxRigidStatic>())throw std::invalid_argument("Triangle collision requires a static actor.");
+        TriangleCollisionMesh mesh(physics,vertices,indices,buildGPUData);
+        Add(actor,PxTriangleMeshGeometry(mesh.Get(),PxMeshScale(PxVec3(scale.x,scale.y,scale.z)),PxMeshGeometryFlag::eDOUBLE_SIDED),material);
+    }
+
     // Use the SDK's header-only mass helpers, avoiding /MD static extensions.
     static void UpdateMass(physx::PxRigidDynamic& actor,float density) {
         using namespace physx;

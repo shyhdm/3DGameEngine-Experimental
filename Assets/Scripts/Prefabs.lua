@@ -2,6 +2,7 @@
 -- model：内置模型名，或相对于 Assets 的 OBJ 路径。
 -- collision：碰撞形状；导入模型通常选择 ConvexMesh 自动生成凸包。
 -- color：RGB，范围 0～1；order：面板排列顺序。
+-- material：Materials.lua 中的固定 id，不是显示名称；省略时使用 material.standard。
 -- 可选参数：density（密度，默认 10）、static（静态，默认 false）、maxVertices（凸包顶点上限，默认 64）。
 return {
     Cube = {
@@ -37,10 +38,15 @@ return {
         maxVertices = 64,
         color = {0.55, 0.58, 0.65}, specular = 0.35, shininess = 48,
     },
+    Pineapple_House = {
+        order = 10, model = "Models/Pineapple_House_20K.glb", collision = "ConvexMesh",
+        static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
+        -- GLB 内嵌材质；静态房屋与顶部、三扇门窗按节点铰链原点组装，角度 -100°..0°。
+    },
     Ground = {
         order = 9, model = "Plane", collision = "Box",
         color = {1, 1, 1}, static = true, groundSlab = true,
-        material = "Checkerboard", tilingX = 150, tilingY = 150,
+        material = "material.checkerboard", tilingX = 150, tilingY = 150,
         specular = 0.03, shininess = 8,
     },
 }

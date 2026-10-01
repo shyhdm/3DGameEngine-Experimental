@@ -1,5 +1,7 @@
 #pragma once
 #include "Rendering/Mesh.h"
+#include "Rendering/Material.h"
+#include <nlohmann/json.hpp>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -10,7 +12,25 @@
 #include <cmath>
 
 namespace engine {
+struct ModelData;
+struct ImportedPart {
+    std::shared_ptr<const ModelData> mesh;
+    MaterialSettings material;
+    glm::vec3 color{1};
+    glm::mat4 transform{1};
+    std::size_t node=0;
+};
+struct ImportedNode {
+    // Each authored proxy is an independent convex part, in this node's local space.
+    std::vector<std::vector<glm::vec3>> collisionHulls;
+    std::string name;
+    std::shared_ptr<ModelData> mesh;
+    glm::mat4 transform{1};
+    nlohmann::json extras=nlohmann::json::object(); // Uninterpreted resource metadata.
+};
 struct ModelData {
+    std::vector<ImportedPart> parts;
+    std::vector<ImportedNode> nodes;
     std::vector<Vertex> vertices;
     std::vector<std::uint32_t> indices;
 };

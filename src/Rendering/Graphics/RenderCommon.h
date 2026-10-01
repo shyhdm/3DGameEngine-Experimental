@@ -6,9 +6,23 @@
 
 namespace engine {
 // Main scene settings; shadow and UI passes keep their own render state.
+enum class LightingModel { BlinnPhong=0, CookTorranceGGX=1 };
+struct LightingSettings {
+    float exposureEV=0.76f;
+    float environmentStrength=0.60f;
+};
 struct RenderSettings {
+    LightingModel lightingModel=LightingModel::CookTorranceGGX;
+    LightingSettings blinnPhong{0.0f,1.0f};
+    LightingSettings cookTorranceGGX{0.76f,0.60f};
+    LightingSettings& lighting() noexcept {
+        return lightingModel==LightingModel::BlinnPhong?blinnPhong:cookTorranceGGX;
+    }
+    const LightingSettings& lighting() const noexcept {
+        return lightingModel==LightingModel::BlinnPhong?blinnPhong:cookTorranceGGX;
+    }
     bool wireframe=false;
-    bool depthTest=true,depthWrite=true,cullBackFaces=false;
+    bool depthTest=true,depthWrite=true,cullBackFaces=true;
     float lineWidth=1.0f;
     glm::vec3 background{0.10f,0.16f,0.24f};
 };

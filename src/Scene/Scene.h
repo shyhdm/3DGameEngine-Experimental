@@ -22,6 +22,8 @@ public:
     void setMouseTool(MouseTool tool,bool visible) noexcept { mouseTool_=tool; toolsVisible_=visible; }
     MouseTool mouseTool() const noexcept { return mouseTool_; }
     bool toolsVisible() const noexcept { return toolsVisible_; }
+    // 查询可见模型的三角形表面，不使用物理碰撞代理。
+    virtual bool raycastSurface(glm::vec3 origin,glm::vec3 direction,float& distance) { return false; }
     virtual bool manipulatingObject() const noexcept { return false; }
     void setRenderSettings(const RenderSettings& settings) noexcept { renderSettings_=settings; }
     [[nodiscard]] const RenderSettings& renderSettings() const noexcept { return renderSettings_; }
@@ -57,7 +59,22 @@ public:
     [[nodiscard]] virtual std::size_t objectCount() const noexcept { return objects_.size(); }
     [[nodiscard]] virtual Object* objectAt(std::size_t index) noexcept { return index<objects_.size()?objects_[index].get():nullptr; }
     [[nodiscard]] virtual Object* selectedObject() noexcept { return findObject(selectedId_); }
-    virtual void selectObject(Object* object) noexcept { selectedId_=object&&findObject(object->id())==object?object->id():0; }
+    virtual void selectObject(Object* object) noexcept { selectedId_=object&&findObject(object->id())==object?object->id():0; selectedNode_=noNode; }
+    static constexpr std::size_t noNode=static_cast<std::size_t>(-1);
+    std::size_t selectedNode() const noexcept {return selectedNode_;}
+    void selectNode(Object* object,std::size_t node) noexcept {
+        selectObject(object);
+        if(object&&selectedId_==object->id()&&object->assembly&&node<object->assembly->parts().size())selectedNode_=node;
+    }
+    void selectActor(const physx::PxRigidActor* actor) noexcept {
+        Scene::selectObject(nullptr);
+        for(const auto& item:objects_)if(item->ownsActor(actor)) {
+            Scene::selectObject(item.get());
+            if(item->assembly)for(std::size_t i=0;i<item->assembly->parts().size();++i)
+                if(item->assembly->parts()[i].body->GetActor()==actor){selectedNode_=i;break;}
+            break;
+        }
+    }
     [[nodiscard]] Object* findObject(Object::Id id) noexcept {
         for(std::size_t i=0;i<objectCount();++i) {
             auto* object=objectAt(i);
@@ -89,6 +106,7 @@ protected:
     std::vector<std::unique_ptr<Object>> objects_;
     Object::Id selectedId_=0;
 private:
+    std::size_t selectedNode_=noNode;
     Object::Id activeCameraId_=0,activeLightId_=0;
     MouseOptions mouseOptions_;
     MouseTool mouseTool_=MouseTool::Drag;

@@ -11,6 +11,7 @@ public:
     void forget(const Object& object) noexcept {
         if(movingId_==object.id()||object.camera)finishMove();
         if(object.body)picker_.Forget(object.body->GetActor());
+        if(object.assembly)for(const auto& part:object.assembly->parts())picker_.Forget(part.body->GetActor());
     }
     void handleInput(const Input& input,bool mouseBlocked,PhysicsWorld& physics) {
         if(!scene_.camera()) { finishMove();picker_.ReleaseDrag();return; }
@@ -47,8 +48,7 @@ public:
         if(!leftDown || !valid) picker_.ReleaseDrag();
         if(leftDown && !leftWasDown_ && valid) {
             picker_.Begin(physics,(*scene_.camera()).position,direction);
-            scene_.Scene::selectObject(nullptr);
-            for(const auto& item:scene_.objects()) if(item->body&&picker_.GetSelected()==item->body->GetActor()) { scene_.Scene::selectObject(item.get()); break; }
+            scene_.selectActor(picker_.GetSelected());
             if(scene_.paused()) picker_.ReleaseDrag();
         }
         if(leftDown && valid) picker_.Move((*scene_.camera()).position,direction);
@@ -57,7 +57,7 @@ public:
     void drawMoveGizmo() {
         if(!scene_.camera() || scene_.mouseTool()!=Scene::MouseTool::Move || !scene_.toolsVisible()) return;
         auto* object=scene_.selectedObject();
-        if(!object || !object->body) return;
+        if(!object || !object->body || scene_.selectedNode()!=Scene::noNode) return;
         int width=0,height=0; glfwGetWindowSize(glfwGetCurrentContext(),&width,&height);
         const float dpi=ImGui::GetStyle().FontScaleDpi;
         const auto shape=TranslationGizmo::layout((*scene_.camera()),object->body->GetPosition(),{width,height},dpi,moveBasis(*object));
@@ -99,7 +99,7 @@ private:
         const auto mouse=input.mousePosition();
         const float dpi=ImGui::GetStyle().FontScaleDpi;
         auto handle=TranslationGizmo::None;
-        if(object && object->body && valid) {
+        if(object && object->body && scene_.selectedNode()==Scene::noNode && valid) {
             const auto shape=TranslationGizmo::layout((*scene_.camera()),object->body->GetPosition(),{width,height},dpi,moveBasis(*object));
             handle=gizmo_.hover(shape,{static_cast<float>(mouse.x),static_cast<float>(mouse.y)},dpi);
         }
@@ -113,7 +113,7 @@ private:
         const auto origin=(*scene_.camera()).position;
         scene_.Scene::selectObject(nullptr);
         if(physics.GetScene().raycast({origin.x,origin.y,origin.z},{ray.x,ray.y,ray.z},(*scene_.camera()).farPlane,hit) && hit.hasBlock)
-            for(const auto& item:scene_.objects()) if(item->body&&item->body->GetActor()==hit.block.actor) { scene_.Scene::selectObject(item.get()); break; }
+            scene_.selectActor(hit.block.actor);
     }
 };
 } // namespace engine

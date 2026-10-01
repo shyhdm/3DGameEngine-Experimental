@@ -6,6 +6,11 @@
 
 namespace engine {
 // 可选的可视网格组件；不要求对象同时拥有刚体。
+struct MaterialSlot {
+    MaterialSettings material;
+    glm::vec3 color{1};
+    glm::vec2 surface{.25f,32};
+};
 struct MeshRenderer {
     ModelType model=ModelType::Box;
     glm::vec3 color{1};
@@ -13,6 +18,7 @@ struct MeshRenderer {
     MaterialSettings material;
     std::string modelLabel;
     std::shared_ptr<const ModelData> importedModel;
+    std::vector<MaterialSlot> materialSlots; // Instance-owned; imported resources remain shared and immutable.
     bool groundSlab=false;
 };
 struct Transform {
