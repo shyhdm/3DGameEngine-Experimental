@@ -55,10 +55,10 @@ public:
             glm::lookAtRH(center_+light*radius_*10.f,center_,glm::vec3{0,1,0});
         for(auto* material:{&material_,&floorMaterial_}) {material->set("lightSpaceMatrix",lightSpace);material->set("cameraPosition",camera.position);}
         material_.set("materialColor",prefab.color);
-        material_.set("hasBaseTexture",prefab.material.kind==MaterialKind::Checkerboard);
+        material_.set("hasBaseTexture",!prefab.material.texture.empty());
         material_.set("metallic",prefab.material.metallic);material_.set("roughness",prefab.material.roughness);
         material_.set("ambientStrength",prefab.material.ambient);material_.set("diffuseStrength",prefab.material.diffuse);
-        if(prefab.material.kind==MaterialKind::Checkerboard) material_.setTexture("baseTexture",checker_,0);
+        if(!prefab.material.texture.empty()) material_.setTexture("baseTexture",materialTextures_.get(prefab.material.texture),0);
         const float floorSize=std::max({dimensions_.x,dimensions_.z,radius_})*3;
         const auto floorModel=glm::scale(glm::translate(glm::mat4{1},glm::vec3{center_.x,bottom_-radius_*.15f,center_.z}),glm::vec3{floorSize,1,floorSize});
         DrawStyle objectStyle;objectStyle.textureTiling=prefab.material.tiling;objectStyle.specularStrength=prefab.surface.x;objectStyle.shininess=prefab.surface.y;
@@ -95,6 +95,7 @@ private:
         }
         static void restore(GLenum flag,GLboolean on){if(on)glEnable(flag);else glDisable(flag);}
     };
+    MaterialTextures materialTextures_;
     Shader shader_;Texture checker_;Mesh floor_;ShadowMap shadow_;Material material_,floorMaterial_;Graphics graphics_;
     std::unique_ptr<Mesh> mesh_;glm::vec3 center_{0},dimensions_{1};float radius_=1,bottom_=0;
     std::size_t vertices_=0,triangles_=0;

@@ -74,7 +74,7 @@ private:
     }
     static bool editFloat(const char* label,float& value,float minimum,float maximum,float speed=0.01f) {
         ImGui::PushID(label); ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x*0.60f);
-        const bool changed=ImGui::DragFloat("##Value",&value,speed,minimum,maximum,"%.3f",ImGuiSliderFlags_AlwaysClamp);
+        const bool changed=ImGui::DragFloat("##Value",&value,speed,minimum,maximum,"%.3f",minimum<maximum?ImGuiSliderFlags_AlwaysClamp:ImGuiSliderFlags_None);
         ImGui::SameLine(); ImGui::TextWrapped("%s",label);
         ImGui::PopID(); return changed && std::isfinite(value);
     }
@@ -119,9 +119,9 @@ private:
             if(editFloat("远裁剪",farPlane,camera.nearPlane+0.001f,1000000,1)) camera.farPlane=farPlane;
         } else {
             readOnlyText("类型","平行光");
-            auto direction=object.lightDirection;
-            if(editVector("方向",direction) && glm::dot(direction,direction)>1e-8f)
-                object.lightDirection=glm::normalize(direction);
+            float azimuth=object.lightAzimuth,elevation=object.lightElevation;
+            if(editFloat("光源方位（度）",azimuth,0,0,0.5f)) object.lightAzimuth=azimuth;
+            if(editFloat("光源仰角（度）",elevation,0,0,0.5f)) object.lightElevation=elevation;
             ImGui::ColorEdit3("颜色 RGB",&object.color.x);
         }
         ImGui::PopItemWidth();

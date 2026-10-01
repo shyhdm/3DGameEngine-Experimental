@@ -1,5 +1,6 @@
 #pragma once
 #include "Scene/Object.h"
+#include "Rendering/MaterialLibrary.h"
 #include <lua.hpp>
 #include <algorithm>
 #include <fstream>
@@ -70,8 +71,12 @@ struct Prefab {
         return draft;
     }
     static void load(const std::filesystem::path& path,const std::filesystem::path& assets) {
-        auto base=read(path,assets);
+        auto materialPath=path.parent_path()/"Materials.lua";
+        if(!std::filesystem::exists(materialPath)) materialPath=assets/"Scripts"/"Materials.lua";
+        auto materials=MaterialLibrary::read(materialPath,assets);
+        auto base=read(path,assets,materials);
         auto effective=merge(base,{});
+        MaterialLibrary::replace(std::move(materials));
         defaults_=std::move(base); overrides_.clear(); entries()=std::move(effective);
         assets_=assets;
     }
@@ -116,20 +121,20 @@ private:
             if(shape>=std::size(shapes)) throw std::runtime_error("Invalid collision shape.");
             out<<"  ["<<quote(p.templateId)<<"] = { name="<<quote(p.name)<<", model="<<quote(p.modelName)<<", collision="<<quote(shapes[shape])
                <<", order="<<p.order<<", density="<<p.density<<", static="<<(p.isStatic?"true":"false")<<", groundSlab="<<(p.groundSlab?"true":"false")
-               <<", material="<<quote(p.material.kind==MaterialKind::Checkerboard?"Checkerboard":"Solid")
+               <<", material="<<quote(p.material.name)
                <<", metallic="<<p.material.metallic<<", roughness="<<p.material.roughness<<", ambient="<<p.material.ambient<<", diffuse="<<p.material.diffuse
                <<", tilingX="<<p.material.tiling.x<<", tilingY="<<p.material.tiling.y
                <<", maxVertices="<<p.maxVertices<<", specular="<<p.surface.x<<", shininess="<<p.surface.y<<", color={"<<p.color.x<<","<<p.color.y<<","<<p.color.z<<"} },\n";
         }
         out<<"}\n";return out.str();
     }
-    static std::vector<Prefab> read(const std::filesystem::path& path,const std::filesystem::path& assets) {
+    static std::vector<Prefab> read(const std::filesystem::path& path,const std::filesystem::path& assets,const std::vector<MaterialDefinition>& materials) {
         std::ifstream file(path,std::ios::binary);
         if(!file) throw std::runtime_error("Cannot open prefab configuration: "+path.string());
         const std::string source{std::istreambuf_iterator<char>(file),std::istreambuf_iterator<char>()};
-        return parse(source,assets);
+        return parse(source,assets,materials);
     }
-    static std::vector<Prefab> parse(const std::string& source,const std::filesystem::path& assets) {
+    static std::vector<Prefab> parse(const std::string& source,const std::filesystem::path& assets,const std::vector<MaterialDefinition>& materials=MaterialLibrary::all()) {
         std::unique_ptr<lua_State,decltype(&lua_close)> state(luaL_newstate(),lua_close);
         if(!state) throw std::runtime_error("Cannot create prefab Lua state.");
         auto* L=state.get(); luaL_openlibs(L);
@@ -182,22 +187,22 @@ private:
                 entry.groundSlab=boolean(L,"groundSlab",boolean(L,"checkerGround",false));
                 if(entry.groundSlab && (entry.model!=ModelType::Plane || entry.collision!=BodyShape::Box))
                     throw std::runtime_error("groundSlab requires Plane model and Box collision.");
-                entry.material.kind=entry.groundSlab?MaterialKind::Checkerboard:MaterialKind::Solid;
+                std::string materialName=entry.groundSlab?"Checkerboard":"Solid";
                 lua_getfield(L,-1,"material");
                 if(!lua_isnil(L,-1)) {
-                    if(lua_type(L,-1)!=LUA_TSTRING) throw std::runtime_error("material must be Solid or Checkerboard.");
-                    const std::string value=lua_tostring(L,-1);
-                    if(value=="Solid")entry.material.kind=MaterialKind::Solid;
-                    else if(value=="Checkerboard")entry.material.kind=MaterialKind::Checkerboard;
-                    else throw std::runtime_error("Unknown material.");
+                    if(lua_type(L,-1)!=LUA_TSTRING) throw std::runtime_error("material must be a material name.");
+                    std::size_t length=0;const char* text=lua_tolstring(L,-1,&length);materialName.assign(text,length);
                 }
                 lua_pop(L,1);
-                entry.material.metallic=number(L,"metallic",0,0,1);
-                entry.material.roughness=number(L,"roughness",.3f,.08f,1);
-                entry.material.ambient=number(L,"ambient",.2f,0,2);
-                entry.material.diffuse=number(L,"diffuse",.8f,0,2);
-                entry.material.tiling={number(L,"tilingX",entry.groundSlab?150.f:1.f,.001f,10000),number(L,"tilingY",entry.groundSlab?150.f:1.f,.001f,10000)};
-                entry.surface={number(L,"specular",entry.groundSlab?.03f:.25f,0,1),number(L,"shininess",entry.groundSlab?8.f:32.f,1,1024)};
+                const auto* definition=MaterialLibrary::find(materialName,materials);
+                if(!definition) throw std::runtime_error("Unknown material: "+materialName);
+                entry.material=definition->settings;entry.color=definition->color;entry.surface=definition->surface;
+                entry.material.metallic=number(L,"metallic",entry.material.metallic,0,1);
+                entry.material.roughness=number(L,"roughness",entry.material.roughness,.08f,1);
+                entry.material.ambient=number(L,"ambient",entry.material.ambient,0,2);
+                entry.material.diffuse=number(L,"diffuse",entry.material.diffuse,0,2);
+                entry.material.tiling={number(L,"tilingX",entry.material.tiling.x,.001f,10000),number(L,"tilingY",entry.material.tiling.y,.001f,10000)};
+                entry.surface={number(L,"specular",entry.surface.x,0,1),number(L,"shininess",entry.surface.y,1,1024)};
                 lua_getfield(L,-1,"color");
                 if(!lua_isnil(L,-1)) {
                     if(!lua_istable(L,-1) || lua_rawlen(L,-1)!=3) throw std::runtime_error("color requires three numbers.");

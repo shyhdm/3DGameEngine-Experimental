@@ -23,9 +23,8 @@ class DemoScene final : public Scene {
 public:
     explicit DemoScene(const std::filesystem::path& shaderPath,const std::filesystem::path& scriptPath)
         : shader_(shaderPath,{"Lit","Shadow","Wireframe"}), cube_(Mesh::cube()), plane_(ground()),
-          texture_(shaderPath.parent_path().parent_path()/"textures"/"checker.png"), material_(shader_), cubeMaterial_(shader_), outline_(shaderPath), scriptPath_(scriptPath) {
+          material_(shader_), cubeMaterial_(shader_), outline_(shaderPath), scriptPath_(scriptPath) {
         camera_.position={9,7,12}; camera_.lookAt({0,2,0});
-        material_.setTexture("baseTexture",texture_,0);
         material_.set("hasBaseTexture",true);
         material_.set("materialColor",glm::vec3{1,1,1});
         material_.set("lightDirection",-lightDirection());
@@ -168,9 +167,9 @@ public:
         glPolygonMode(GL_FRONT_AND_BACK,GL_FILL);
         glEnable(GL_DEPTH_TEST); glDepthFunc(GL_LESS); glDepthMask(GL_TRUE);
         const auto& cameraPosition=camera_.position;
-        const auto direction=-lightObject_.lightDirection;
-        material_.set("lightDirection",lightObject_.lightDirection);
-        cubeMaterial_.set("lightDirection",lightObject_.lightDirection);
+        const auto direction=-lightObject_.lightDirection();
+        material_.set("lightDirection",lightObject_.lightDirection());
+        cubeMaterial_.set("lightDirection",lightObject_.lightDirection());
         material_.set("lightColor",lightObject_.color);
         cubeMaterial_.set("lightColor",lightObject_.color);
         const glm::vec3 eye=direction*40.0f;
@@ -342,7 +341,7 @@ private:
     Object::Id selectedId_=0;
     Shader shader_;
     Mesh cube_,plane_;
-    Texture texture_;
+    MaterialTextures materialTextures_;
     ShadowMap shadow_;
     Material material_,cubeMaterial_;
     Graphics graphics_;
@@ -434,7 +433,8 @@ private:
             auto objectStyle=style;
             objectStyle.textureTiling=item.material.tiling;
             objectStyle.specularStrength=item.surface.x;objectStyle.shininess=item.surface.y;
-            auto& material=item.material.kind==MaterialKind::Checkerboard?material_:cubeMaterial_;
+            auto& material=item.material.texture.empty()?cubeMaterial_:material_;
+            if(!item.material.texture.empty()) material.setTexture("baseTexture",materialTextures_.get(item.material.texture),0);
             material.set("materialColor",item.color);
             material.set("metallic",item.material.metallic);material.set("roughness",item.material.roughness);
             material.set("ambientStrength",item.material.ambient);material.set("diffuseStrength",item.material.diffuse);

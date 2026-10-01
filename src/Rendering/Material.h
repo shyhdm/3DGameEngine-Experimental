@@ -6,10 +6,10 @@
 #include <variant>
 
 namespace engine {
-enum class MaterialKind { Solid, Checkerboard };
 // 每个模板和实例各自持有参数，切换材质不修改模型或碰撞。
 struct MaterialSettings {
-    MaterialKind kind=MaterialKind::Solid;
+    std::string name="Solid";
+    std::filesystem::path texture;
     glm::vec2 tiling{1};
     float metallic=0,roughness=.3f,ambient=.2f,diffuse=.8f;
 };
