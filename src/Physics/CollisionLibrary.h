@@ -62,21 +62,25 @@ public:
             // 有限平面用薄盒子碰撞，顶面位于模型的局部 y=0。
             Add(actor, PxBoxGeometry(scale.x * 0.5f, 0.02f, scale.z * 0.5f), material, PxTransform(PxVec3(0, -0.02f, 0))); break;
         case BodyShape::Sphere:
-            UniformScale(scale);
-            Add(actor, PxSphereGeometry(0.5f * scale.x), material); break;
+            if(scale.x==scale.y&&scale.x==scale.z)Add(actor, PxSphereGeometry(0.5f * scale.x), material);
+            else for(const auto& mesh:GetRounded(type))Add(actor,PxConvexMeshGeometry(mesh->Get(),PxMeshScale(PxVec3(scale.x,scale.y,scale.z))),material);
+            break;
         case BodyShape::Capsule:
-            UniformScale(scale);
             // PhysX 原生胶囊沿 X 轴，模型沿 Y 轴，形状局部旋转 90 度。
-            Add(actor, PxCapsuleGeometry(0.5f * scale.x, 0.5f * scale.x), material, PxTransform(PxQuat(PxHalfPi, PxVec3(0, 0, 1)))); break;
+            if(scale.x==scale.y&&scale.x==scale.z)
+                Add(actor, PxCapsuleGeometry(0.5f * scale.x, 0.5f * scale.y), material, PxTransform(PxQuat(PxHalfPi, PxVec3(0, 0, 1))));
+            else for(const auto& mesh:GetRounded(type))Add(actor,PxConvexMeshGeometry(mesh->Get(),PxMeshScale(PxVec3(scale.x,scale.y,scale.z))),material);
+            break;
         case BodyShape::Cylinder:
         case BodyShape::Cone:
             Add(actor, PxConvexMeshGeometry(Get(type), PxMeshScale(PxVec3(scale.x, scale.y, scale.z))), material); break;
         case BodyShape::ConvexMesh:
             Add(actor,PxConvexMeshGeometry(GetImported(vertices,maxVertices,buildGPUData),PxMeshScale(PxVec3(scale.x,scale.y,scale.z))),material); break;
         case BodyShape::Torus:
-            UniformScale(scale);
-            for (unsigned int i = 0; i < 16; ++i)
-                Add(actor, PxConvexMeshGeometry(Get(type), PxMeshScale(scale.x)), material, PxTransform(PxQuat(PxTwoPi * static_cast<float>(i) / 16.0f, PxVec3(0, 1, 0))));
+            for (unsigned int i = 0; i < 16; ++i) {
+                const PxQuat rotation(PxTwoPi * static_cast<float>(i) / 16.0f,PxVec3(0,1,0));
+                Add(actor,PxConvexMeshGeometry(Get(type),PxMeshScale(PxVec3(scale.x,scale.y,scale.z),rotation)),material,PxTransform(rotation));
+            }
             break;
         default: throw std::invalid_argument("Unknown collision model.");
         }
@@ -201,14 +205,31 @@ private:
             if(entry.maxVertices==maxVertices && entry.buildGPUData==buildGPUData && entry.vertices.size()==vertices.size() &&
                std::equal(entry.vertices.begin(),entry.vertices.end(),vertices.begin())) return entry.mesh->Get();
         auto mesh=std::make_unique<CollisionMesh>(physics,vertices,maxVertices,buildGPUData);
+        if(importedMeshes_.size()>=128)importedMeshes_.erase(importedMeshes_.begin());
         importedMeshes_.push_back({std::vector<glm::vec3>(vertices.begin(),vertices.end()),maxVertices,buildGPUData,std::move(mesh)});
         return importedMeshes_.back().mesh->Get();
     }
 
-    static void UniformScale(glm::vec3 scale)
-    {
-        if (std::abs(scale.x - scale.y) > 0.00001f || std::abs(scale.x - scale.z) > 0.00001f)
-            throw std::invalid_argument("Sphere, capsule and torus require uniform scale.");
+    std::array<std::vector<std::unique_ptr<CollisionMesh>>,2> roundedMeshes_;
+    const std::vector<std::unique_ptr<CollisionMesh>>& GetRounded(BodyShape type) {
+        const auto index=type==BodyShape::Sphere?0:1;
+        if(roundedMeshes_[index].empty()) {
+            std::vector<std::unique_ptr<CollisionMesh>> roundedParts;
+            for(int sign:{-1,1})for(int quadrant=0;quadrant<4;++quadrant) {
+                std::vector<glm::vec3> points{{0,0,0}};
+                for(int ring=0;ring<=4;++ring)for(int segment=0;segment<=4;++segment) {
+                    const float latitude=physx::PxHalfPi*float(ring)/4;
+                    const float angle=physx::PxHalfPi*(float(quadrant)+float(segment)/4);
+                    const float radius=ring==0?0.f:.5f*std::sin(latitude);
+                    const float y=sign*(.5f*std::cos(latitude)+(index==1?.5f:0.f));
+                    points.emplace_back(radius*std::cos(angle),y,radius*std::sin(angle));
+                    if(index==1&&ring==4)points.emplace_back(radius*std::cos(angle),0,radius*std::sin(angle));
+                }
+                roundedParts.push_back(std::make_unique<CollisionMesh>(physics,points,64,true));
+            }
+            roundedMeshes_[index]=std::move(roundedParts);
+        }
+        return roundedMeshes_[index];
     }
 
     void Add(physx::PxRigidActor& actor, const physx::PxGeometry& geometry, physx::PxMaterial& material, physx::PxTransform pose = physx::PxTransform(physx::PxIdentity))

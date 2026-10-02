@@ -18,6 +18,9 @@ public:
         std::unique_ptr<HingeJoint> joint;
         std::unique_ptr<FixedJoint> fixed;
         std::optional<HingeJointDesc> hinge;
+        glm::mat4 restTransform{1};
+        glm::quat restRotation{1,0,0,0};
+        std::optional<HingeJointDesc> restHinge;
     };
     // Resource conventions are interpreted here, never in the model loader or physics primitives.
     static std::optional<HingeJointDesc> hingeDescription(const ImportedNode& node,glm::vec3 scale) {
@@ -29,9 +32,16 @@ public:
         // This export convention maps Blender local +Z to glTF node local +Y.
         HingeJointDesc desc;desc.lowerDegrees=opening;desc.upperDegrees=0;
         desc.parent.position=glm::vec3(node.transform[3])*scale;
-        desc.parent.axis=glm::mat3(node.transform)*glm::vec3(0,1,0);
-        desc.parent.reference=glm::mat3(node.transform)*glm::vec3(-1,0,0);
-        desc.child.axis={0,1,0};desc.child.reference={-1,0,0};return desc;
+        desc.parent.axis=scale*(glm::mat3(node.transform)*glm::vec3(0,1,0));
+        desc.parent.reference=scale*(glm::mat3(node.transform)*glm::vec3(-1,0,0));
+        const auto inverse=glm::conjugate(nodeRotation(node));
+        desc.child.axis=inverse*desc.parent.axis;desc.child.reference=inverse*desc.parent.reference;return desc;
+    }
+    static glm::quat nodeRotation(const ImportedNode& node) {
+        const auto basis=glm::mat3(node.transform);
+        const auto x=glm::normalize(basis[0]);const auto z=glm::normalize(glm::cross(x,basis[1]));
+        const auto y=glm::cross(z,x);
+        return glm::normalize(glm::quat_cast(glm::mat3(x,y,z)));
     }
     static RigidBodyDesc rootDescription(RigidBodyDesc desc) {
         desc.createCollisionShape=false;
@@ -39,31 +49,33 @@ public:
     }
     PrefabAssembly(PhysicsWorld& world,RigidBody& root,const ModelData& model,glm::vec3 scale,float density,const std::vector<PrefabPhysics>& settings={}):world_(world),root_(root),previous_(root.GetActor()->getGlobalPose()) {
         using namespace physx;
-        if(std::abs(scale.x-scale.y)>1e-5f||std::abs(scale.x-scale.z)>1e-5f)throw std::runtime_error("Hinged GLB prefabs require uniform scale.");
         static std::uint64_t nextFamily=0;
         if(nextFamily==std::numeric_limits<std::uint64_t>::max())throw std::overflow_error("Collision family IDs exhausted.");
         const auto family=++nextFamily;
         for(std::size_t i=0;i<model.nodes.size();++i) {
             const auto& node=model.nodes[i];const auto hinge=hingeDescription(node,scale);
-            if(hinge)for(int axis=0;axis<3;++axis)if(std::abs(glm::length(glm::vec3(node.transform[axis]))-1.f)>1e-4f)throw std::runtime_error("Hinge node scaling must be baked before export.");
-            const auto q=hinge?glm::normalize(glm::quat_cast(glm::mat3(node.transform))):glm::quat(1,0,0,0);const auto origin=glm::vec3(node.transform[3])*scale;
+            const auto q=hinge?nodeRotation(node):glm::quat(1,0,0,0);const auto origin=glm::vec3(node.transform[3])*scale;
+            const auto deformation=glm::mat3(glm::scale(glm::mat4(1),glm::vec3(1)/scale))*glm::mat3_cast(glm::conjugate(q))*
+                glm::mat3(glm::scale(glm::mat4(1),scale))*glm::mat3(node.transform);
             const PxTransform local({origin.x,origin.y,origin.z},{q.x,q.y,q.z,q.w});const auto pose=previous_*local;
             RigidBodyDesc desc;desc.shape=BodyShape::ConvexMesh;desc.size=scale;desc.density=i<settings.size()?settings[i].density:density;
             if(i<settings.size())desc.collisionMaxVertices=static_cast<PxU16>(settings[i].collision.maxVertices);
             if(i<settings.size())desc.generation=settings[i].collision;
-            if(desc.generation.mode==CollisionMode::Authored) {
+            if(!node.collisionHulls.empty()) {
                 if(node.collisionHulls.empty())throw std::runtime_error("No COL_ collision proxies for node: "+node.name);
                 auto hulls=std::make_shared<ConvexDecomposition::Hulls>(node.collisionHulls);
-                if(!hinge)for(auto& hull:*hulls)for(auto& point:hull)point=glm::mat3(node.transform)*point;
-                desc.generatedHulls=std::move(hulls);
+                for(auto& hull:*hulls)for(auto& point:hull)point=deformation*point;
+                desc.authoredHulls=hulls;
+                if(desc.generation.mode==CollisionMode::Authored)desc.generatedHulls=std::move(hulls);
             }
             desc.collisionIndices=node.mesh->indices;
             desc.isStatic=!hinge;
             desc.collisionFamily=family;desc.excludeFamilyContacts=!hinge;
             desc.position={pose.p.x,pose.p.y,pose.p.z};desc.rotation={pose.q.w,pose.q.x,pose.q.y,pose.q.z};
-            for(const auto& vertex:node.mesh->vertices)desc.collisionVertices.push_back(hinge?vertex.position:glm::mat3(node.transform)*vertex.position);
-            Part part;part.node=i;part.name=node.name;part.meshTransform=hinge?glm::mat4(1):glm::mat4(glm::mat3(node.transform));part.body=std::make_unique<RigidBody>(world,desc);
+            for(const auto& vertex:node.mesh->vertices)desc.collisionVertices.push_back(deformation*vertex.position);
+            Part part;part.node=i;part.name=node.name;part.meshTransform=glm::mat4(deformation);part.body=std::make_unique<RigidBody>(world,desc);
             part.hinge=hinge;
+            part.restTransform=node.transform;part.restRotation=q;part.restHinge=hingeDescription(node,glm::vec3(1));
             if(hinge)part.body->SetDamping(.05f,1.5f);
             if(i<settings.size()) {
                 settings[i].validate();part.body->SetStatic(settings[i].isStatic);settings[i].apply(*part.body);
@@ -85,8 +97,74 @@ public:
         }
         previous_=now;
     }
+    void setScale(glm::vec3 value) {
+        const auto old=root_.GetProperties().scale;const auto ratio=value/old;
+        for(int axis=0;axis<3;++axis)if(!std::isfinite(ratio[axis])||ratio[axis]<=0)throw std::invalid_argument("Invalid assembly scale.");
+        if(value==old)return;sync();const auto pivot=root_.GetPosition();
+        const auto rootPose=root_.GetActor()->getGlobalPose();
+        const auto rootRotation=glm::mat3_cast(glm::quat{rootPose.q.w,rootPose.q.x,rootPose.q.y,rootPose.q.z});
+        const auto worldTransform=rootRotation*glm::mat3(glm::scale(glm::mat4(1),ratio))*glm::transpose(rootRotation);
+        struct Change {std::unique_ptr<RigidBody> prepared;glm::vec3 position,rotation;glm::mat4 mesh;std::optional<HingeJointDesc> hinge;};
+        std::vector<Change> changes;changes.reserve(parts_.size());
+        for(const auto& part:parts_) {
+            const auto p=part.body->GetProperties();const auto pose=part.body->GetActor()->getGlobalPose();
+            if(part.restHinge) {
+                auto hinge=*part.restHinge;
+                hinge.lowerDegrees=part.joint?part.joint->lowerDegrees():part.hinge->lowerDegrees;
+                hinge.upperDegrees=part.joint?part.joint->upperDegrees():part.hinge->upperDegrees;
+                hinge.parent.position*=value;hinge.parent.axis*=value;hinge.parent.reference*=value;
+                hinge.child.axis=glm::conjugate(part.restRotation)*hinge.parent.axis;
+                hinge.child.reference=glm::conjugate(part.restRotation)*hinge.parent.reference;
+                const auto oldParent=hingeRotation(part.hinge->parent),oldChild=hingeRotation(part.hinge->child);
+                const glm::quat current{pose.q.w,pose.q.x,pose.q.y,pose.q.z};
+                const glm::quat rootQ{rootPose.q.w,rootPose.q.x,rootPose.q.y,rootPose.q.z};
+                const auto relative=glm::conjugate(rootQ*oldParent)*current*oldChild;
+                const float angle=part.joint?glm::radians(part.joint->angleDegrees()):std::remainder(2.f*std::atan2(relative.x,relative.w),glm::two_pi<float>());
+                const auto nextRotation=glm::normalize(rootQ*hingeRotation(hinge.parent)*glm::angleAxis(angle,glm::vec3(1,0,0))*glm::conjugate(hingeRotation(hinge.child)));
+                const auto nextPosition=pivot+rootQ*hinge.parent.position-nextRotation*hinge.child.position;
+                const auto nextMesh=glm::mat3(glm::scale(glm::mat4(1),glm::vec3(1)/value))*glm::mat3_cast(glm::conjugate(part.restRotation))*
+                    glm::mat3(glm::scale(glm::mat4(1),value))*glm::mat3(part.restTransform);
+                const auto localTransform=glm::mat3(glm::scale(glm::mat4(1),value))*nextMesh*
+                    glm::inverse(glm::mat3(glm::scale(glm::mat4(1),p.scale))*glm::mat3(part.meshTransform));
+                changes.push_back({part.body->PrepareAffineScale(value,localTransform),nextPosition,
+                    glm::degrees(glm::eulerAngles(nextRotation)),glm::mat4(nextMesh),hinge});
+                continue;
+            }
+            const auto rotation=glm::mat3_cast(glm::quat{pose.q.w,pose.q.x,pose.q.y,pose.q.z});
+            const auto localTransform=glm::transpose(rotation)*worldTransform*rotation;
+            const auto nextScale=p.scale*ratio;
+            const auto meshTransform=glm::mat3(glm::scale(glm::mat4(1),glm::vec3(1)/nextScale))*localTransform*
+                glm::mat3(glm::scale(glm::mat4(1),p.scale));
+            auto hinge=part.hinge;
+            if(hinge) {
+                if(part.joint){hinge->lowerDegrees=part.joint->lowerDegrees();hinge->upperDegrees=part.joint->upperDegrees();}
+                hinge->parent.position*=ratio;hinge->parent.axis*=ratio;hinge->parent.reference*=ratio;
+                hinge->child.position=localTransform*hinge->child.position;
+                hinge->child.axis=localTransform*hinge->child.axis;hinge->child.reference=localTransform*hinge->child.reference;
+            }
+            changes.push_back({part.body->PrepareAffineScale(nextScale,localTransform),pivot+worldTransform*(p.position-pivot),
+                p.rotationDegrees,glm::mat4(meshTransform)*part.meshTransform,hinge});
+        }
+        root_.SetScale(value);
+        for(std::size_t i=0;i<parts_.size();++i) {
+            auto& part=parts_[i];auto& change=changes[i];
+            part.body->ApplyAffineScale(std::move(change.prepared));part.body->SetPose(change.position,change.rotation);
+            part.meshTransform=change.mesh;part.hinge=change.hinge;
+        }
+        rebuildJoints();
+    }
     void setStatic(bool value) {
         changeStatic(value,std::nullopt);
+    }
+    std::unique_ptr<RigidBody> detach(std::size_t index) {
+        if(index>=parts_.size())throw std::out_of_range("Unknown assembly node.");
+        sync();
+        std::vector<RigidBody*> remaining;remaining.reserve(parts_.size()-1);
+        for(std::size_t i=0;i<parts_.size();++i)if(i!=index)remaining.push_back(parts_[i].body.get());
+        auto& part=parts_[index];part.joint.reset();part.fixed.reset();
+        auto body=std::move(part.body);parts_.erase(parts_.begin()+index);
+        body->ClearCollisionFamily();balanceAnchor(root_,remaining);
+        return body;
     }
     void setNodeStatic(std::size_t node,bool value) {
         if(node>=parts_.size())throw std::out_of_range("Unknown assembly node.");
@@ -100,6 +178,11 @@ public:
     auto& parts(){return parts_;}
     const auto& parts()const{return parts_;}
 private:
+    static glm::quat hingeRotation(const HingeFrame& frame) {
+        const auto x=glm::normalize(frame.axis);
+        const auto y=glm::normalize(frame.reference-x*glm::dot(frame.reference,x));
+        return glm::normalize(glm::quat_cast(glm::mat3(x,y,glm::cross(x,y))));
+    }
     PhysicsWorld& world_;
     RigidBody& root_;
     std::uint64_t revision_=0;

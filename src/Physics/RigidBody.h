@@ -18,7 +18,7 @@ struct RigidBodyDesc {
     std::vector<glm::vec3> collisionVertices;
     std::vector<std::uint32_t> collisionIndices;
     CollisionSettings generation;
-    ConvexDecomposition::Result generatedHulls;
+    ConvexDecomposition::Result generatedHulls,authoredHulls;
     bool triangleCollision=false;
     bool primitiveCollision=false;
     std::uint64_t collisionFamily=0;
@@ -45,8 +45,6 @@ private:
            !std::isfinite(desc.restitution) || desc.restitution<0 || desc.restitution>1 ||
            (static_cast<unsigned>(desc.shape)>static_cast<unsigned>(BodyShape::ConvexMesh)))
             throw std::invalid_argument("Invalid rigid body description.");
-        if((desc.shape==BodyShape::Sphere || desc.shape==BodyShape::Capsule || desc.shape==BodyShape::Torus) && (size_.x!=size_.y || size_.x!=size_.z))
-            throw std::invalid_argument("Sphere, capsule and torus require uniform scale.");
         auto& physics=*state_->context->physics;
         const auto q=glm::normalize(desc.rotation);
         const PxTransform pose({desc.position.x,desc.position.y,desc.position.z},{q.x,q.y,q.z,q.w});
@@ -56,6 +54,7 @@ private:
             physics.createMaterial(desc.staticFriction,desc.dynamicFriction,desc.restitution)));
         if(desc.createCollisionShape && desc.generation.mode!=CollisionMode::None) {
             if(desc.generation.mode==CollisionMode::Authored) {
+                if(!sourceDesc_.authoredHulls)sourceDesc_.authoredHulls=desc.generatedHulls;
                 if(!desc.generatedHulls||desc.generatedHulls->empty())throw std::runtime_error("No authored collision proxies for this model node.");
                 // Authored geometry is independent of the automatic-generation simplification limit.
                 for(const auto& hull:*desc.generatedHulls)state_->collisions->Attach(*actor_,BodyShape::ConvexMesh,size_,*material,hull,255,desc.collisionGPUData);
@@ -91,7 +90,9 @@ public:
             actor_.reset();
             state_=std::move(other.state_); size_=other.size_;
             sourceDesc_=std::move(other.sourceDesc_);dynamicMemory_=other.dynamicMemory_;poseRevision_=other.poseRevision_;
+            displayRotation_=other.displayRotation_;displayOrientation_=other.displayOrientation_;displayRotationValid_=other.displayRotationValid_;
             actor_=std::move(other.actor_);
+            collisionJob_=std::move(other.collisionJob_);requestedCollision_=other.requestedCollision_;collisionError_=std::move(other.collisionError_);
             editorMoving_=other.editorMoving_; savedFlags_=other.savedFlags_;
             savedVelocity_=other.savedVelocity_; savedAngularVelocity_=other.savedAngularVelocity_;
         }
@@ -116,7 +117,7 @@ public:
         Properties value;value.staticFriction=sourceDesc_.staticFriction;value.dynamicFriction=sourceDesc_.dynamicFriction;value.restitution=sourceDesc_.restitution;
         const auto pose=actor_->getGlobalPose();
         value.position={pose.p.x,pose.p.y,pose.p.z};
-        value.rotationDegrees=glm::degrees(glm::eulerAngles(glm::quat{pose.q.w,pose.q.x,pose.q.y,pose.q.z}));
+        value.rotationDegrees=continuousRotation(glm::quat{pose.q.w,pose.q.x,pose.q.y,pose.q.z});
         value.scale=size_;
         if(const auto* dynamic=actor_->is<physx::PxRigidDynamic>()) {
             value.isStatic=false; value.sleeping=!dynamic->getScene()||dynamic->isSleeping(); value.mass=dynamic->getMass();
@@ -144,6 +145,8 @@ public:
         if(sourceDesc_.triangleCollision&&!isStatic)desc.shape=BodyShape::ConvexMesh;
         auto result=std::unique_ptr<RigidBody>(new RigidBody(state_,desc));
         result->sourceDesc_=sourceDesc_;result->poseRevision_=poseRevision_;
+        result->displayRotation_=displayRotation_;result->displayOrientation_=displayOrientation_;result->displayRotationValid_=displayRotationValid_;
+        result->collisionJob_=collisionJob_;result->requestedCollision_=requestedCollision_;result->collisionError_=collisionError_;
         result->dynamicMemory_=p.isStatic?dynamicMemory_:p;
         if(!isStatic) {
             const auto& saved=result->dynamicMemory_;
@@ -158,7 +161,68 @@ public:
         if(value==GetProperties().isStatic)return;
         auto next=replacement(value);*this=std::move(*next);
     }
-    const CollisionSettings& collisionSettings() const {return sourceDesc_.generation;}
+    bool supportsCollisionGeneration() const {return !sourceDesc_.collisionIndices.empty();}
+    bool hasAuthoredCollision() const {return bool(sourceDesc_.authoredHulls);}
+    bool hasPrimitiveCollision() const {return sourceDesc_.primitiveCollision||sourceDesc_.shape!=BodyShape::ConvexMesh;}
+    const CollisionSettings& collisionSettings() const {return collisionJob_.valid()?requestedCollision_:sourceDesc_.generation;}
+    bool collisionPending() const {return collisionJob_.valid();}
+    const std::string& collisionError() const {return collisionError_;}
+    void requestCollision(CollisionSettings settings) {
+        settings.validate();if(!supportsCollisionGeneration())throw std::logic_error("No source mesh for collision generation.");
+        collisionError_.clear();collisionJob_={};requestedCollision_=settings;
+        if(settings.mode==CollisionMode::Decomposition)
+            collisionJob_=ConvexDecomposition::request(sourceDesc_.collisionVertices,sourceDesc_.collisionIndices,settings);
+        else applyCollision(settings,{});
+    }
+    void pollCollision() {
+        if(!ConvexDecomposition::ready(collisionJob_))return;
+        try {auto hulls=collisionJob_.get();collisionJob_={};applyCollision(requestedCollision_,std::move(hulls));}
+        catch(const std::exception& e){collisionJob_={};collisionError_=e.what();}
+    }
+    BodyShape collisionShape() const {return sourceDesc_.shape;}
+    void SetCollisionShape(BodyShape shape) {
+        if(!hasPrimitiveCollision()||sourceDesc_.generation.mode!=CollisionMode::Primitive)throw std::logic_error("Base shape is unavailable.");
+        auto desc=sourceDesc_;auto current=GetProperties();desc.shape=shape;desc.isStatic=current.isStatic;desc.position=current.position;
+        const auto q=actor_->getGlobalPose().q;desc.rotation={q.w,q.x,q.y,q.z};desc.staticFriction=current.staticFriction;desc.dynamicFriction=current.dynamicFriction;desc.restitution=current.restitution;
+        replaceGeometry(std::move(desc));
+    }
+    std::unique_ptr<RigidBody> PrepareAffineScale(glm::vec3 value,const glm::mat3& localTransform) const {
+        if(!Finite(value)||glm::any(glm::lessThanEqual(value,glm::vec3(0))))throw std::invalid_argument("Invalid affine scale.");
+        auto desc=sourceDesc_;const auto current=GetProperties();
+        desc.size=value;desc.isStatic=current.isStatic;desc.position=current.position;
+        const auto q=actor_->getGlobalPose().q;desc.rotation={q.w,q.x,q.y,q.z};
+        const auto transform=glm::mat3(glm::scale(glm::mat4(1),glm::vec3(1)/value))*localTransform*
+            glm::mat3(glm::scale(glm::mat4(1),size_));
+        for(auto& vertex:desc.collisionVertices)vertex=transform*vertex;
+        const auto deform=[&](ConvexDecomposition::Result hulls) -> ConvexDecomposition::Result {
+            if(!hulls)return hulls;
+            auto copy=std::make_shared<ConvexDecomposition::Hulls>(*hulls);
+            for(auto& hull:*copy)for(auto& vertex:hull)vertex=transform*vertex;
+            return copy;
+        };
+        desc.generatedHulls=deform(desc.generatedHulls);desc.authoredHulls=deform(desc.authoredHulls);
+        auto prepared=std::unique_ptr<RigidBody>(new RigidBody(state_,desc));prepared->SetSceneEnabled(false);
+        return prepared;
+    }
+    void ApplyAffineScale(std::unique_ptr<RigidBody> prepared) {
+        auto desc=prepared->sourceDesc_;
+        replaceGeometry(std::move(desc),std::move(prepared));collisionJob_={};
+    }
+    void ClearCollisionFamily() {
+        sourceDesc_.collisionFamily=0;sourceDesc_.excludeFamilyContacts=false;
+        for(physx::PxU32 i=0;i<actor_->getNbShapes();++i) {
+            physx::PxShape* shape=nullptr;actor_->getShapes(&shape,1,i);
+            shape->setSimulationFilterData(physx::PxFilterData{});
+        }
+        if(actor_->getScene())actor_->getScene()->resetFiltering(*actor_);
+    }
+    void SetScale(glm::vec3 value) {
+        if(value==size_)return;
+        auto desc=sourceDesc_;const auto current=GetProperties();desc.size=value;desc.isStatic=current.isStatic;desc.position=current.position;
+        const auto q=actor_->getGlobalPose().q;desc.rotation={q.w,q.x,q.y,q.z};
+        desc.staticFriction=current.staticFriction;desc.dynamicFriction=current.dynamicFriction;desc.restitution=current.restitution;
+        replaceGeometry(std::move(desc));
+    }
     std::uint64_t poseRevision() const noexcept {return poseRevision_;}
     void RememberDynamicProperties(const Properties& p) {dynamicMemory_=p;}
     void SetMass(float mass) {
@@ -178,6 +242,7 @@ public:
         if(!Finite(position)||!Finite(rotationDegrees)) throw std::invalid_argument("Invalid body pose.");
         const auto q=glm::normalize(glm::quat(glm::radians(rotationDegrees)));
         actor_->setGlobalPose(physx::PxTransform({position.x,position.y,position.z},{q.x,q.y,q.z,q.w}));++poseRevision_;
+        displayRotation_=rotationDegrees;displayOrientation_=q;displayRotationValid_=true;
     }
     void SetAngularVelocity(glm::vec3 velocity) {
         auto* dynamic=actor_->is<physx::PxRigidDynamic>();
@@ -297,6 +362,79 @@ public:
     }
 
 private:
+    glm::vec3 continuousRotation(glm::quat orientation) const {
+        if(displayRotationValid_) {
+            const auto difference=orientation*(glm::dot(orientation,displayOrientation_)<0?-1.f:1.f)-displayOrientation_;
+            if(glm::dot(difference,difference)<1e-12f)return displayRotation_;
+        }
+        const auto basis=glm::mat3_cast(orientation);
+        const float cosine=std::hypot(basis[0].x,basis[0].y);
+        const auto nearest=[&](glm::vec3 angles) {
+            if(displayRotationValid_)for(int axis=0;axis<3;++axis)
+                angles[axis]+=360.f*std::round((displayRotation_[axis]-angles[axis])/360.f);
+            return angles;
+        };
+        glm::vec3 result;
+        if(cosine<1e-6f) {
+            const float sign=basis[0].z<0?1.f:-1.f;
+            result=displayRotationValid_?displayRotation_:glm::vec3(0);
+            const float coupled=glm::degrees(std::atan2(sign*basis[1].x,basis[1].y));
+            const float correction=std::remainder(coupled-(result.x-sign*result.z),360.f);
+            result.x+=correction*.5f;result.z-=sign*correction*.5f;
+            result.y=nearest(glm::vec3(0,sign*90.f,0)).y;
+        } else {
+            const auto canonical=glm::degrees(glm::vec3(std::atan2(basis[1].z,basis[2].z),
+                std::atan2(-basis[0].z,cosine),std::atan2(basis[0].y,basis[0].x)));
+            result=nearest(canonical);
+            if(displayRotationValid_) {
+                const auto alternative=nearest(glm::vec3(canonical.x+180.f,180.f-canonical.y,canonical.z+180.f));
+                if(glm::dot(alternative-displayRotation_,alternative-displayRotation_)<glm::dot(result-displayRotation_,result-displayRotation_))result=alternative;
+            }
+        }
+        displayRotation_=result;displayOrientation_=orientation;displayRotationValid_=true;
+        return result;
+    }
+    mutable glm::vec3 displayRotation_{0};
+    mutable glm::quat displayOrientation_{1,0,0,0};
+    mutable bool displayRotationValid_=false;
+    ConvexDecomposition::Job collisionJob_;
+    CollisionSettings requestedCollision_;
+    std::string collisionError_;
+    void applyCollision(CollisionSettings settings,ConvexDecomposition::Result hulls) {
+        using namespace physx;
+        auto desc=sourceDesc_;const auto current=GetProperties();
+        desc.isStatic=current.isStatic;desc.position=current.position;
+        const auto q=actor_->getGlobalPose().q;desc.rotation={q.w,q.x,q.y,q.z};
+        desc.generation=settings;desc.collisionMaxVertices=static_cast<PxU16>(settings.maxVertices);desc.generatedHulls=std::move(hulls);
+        desc.staticFriction=current.staticFriction;desc.dynamicFriction=current.dynamicFriction;desc.restitution=current.restitution;
+        if(settings.mode==CollisionMode::Authored)desc.generatedHulls=desc.authoredHulls;
+        replaceGeometry(std::move(desc));
+    }
+    void replaceGeometry(RigidBodyDesc desc,std::unique_ptr<RigidBody> prepared={}) {
+        using namespace physx;
+        if(!prepared){prepared=std::unique_ptr<RigidBody>(new RigidBody(state_,desc));prepared->SetSceneEnabled(false);}
+        auto* dynamic=actor_->is<PxRigidDynamic>();auto* newDynamic=prepared->actor_->is<PxRigidDynamic>();
+        if(dynamic&&prepared->actor_->getNbShapes())prepared->SetMass(dynamic->getMass()*(desc.size.x*desc.size.y*desc.size.z)/(size_.x*size_.y*size_.z));
+        std::vector<PxShape*> old(actor_->getNbShapes()),next(prepared->actor_->getNbShapes());
+        actor_->getShapes(old.data(),static_cast<PxU32>(old.size()));prepared->actor_->getShapes(next.data(),static_cast<PxU32>(next.size()));
+        for(auto* shape:next){shape->acquireReference();prepared->actor_->detachShape(*shape);}
+        std::size_t attached=0;
+        for(;attached<next.size();++attached)if(!actor_->attachShape(*next[attached]))break;
+        if(attached!=next.size()) {
+            for(std::size_t i=0;i<attached;++i)actor_->detachShape(*next[i]);
+            for(auto* shape:next)shape->release();
+            throw std::runtime_error("Cannot replace collision shapes.");
+        }
+        for(auto* shape:old)actor_->detachShape(*shape);
+        for(auto* shape:next)shape->release();
+        if(dynamic && !next.empty()) {
+            dynamic->setMass(newDynamic->getMass());
+            dynamic->setMassSpaceInertiaTensor(newDynamic->getMassSpaceInertiaTensor());
+            dynamic->setCMassLocalPose(newDynamic->getCMassLocalPose());
+            if(dynamic->getScene()&&!dynamic->getRigidBodyFlags().isSet(PxRigidBodyFlag::eKINEMATIC))dynamic->wakeUp();
+        }
+        size_=desc.size;sourceDesc_=std::move(desc);
+    }
     static bool Finite(glm::vec3 v) { return std::isfinite(v.x)&&std::isfinite(v.y)&&std::isfinite(v.z); }
     bool editorMoving_=false;
     physx::PxRigidBodyFlags savedFlags_;

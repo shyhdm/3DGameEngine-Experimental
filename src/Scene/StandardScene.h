@@ -58,6 +58,7 @@ public:
         script_.input(dt);
         if(!paused())script_.update(dt);
         for(const auto& object:objects_)if(object->assembly)object->assembly->sync();
+        for(const auto& object:objects_)object->forEachCollisionBody([](RigidBody& body){body.pollCollision();});
         physics_->Update(paused()?0.f:dt);
         placement_.update(*physics_);
         std::vector<Object::Id> invalid;

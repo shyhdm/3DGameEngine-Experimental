@@ -1,5 +1,7 @@
 #pragma once
+#include "Imgui/CollisionEditor.h"
 #include "Imgui/MaterialEditor.h"
+#include "Imgui/ScaleEditor.h"
 #include "Scene/Scene.h"
 #include "Scene/Object.h"
 #include <imgui.h>
@@ -60,8 +62,17 @@ public:
             ImGui::PushID(static_cast<int>(node));ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x*.60f);
             ImGui::InputText("名称",&part.name);
             readOnlyText("所属对象",object->name.c_str());
+            ImGui::BeginDisabled(scene->manipulatingObject());
+            const bool detach=ImGui::Button("脱离父对象");
+            ImGui::EndDisabled();
+            if(detach) {
+                try {scene->detachNode(*object,node);staticError_.clear();}
+                catch(const std::exception& e){staticError_=e.what();}
+                ImGui::PopItemWidth();ImGui::PopID();return;
+            }
             staticControl(scene,object);
             bodyProperties(*part.body,false);
+            CollisionEditor::body(*part.body);
             if(part.hinge) {
                 auto low=part.joint?part.joint->lowerDegrees():part.hinge->lowerDegrees;
                 auto high=part.joint?part.joint->upperDegrees():part.hinge->upperDegrees;
@@ -69,13 +80,14 @@ public:
                 changed|=editFloat("最大角度（度）",high,low+.01f,179.f,.1f);
                 if(changed){part.hinge->lowerDegrees=low;part.hinge->upperDegrees=high;if(part.joint)part.joint->setLimits(low,high);}
             }
-            materialSlots(*object,scene->renderSettings().lightingModel==LightingModel::CookTorranceGGX,node);
+            materialSlots(*object,scene->renderSettings().lightingModel==LightingModel::CookTorranceGGX,part.node);
             ImGui::PopItemWidth();ImGui::PopID();
         } else properties(scene,*object,scene->renderSettings().lightingModel==LightingModel::CookTorranceGGX);
     }
 
 private:
     inline static std::string staticError_;
+    inline static std::string scaleError_;
     static void staticControl(Scene* scene,Object* object) {
         if(object&&object->body) {
             const auto node=scene->selectedNode();
@@ -134,14 +146,23 @@ private:
         ImGui::SameLine(); ImGui::TextWrapped("%s",label);
         ImGui::PopID(); return changed && std::isfinite(value);
     }
-    static void bodyProperties(RigidBody& body,bool editablePose=true,bool anchor=false) {
+    static void bodyProperties(RigidBody& body,bool editablePose=true,bool anchor=false,Object* scaleOwner=nullptr,bool disableScale=false) {
             ImGui::PushID("RigidBody");
             auto p=body.GetProperties();
             if(editablePose) {
                 if(editVector("位置",p.position)) body.SetPose(p.position,p.rotationDegrees);
                 if(editVector("旋转（度）",p.rotationDegrees,0.5f)) body.SetPose(p.position,p.rotationDegrees);
             } else {readOnlyVector("位置",p.position);readOnlyVector("旋转（度）",p.rotationDegrees); }
-            readOnlyVector("缩放",p.scale);
+            if(scaleOwner) {
+            auto transform=scaleOwner->transform();
+            ImGui::BeginDisabled(disableScale);
+            if(ScaleEditor::draw("缩放",transform.scale,false,scaleOwner->meshRenderer&&scaleOwner->meshRenderer->groundSlab)) {
+                try {scaleOwner->setTransform(transform);scaleError_.clear();}
+                catch(const std::exception& e){scaleError_=e.what();}
+            }
+            ImGui::EndDisabled();
+            if(!scaleError_.empty())ImGui::TextWrapped("%s",scaleError_.c_str());
+            } else readOnlyVector("缩放",p.scale);
             if(!p.isStatic&&!anchor) {
                 if(editFloat("质量（kg）",p.mass,0.001f,1000000.0f,0.1f)) body.SetMass(p.mass);
                 if(editVector("线速度",p.velocity)) body.SetVelocity(p.velocity);
@@ -180,7 +201,8 @@ private:
         readOnlyText("ID",id.c_str());
         if(object.body) {
             staticControl(scene,&object);
-            bodyProperties(*object.body,true,object.assembly!=nullptr);
+            bodyProperties(*object.body,true,object.assembly!=nullptr,&object,scene->manipulatingObject()&&scene->mouseTool()==Scene::MouseTool::Scale);
+            if(!object.assembly)CollisionEditor::body(*object.body);
         }
         if(object.camera) {
             ImGui::PushID("Camera");

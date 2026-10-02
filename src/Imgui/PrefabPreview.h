@@ -3,6 +3,7 @@
 #include "Imgui/MaterialEditor.h"
 #include "Imgui/CollisionEditor.h"
 #include "Imgui/PrefabPhysicsEditor.h"
+#include "Imgui/ScaleEditor.h"
 #include <imgui.h>
 #include <imgui_stdlib.h>
 #include <cfloat>
@@ -93,6 +94,9 @@ public:
                     }
                     const bool assembly=draft_.imported&&!draft_.imported->parts.empty();
                     draft_.initializeParameters();
+                    if(selectedNode_<0||!assembly) {
+                        ScaleEditor::draw("初始缩放",draft_.initialScale,false,draft_.groundSlab);
+                    }
                     if(assembly) {
                         const char* label=selectedNode_>=0&&selectedNode_<static_cast<int>(draft_.nodePhysics.size())?draft_.imported->nodes[selectedNode_].name.c_str():"整体";
                         if(ImGui::BeginCombo("编辑对象",label)) {
@@ -143,7 +147,7 @@ public:
                 ImGui::SameLine();
                 ImGui::BeginDisabled(collisionBusy());
                 if(ImGui::Button("保存")) {
-                    try {draft_=Prefab::prepare(draft_);Prefab::save(draft_);refresh_=true;error_="已保存到运行缓存";}
+                    try {Prefab::save(draft_);error_="已保存到运行缓存";}
                     catch(const std::exception& e){error_="保存失败，请检查名称是否重复、模型路径及参数是否有效。";std::fprintf(stderr,"Save prefab: %s\n",e.what());}
                 }
                 ImGui::EndDisabled();

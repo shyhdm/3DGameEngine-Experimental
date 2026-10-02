@@ -11,7 +11,7 @@ class Input;
 class Object;
 class Scene {
 public:
-    enum class MouseTool { Drag,Move };
+    enum class MouseTool { Drag,Move,Rotate,Scale };
     struct MouseOptions {
         bool localSpace=false;
         float dragStrength=120,dragDamping=22,dragForceLimit=200;
@@ -62,6 +62,11 @@ public:
     virtual void selectObject(Object* object) noexcept { selectedId_=object&&findObject(object->id())==object?object->id():0; selectedNode_=noNode; }
     static constexpr std::size_t noNode=static_cast<std::size_t>(-1);
     std::size_t selectedNode() const noexcept {return selectedNode_;}
+    std::size_t selectedModelNode() noexcept {
+        auto* object=selectedObject();
+        return object&&object->assembly&&selectedNode_<object->assembly->parts().size()?
+            object->assembly->parts()[selectedNode_].node:noNode;
+    }
     void selectNode(Object* object,std::size_t node) noexcept {
         selectObject(object);
         if(object&&selectedId_==object->id()&&object->assembly&&node<object->assembly->parts().size())selectedNode_=node;
@@ -83,6 +88,39 @@ public:
         return nullptr;
     }
     virtual Object* spawnPrefab(std::string_view,glm::vec3,float) { return nullptr; }
+    Object& detachNode(Object& parent,std::size_t index) {
+        if(manipulatingObject())throw std::logic_error("Finish the active tool operation before detaching.");
+        if(findObject(parent.id())!=&parent||!parent.assembly||index>=parent.assembly->parts().size()||
+           !parent.meshRenderer||!parent.meshRenderer->importedModel)throw std::invalid_argument("No imported child selected.");
+        parent.assembly->sync();
+        const auto& part=parent.assembly->parts()[index];
+        const auto& source=*parent.meshRenderer;
+        auto remaining=std::make_shared<ModelData>(*source.importedModel);
+        auto detached=std::make_shared<ModelData>();
+        detached->vertices=source.importedModel->nodes.at(part.node).mesh->vertices;
+        detached->indices=source.importedModel->nodes.at(part.node).mesh->indices;
+        for(auto& v:detached->vertices)v.position=glm::vec3(part.meshTransform*glm::vec4(v.position,1));
+        auto object=std::make_unique<Object>(part.name);
+        object->meshRenderer=std::make_unique<MeshRenderer>(source);
+        auto& mesh=*object->meshRenderer;mesh.materialSlots.clear();
+        std::vector<MaterialSlot> remainingMaterials;
+        remaining->parts.clear();
+        for(std::size_t i=0;i<source.importedModel->parts.size();++i) {
+            auto importedPart=source.importedModel->parts[i];
+            auto slot=i<source.materialSlots.size()?source.materialSlots[i]:MaterialSlot{importedPart.material,importedPart.color,source.surface};
+            if(importedPart.node==part.node) {
+                importedPart.transform=part.meshTransform;importedPart.node=0;
+                detached->parts.push_back(std::move(importedPart));mesh.materialSlots.push_back(std::move(slot));
+            } else {remaining->parts.push_back(std::move(importedPart));remainingMaterials.push_back(std::move(slot));}
+        }
+        mesh.importedModel=std::move(detached);
+        objects_.reserve(objects_.size()+1);
+        object->body=parent.assembly->detach(index);
+        parent.meshRenderer->importedModel=std::move(remaining);
+        parent.meshRenderer->materialSlots=std::move(remainingMaterials);
+        if(parent.meshRenderer->importedModel->parts.empty())parent.meshRenderer.reset();
+        auto& result=addObject(std::move(object));selectObject(&result);return result;
+    }
     virtual void cancelPrefabPreview() noexcept {}
     virtual bool previewPrefab(std::string_view,float,float,int,int) { return false; }
     virtual bool dropPrefab(std::string_view,float,float,int,int) { return false; }

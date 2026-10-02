@@ -19,6 +19,7 @@ struct Prefab {
     ModelType model=ModelType::Box;
     BodyShape collision=BodyShape::Box;
     glm::vec3 color{1};
+    glm::vec3 initialScale{1};
     glm::vec2 surface{.25f,32};
     MaterialSettings material;
     bool groundSlab=false,isStatic=false;
@@ -65,7 +66,12 @@ struct Prefab {
         indices=data->indices;
         if(indices.empty()){indices.resize(points.size());for(std::size_t i=0;i<indices.size();++i)indices[i]=static_cast<std::uint32_t>(i);}
     }
+    void validateScale() const {
+        for(int i=0;i<3;++i)if(!std::isfinite(initialScale[i])||initialScale[i]<.001f||initialScale[i]>10000.f)
+            throw std::invalid_argument("Initial scale must be between 0.001 and 10000.");
+    }
     Object instantiate(PhysicsWorld& world,glm::vec3 position,glm::vec3 scale) const {
+        validateScale();scale*=initialScale;
         RigidBodyDesc desc;
         desc.shape=imported?BodyShape::ConvexMesh:collision; desc.position=position; desc.size=scale;
         desc.generation=physics.collision;desc.generation.maxVertices=maxVertices;
@@ -114,8 +120,10 @@ struct Prefab {
             }
         }
         if(draft.model!=ModelType::Plane || draft.collision!=BodyShape::Box) draft.groundSlab=false;
+        if(draft.groundSlab)draft.initialScale.y=1;
         draft.physics.collision.maxVertices=draft.maxVertices;
         draft.initializeParameters();draft.physics.validate();
+        draft.validateScale();
         for(const auto& p:draft.nodePhysics)p.validate();
         return draft;
     }
@@ -177,6 +185,7 @@ private:
             if(shape>=std::size(shapes)) throw std::runtime_error("Invalid collision shape.");
             out<<"  ["<<quote(p.templateId)<<"] = { name="<<quote(p.name)<<", model="<<quote(p.modelName)<<", collision="<<quote(shapes[shape])
                <<", order="<<p.order<<", density="<<p.density<<", static="<<(p.isStatic?"true":"false")<<", groundSlab="<<(p.groundSlab?"true":"false")
+               <<", scale={"<<p.initialScale.x<<","<<p.initialScale.y<<","<<p.initialScale.z<<"}"
                <<", material="<<quote(p.material.id)
                <<", texture="<<quote(utf8Path(p.material.texture))<<", normalTexture="<<quote(utf8Path(p.material.normalTexture))
                <<", metallicTexture="<<quote(utf8Path(p.material.metallicTexture))<<", roughnessTexture="<<quote(utf8Path(p.material.roughnessTexture))
@@ -239,6 +248,16 @@ private:
                 for(const auto& [label,type]:shapes) if(shape==label) {entry.collision=type;known=true;break;}
                 if(!known) throw std::runtime_error("Unknown collision shape: "+shape);
                 entry.density=number(L,"density",10,.0001f,1e6f);
+                lua_getfield(L,-1,"scale");
+                if(!lua_isnil(L,-1)) {
+                    if(!lua_istable(L,-1)||lua_rawlen(L,-1)!=3)throw std::runtime_error("scale requires three numbers.");
+                    for(int i=0;i<3;++i) {
+                        lua_rawgeti(L,-1,i+1);
+                        if(lua_type(L,-1)!=LUA_TNUMBER)throw std::runtime_error("Invalid scale component.");
+                        entry.initialScale[i]=static_cast<float>(lua_tonumber(L,-1));lua_pop(L,1);
+                    }
+                }
+                lua_pop(L,1);entry.validateScale();
 
                 const float limit=number(L,"maxVertices",64,4,255);
                 if(std::floor(limit)!=limit) throw std::runtime_error("maxVertices must be an integer.");

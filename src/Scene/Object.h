@@ -36,8 +36,11 @@ public:
         if(!finite(value.position)||!finite(value.rotationDegrees)||!finite(value.scale))
             throw std::invalid_argument("Invalid object transform.");
         if(body) {
-            if(value.scale!=body->GetProperties().scale) throw std::invalid_argument("Rigid body scaling is read-only.");
+            if(value.scale!=body->GetProperties().scale) {
+                if(assembly)assembly->setScale(value.scale);else body->SetScale(value.scale);
+            }
             body->SetPose(value.position,value.rotationDegrees);
+            if(assembly)assembly->sync();
         }
         if(camera) {
             camera->position=value.position;camera->pitch=value.rotationDegrees.x;camera->yaw=-value.rotationDegrees.y-90.f;

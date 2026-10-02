@@ -116,7 +116,7 @@ public:
             const auto& item=*owned;
             std::vector<std::pair<const Mesh*,glm::mat4>> meshes;
             visitMeshes(item,[&](const Mesh& mesh,const glm::mat4& matrix,const ImportedPart* part){
-                if(scene_.selectedNode()==Scene::noNode||!part||part->node==scene_.selectedNode())meshes.emplace_back(&mesh,matrix);
+                if(scene_.selectedModelNode()==Scene::noNode||!part||part->node==scene_.selectedModelNode())meshes.emplace_back(&mesh,matrix);
             });
             outline_.DrawGroup(meshes,(*scene_.camera()),width,height);
             break;

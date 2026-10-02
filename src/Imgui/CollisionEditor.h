@@ -1,5 +1,5 @@
 #pragma once
-#include "Physics/ConvexDecomposition.h"
+#include "Physics/RigidBody.h"
 #include <imgui.h>
 namespace engine {
 class CollisionEditor final {
@@ -25,5 +25,31 @@ public:
         }
         return changed;
     }
+    static void body(RigidBody& body) {
+        if(!body.supportsCollisionGeneration())return;
+        // Keep the edit draft while a slider is active; submit only on release.
+        ImGui::PushID(&body);
+        auto& draft=currentDraft();
+        if(draft.owner!=&body||draft.actor!=body.GetActor()){draft=Draft{};draft.owner=&body;draft.actor=body.GetActor();}
+        if(!draft.editing)draft.value=body.collisionSettings();
+        if(draw(draft.value,body.hasPrimitiveCollision(),body.hasAuthoredCollision())) {
+            try {body.requestCollision(draft.value);draft.error.clear();}
+            catch(const std::exception& e){draft.error=e.what();}
+        }
+        if(draft.value.mode==CollisionMode::Primitive&&body.hasPrimitiveCollision()) {
+            int shape=static_cast<int>(body.collisionShape());
+            if(ImGui::Combo("基础碰撞体",&shape,"方盒\0球体\0平面\0圆柱\0圆锥\0胶囊\0圆环\0"))try{body.SetCollisionShape(static_cast<BodyShape>(shape));draft.error.clear();}catch(const std::exception& e){draft.error=e.what();}
+        }
+        draft.editing=ImGui::IsAnyItemActive();
+        if(body.collisionPending())ImGui::TextUnformatted("正在生成碰撞网格…");
+        else if(body.collisionSettings().mode==CollisionMode::Decomposition)ImGui::Text("已生成 %u 个凸包",body.GetActor()->getNbShapes());
+        if(!body.collisionError().empty())ImGui::TextWrapped("%s",body.collisionError().c_str());
+        if(!draft.error.empty())ImGui::TextWrapped("%s",draft.error.c_str());
+        ImGui::PopID();
+    }
+private:
+    struct Draft {const RigidBody* owner=nullptr;const physx::PxRigidActor* actor=nullptr;CollisionSettings value;bool editing=false;std::string error;};
+    static Draft& currentDraft(){static Draft value;return value;}
+
 };
 }

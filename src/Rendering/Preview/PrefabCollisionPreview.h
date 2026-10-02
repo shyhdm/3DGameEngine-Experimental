@@ -11,6 +11,18 @@ public:
     const std::string& error() const{return error_;}
     void update(const Prefab& prefab,bool allowChanges=true) {
         const auto next=key(prefab);
+        // Scaling does not change the cooked collision source. Apply it while the
+        // slider is active, and retain the latest scale for any pending cook.
+        if(requested_&&sameGeometry(*requested_,next)&&requested_->scale!=next.scale) {
+            requested_->scale=next.scale;snapshot_.initialScale=next.scale;
+        }
+        if(object_&&applied_&&sameGeometry(*applied_,next)&&applied_->scale!=next.scale) {
+            try {
+                auto transform=object_->transform();transform.scale=next.scale;
+                if(prefab.groundSlab)transform.scale.y=1;
+                object_->setTransform(transform);applied_->scale=next.scale;error_.clear();
+            }catch(const std::exception& e){error_=e.what();}
+        }
         if(allowChanges&&(!requested_||!(*requested_==next))) {
             requested_=next;snapshot_=prefab;jobs_.clear();error_.clear();pending_=true;
             if(applied_&&applied_->model!=next.model)object_.reset();
@@ -49,14 +61,16 @@ private:
     struct Key {
         std::string model;BodyShape shape;bool ground,isStatic;int vertices;
         CollisionSettings settings;
+        glm::vec3 scale;
         std::vector<CollisionSettings> nodes;std::vector<bool> statics;
         bool operator==(const Key&) const=default;
     };
     static Key key(const Prefab& prefab) {
-        Key result{prefab.modelName,prefab.collision,prefab.groundSlab,prefab.isStatic,prefab.maxVertices,prefab.physics.collision,{},{}};
+        Key result{prefab.modelName,prefab.collision,prefab.groundSlab,prefab.isStatic,prefab.maxVertices,prefab.physics.collision,prefab.initialScale,{},{}};
         for(const auto& node:prefab.nodePhysics){result.nodes.push_back(node.collision);result.statics.push_back(node.isStatic);}
         return result;
     }
+    static bool sameGeometry(Key a,const Key& b) {a.scale=b.scale;return a==b;}
     void request(const Prefab& prefab,int node,CollisionSettings settings) {
         if(settings.mode!=CollisionMode::Decomposition)return;
         std::vector<glm::vec3> points;std::vector<std::uint32_t> indices;prefab.collisionInput(node,points,indices);

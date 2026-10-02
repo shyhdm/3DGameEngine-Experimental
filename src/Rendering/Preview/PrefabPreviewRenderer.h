@@ -35,8 +35,8 @@ public:
         for(const auto& v:data.vertices){low=glm::min(low,v.position);high=glm::max(high,v.position);}
         auto mesh=std::make_unique<Mesh>(data.vertices,data.indices);
         vertices_=data.vertices.size();triangles_=(data.indices.empty()?data.vertices.size():data.indices.size())/3;
-        dimensions_=high-low;center_=(low+high)*.5f;bottom_=low.y;
-        radius_=std::max(glm::length(dimensions_)*.5f,.01f);mesh_=std::move(mesh);
+        low_=low;high_=high;updateBounds(prefab);mesh_=std::move(mesh);
+        referenceCenter_=center_;referenceDimensions_=dimensions_;referenceRadius_=radius_;referenceBottom_=bottom_;
     }
     std::size_t vertices()const{return vertices_;}
     std::size_t triangles()const{return triangles_;}
@@ -45,6 +45,8 @@ public:
     const std::string& collisionError() const{return collisionPreview_.error();}
     GLuint render(const Prefab& prefab,int width,int height,float yaw,float pitch,float zoom,LightingModel lighting=LightingModel::CookTorranceGGX,float exposureEV=0.76f,float environmentStrength=0.60f,bool showGround=true,bool wireframe=false,bool showCollision=false,bool allowCollisionChanges=true,bool collisionOnly=false) {
         if(!mesh_) setModel(prefab);
+        updateBounds(prefab);
+        center_.y+=previewOffset().y;
         State state;
         resize(std::clamp(width,64,2048),std::clamp(height,64,2048));
         glDisable(GL_SCISSOR_TEST);glDisable(GL_BLEND);glDisable(GL_CULL_FACE);glCullFace(GL_BACK);glFrontFace(GL_CCW);glDisable(0x8DB9 /* FRAMEBUFFER_SRGB */);
@@ -52,9 +54,9 @@ public:
         glPolygonMode(GL_FRONT_AND_BACK,GL_FILL);
         Camera camera;
         const float aspect=float(width_)/height_;
-        const float distance=radius_*3.3f*zoom/std::min(aspect,1.f);
-        camera.position=center_+glm::vec3(std::cos(pitch)*std::sin(yaw),std::sin(pitch),std::cos(pitch)*std::cos(yaw))*distance;
-        camera.nearPlane=radius_*.01f;camera.farPlane=radius_*60;// 轨道上方向随俯仰旋转，穿越极点时不会翻转或锁定。
+        const float distance=previewDistance(aspect,yaw,pitch,zoom);
+        camera.position=referenceCenter_+glm::vec3(std::cos(pitch)*std::sin(yaw),std::sin(pitch),std::cos(pitch)*std::cos(yaw))*distance;
+        camera.nearPlane=referenceRadius_*.01f;camera.farPlane=std::max(std::max(radius_,referenceRadius_)*60,distance+radius_*4);// 轨道上方向随俯仰旋转，穿越极点时不会翻转或锁定。
         const glm::vec3 orbitUp{-std::sin(pitch)*std::sin(yaw),std::cos(pitch),-std::sin(pitch)*std::cos(yaw)};
         const float extent=radius_*4;
         const auto light=glm::normalize(glm::vec3{.6f,1,.4f});
@@ -62,10 +64,10 @@ public:
             glm::lookAtRH(center_+light*radius_*10.f,center_,glm::vec3{0,1,0});
         for(auto* material:{&material_,&floorMaterial_}) {material->set("exposureEV",exposureEV);material->set("environmentStrength",environmentStrength);material->set("lightingModel",static_cast<int>(lighting));material->set("lightSpaceMatrix",lightSpace);material->set("cameraPosition",camera.position);}
         materialTextures_.apply(material_,prefab.material,prefab.color);
-        const float floorSize=std::max({dimensions_.x,dimensions_.z,radius_})*3;
-        const auto floorModel=glm::scale(glm::translate(glm::mat4{1},glm::vec3{center_.x,bottom_,center_.z}),glm::vec3{floorSize,1,floorSize});
+        const auto floorSize=groundSize();
+        const auto floorModel=glm::scale(glm::translate(glm::mat4{1},glm::vec3{center_.x,referenceBottom_,center_.z}),glm::vec3{floorSize.x,1,floorSize.y});
         DrawStyle objectStyle;objectStyle.textureTiling=prefab.material.tiling;objectStyle.specularStrength=prefab.surface.x;objectStyle.shininess=prefab.surface.y;
-        DrawStyle groundStyle{{6,6},.03f,8.f};
+        DrawStyle groundStyle{groundTiling(),.03f,8.f};
         const bool onlyCollision=showCollision&&collisionOnly;
         if(!wireframe&&!onlyCollision) {auto scope=shadow_.bind();
          drawModel(prefab,glm::mat4{1},"Shadow",objectStyle);
@@ -73,7 +75,7 @@ public:
         gl::BindFramebuffer(gl::Framebuffer,framebuffer_);glViewport(0,0,width_,height_);
         glClearColor(.16f,.18f,.21f,1);glClearDepth(1);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
         shadow_.bindTexture(1);
-        const auto vp=camera.projection(aspect)*glm::lookAtRH(camera.position,center_,orbitUp);
+        const auto vp=camera.projection(aspect)*glm::lookAtRH(camera.position,referenceCenter_,orbitUp);
         glPolygonMode(GL_FRONT_AND_BACK,wireframe?GL_LINE:GL_FILL);
         const std::string pass=wireframe?"Wireframe":"Lit";
         if(!onlyCollision) {
@@ -81,7 +83,7 @@ public:
             drawModel(prefab,vp,pass,objectStyle);
         }
         collisionPreview_.update(prefab,allowCollisionChanges);
-        if(showCollision)collisionPreview_.draw(vp);
+        if(showCollision)collisionPreview_.draw(vp*glm::translate(glm::mat4{1},previewOffset()));
         return color_;
     }
 private:
@@ -89,12 +91,13 @@ private:
     std::vector<ImportedPart> parts_;
     ModelLibrary models_;
     void drawModel(const Prefab& prefab,const glm::mat4& vp,const std::string& pass,const DrawStyle& style) {
-        if(parts_.empty()){materialTextures_.apply(material_,prefab.material,prefab.color);graphics_.DrawMesh(*mesh_,material_,glm::mat4{1},vp,pass,style);return;}
+        const auto model=glm::scale(glm::translate(glm::mat4{1},previewOffset()),prefab.initialScale);
+        if(parts_.empty()){materialTextures_.apply(material_,prefab.material,prefab.color);graphics_.DrawMesh(*mesh_,material_,model,vp,pass,style);return;}
         for(std::size_t i=0;i<parts_.size();++i){const auto& part=parts_[i];const auto* slot=i<prefab.materialSlots.size()?&prefab.materialSlots[i]:nullptr;
             const auto& settings=slot?slot->material:part.material;auto drawStyle=style;drawStyle.textureTiling=settings.tiling;
             if(slot){drawStyle.specularStrength=slot->surface.x;drawStyle.shininess=slot->surface.y;}
             materialTextures_.apply(material_,settings,(slot?slot->color:part.color)*prefab.color);
-            graphics_.DrawMesh(models_.Get(part.mesh),material_,part.transform,vp,pass,drawStyle);}
+            graphics_.DrawMesh(models_.Get(part.mesh),material_,model*part.transform,vp,pass,drawStyle);}
     }
     struct State {
         GLint draw=0,read=0,viewport[4]{},program=0,active=0,textures[7]{},depthFunc=0,cullMode=GL_BACK,frontFace=GL_CCW,polygon[2]{};
@@ -119,7 +122,31 @@ private:
     };
     MaterialTextures materialTextures_;
     Shader shader_;Texture checker_;Mesh floor_;ShadowMap shadow_;Material material_,floorMaterial_;Graphics graphics_;
-    std::unique_ptr<Mesh> mesh_;glm::vec3 center_{0},dimensions_{1};float radius_=1,bottom_=0;
+    glm::vec3 previewOffset() const {return {0,referenceBottom_-bottom_,0};}
+    float referenceGroundSize() const {return std::max({referenceDimensions_.x,referenceDimensions_.z,referenceRadius_})*3;}
+    glm::vec2 groundSize() const {
+        const float margin=std::max(referenceRadius_*.5f,std::max(dimensions_.x,dimensions_.z)*.25f);
+        return glm::max(glm::vec2(referenceGroundSize()),glm::vec2(dimensions_.x,dimensions_.z)+2.f*margin);
+    }
+    glm::vec2 groundTiling() const {return 6.f*groundSize()/referenceGroundSize();}
+    float previewDistance(float aspect,float yaw,float pitch,float zoom) const {
+        const glm::vec3 orbit{std::cos(pitch)*std::sin(yaw),std::sin(pitch),std::cos(pitch)*std::cos(yaw)};
+        const glm::vec3 up{-std::sin(pitch)*std::sin(yaw),std::cos(pitch),-std::sin(pitch)*std::cos(yaw)};
+        const glm::vec3 right{std::cos(yaw),0,-std::sin(yaw)};
+        const float vertical=std::tan(glm::radians(30.f))*.85f,horizontal=vertical*aspect;
+        float distance=referenceRadius_*3.3f/std::min(aspect,1.f);
+        for(int corner=0;corner<8;++corner) {
+            const auto offset=center_-referenceCenter_+dimensions_*.5f*glm::vec3(corner&1?1.f:-1.f,corner&2?1.f:-1.f,corner&4?1.f:-1.f);
+            distance=std::max(distance,glm::dot(offset,orbit)+std::max(std::abs(glm::dot(offset,right))/horizontal,std::abs(glm::dot(offset,up))/vertical));
+        }
+        return distance*zoom;
+    }
+    void updateBounds(const Prefab& prefab) {
+        dimensions_=(high_-low_)*prefab.initialScale;center_=(low_+high_)*.5f*prefab.initialScale;bottom_=low_.y*prefab.initialScale.y;
+        radius_=std::max(glm::length(dimensions_)*.5f,.01f);
+    }
+    std::unique_ptr<Mesh> mesh_;glm::vec3 center_{0},dimensions_{1},low_{0},high_{1};float radius_=1,bottom_=0;
+    glm::vec3 referenceCenter_{0},referenceDimensions_{1};float referenceRadius_=1,referenceBottom_=0;
     std::size_t vertices_=0,triangles_=0;
     GLuint framebuffer_=0,color_=0,depth_=0;int width_=0,height_=0;
     void releaseTarget(){if(framebuffer_)gl::DeleteFramebuffers(1,&framebuffer_);if(color_)glDeleteTextures(1,&color_);if(depth_)glDeleteTextures(1,&depth_);framebuffer_=color_=depth_=0;}

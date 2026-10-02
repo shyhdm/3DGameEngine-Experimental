@@ -1,9 +1,3 @@
--- 预制件配置：名称用于列表显示及 scene.spawn("名称", x, y, z, size)。
--- model：内置模型名，或相对于 Assets 的 OBJ 路径。
--- collision：碰撞形状；导入模型通常选择 ConvexMesh 自动生成凸包。
--- color：RGB，范围 0～1；order：面板排列顺序。
--- material：Materials.lua 中的固定 id，不是显示名称；省略时使用 material.standard。
--- 可选参数：density（密度，默认 10）、static（静态，默认 false）、maxVertices（凸包顶点上限，默认 64）。
 return {
     Cube = {
         order = 1, model = "Cube", collision = "Box",
