@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <stdexcept>
 #include <string>
+#include "Diagnostics/DrawCalls.h"
 
 // Small OpenGL 3.3 loader: all entry points are resolved from the current GLFW context.
 namespace engine::gl {
@@ -78,6 +79,22 @@ ENGINE_GL_FUNCTION(void, FramebufferTexture2D, GLenum, GLenum, GLenum, GLuint, G
 ENGINE_GL_FUNCTION(GLenum, CheckFramebufferStatus, GLenum);
 #undef ENGINE_GL_FUNCTION
 
+inline DrawArraysInstancedFunction realDrawArraysInstanced=nullptr;
+inline DrawElementsInstancedFunction realDrawElementsInstanced=nullptr;
+inline void APIENTRY trackedArraysInstanced(GLenum mode,GLint first,GLsizei count,GLsizei instances) {
+    realDrawArraysInstanced(mode,first,count,instances);
+    DrawCalls::record("glDrawArraysInstanced",mode,static_cast<std::uint64_t>(std::max(0,count)),static_cast<std::uint64_t>(std::max(0,instances)));
+}
+inline void APIENTRY trackedElementsInstanced(GLenum mode,GLsizei count,GLenum type,const void* indices,GLsizei instances) {
+    realDrawElementsInstanced(mode,count,type,indices,instances);
+    DrawCalls::record("glDrawElementsInstanced",mode,static_cast<std::uint64_t>(std::max(0,count)),static_cast<std::uint64_t>(std::max(0,instances)));
+}
+inline void trackedArrays(GLenum mode,GLint first,GLsizei count,std::source_location origin=std::source_location::current()) {
+    glDrawArrays(mode,first,count);DrawCalls::record("glDrawArrays",mode,static_cast<std::uint64_t>(std::max(0,count)),1,true,origin);
+}
+inline void trackedElements(GLenum mode,GLsizei count,GLenum type,const void* indices,std::source_location origin=std::source_location::current()) {
+    glDrawElements(mode,count,type,indices);DrawCalls::record("glDrawElements",mode,static_cast<std::uint64_t>(std::max(0,count)),1,true,origin);
+}
 inline void requireContext() {
     if (!glfwGetCurrentContext() || !CreateShader)
         throw std::runtime_error("A current engine OpenGL context is required.");
@@ -103,5 +120,10 @@ inline void initialize() {
     ENGINE_LOAD(GenFramebuffers); ENGINE_LOAD(DeleteFramebuffers); ENGINE_LOAD(BindFramebuffer);
     ENGINE_LOAD(FramebufferTexture2D); ENGINE_LOAD(CheckFramebufferStatus);
 #undef ENGINE_LOAD
+    realDrawArraysInstanced=DrawArraysInstanced;DrawArraysInstanced=trackedArraysInstanced;
+    realDrawElementsInstanced=DrawElementsInstanced;DrawElementsInstanced=trackedElementsInstanced;
 }
 } // namespace engine::gl
+// Track actual submissions, including direct draws in application callbacks.
+#define glDrawArrays(...) ::engine::gl::trackedArrays(__VA_ARGS__)
+#define glDrawElements(...) ::engine::gl::trackedElements(__VA_ARGS__)

@@ -32,6 +32,7 @@ public:
                 throw std::length_error("Dynamic batch exceeds a single draw's limits.");
         }
         if (draws.empty()) return;
+        DrawCalls::Scope passScope(std::nullopt,pass,{},"DynamicBatch");
         material.use(pass);
         auto& shader=material.shader();
         const GLint specular=gl::GetUniformLocation(shader.id(),"specularStrength");

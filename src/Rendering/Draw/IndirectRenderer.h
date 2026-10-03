@@ -69,9 +69,11 @@ public:
                 static_cast<GLsizei>(command.instanceCount));
             return DrawPath::InstancedFallback;
         }
+        DrawCalls::Scope resourceScope(std::nullopt,{},{},{},0,mesh.vao_);
         gl::BindBuffer(drawIndirectBuffer,batch.commands_.id());
         if (mesh.indexCount_) drawElementsIndirect_(GL_TRIANGLES,GL_UNSIGNED_INT,nullptr);
         else drawArraysIndirect_(GL_TRIANGLES,nullptr);
+        DrawCalls::record(mesh.indexCount_?"glDrawElementsIndirect":"glDrawArraysIndirect",GL_TRIANGLES,command.elementCount,command.instanceCount,!batch.gpuCommands_);
         return DrawPath::NativeIndirect;
     }
     DrawPath DrawMeshIndirect(const Mesh& mesh,Material& material,GpuDrawBatch& batch,
@@ -79,6 +81,7 @@ public:
                               IndirectPolicy policy=IndirectPolicy::AllowFallback,const DrawStyle& style={}) {
         checkContext(); checkMesh(mesh); checkBatchCommand(batch,mesh);
         if (!batch.gpuCommands_ && (!batch.range_.elementCount || !batch.range_.instanceCount)) return DrawPath::NoDraw;
+        DrawCalls::Scope passScope(std::nullopt,pass);
         material.use(pass);
         return DrawMeshIndirect(mesh,material.shader(),batch,viewProjection,policy,style);
     }
@@ -106,6 +109,7 @@ public:
         checkRange(mesh,models.size(),range.value_or(IndirectRange{0,
             static_cast<std::uint32_t>(elementCount(mesh)),0,static_cast<std::uint32_t>(models.size())}));
         if (models.empty() || (range && (!range->elementCount || !range->instanceCount))) return DrawPath::NoDraw;
+        DrawCalls::Scope passScope(std::nullopt,pass);
         material.use(pass);
         return DrawMeshIndirect(mesh,material.shader(),models,viewProjection,range,policy,style);
     }

@@ -73,6 +73,7 @@ void main() {
         gl::VertexAttribPointer(1,3,GL_FLOAT,GL_FALSE,sizeof(Vertex),reinterpret_cast<const void*>(offsetof(Vertex,color)));
         shader_.use(); shader_.setMatrix4("viewProjection",viewProjection);
         glEnable(GL_DEPTH_TEST); glDepthFunc(GL_LEQUAL); glDepthMask(GL_FALSE);
+        DrawCalls::Scope collisionScope(std::nullopt,"Collision",{},"CollisionLines",0,vao_);
         glDrawArrays(GL_LINES,0,static_cast<GLsizei>(vertices_.size()));
     }
 private:

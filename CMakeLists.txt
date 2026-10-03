@@ -47,13 +47,14 @@ file(GLOB_RECURSE _engine_headers CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty/*.hpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty/*.inl")
 file(GLOB_RECURSE _engine_sources CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty/ImGui/*.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/*.cpp")
 if(_engine_sources)
     set_property(SOURCE ${_engine_sources} APPEND PROPERTY OBJECT_DEPENDS "${_engine_headers}")
 endif()
 if(WIN32)
-    target_link_libraries(3DGameEngine INTERFACE windowscodecs ole32 user32 pdh dxgi)
+    target_link_libraries(3DGameEngine INTERFACE windowscodecs ole32 user32 imm32 pdh dxgi)
 endif()
 
 # Rendering regression tests create an invisible OpenGL window; a graphics driver is required.
@@ -70,6 +71,8 @@ if(ENGINE_BUILD_GRAPHICS_TESTS)
     add_test(NAME Graphics.Rendering COMMAND 3DGameEngineGraphicsTests)
 endif()
 
+# Compile the matching ImGui renderer with draw-call observation; the static package supplies core and GLFW.
+target_sources(3DGameEngine INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty/ImGui/imgui_impl_opengl3.cpp")
 add_executable(3DGameEngineDemo src/Core/main.cpp)
 if(WIN32)
     set_target_properties(3DGameEngineDemo PROPERTIES WIN32_EXECUTABLE TRUE)
@@ -80,7 +83,8 @@ engine_copy_physx_runtime(3DGameEngineDemo)
 add_custom_command(TARGET 3DGameEngineDemo POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:3DGameEngineDemo>/Licenses"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/Licenses/VHACD.txt" "$<TARGET_FILE_DIR:3DGameEngineDemo>/Licenses/VHACD.txt"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/Licenses/LegitProfiler.txt" "$<TARGET_FILE_DIR:3DGameEngineDemo>/Licenses/LegitProfiler.txt")
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/Licenses/LegitProfiler.txt" "$<TARGET_FILE_DIR:3DGameEngineDemo>/Licenses/LegitProfiler.txt"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty/ImGui/LICENSE.txt" "$<TARGET_FILE_DIR:3DGameEngineDemo>/Licenses/ImGui.txt")
 target_compile_definitions(3DGameEngineDemo PRIVATE ENGINE_ASSET_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets")
 add_custom_command(TARGET 3DGameEngineDemo POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/assets" "$<TARGET_FILE_DIR:3DGameEngineDemo>/assets")

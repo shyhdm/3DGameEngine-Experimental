@@ -47,6 +47,7 @@ public:
         if(!mesh_) setModel(prefab);
         updateBounds(prefab);
         center_.y+=previewOffset().y;
+        DrawCalls::Scope previewScope(DrawCalls::Stage::Preview,"Preview",prefab.name,prefab.modelName);
         State state;
         resize(std::clamp(width,64,2048),std::clamp(height,64,2048));
         glDisable(GL_SCISSOR_TEST);glDisable(GL_BLEND);glDisable(GL_CULL_FACE);glCullFace(GL_BACK);glFrontFace(GL_CCW);glDisable(0x8DB9 /* FRAMEBUFFER_SRGB */);
@@ -71,7 +72,7 @@ public:
         const bool onlyCollision=showCollision&&collisionOnly;
         if(!wireframe&&!onlyCollision) {auto scope=shadow_.bind();
          drawModel(prefab,glm::mat4{1},"Shadow",objectStyle);
-         if(showGround) graphics_.DrawMesh(floor_,floorMaterial_,floorModel,glm::mat4{1},"Shadow",groundStyle);}
+         if(showGround) {DrawCalls::Scope groundScope(std::nullopt,"Shadow","PreviewGround","Plane");graphics_.DrawMesh(floor_,floorMaterial_,floorModel,glm::mat4{1},"Shadow",groundStyle);}}
         gl::BindFramebuffer(gl::Framebuffer,framebuffer_);glViewport(0,0,width_,height_);
         glClearColor(.16f,.18f,.21f,1);glClearDepth(1);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
         shadow_.bindTexture(1);
@@ -79,7 +80,7 @@ public:
         glPolygonMode(GL_FRONT_AND_BACK,wireframe?GL_LINE:GL_FILL);
         const std::string pass=wireframe?"Wireframe":"Lit";
         if(!onlyCollision) {
-            if(showGround) graphics_.DrawMesh(floor_,floorMaterial_,floorModel,vp,pass,groundStyle);
+            if(showGround) {DrawCalls::Scope groundScope(std::nullopt,pass,"PreviewGround","Plane");graphics_.DrawMesh(floor_,floorMaterial_,floorModel,vp,pass,groundStyle);}
             drawModel(prefab,vp,pass,objectStyle);
         }
         collisionPreview_.update(prefab,allowCollisionChanges);
@@ -91,12 +92,15 @@ private:
     std::vector<ImportedPart> parts_;
     ModelLibrary models_;
     void drawModel(const Prefab& prefab,const glm::mat4& vp,const std::string& pass,const DrawStyle& style) {
+        DrawCalls::Scope passScope(std::nullopt,pass);
         const auto model=glm::scale(glm::translate(glm::mat4{1},previewOffset()),prefab.initialScale);
         if(parts_.empty()){materialTextures_.apply(material_,prefab.material,prefab.color);graphics_.DrawMesh(*mesh_,material_,model,vp,pass,style);return;}
         for(std::size_t i=0;i<parts_.size();++i){const auto& part=parts_[i];const auto* slot=i<prefab.materialSlots.size()?&prefab.materialSlots[i]:nullptr;
             const auto& settings=slot?slot->material:part.material;auto drawStyle=style;drawStyle.textureTiling=settings.tiling;
             if(slot){drawStyle.specularStrength=slot->surface.x;drawStyle.shininess=slot->surface.y;}
             materialTextures_.apply(material_,settings,(slot?slot->color:part.color)*prefab.color);
+            const std::string_view nodeName=prefab.imported&&part.node<prefab.imported->nodes.size()?std::string_view(prefab.imported->nodes[part.node].name):std::string_view(prefab.modelName);
+            DrawCalls::Scope meshScope(std::nullopt,{},{},nodeName);
             graphics_.DrawMesh(models_.Get(part.mesh),material_,model*part.transform,vp,pass,drawStyle);}
     }
     struct State {

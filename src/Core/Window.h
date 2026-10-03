@@ -5,6 +5,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <objbase.h>
 #endif
 
 #include "Rendering/OpenGL.h"
@@ -30,6 +31,18 @@ struct WindowConfig {
 
 // Create, use and destroy windows on the main thread (GLFW requirement).
 class Window final {
+#ifdef _WIN32
+    class ComLifetime final {
+    public:
+        ComLifetime() {
+            const HRESULT result=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED|COINIT_DISABLE_OLE1DDE);
+            if(FAILED(result))throw std::runtime_error("Window UI thread requires a COM single-threaded apartment.");
+        }
+        ~ComLifetime(){CoUninitialize();}
+        ComLifetime(const ComLifetime&)=delete;
+        ComLifetime& operator=(const ComLifetime&)=delete;
+    };
+#endif
     class GlfwLifetime final {
     public:
         GlfwLifetime() {
@@ -166,6 +179,10 @@ public:
 
 private:
     // Declared first, destroyed last: the window is destroyed before GLFW terminates.
+#ifdef _WIN32
+    // Keep text services alive until after the native windows and GLFW are destroyed.
+    ComLifetime comLifetime_;
+#endif
     GlfwLifetime lifetime_;
     GLFWwindow* handle_ = nullptr;
     unsigned int focusRevision_=0;

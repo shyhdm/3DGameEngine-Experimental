@@ -39,19 +39,22 @@ public:
             const int legend=static_cast<int>(std::min(250*dpi,available.x*.40f));
             const int width=std::max(1,static_cast<int>(available.x)-legend);
             const int height=std::max(1,static_cast<int>((available.y-ImGui::GetFrameHeightWithSpacing()-ImGui::GetStyle().ItemSpacing.y)*.5f));
-            const int visible=std::max(1,width/(cpu_.frameWidth+cpu_.frameSpacing));
-            float peak=0;
-            for(int i=0;i<visible&&cpuOffset+i<cpuCount_;++i)peak=std::max(peak,cpu_.GetTotalTaskTime(cpuOffset+i));
-            for(int i=0;i<visible&&gpuOffset+i<gpuCount_;++i)peak=std::max(peak,gpu_.GetTotalTaskTime(gpuOffset+i));
-            const float range=std::max(.0001f,peak*1.15f);
+            const float range=scaleMs_*.001f;
             cpu_.useColoredLegendText=gpu_.useColoredLegendText=true;
             gpu_.RenderTimings(width,legend,height,gpuOffset,range);
             cpu_.RenderTimings(width,legend,height,cpuOffset,range);
             ImGui::Checkbox("暂停采样",&paused_);ImGui::SameLine();
             ImGui::BeginDisabled(!paused_||cpuCount_<=1);
-            ImGui::SetNextItemWidth(std::max(60*dpi,ImGui::GetContentRegionAvail().x-ImGui::CalcTextSize("历史回退").x-ImGui::GetStyle().ItemInnerSpacing.x));
+            const auto& style=ImGui::GetStyle();
+            const float sliderWidth=std::max(80*dpi,ImGui::GetContentRegionAvail().x-ImGui::CalcTextSize("历史回退").x-ImGui::CalcTextSize("尺度 (ms)").x-2*style.ItemInnerSpacing.x-style.ItemSpacing.x);
+            const float scaleWidth=sliderWidth*.4f;
+            ImGui::SetNextItemWidth(sliderWidth*.6f);
             ImGui::SliderInt("历史回退",&offset_,0,std::max(0,cpuCount_-1));
-            ImGui::EndDisabled();
+            ImGui::EndDisabled();ImGui::SameLine();
+            ImGui::SetNextItemWidth(scaleWidth);
+            ImGui::SliderFloat("尺度 (ms)",&scaleMs_,.1f,1000.f,"%.2f",ImGuiSliderFlags_Logarithmic|ImGuiSliderFlags_AlwaysClamp);
+            if(!std::isfinite(scaleMs_))scaleMs_=5.f;
+            scaleMs_=std::clamp(scaleMs_,.1f,1000.f);
             profiler.setPaused(paused_);profiler.setHistoryOffset(offset_);
         }
         wasCollapsed_=ImGui::IsWindowCollapsed();
@@ -76,6 +79,7 @@ private:
     ImGuiUtils::ProfilerGraph cpu_{Profiler::historySize},gpu_{Profiler::historySize};
     const Profiler* source_=nullptr;
     std::uint64_t cpuLoaded_=0,gpuLoaded_=0;
+    float scaleMs_=5.f;
     bool wasCollapsed_=true;
 };
 }

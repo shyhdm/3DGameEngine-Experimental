@@ -8,6 +8,10 @@
 #include <filesystem>
 #include <fstream>
 #include <vector>
+#ifdef _WIN32
+#include <imm.h>
+#include <cwchar>
+#endif
 
 namespace engine {
 class ImGuiSystem final {
@@ -43,6 +47,9 @@ public:
             if (!ImGui_ImplGlfw_InitForOpenGL(window_.nativeHandle(),true))
                 throw std::runtime_error("Cannot initialize ImGui GLFW backend.");
             platformReady_=true;
+#ifdef _WIN32
+            ImGui::GetPlatformIO().Platform_SetImeDataFn=setImeData;
+#endif
             if (!ImGui_ImplOpenGL3_Init("#version 330 core"))
                 throw std::runtime_error("Cannot initialize ImGui OpenGL backend.");
             rendererReady_=true;
@@ -59,6 +66,9 @@ public:
     [[nodiscard]] const ImGuiStyle& defaultEditorStyle() const noexcept { return defaultStyle_; }
     void beginFrame() {
         ImGui::SetCurrentContext(context_);
+#ifdef _WIN32
+        if(imeCaretWindow_&&GetFocus()!=imeCaretWindow_)releaseImeCaret();
+#endif
         float x=1,y=1; glfwGetWindowContentScale(window_.nativeHandle(),&x,&y);
         const float scale=std::clamp(x,0.75f,3.0f);
         if (styleDirty_ || scale!=scale_) {
@@ -86,6 +96,49 @@ private:
     bool platformReady_=false,rendererReady_=false,frameActive_=false;
     float scale_=0;
     std::vector<char> fontData;
+#ifdef _WIN32
+    inline static thread_local HWND imeCaretWindow_=nullptr;
+    inline static thread_local LONG imeCaretHeight_=0;
+    static void releaseImeCaret() {
+        if(imeCaretWindow_)DestroyCaret();
+        imeCaretWindow_=nullptr;imeCaretHeight_=0;
+    }
+    static void setImeData(ImGuiContext*,ImGuiViewport* viewport,ImGuiPlatformImeData* data) {
+        const auto hwnd=static_cast<HWND>(viewport->PlatformHandleRaw);
+        if(!hwnd)return;
+        const auto context=ImmGetContext(hwnd);if(!context)return;
+        if(!data->WantTextInput) {
+            releaseImeCaret();
+            if(ImmGetCompositionStringW(context,GCS_COMPSTR,nullptr,0)>0)
+                ImmNotifyIME(context,NI_COMPOSITIONSTR,CPS_CANCEL,0);
+            ImmReleaseContext(hwnd,context);return;
+        }
+        if(!data->WantVisible){ImmReleaseContext(hwnd,context);return;}
+        const LONG x=static_cast<LONG>(data->InputPos.x-viewport->Pos.x);
+        const LONG y=static_cast<LONG>(data->InputPos.y-viewport->Pos.y);
+        const LONG height=std::max<LONG>(1,static_cast<LONG>(data->InputLineHeight));
+        // Keep a native caret for IMEs that obtain their text position through Windows.
+        // ImGui still draws the visible caret itself.
+        if(imeCaretWindow_!=hwnd||imeCaretHeight_!=height) {
+            releaseImeCaret();
+            if(CreateCaret(hwnd,nullptr,1,height)){imeCaretWindow_=hwnd;imeCaretHeight_=height;}
+        }
+        if(imeCaretWindow_==hwnd)SetCaretPos(x,y);
+        // Reconfiguring composition UI while an IME is composing can disrupt its own UI updates.
+        if(ImmGetCompositionStringW(context,GCS_COMPSTR,nullptr,0)<=0) {
+            LOGFONTW font{};font.lfHeight=-height;font.lfCharSet=DEFAULT_CHARSET;
+            std::wcscpy(font.lfFaceName,L"Microsoft YaHei");
+            LOGFONTW currentFont{};
+            if(!ImmGetCompositionFontW(context,&currentFont)||currentFont.lfHeight!=font.lfHeight||std::wcscmp(currentFont.lfFaceName,font.lfFaceName)!=0)
+                ImmSetCompositionFontW(context,&font);
+            COMPOSITIONFORM composition{};composition.dwStyle=CFS_POINT;composition.ptCurrentPos={x,y};
+            ImmSetCompositionWindow(context,&composition);
+            CANDIDATEFORM candidate{};candidate.dwStyle=CFS_EXCLUDE;candidate.ptCurrentPos={x,y+height};
+            candidate.rcArea={x,y,x+1,y+height};ImmSetCandidateWindow(context,&candidate);
+        }
+        ImmReleaseContext(hwnd,context);
+    }
+#endif
     void loadFont()
     {
 #ifdef _WIN32
@@ -111,6 +164,9 @@ private:
     void shutdown() noexcept {
         if (!context_) return;
         ImGui::SetCurrentContext(context_); cancelFrame();
+#ifdef _WIN32
+        releaseImeCaret();
+#endif
         if (rendererReady_) ImGui_ImplOpenGL3_Shutdown();
         if (platformReady_) ImGui_ImplGlfw_Shutdown();
         ImGui::DestroyContext(context_); context_=nullptr;

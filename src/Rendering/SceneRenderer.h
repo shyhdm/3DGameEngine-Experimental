@@ -44,6 +44,7 @@ public:
     }
     void render(PhysicsWorld& physics,int width,int height,const Object* preview=nullptr) {
         if (width<=0 || height<=0) return;
+        DrawCalls::Scope sceneScope(DrawCalls::Stage::Scene,"Lit");
         if(!scene_.camera()) {
             const auto& background=scene_.renderSettings().background;
             glClearColor(background.x,background.y,background.z,1);
@@ -105,19 +106,25 @@ public:
             for(const auto& owned:scene_.objects()) {
                 const auto& item=*owned;
                 if(!item.meshRenderer)continue;
-                visitMeshes(item,[&](const Mesh& mesh,const glm::mat4& matrix,const ImportedPart*){graphics_.DrawMesh(mesh,shader_,matrix,viewProjection);});
+                DrawCalls::Scope objectScope(DrawCalls::Stage::Scene,"Wireframe",item.name,item.meshRenderer->modelLabel,item.id());
+                visitMeshes(item,[&](const Mesh& mesh,const glm::mat4& matrix,const ImportedPart* part){
+                    const auto& data=item.meshRenderer->importedModel;
+                    const std::string_view name=part&&data&&part->node<data->nodes.size()?std::string_view(data->nodes[part->node].name):std::string_view(item.meshRenderer->modelLabel);
+                    DrawCalls::Scope meshScope(std::nullopt,{},{},name);graphics_.DrawMesh(mesh,shader_,matrix,viewProjection);
+                });
             }
             return;
         }
         shadow_.bindTexture(1);
         drawBodies(viewProjection,"Lit",cubeStyle,preview);
-        if(scene_.wireframe()) physicsDebug_.Draw(physics,viewProjection);
+        if(scene_.wireframe()) {DrawCalls::Scope debugScope(DrawCalls::Stage::Physics,"Collision","World","CollisionLines");physicsDebug_.Draw(physics,viewProjection);}
         for(const auto& owned:scene_.objects()) if(scene_.selectedObject()==owned.get()&&owned->meshRenderer) {
             const auto& item=*owned;
             std::vector<std::pair<const Mesh*,glm::mat4>> meshes;
             visitMeshes(item,[&](const Mesh& mesh,const glm::mat4& matrix,const ImportedPart* part){
                 if(scene_.selectedModelNode()==Scene::noNode||!part||part->node==scene_.selectedModelNode())meshes.emplace_back(&mesh,matrix);
             });
+            DrawCalls::Scope outlineScope(DrawCalls::Stage::Outline,"Selection",item.name,item.meshRenderer->modelLabel,item.id());
             outline_.DrawGroup(meshes,(*scene_.camera()),width,height);
             break;
         }
@@ -134,13 +141,18 @@ private:
     ModelLibrary models_;
     PhysicsDebugRenderer physicsDebug_;
     void drawBodies(const glm::mat4& viewProjection,const std::string& pass,const DrawStyle& style,const Object* preview) {
+        DrawCalls::Scope passScope(DrawCalls::Stage::Scene,pass);
         const auto drawObject=[&](const Object& item) {
             if(!item.meshRenderer)return;
+            DrawCalls::Scope objectScope(std::nullopt,{},item.name,item.meshRenderer->modelLabel,item.id());
             auto objectStyle=style;
             objectStyle.textureTiling=item.meshRenderer->material.tiling;
             objectStyle.specularStrength=item.meshRenderer->surface.x;objectStyle.shininess=item.meshRenderer->surface.y;
             auto& material=material_;
             visitMeshes(item,[&](const Mesh& mesh,const glm::mat4& matrix,const ImportedPart* part) {
+                const auto& data=item.meshRenderer->importedModel;
+                const std::string_view meshName=part&&data&&part->node<data->nodes.size()?std::string_view(data->nodes[part->node].name):std::string_view(item.meshRenderer->modelLabel);
+                DrawCalls::Scope meshScope(std::nullopt,{},{},meshName);
                 const auto slotIndex=part?static_cast<std::size_t>(part-item.meshRenderer->importedModel->parts.data()):0;
                 const auto* slot=part&&slotIndex<item.meshRenderer->materialSlots.size()?&item.meshRenderer->materialSlots[slotIndex]:nullptr;
                 const auto& settings=slot?slot->material:(part?part->material:item.meshRenderer->material);

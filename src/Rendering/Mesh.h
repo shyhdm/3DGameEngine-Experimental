@@ -69,6 +69,7 @@ public:
         if (!vao_) throw std::logic_error("Mesh has no vertex data.");
         GLint previous=0; glGetIntegerv(gl::VertexArrayBinding,&previous);
         gl::BindVertexArray(vao_);
+        DrawCalls::Scope resourceScope(std::nullopt,{},{},{},0,vao_);
         if (indexCount_) glDrawElements(GL_TRIANGLES,indexCount_,GL_UNSIGNED_INT,nullptr);
         else glDrawArrays(GL_TRIANGLES,0,vertexCount_);
         gl::BindVertexArray(static_cast<GLuint>(previous));

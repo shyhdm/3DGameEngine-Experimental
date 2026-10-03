@@ -33,6 +33,7 @@ public:
                            const glm::mat4& viewProjection,const std::string& pass="Default",const DrawStyle& style={}) {
         checkContext(); checkMesh(mesh); checkBatch(batch);
         if (!batch.count_) return;
+        DrawCalls::Scope passScope(std::nullopt,pass);
         material.use(pass);
         DrawMeshInstanced(mesh,material.shader(),batch,viewProjection,style);
     }
@@ -47,6 +48,7 @@ public:
                            const glm::mat4& viewProjection,const std::string& pass="Default",const DrawStyle& style={}) {
         checkContext(); checkMesh(mesh); checkInstances(models);
         if (models.empty()) return;
+        DrawCalls::Scope passScope(std::nullopt,pass);
         material.use(pass);
         DrawMeshInstanced(mesh,material.shader(),models,viewProjection,style);
     }
@@ -81,6 +83,7 @@ private:
         }
     }
     static void drawInstanced(const Mesh& mesh,std::uint32_t first,GLsizei count,GLsizei instances) {
+        DrawCalls::Scope resourceScope(std::nullopt,{},{},{},0,mesh.vao_);
         if (mesh.indexCount_) gl::DrawElementsInstanced(GL_TRIANGLES,count,GL_UNSIGNED_INT,
             reinterpret_cast<void*>(static_cast<std::size_t>(first)*sizeof(std::uint32_t)),instances);
         else gl::DrawArraysInstanced(GL_TRIANGLES,static_cast<GLint>(first),count,instances);

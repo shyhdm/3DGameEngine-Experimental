@@ -7,6 +7,7 @@
 #include "Imgui/ImGuiSystem.h"
 #include "Imgui/DebugPanel.h"
 #include "Imgui/ProfilerPanel.h"
+#include "Imgui/DrawCallsPanel.h"
 #include "Diagnostics/Profiler.h"
 #include "Diagnostics/Debuger.h"
 #include "Physics/PhysicsWorld.h"
@@ -59,6 +60,7 @@ public:
                 continue;
             }
 
+            drawCalls_.beginFrame();
             // Framebuffer pixels (rather than window coordinates) handle DPI and resizing.
             PhysicsWorld::ResetFrameTiming();
             glViewport(0, 0, width, height);
@@ -78,6 +80,7 @@ public:
                     if(debugPanel_.showDebugInfo()) debuger_.Draw();
                 }
                 if(showDebug_ && profilerOpen_) profilerPanel_.draw(profilerOpen_,profiler_,debuger_.fps());
+                if(showDebug_&&drawCallsOpen_)drawCallsPanel_.draw(drawCallsOpen_,drawCalls_);
                 sceneBegin=std::chrono::steady_clock::now();
                 if (!showDebug_ && scenes_.current()) scenes_.current()->cancelPrefabPreview();
                 if (!scenes_.current()) releaseActiveCamera();
@@ -92,7 +95,7 @@ public:
                         scene.handleInput(input_,imgui_.capturesMouse());
                     });
                 sceneEnd=std::chrono::steady_clock::now();
-                if (render) render(static_cast<float>(now), width, height);
+                if (render) {DrawCalls::Scope callbackScope(DrawCalls::Stage::Other,"Callback","FrameCallback");render(static_cast<float>(now), width, height);}
                 if(auto* scene=scenes_.current();showDebug_ && scene && scene->camera()) {
                     const auto* viewport=ImGui::GetMainViewport();
                     const ImVec2 center{viewport->Pos.x+viewport->Size.x*.5f,viewport->Pos.y+viewport->Size.y*.5f};
@@ -101,7 +104,8 @@ public:
                     draw->AddCircleFilled(center,2.f*dpi,IM_COL32(255,255,255,110),16);
                 }
                 imgui_.render();
-            } catch (...) { imgui_.cancelFrame(); releaseActiveCamera(); throw; }
+            } catch (...) { drawCalls_.cancelFrame();imgui_.cancelFrame(); releaseActiveCamera(); throw; }
+            drawCalls_.endFrame();
             const auto presentBegin=std::chrono::steady_clock::now();
             window_.swapBuffers();
             const auto frameEnd=std::chrono::steady_clock::now();
@@ -144,6 +148,9 @@ private:
     Profiler profiler_;
     ProfilerPanel profilerPanel_;
     bool profilerOpen_=true;
+    DrawCalls drawCalls_;
+    DrawCallsPanel drawCallsPanel_;
+    bool drawCallsOpen_=true;
     bool showDebug_=true;
     double previousRecordMs_=0;
     SceneCamera* activeCamera_=nullptr;

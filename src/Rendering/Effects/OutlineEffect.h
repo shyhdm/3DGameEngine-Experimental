@@ -66,6 +66,7 @@ public:
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
         glEnable(GL_DEPTH_TEST);
         glDepthFunc(GL_LESS);
+        DrawCalls::Scope maskScope(std::nullopt,"Mask");
         shader.usePass("selection");
         for(const auto& [mesh,model]:meshes){shader.setMatrix4("mvp", camera.projection(float(width) / height) * camera.view() * model);mesh->draw();}
 
@@ -84,7 +85,7 @@ public:
             glBindTexture(GL_TEXTURE_2D, textures[i]);
         }
         gl::BindVertexArray(vao);
-        glDrawArrays(GL_TRIANGLES, 0, 3);
+        {DrawCalls::Scope compositeScope(std::nullopt,"Composite",{},"Fullscreen");glDrawArrays(GL_TRIANGLES, 0, 3);}
     }
 private:
     Shader shader;

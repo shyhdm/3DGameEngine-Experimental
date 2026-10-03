@@ -13,6 +13,7 @@ public:
     void DrawMesh(const Mesh& mesh,Material& material,const glm::mat4& model,
                   const glm::mat4& viewProjection,const std::string& pass="Default",const DrawStyle& style={}) {
         checkContext(); checkMesh(mesh);
+        DrawCalls::Scope passScope(std::nullopt,pass);
         material.use(pass);
         DrawMesh(mesh,material.shader(),model,viewProjection,style);
     }
