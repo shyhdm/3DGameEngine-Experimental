@@ -1,4 +1,5 @@
 #pragma once
+#include "Imgui/EditWidgets.h"
 #include "Physics/RigidBody.h"
 #include "Editor/EditorHistory.h"
 #include <imgui.h>
@@ -11,18 +12,18 @@ public:
         if(ImGui::BeginCombo("碰撞生成方式",names[static_cast<int>(value.mode)])) {
             for(int i=0;i<5;++i) {
                 if((i==3&&!primitive)||(i==4&&!authored))continue;
-                if(ImGui::Selectable(names[i],static_cast<int>(value.mode)==i)){value.mode=static_cast<CollisionMode>(i);changed=true;}
+                if(ImGui::Selectable(names[i],static_cast<int>(value.mode)==i)){EditorHistory::touch();value.mode=static_cast<CollisionMode>(i);changed=true;}
             }
             ImGui::EndCombo();
         }
         if(value.mode==CollisionMode::SingleConvex||value.mode==CollisionMode::Decomposition) {
-            ImGui::DragInt("凸包顶点上限",&value.maxVertices,1,4,255,"%d",ImGuiSliderFlags_AlwaysClamp);
+            EditWidgets::DragInt("凸包顶点上限",&value.maxVertices,1,4,255,"%d",ImGuiSliderFlags_AlwaysClamp);
             changed|=ImGui::IsItemDeactivatedAfterEdit();
         }
         if(value.mode==CollisionMode::Decomposition) {
-            ImGui::DragInt("凸包数量上限",&value.maxHulls,1,1,128,"%d",ImGuiSliderFlags_AlwaysClamp);
+            EditWidgets::DragInt("凸包数量上限",&value.maxHulls,1,1,128,"%d",ImGuiSliderFlags_AlwaysClamp);
             changed|=ImGui::IsItemDeactivatedAfterEdit();
-            changed|=ImGui::Combo("精细度",&value.quality,"低\0中\0高\0");
+            changed|=EditWidgets::Combo("精细度",&value.quality,"低\0中\0高\0");
         }
         return changed;
     }
@@ -35,12 +36,12 @@ public:
         if(!draft.editing)draft.value=body.collisionSettings();
         const auto before=draft.value;
         if(draw(draft.value,body.hasPrimitiveCollision(),body.hasAuthoredCollision())) {
-            try {body.requestCollision(draft.value);draft.error.clear();}
+            try {EditorHistory::touch();body.requestCollision(draft.value);draft.error.clear();}
             catch(const std::exception& e){draft.error=e.what();}
         }
         if(draft.value.mode==CollisionMode::Primitive&&body.hasPrimitiveCollision()) {
             int shape=static_cast<int>(body.collisionShape());
-            if(ImGui::Combo("基础碰撞体",&shape,"方盒\0球体\0平面\0圆柱\0圆锥\0胶囊\0圆环\0"))try{body.SetCollisionShape(static_cast<BodyShape>(shape));draft.error.clear();}catch(const std::exception& e){draft.error=e.what();}
+            if(EditWidgets::Combo("基础碰撞体",&shape,"方盒\0球体\0平面\0圆柱\0圆锥\0胶囊\0圆环\0"))try{body.SetCollisionShape(static_cast<BodyShape>(shape));draft.error.clear();}catch(const std::exception& e){draft.error=e.what();}
         }
         if(scene&&owner&&!(before==draft.value)) {
             EditorHistory::record("collision-draft:"+std::to_string(owner)+":"+std::to_string(node),before,draft.value,[scene,owner,node](CollisionSettings value){

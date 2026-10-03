@@ -131,6 +131,9 @@ public:
         restored->setSceneEnabled(true);
     }
     struct SceneData {std::map<Object::Id,ObjectData> objects;Object::Id selected=0,activeCamera=0,activeLight=0;std::size_t node=Scene::noNode;std::pair<Object::Id,Object::Id> defaults;};
+    static SceneData selection(Scene& scene) {
+        SceneData r;if(auto* o=scene.selectedObject())r.selected=o->id();r.node=scene.selectedNode();r.activeCamera=scene.activeCameraId_;r.activeLight=scene.activeLightId_;r.defaults=scene.editorDefaults();return r;
+    }
     static SceneData scene(Scene& scene) {
         SceneData r;if(auto* o=scene.selectedObject())r.selected=o->id();r.node=scene.selectedNode();r.activeCamera=scene.activeCameraId_;r.activeLight=scene.activeLightId_;r.defaults=scene.editorDefaults();
         std::size_t i=0;for(const auto& o:scene.objects())r.objects.emplace(o->id(),object(*o,i++));return r;

@@ -22,11 +22,22 @@ public:
         if(object.meshRenderer->importedModel) return models_.Get(object.meshRenderer->importedModel);
         return object.meshRenderer->model==ModelType::Box?cube_:models_.Get(object.meshRenderer->model);
     }
-    template<class Visitor> void visitMeshes(const Object& object,Visitor&& visitor) {
+    template<class Visitor> void visitMeshes(const Object& object,Visitor&& visitor,bool geometryOnly=false,bool preserveCull=true) {
         if(object.assembly)object.assembly->sync();
         const auto data=object.meshRenderer->importedModel;
         if(data&&!data->parts.empty()) {
-            for(const auto& part:data->parts){const auto fallback=objectMatrix(object)*part.transform;
+            if(geometryOnly&&!data->nodes.empty()) {
+                for(std::size_t node=0;node<data->nodes.size();++node) {
+                    const ImportedPart* first=nullptr;bool compatible=true;
+                    const auto sided=[&](const ImportedPart& p){const auto i=static_cast<std::size_t>(&p-data->parts.data());return i<object.meshRenderer->materialSlots.size()?object.meshRenderer->materialSlots[i].material.doubleSided:p.material.doubleSided;};
+                    for(const auto& part:data->parts)if(part.node==node){if(!first)first=&part;else if(preserveCull&&sided(part)!=sided(*first))compatible=false;}
+                    if(!first)continue;
+                    if(compatible) {
+                        const auto fallback=objectMatrix(object)*first->transform;
+                        visitor(models_.Get(data->nodes[node].mesh),object.assembly?object.assembly->matrix(node,fallback):fallback,first);
+                    } else for(const auto& part:data->parts)if(part.node==node){const auto fallback=objectMatrix(object)*part.transform;visitor(models_.Get(part.mesh),object.assembly?object.assembly->matrix(node,fallback):fallback,&part);}
+                }
+            } else for(const auto& part:data->parts){const auto fallback=objectMatrix(object)*part.transform;
                 visitor(models_.Get(part.mesh),object.assembly?object.assembly->matrix(part.node,fallback):fallback,&part);}
         } else visitor(objectMesh(object),objectMatrix(object),static_cast<const ImportedPart*>(nullptr));
     }
@@ -123,7 +134,7 @@ public:
             std::vector<std::pair<const Mesh*,glm::mat4>> meshes;
             visitMeshes(item,[&](const Mesh& mesh,const glm::mat4& matrix,const ImportedPart* part){
                 if(scene_.selectedModelNode()==Scene::noNode||!part||part->node==scene_.selectedModelNode())meshes.emplace_back(&mesh,matrix);
-            });
+            },true,false);
             DrawCalls::Scope outlineScope(DrawCalls::Stage::Outline,"Selection",item.name,item.meshRenderer->modelLabel,item.id());
             outline_.DrawGroup(meshes,(*scene_.camera()),width,height);
             break;
@@ -159,11 +170,11 @@ private:
                 const auto color=part?(slot?slot->color:part->color)*item.meshRenderer->color:item.meshRenderer->color;
                 auto drawStyle=objectStyle;drawStyle.textureTiling=settings.tiling;
                 if(slot){drawStyle.specularStrength=slot->surface.x;drawStyle.shininess=slot->surface.y;}
-                materialTextures_.apply(material,settings,color);
+                if(pass!="Shadow")materialTextures_.apply(material,settings,color);
                 const auto cull=glIsEnabled(GL_CULL_FACE);if(settings.doubleSided)glDisable(GL_CULL_FACE);
                 graphics_.DrawMesh(mesh,material,matrix,viewProjection,pass,drawStyle);
                 if(cull)glEnable(GL_CULL_FACE);
-            });
+            },pass=="Shadow");
         };
         for(const auto& item:scene_.objects()) drawObject(*item);
         if(preview) drawObject(*preview);

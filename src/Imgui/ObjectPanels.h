@@ -1,4 +1,5 @@
 #pragma once
+#include "Imgui/EditWidgets.h"
 #include "Imgui/CollisionEditor.h"
 #include "Imgui/MaterialEditor.h"
 #include "Imgui/ScaleEditor.h"
@@ -62,6 +63,7 @@ public:
         if(scene&&deleteId) {
             try {
                 if(auto* object=scene->findObject(deleteId)) {
+                    EditorHistory::touch(object);
                     if(deleteNode!=Scene::noNode) {
                         // Reuse detachment to remove the child's meshes, materials and attached bodies together.
                         auto& detached=scene->detachNode(*object,deleteNode);
@@ -76,17 +78,19 @@ public:
     }
     static void drawProperties(Scene* scene) {
         auto* object=scene?scene->selectedObject():nullptr;
+        EditorHistory::ObjectEdit edit(object);
         if(!object) ImGui::TextUnformatted("未选中对象");
         else if(object->assembly&&scene->selectedNode()<object->assembly->parts().size()) {
             const auto node=scene->selectedNode();auto& part=object->assembly->parts()[node];
             object->assembly->sync();
             ImGui::PushID(static_cast<int>(node));ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x*.60f);
-            ImGui::InputText("名称",&part.name);
+            EditWidgets::InputText("名称",&part.name);
             readOnlyText("所属对象",object->name.c_str());
             ImGui::BeginDisabled(scene->manipulatingObject());
             const bool detach=ImGui::Button("脱离父对象");
             ImGui::EndDisabled();
             if(detach) {
+                EditorHistory::touch(object);
                 try {scene->detachNode(*object,node);staticError_.clear();}
                 catch(const std::exception& e){staticError_=e.what();}
                 ImGui::PopItemWidth();ImGui::PopID();return;
@@ -132,7 +136,7 @@ private:
             bool value=child?object->assembly->parts()[node].body->GetProperties().isStatic:object->body->GetProperties().isStatic;
             readOnlyText("类型",!child&&object->assembly?"预制件组":(value?"静态刚体":"动态刚体"));
             ImGui::BeginDisabled(object->meshRenderer&&object->meshRenderer->groundSlab);
-            if(ImGui::Checkbox("静态",&value)) {
+            if(EditWidgets::Checkbox("静态",&value)) {
                 try {
                     if(child){scene->selectNode(object,node);object->assembly->setNodeStatic(node,value);}
                     else {scene->selectObject(object);if(object->assembly)object->assembly->setStatic(value);else object->body->SetStatic(value);}
@@ -160,26 +164,26 @@ private:
     static void readOnlyText(const char* label,const char* value) {
         std::string text=value;
         beginReadOnly(label);
-        ImGui::InputText("##Value",&text,ImGuiInputTextFlags_ReadOnly);
+        EditWidgets::InputText("##Value",&text,ImGuiInputTextFlags_ReadOnly);
         ImGui::SameLine(); ImGui::TextWrapped("%s",label);
         endReadOnly();
     }
     static void readOnlyVector(const char* label,glm::vec3 value) {
         beginReadOnly(label);
-        ImGui::DragFloat3("##Value",&value.x,0,0,0,"%.3f",ImGuiSliderFlags_NoInput);
+        EditWidgets::DragFloat3("##Value",&value.x,0,0,0,"%.3f",ImGuiSliderFlags_NoInput);
         ImGui::SameLine(); ImGui::TextWrapped("%s",label);
         endReadOnly();
     }
     static bool editVector(const char* label,glm::vec3& value,float speed=0.05f) {
         ImGui::PushID(label); ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x*0.60f);
-        const bool changed=ImGui::DragFloat3("##Value",&value.x,speed,0,0,"%.3f");
+        const bool changed=EditWidgets::DragFloat3("##Value",&value.x,speed,0,0,"%.3f");
         ImGui::SameLine(); ImGui::TextWrapped("%s",label);
         ImGui::PopID();
         return changed && std::isfinite(value.x)&&std::isfinite(value.y)&&std::isfinite(value.z);
     }
     static bool editFloat(const char* label,float& value,float minimum,float maximum,float speed=0.01f) {
         ImGui::PushID(label); ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x*0.60f);
-        const bool changed=ImGui::DragFloat("##Value",&value,speed,minimum,maximum,"%.3f",minimum<maximum?ImGuiSliderFlags_AlwaysClamp:ImGuiSliderFlags_None);
+        const bool changed=EditWidgets::DragFloat("##Value",&value,speed,minimum,maximum,"%.3f",minimum<maximum?ImGuiSliderFlags_AlwaysClamp:ImGuiSliderFlags_None);
         ImGui::SameLine(); ImGui::TextWrapped("%s",label);
         ImGui::PopID(); return changed && std::isfinite(value);
     }
@@ -234,7 +238,7 @@ private:
         const auto id=std::to_string(object.id());
         ImGui::PushID(id.c_str());
         ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x*0.60f);
-        ImGui::InputText("名称",&object.name);
+        EditWidgets::InputText("名称",&object.name);
         readOnlyText("ID",id.c_str());
         if(object.body) {
             staticControl(scene,&object);
@@ -263,7 +267,7 @@ private:
             float azimuth=light.azimuth,elevation=light.elevation;
             if(editFloat("光源方位（度）",azimuth,0,0,0.5f)) light.azimuth=azimuth;
             if(editFloat("光源仰角（度）",elevation,0,0,0.5f)) light.elevation=elevation;
-            ImGui::ColorEdit3("颜色 RGB",&light.color.x);
+            EditWidgets::ColorEdit3("颜色 RGB",&light.color.x);
             float intensity=light.intensity;
             if(editFloat("光照强度",intensity,0,1000,0.01f)) light.intensity=intensity;
             ImGui::PopID();
@@ -280,7 +284,7 @@ private:
                 if(changed)object.setTransform(transform);
             }
             if(mesh.importedModel&&!mesh.importedModel->parts.empty()) {
-                ImGui::ColorEdit3("整体颜色",&mesh.color.x,ImGuiColorEditFlags_Float);
+                EditWidgets::ColorEdit3("整体颜色",&mesh.color.x,ImGuiColorEditFlags_Float);
             } else MaterialEditor::draw(mesh.material,mesh.color,mesh.surface,pbr);
             ImGui::PopID();
         } else if(!object.body&&!object.camera&&!object.light) {

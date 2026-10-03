@@ -12,7 +12,9 @@ public:
     void beginFrame(Scene* scene) {
         const auto identity=scene?scene->editorIdentity():0;
         if(scene!=scene_||identity!=sceneIdentity_){clear();scene_=scene;sceneIdentity_=identity;}
-        current_=this;frame_.clear();startActive_=ImGui::GetActiveID();
+        current_=this;frame_.clear();touched_.clear();initialIds_.clear();
+        if(scene){selectionBefore_=selection(*scene);for(const auto& o:scene->objects())initialIds_.push_back(o->id());std::sort(initialIds_.begin(),initialIds_.end());}
+        startActive_=ImGui::GetActiveID();
     }
     void shortcuts(bool blocked=false) {
         constexpr auto flags=ImGuiInputFlags_RouteGlobal|ImGuiInputFlags_RouteOverActive|ImGuiInputFlags_RouteOverFocused;
@@ -22,10 +24,17 @@ public:
             ImGui::ClearActiveID();
             // InputText normally reapplies its deactivated buffer next draw; that would overwrite restored text.
             ImGui::GetCurrentContext()->InputTextDeactivatedState.ID=0;
-            mergeId_=0;if(redoKey)redo();else undo();
+            mergeId_=0;if(redoKey)redo();else undo();resetSceneTracking();
         }
     }
     void endFrame() {
+        if(scene_) {
+            auto before=selectionBefore_,after=selection(*scene_);
+            before.objects=std::move(touched_);
+            for(const auto& [id,state]:before.objects)if(auto* o=scene_->findObject(id))after.objects.emplace(id,EditorState::object(*o,indexOf(*scene_,id)));
+            for(const auto& o:scene_->objects())if(!std::binary_search(initialIds_.begin(),initialIds_.end(),o->id()))after.objects.emplace(o->id(),EditorState::object(*o,indexOf(*scene_,o->id())));
+            if(!before.objects.empty()||!after.objects.empty())recordScene(*scene_,before,after);
+        }
         const auto active=ImGui::GetActiveID();const auto editId=active?active:startActive_;
         if(!frame_.empty()) {
             if(cursor_<entries_.size())entries_.erase(entries_.begin()+cursor_,entries_.end());
@@ -47,6 +56,19 @@ public:
         }
         frame_.clear();current_=nullptr;
     }
+    class ObjectEdit final {
+    public:
+        explicit ObjectEdit(Object* object):previous_(editing_){editing_=object;}
+        ~ObjectEdit(){editing_=previous_;}
+        ObjectEdit(const ObjectEdit&)=delete;
+    private:Object* previous_;
+    };
+    static void touch(Object* object=nullptr) {
+        auto* h=current_;if(!h||h->applying_||!h->scene_)return;
+        if(!object)object=editing_;if(!object||h->touched_.contains(object->id()))return;
+        if(!std::binary_search(h->initialIds_.begin(),h->initialIds_.end(),object->id()))return;
+        h->touched_.emplace(object->id(),EditorState::object(*object,indexOf(*h->scene_,object->id())));
+    }
     template<class T,class Apply> static void record(std::string key,const T& before,const T& after,Apply apply,int priority=10,bool isolated=false) {
         if(!current_||current_->applying_)return;
         current_->frame_.push_back({std::move(key),[before,apply]{apply(before);},[after,apply]{apply(after);},priority,isolated});
@@ -55,6 +77,8 @@ public:
         std::vector<Object::Id> ids;for(const auto& [id,o]:before.objects)ids.push_back(id);for(const auto& [id,o]:after.objects)if(!before.objects.contains(id))ids.push_back(id);
         bool changed=false;
         for(auto id:ids) {
+            const auto ai=before.objects.find(id),bi=after.objects.find(id);
+            if(ai!=before.objects.end()&&bi!=after.objects.end()&&ai->second.key==bi->second.key)continue;
             std::optional<EditorState::ObjectData> a,b;
             if(auto it=before.objects.find(id);it!=before.objects.end())a=it->second;
             if(auto it=after.objects.find(id);it!=after.objects.end())b=it->second;
@@ -70,6 +94,7 @@ public:
             record("selection",a,b,[&scene](const auto& s){EditorState::restoreSelection(scene,s);},100);
         }
     }
+    void resetSceneTracking(){touched_.clear();initialIds_.clear();if(scene_){selectionBefore_=selection(*scene_);for(const auto& o:scene_->objects())initialIds_.push_back(o->id());std::sort(initialIds_.begin(),initialIds_.end());}}
     bool canUndo()const{return cursor_>0;}
     bool canRedo()const{return cursor_<entries_.size();}
     bool undo(){return apply(false);}
@@ -78,6 +103,12 @@ public:
     const std::string& error()const{return error_;}
 private:
     inline static EditorHistory* current_=nullptr;
+    inline static Object* editing_=nullptr;
+    std::map<Object::Id,EditorState::ObjectData> touched_;
+    std::vector<Object::Id> initialIds_;
+    EditorState::SceneData selectionBefore_;
+    static std::size_t indexOf(Scene& scene,Object::Id id){std::size_t i=0;for(const auto& o:scene.objects()){if(o->id()==id)return i;++i;}return i;}
+    static EditorState::SceneData selection(Scene& scene){return EditorState::selection(scene);}
     Scene* scene_=nullptr;std::uint64_t sceneIdentity_=0;
     std::vector<std::vector<Change>> entries_;std::vector<Change> frame_;
     std::size_t cursor_=0;ImGuiID startActive_=0,mergeId_=0;bool applying_=false;std::string error_;

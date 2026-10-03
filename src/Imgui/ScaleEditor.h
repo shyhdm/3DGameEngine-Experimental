@@ -1,4 +1,5 @@
 #pragma once
+#include "Imgui/EditWidgets.h"
 #include <imgui.h>
 #include <glm/glm.hpp>
 #include <algorithm>
@@ -17,9 +18,9 @@ public:
         bool changed=false;
         if(ground) {
             float values[]{scale.x,scale.z};
-            changed=ImGui::DragFloat2("##Value",values,.01f,.001f,10000.f,"%.3f",ImGuiSliderFlags_AlwaysClamp);
+            changed=EditWidgets::DragFloat2("##Value",values,.01f,.001f,10000.f,"%.3f",ImGuiSliderFlags_AlwaysClamp);
             next={values[0],scale.y,values[1]};
-        } else changed=ImGui::DragFloat3("##Value",&next.x,.01f,.001f,10000.f,"%.3f",ImGuiSliderFlags_AlwaysClamp);
+        } else changed=EditWidgets::DragFloat3("##Value",&next.x,.01f,.001f,10000.f,"%.3f",ImGuiSliderFlags_AlwaysClamp);
         ImGui::SameLine(0,ImGui::GetStyle().ItemInnerSpacing.x);
         ImGui::SetCursorPosY(ImGui::GetCursorPosY()+(ImGui::GetFrameHeight()-buttonSize)*.5f);
         if(linked)ImGui::PushStyleColor(ImGuiCol_Button,ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
