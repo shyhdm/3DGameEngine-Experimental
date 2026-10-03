@@ -1,6 +1,7 @@
 #pragma once
 #include "Scene/Scene.h"
 #include "Rendering/ShadowMap.h"
+#include "Rendering/EnvironmentLighting.h"
 #include "Rendering/Graphics/Graphics.h"
 #include "Rendering/Models/ModelLibrary.h"
 #include "Rendering/MaterialLibrary.h"
@@ -11,7 +12,8 @@ namespace engine {
 class SceneRenderer final {
 public:
     SceneRenderer(Scene& scene,const std::filesystem::path& shaderPath)
-        :scene_(scene),shader_(shaderPath,{"Lit","Shadow","Wireframe"}),cube_(Mesh::cube()),plane_(ground()),material_(shader_),outline_(shaderPath) {
+        :scene_(scene),shader_(shaderPath,{"Lit","Shadow","Wireframe"}),cube_(Mesh::cube()),plane_(ground()),environment_(shaderPath.parent_path().parent_path()/"Environments"/"kiara_1_dawn.ibl"),material_(shader_),outline_(shaderPath) {
+        environment_.configure(material_);
         material_.set("hasShadowMap",true);material_.set("shadowMap",1);
         material_.set("shadowBias",.0002f);material_.set("shadowStrength",.85f);
         material_.set("shadowFilterRadius",2);
@@ -63,7 +65,7 @@ public:
         }
         struct RenderStateGuard {
             GLint mode[2]{},depthFunc=GL_LESS,cullMode=GL_BACK,frontFace=GL_CCW;
-            GLboolean srgb=glIsEnabled(0x8DB9),depth=glIsEnabled(GL_DEPTH_TEST),cull=glIsEnabled(GL_CULL_FACE),write=GL_TRUE;
+            GLboolean seamless=glIsEnabled(0x884F),srgb=glIsEnabled(0x8DB9),depth=glIsEnabled(GL_DEPTH_TEST),cull=glIsEnabled(GL_CULL_FACE),write=GL_TRUE;
             GLfloat width=1;
             RenderStateGuard() {
                 glGetIntegerv(GL_POLYGON_MODE,mode); glGetIntegerv(GL_DEPTH_FUNC,&depthFunc);
@@ -71,6 +73,7 @@ public:
                 glGetBooleanv(GL_DEPTH_WRITEMASK,&write); glGetFloatv(GL_LINE_WIDTH,&width);
             }
             ~RenderStateGuard() {
+                if(seamless)glEnable(0x884F);else glDisable(0x884F);
                 if(srgb) glEnable(0x8DB9); else glDisable(0x8DB9);
                 glPolygonMode(GL_FRONT_AND_BACK,static_cast<GLenum>(mode[0]));
                 if(depth) glEnable(GL_DEPTH_TEST); else glDisable(GL_DEPTH_TEST);
@@ -127,6 +130,7 @@ public:
             return;
         }
         shadow_.bindTexture(1);
+        environment_.bind();
         drawBodies(viewProjection,"Lit",cubeStyle,preview);
         if(scene_.wireframe()) {DrawCalls::Scope debugScope(DrawCalls::Stage::Physics,"Collision","World","CollisionLines");physicsDebug_.Draw(physics,viewProjection);}
         for(const auto& owned:scene_.objects()) if(scene_.selectedObject()==owned.get()&&owned->meshRenderer) {
@@ -144,6 +148,7 @@ private:
     Scene& scene_;
     Shader shader_;
     Mesh cube_,plane_;
+    EnvironmentLighting environment_;
     MaterialTextures materialTextures_;
     ShadowMap shadow_;
     Material material_;

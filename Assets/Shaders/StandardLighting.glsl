@@ -178,6 +178,10 @@ uniform int metallicChannel=0,roughnessChannel=0;
 uniform int lightingModel = 1;
 uniform float exposureEV = 0.76;
 uniform float environmentStrength = 0.60;
+uniform bool hasEnvironmentMap = false;
+uniform samplerCube environmentIrradiance,environmentSpecular;
+uniform sampler2D environmentBrdf;
+uniform float environmentMaxLod = 7.0;
 
 out vec4 outputColor;
 
@@ -207,6 +211,14 @@ vec3 EnvironmentColor(float up)
 vec3 EnvironmentLight(vec3 N,vec3 V,vec3 albedo,vec3 f0,float metal,float r)
 {
     float nv=max(dot(N,V),0.0);
+    if(hasEnvironmentMap&&lightingModel==1) {
+        vec3 F=f0+(max(vec3(1.0-r),f0)-f0)*pow(1.0-nv,5.0);
+        vec3 diffuse=(1.0-F)*(1.0-metal)*albedo*texture(environmentIrradiance,N).rgb*max(ambientStrength,0.0);
+        vec3 reflected=textureLod(environmentSpecular,reflect(-V,N),r*environmentMaxLod).rgb;
+        vec2 brdf=texture(environmentBrdf,vec2(nv,r)).rg;
+        vec3 specular=reflected*(f0*brdf.x+brdf.y);
+        return (diffuse+specular)*max(environmentStrength,0.0);
+    }
     vec3 F=f0+(max(vec3(1.0-r),f0)-f0)*pow(1.0-nv,5.0);
     vec3 diffuse=(1.0-F)*(1.0-metal)*albedo*EnvironmentColor(N.y)*max(ambientStrength,0.0);
     vec3 R=reflect(-V,N);
@@ -323,7 +335,8 @@ void main()
     // AO affects ambient only; emissive is independent of light, shadows and AO.
     vec3 ambientF=f0+(1.0-f0)*pow(1.0-nv,5.0);
     vec3 ambient=max(ambientStrength,0.0)*(1.0-ambientF)*(1.0-metal)*albedo*illumination*ao;
-    ambient += EnvironmentLight(N,V,albedo,f0,metal,r)*ao;
+    if(hasEnvironmentMap)ambient=EnvironmentLight(N,V,albedo,f0,metal,r)*ao;
+    else ambient+=EnvironmentLight(N,V,albedo,f0,metal,r)*ao;
     vec3 linearColor=max(ambient+(1.0-shadow)*direct+emission,vec3(0.0));
     outputColor=vec4(DisplayColor(linearColor),1.0);
 }

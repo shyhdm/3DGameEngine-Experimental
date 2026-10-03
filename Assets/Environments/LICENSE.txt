@@ -1,0 +1,17 @@
+Kiara 1 Dawn
+Author: Greg Zaal / Poly Haven
+Source: https://polyhaven.com/a/kiara_1_dawn
+HDR source: https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/kiara_1_dawn_1k.hdr
+License: CC0 1.0 Universal
+https://creativecommons.org/publicdomain/zero/1.0/
+https://polyhaven.com/license
+
+kiara_1_dawn.ibl is derived lighting data: 32px diffuse cubemap,
+128px GGX specular cubemap with 8 roughness levels, 128px split-sum BRDF LUT.
+512 Hammersley samples per convolution/integration. Linear HDR values.
+Binary: EIBL, version 1, specular size, mip count, diffuse size, LUT size
+(six little-endian uint32); diffuse faces + specular mip faces (RGB float32),
+then LUT (RG float32). Faces: +X -X +Y -Y +Z -Z.
+
+Regenerate (Python with numpy):
+python Tools/PrefilterEnvironment.py Assets/Environments/kiara_1_dawn_1k.hdr Assets/Environments/kiara_1_dawn.ibl

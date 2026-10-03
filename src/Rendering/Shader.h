@@ -196,9 +196,12 @@ private:
         gl::DeleteShader(vertex); gl::DeleteShader(fragment); return program;
     }
     void searchSamplers(const std::vector<std::string>& names) {
+        GLint previous=0;glGetIntegerv(gl::CurrentProgram,&previous);
+        struct RestoreProgram{GLint id;~RestoreProgram(){gl::UseProgram(id);}} restore{previous};
         std::set<std::string> seen;
         for (const auto& pass : names) {
             const auto program=passes_.at(pass);
+            unsigned cubeUnit=7;gl::UseProgram(program);
             GLint count=0,maxLength=0;
             gl::GetProgramiv(program,gl::ActiveUniforms,&count);
             gl::GetProgramiv(program,gl::ActiveUniformMaxLength,&maxLength);
@@ -207,6 +210,7 @@ private:
                 GLsizei length=0; GLint size=0; GLenum type=0;
                 gl::GetActiveUniform(program,static_cast<GLuint>(index),maxLength,&length,&size,&type,name.data());
                 const std::string uniform=name.substr(0,static_cast<std::size_t>(length));
+                if(type==0x8B60)gl::Uniform1i(gl::GetUniformLocation(program,uniform.c_str()),cubeUnit++);
                 if (type==gl::Sampler2D && seen.insert(uniform).second) samplers_.push_back(uniform);
             }
         }

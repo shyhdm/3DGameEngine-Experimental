@@ -2,6 +2,7 @@
 #include "Scene/Prefab.h"
 #include "Rendering/Graphics/Graphics.h"
 #include "Rendering/ShadowMap.h"
+#include "Rendering/EnvironmentLighting.h"
 #include "Tools/Camera.h"
 #include "Rendering/Preview/PrefabCollisionPreview.h"
 
@@ -10,9 +11,10 @@ namespace engine {
 class PrefabPreviewRenderer final {
 public:
     explicit PrefabPreviewRenderer(const std::filesystem::path& assets)
-        :shader_(assets/"Shaders"/"StandardLighting.glsl",{"Lit","Shadow","Wireframe"}),checker_(assets/"Textures"/"checker.png"),
+        :shader_(assets/"Shaders"/"StandardLighting.glsl",{"Lit","Shadow","Wireframe"}),environment_(assets/"Environments"/"kiara_1_dawn.ibl"),checker_(assets/"Textures"/"checker.png"),
          floor_(Mesh::plane(.5f)),shadow_(1024),material_(shader_),floorMaterial_(shader_) {
         for(auto* material:{&material_,&floorMaterial_}) {
+            environment_.configure(*material);
             for(const auto* flag:{"hasNormalTexture","hasMetallicTexture","hasRoughnessTexture","hasAoTexture","hasEmissiveTexture"}) material->set(flag,false);
             material->set("emissiveStrength",0.f);
             material->set("hasShadowMap",true);material->set("shadowMap",1);
@@ -75,7 +77,7 @@ public:
          if(showGround) {DrawCalls::Scope groundScope(std::nullopt,"Shadow","PreviewGround","Plane");graphics_.DrawMesh(floor_,floorMaterial_,floorModel,glm::mat4{1},"Shadow",groundStyle);}}
         gl::BindFramebuffer(gl::Framebuffer,framebuffer_);glViewport(0,0,width_,height_);
         glClearColor(.16f,.18f,.21f,1);glClearDepth(1);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
-        shadow_.bindTexture(1);
+        shadow_.bindTexture(1);environment_.bind();
         const auto vp=camera.projection(aspect)*glm::lookAtRH(camera.position,referenceCenter_,orbitUp);
         glPolygonMode(GL_FRONT_AND_BACK,wireframe?GL_LINE:GL_FILL);
         const std::string pass=wireframe?"Wireframe":"Lit";
@@ -104,12 +106,12 @@ private:
             graphics_.DrawMesh(models_.Get(part.mesh),material_,model*part.transform,vp,pass,drawStyle);}
     }
     struct State {
-        GLint draw=0,read=0,viewport[4]{},program=0,active=0,textures[7]{},depthFunc=0,cullMode=GL_BACK,frontFace=GL_CCW,polygon[2]{};
-        GLboolean depth,blend,cull,scissor,srgb,depthWrite,colorWrite[4];GLfloat clear[4];GLdouble clearDepth;
-        State():depth(glIsEnabled(GL_DEPTH_TEST)),blend(glIsEnabled(GL_BLEND)),cull(glIsEnabled(GL_CULL_FACE)),scissor(glIsEnabled(GL_SCISSOR_TEST)),srgb(glIsEnabled(0x8DB9)) {
+        GLint draw=0,read=0,viewport[4]{},program=0,active=0,textures[10]{},cubes[3]{},depthFunc=0,cullMode=GL_BACK,frontFace=GL_CCW,polygon[2]{};
+        GLboolean seamless,depth,blend,cull,scissor,srgb,depthWrite,colorWrite[4];GLfloat clear[4];GLdouble clearDepth;
+        State():seamless(glIsEnabled(0x884F)),depth(glIsEnabled(GL_DEPTH_TEST)),blend(glIsEnabled(GL_BLEND)),cull(glIsEnabled(GL_CULL_FACE)),scissor(glIsEnabled(GL_SCISSOR_TEST)),srgb(glIsEnabled(0x8DB9)) {
             glGetIntegerv(gl::FramebufferBinding,&draw);glGetIntegerv(0x8CAA,&read);glGetIntegerv(GL_VIEWPORT,viewport);
             glGetIntegerv(gl::CurrentProgram,&program);glGetIntegerv(0x84E0,&active);
-            for(int i=0;i<7;++i){gl::ActiveTexture(gl::Texture0+i);glGetIntegerv(GL_TEXTURE_BINDING_2D,&textures[i]);}
+            for(int i=0;i<10;++i){gl::ActiveTexture(gl::Texture0+i);glGetIntegerv(GL_TEXTURE_BINDING_2D,&textures[i]);if(i>=7)glGetIntegerv(0x8514,&cubes[i-7]);}
             gl::ActiveTexture(active);glGetIntegerv(GL_DEPTH_FUNC,&depthFunc);glGetIntegerv(GL_POLYGON_MODE,polygon);
             glGetIntegerv(GL_CULL_FACE_MODE,&cullMode);glGetIntegerv(GL_FRONT_FACE,&frontFace);
             glGetBooleanv(GL_DEPTH_WRITEMASK,&depthWrite);glGetBooleanv(GL_COLOR_WRITEMASK,colorWrite);
@@ -117,15 +119,15 @@ private:
         }
         ~State(){
             gl::BindFramebuffer(0x8CA9,draw);gl::BindFramebuffer(0x8CA8,read);glViewport(viewport[0],viewport[1],viewport[2],viewport[3]);
-            gl::UseProgram(program);for(int i=0;i<7;++i){gl::ActiveTexture(gl::Texture0+i);glBindTexture(GL_TEXTURE_2D,textures[i]);}gl::ActiveTexture(active);
-            restore(GL_DEPTH_TEST,depth);restore(GL_BLEND,blend);restore(GL_CULL_FACE,cull);restore(GL_SCISSOR_TEST,scissor);restore(0x8DB9,srgb);
+            gl::UseProgram(program);for(int i=0;i<10;++i){gl::ActiveTexture(gl::Texture0+i);glBindTexture(GL_TEXTURE_2D,textures[i]);if(i>=7)glBindTexture(0x8513,cubes[i-7]);}gl::ActiveTexture(active);
+            restore(0x884F,seamless);restore(GL_DEPTH_TEST,depth);restore(GL_BLEND,blend);restore(GL_CULL_FACE,cull);restore(GL_SCISSOR_TEST,scissor);restore(0x8DB9,srgb);
             glCullFace(cullMode);glFrontFace(frontFace);glDepthFunc(depthFunc);glDepthMask(depthWrite);glColorMask(colorWrite[0],colorWrite[1],colorWrite[2],colorWrite[3]);
             glPolygonMode(GL_FRONT_AND_BACK,polygon[0]);glClearColor(clear[0],clear[1],clear[2],clear[3]);glClearDepth(clearDepth);
         }
         static void restore(GLenum flag,GLboolean on){if(on)glEnable(flag);else glDisable(flag);}
     };
     MaterialTextures materialTextures_;
-    Shader shader_;Texture checker_;Mesh floor_;ShadowMap shadow_;Material material_,floorMaterial_;Graphics graphics_;
+    Shader shader_;EnvironmentLighting environment_;Texture checker_;Mesh floor_;ShadowMap shadow_;Material material_,floorMaterial_;Graphics graphics_;
     glm::vec3 previewOffset() const {return {0,referenceBottom_-bottom_,0};}
     float referenceGroundSize() const {return std::max({referenceDimensions_.x,referenceDimensions_.z,referenceRadius_})*3;}
     glm::vec2 groundSize() const {
