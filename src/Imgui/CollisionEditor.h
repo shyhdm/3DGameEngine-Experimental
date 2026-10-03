@@ -1,5 +1,6 @@
 #pragma once
 #include "Physics/RigidBody.h"
+#include "Editor/EditorHistory.h"
 #include <imgui.h>
 namespace engine {
 class CollisionEditor final {
@@ -25,13 +26,14 @@ public:
         }
         return changed;
     }
-    static void body(RigidBody& body) {
+    static void body(RigidBody& body,Scene* scene=nullptr,Object::Id owner=0,std::size_t node=Scene::noNode) {
         if(!body.supportsCollisionGeneration())return;
         // Keep the edit draft while a slider is active; submit only on release.
         ImGui::PushID(&body);
         auto& draft=currentDraft();
         if(draft.owner!=&body||draft.actor!=body.GetActor()){draft=Draft{};draft.owner=&body;draft.actor=body.GetActor();}
         if(!draft.editing)draft.value=body.collisionSettings();
+        const auto before=draft.value;
         if(draw(draft.value,body.hasPrimitiveCollision(),body.hasAuthoredCollision())) {
             try {body.requestCollision(draft.value);draft.error.clear();}
             catch(const std::exception& e){draft.error=e.what();}
@@ -39,6 +41,19 @@ public:
         if(draft.value.mode==CollisionMode::Primitive&&body.hasPrimitiveCollision()) {
             int shape=static_cast<int>(body.collisionShape());
             if(ImGui::Combo("基础碰撞体",&shape,"方盒\0球体\0平面\0圆柱\0圆锥\0胶囊\0圆环\0"))try{body.SetCollisionShape(static_cast<BodyShape>(shape));draft.error.clear();}catch(const std::exception& e){draft.error=e.what();}
+        }
+        if(scene&&owner&&!(before==draft.value)) {
+            EditorHistory::record("collision-draft:"+std::to_string(owner)+":"+std::to_string(node),before,draft.value,[scene,owner,node](CollisionSettings value){
+                auto* object=scene->findObject(owner);if(!object)return;
+                RigidBody* target=object->body.get();
+                if(node!=Scene::noNode&&object->assembly) {
+                    target=nullptr;
+                    for(const auto& part:object->assembly->parts())if(part.node==node){target=part.body.get();break;}
+                }
+                if(!target)return;
+                if(!(value==target->collisionSettings()))target->requestCollision(value);
+                auto& draft=currentDraft();draft=Draft{};draft.owner=target;draft.actor=target->GetActor();draft.value=value;
+            },20);
         }
         draft.editing=ImGui::IsAnyItemActive();
         if(body.collisionPending())ImGui::TextUnformatted("正在生成碰撞网格…");

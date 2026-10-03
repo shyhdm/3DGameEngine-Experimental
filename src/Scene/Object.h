@@ -10,6 +10,7 @@
 namespace engine {
 // Scene-owned identity and components. IDs survive vector moves and are never reused.
 class Object final {
+    friend class EditorState;
 public:
     using Id=std::uint64_t;
     explicit Object(std::string label="Object"):name(std::move(label)) {}

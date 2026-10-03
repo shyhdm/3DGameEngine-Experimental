@@ -1,5 +1,6 @@
 #pragma once
 #include "Rendering/Preview/PrefabPreviewRenderer.h"
+#include "Editor/EditorHistory.h"
 #include "Imgui/MaterialEditor.h"
 #include "Imgui/CollisionEditor.h"
 #include "Imgui/PrefabPhysicsEditor.h"
@@ -17,6 +18,9 @@ public:
     }
     void draw(LightingModel lighting=LightingModel::CookTorranceGGX,float exposureEV=0.76f,float environmentStrength=0.60f) {
         if(!open_)return;
+        if(refresh_)refresh();
+        const auto before=checkpoint();
+        const auto cacheBefore=EditorState::prefabCache();
         const auto* viewport=ImGui::GetMainViewport();
         const float dpi=ImGui::GetStyle().FontScaleDpi;
         if(center_) {
@@ -26,7 +30,7 @@ public:
         }
         ImGui::SetNextWindowSizeConstraints(ImVec2(std::min(680*dpi,viewport->WorkSize.x*.9f),std::min(420*dpi,viewport->WorkSize.y*.9f)),ImVec2(FLT_MAX,FLT_MAX));
         if(ImGui::Begin("Prefab Preview",&open_,ImGuiWindowFlags_NoDocking)) {
-            if(refresh_) refresh();
+
             if(ImGui::BeginTable("PreviewLayout",2,ImGuiTableFlags_Resizable|ImGuiTableFlags_SizingStretchProp)) {
                 ImGui::TableSetupColumn("Preview",ImGuiTableColumnFlags_WidthStretch,1.7f);
                 ImGui::TableSetupColumn("Parameters",ImGuiTableColumnFlags_WidthStretch,1.f);
@@ -156,8 +160,18 @@ public:
             }
         }
         ImGui::End();
+        const auto after=checkpoint();
+        if(checkpointKey(before)!=checkpointKey(after))EditorHistory::record("prefab-preview",before,after,[this](const Checkpoint& s){
+            draft_=s.draft;selectedNode_=s.node;showGround_=s.ground;wireframe_=s.wire;showCollision_=s.collision;collisionOnly_=s.only;
+            yaw_=s.yaw;pitch_=s.pitch;zoom_=s.zoom;open_=true;refresh_=true;error_.clear();collisionJobs_.clear();
+        });
+        const auto cacheAfter=EditorState::prefabCache();
+        if(EditorState::cacheKey(cacheBefore)!=EditorState::cacheKey(cacheAfter))EditorHistory::record("prefab-cache",cacheBefore,cacheAfter,[](const auto& s){EditorState::restorePrefabCache(s);},5);
     }
 private:
+    struct Checkpoint {Prefab draft;int node;bool ground,wire,collision,only;float yaw,pitch,zoom;};
+    Checkpoint checkpoint()const{return {draft_,selectedNode_,showGround_,wireframe_,showCollision_,collisionOnly_,yaw_,pitch_,zoom_};}
+    static EditorState::Json checkpointKey(const Checkpoint& s){return EditorState::Json::array({EditorState::prefab(s.draft),s.node,s.ground,s.wire,s.collision,s.only,s.yaw,s.pitch,s.zoom});}
     struct CollisionJob {CollisionSettings settings;std::string model;ConvexDecomposition::Job job;};
     std::map<int,CollisionJob> collisionJobs_;
     bool collisionBusy() const {

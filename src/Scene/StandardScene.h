@@ -86,6 +86,9 @@ public:
     bool previewPrefab(std::string_view name,float x,float y,int w,int h) override { return placement_.preview(*physics_,name,x,y,w,h); }
     bool dropPrefab(std::string_view name,float x,float y,int w,int h) override { return placement_.drop(*physics_,name,x,y,w,h); }
     bool manipulatingObject() const noexcept override { return interaction_.active(); }
+    PhysicsWorld* editorPhysicsWorld() noexcept override {return physics_.get();}
+    std::pair<Object::Id,Object::Id> editorDefaults() const noexcept override {return {defaultCamera_,defaultLight_};}
+    void restoreEditorDefaults(std::pair<Object::Id,Object::Id> ids) noexcept override {defaultCamera_=ids.first;defaultLight_=ids.second;}
     bool loadScript(const std::filesystem::path& path) override {
         if(!path.empty())scriptPath_=path;
         clearContents();ensureDefaults();

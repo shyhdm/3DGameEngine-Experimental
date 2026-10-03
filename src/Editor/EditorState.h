@@ -1,0 +1,152 @@
+#pragma once
+#include "Scene/Scene.h"
+#include "Scene/Prefab.h"
+#include <optional>
+#include <map>
+
+namespace engine {
+// Data-only checkpoints: resources stay shared; history never keeps live actors or joints.
+class EditorState final {
+public:
+    using Json=nlohmann::json;
+    template<glm::length_t N,class T,glm::qualifier Q> static Json vector(const glm::vec<N,T,Q>& v) {
+        Json r=Json::array();for(glm::length_t i=0;i<N;++i)r.push_back(v[i]);return r;
+    }
+    static Json matrix(const glm::mat4& m){Json r=Json::array();for(int i=0;i<4;++i)r.push_back(vector(m[i]));return r;}
+    static Json collision(const CollisionSettings& c){return Json::array({int(c.mode),c.maxVertices,c.maxHulls,c.quality});}
+    static Json properties(const RigidBody::Properties& p) {
+        return Json::array({vector(p.position),vector(p.rotationDegrees),vector(p.scale),vector(p.velocity),vector(p.angularVelocity),p.mass,p.staticFriction,p.dynamicFriction,p.restitution,p.linearDamping,p.angularDamping,p.isStatic});
+    }
+    static Json material(const MaterialSettings& m) {
+        Json images=Json::array();for(const auto& i:m.images)images.push_back(reinterpret_cast<std::uintptr_t>(i.get()));
+        return Json::array({m.id,m.name,images,m.metallicChannel,m.roughnessChannel,m.doubleSided,
+            m.texture.generic_string(),m.normalTexture.generic_string(),m.metallicTexture.generic_string(),m.roughnessTexture.generic_string(),m.aoTexture.generic_string(),m.emissiveTexture.generic_string(),
+            vector(m.emissiveColor),m.normalScale,m.aoStrength,m.emissiveStrength,vector(m.tiling),m.metallic,m.roughness,m.ambient,m.diffuse});
+    }
+    static Json slot(const MaterialSlot& s){return Json::array({material(s.material),vector(s.color),vector(s.surface)});}
+    static Json physics(const PrefabPhysics& p) {
+        return Json::array({p.isStatic,collision(p.collision),p.density,p.mass,p.staticFriction,p.dynamicFriction,p.restitution,p.linearDamping,p.angularDamping,vector(p.velocity),vector(p.angularVelocity),p.lowerDegrees,p.upperDegrees});
+    }
+    static Json prefab(const Prefab& p) {
+        Json nodes=Json::array(),slots=Json::array();for(const auto& n:p.nodePhysics)nodes.push_back(physics(n));for(const auto& s:p.materialSlots)slots.push_back(slot(s));
+        return Json::array({p.name,p.modelName,p.templateId,int(p.model),int(p.collision),vector(p.color),vector(p.initialScale),vector(p.surface),material(p.material),p.groundSlab,p.isStatic,p.density,p.maxVertices,p.order,physics(p.physics),nodes,slots,p.parameterModel});
+    }
+    struct Body {
+        std::weak_ptr<physics_detail::WorldState> world;
+        RigidBodyDesc desc;
+        RigidBody::Properties values,dynamicMemory;
+        ConvexDecomposition::Job job;
+        CollisionSettings requested;
+        bool enabled=true;
+        Json key;
+    };
+    static Body body(const RigidBody& b) {
+        Body r;r.world=b.state_;r.desc=b.sourceDesc_;r.values=b.GetProperties();r.dynamicMemory=b.dynamicMemory_;r.job=b.collisionJob_;r.requested=b.requestedCollision_;r.enabled=b.actor_->getScene()!=nullptr;
+        r.desc.position=r.values.position;r.desc.size=r.values.scale;r.desc.isStatic=r.values.isStatic;
+        const auto q=b.actor_->getGlobalPose().q;r.desc.rotation={q.w,q.x,q.y,q.z};
+        r.desc.staticFriction=r.values.staticFriction;r.desc.dynamicFriction=r.values.dynamicFriction;r.desc.restitution=r.values.restitution;
+        r.key=Json::array({properties(r.values),collision(b.collisionSettings()),int(r.desc.shape),r.desc.createCollisionShape,
+            reinterpret_cast<std::uintptr_t>(r.desc.generatedHulls.get()),reinterpret_cast<std::uintptr_t>(r.desc.authoredHulls.get())});
+        return r;
+    }
+    static std::unique_ptr<RigidBody> restoreBody(const Body& s,PhysicsWorld* world) {
+        // History must not retain obsolete GPU worlds after compute-mode changes.
+        const auto fallback=world?std::shared_ptr<physics_detail::WorldState>{}:s.world.lock();
+        if(!world&&!fallback)throw std::runtime_error("The physics world for this edit no longer exists.");
+        auto r=world?std::make_unique<RigidBody>(*world,s.desc):std::unique_ptr<RigidBody>(new RigidBody(fallback,s.desc));
+        r->SetSceneEnabled(false);r->dynamicMemory_=s.dynamicMemory;r->collisionJob_=s.job;r->requestedCollision_=s.requested;
+        const auto& p=s.values;
+        if(!p.isStatic){if(p.mass>0)r->SetMass(p.mass);r->SetDamping(p.linearDamping,p.angularDamping);r->SetVelocity(p.velocity);r->SetAngularVelocity(p.angularVelocity);}
+        r->displayRotation_=p.rotationDegrees;r->displayOrientation_=s.desc.rotation;r->displayRotationValid_=true;
+        return r;
+    }
+    static Json hinge(const std::optional<HingeJointDesc>& d) {
+        if(!d)return nullptr;const auto f=[](const HingeFrame& f){return Json::array({vector(f.position),vector(f.axis),vector(f.reference)});};
+        return Json::array({f(d->parent),f(d->child),d->lowerDegrees,d->upperDegrees,d->connectedCollision});
+    }
+    struct Part {
+        std::size_t node;
+        std::string name,fixedParent;
+        glm::mat4 meshTransform,restTransform;
+        glm::quat restRotation;
+        Body rigidBody;
+        std::optional<HingeJointDesc> joint,restHinge;
+    };
+    struct Assembly {PhysicsWorld* world=nullptr;std::vector<Part> parts;};
+    struct ObjectData {
+        Object::Id id=0;std::size_t index=0;std::string name;Transform transform;
+        std::optional<MeshRenderer> mesh;
+        std::optional<SceneCamera> camera;
+        std::optional<DirectionalLight> light;
+        std::optional<Body> rigidBody;
+        std::optional<Assembly> assembly;
+        Json key;
+    };
+    static ObjectData object(const Object& o,std::size_t index=0) {
+        ObjectData r;r.id=o.id();r.index=index;r.name=o.name;r.transform=o.transform_;
+        Json mesh=nullptr,camera=nullptr,light=nullptr,parts=Json::array();
+        if(o.meshRenderer) {
+            r.mesh=*o.meshRenderer;const auto& m=*r.mesh;Json slots=Json::array();for(const auto& s:m.materialSlots)slots.push_back(slot(s));
+            mesh=Json::array({int(m.model),vector(m.color),vector(m.surface),material(m.material),m.modelLabel,reinterpret_cast<std::uintptr_t>(m.importedModel.get()),slots,m.groundSlab});
+        }
+        if(o.camera){r.camera=*o.camera;const auto& c=*r.camera;camera=Json::array({vector(c.position),c.yaw,c.pitch,c.fieldOfView,c.nearPlane,c.farPlane,c.moveSpeed,c.fastMultiplier,c.mouseSensitivity});}
+        if(o.light){r.light=*o.light;const auto& l=*r.light;light=Json::array({l.azimuth,l.elevation,vector(l.color),l.intensity});}
+        if(o.body)r.rigidBody=body(*o.body);
+        if(o.assembly) {
+            r.assembly=Assembly{&o.assembly->world_,{}};
+            for(const auto& p:o.assembly->parts_) {
+                auto joint=p.hinge;if(joint&&p.joint){joint->lowerDegrees=p.joint->lowerDegrees();joint->upperDegrees=p.joint->upperDegrees();}
+                r.assembly->parts.push_back({p.node,p.name,p.fixedParent,p.meshTransform,p.restTransform,p.restRotation,body(*p.body),joint,p.restHinge});
+                parts.push_back(Json::array({p.node,p.name,p.fixedParent,matrix(p.meshTransform),r.assembly->parts.back().rigidBody.key,hinge(joint),matrix(p.restTransform),hinge(p.restHinge)}));
+            }
+        }
+        r.key=Json::array({r.name,vector(r.transform.position),vector(r.transform.rotationDegrees),vector(r.transform.scale),mesh,camera,light,r.rigidBody?r.rigidBody->key:Json(nullptr),parts});
+        return r;
+    }
+    static void restoreObject(Scene& scene,Object::Id id,const std::optional<ObjectData>& s) {
+        if(!s){scene.destroyObject(id);return;}
+        auto next=std::make_unique<Object>(s->name);next->id_=id;next->transform_=s->transform;
+        auto* world=scene.editorPhysicsWorld();if(!world&&s->assembly)world=s->assembly->world;
+        if(s->mesh)next->meshRenderer=std::make_unique<MeshRenderer>(*s->mesh);
+        if(s->camera){next->camera=std::make_unique<SceneCamera>(*s->camera);next->camera->reset();}
+        if(s->light)next->light=std::make_unique<DirectionalLight>(*s->light);
+        if(s->rigidBody)next->body=restoreBody(*s->rigidBody,world);
+        if(s->assembly) {
+            next->assembly=std::unique_ptr<PrefabAssembly>(new PrefabAssembly(*world,*next->body));
+            for(const auto& p:s->assembly->parts) {
+                PrefabAssembly::Part part;part.node=p.node;part.name=p.name;part.fixedParent=p.fixedParent;part.meshTransform=p.meshTransform;
+                part.restTransform=p.restTransform;part.restRotation=p.restRotation;part.hinge=p.joint;part.restHinge=p.restHinge;
+                part.body=restoreBody(p.rigidBody,world);next->assembly->parts_.push_back(std::move(part));
+            }
+            next->assembly->rebuildJoints();
+        }
+        // End interaction before releasing any actors referenced by the editor.
+        scene.selectObject(nullptr);
+        Object* restored=nullptr;
+        if(auto* existing=scene.findObject(id)) {
+            existing->assembly.reset();*existing=std::move(*next);restored=existing;
+        } else {
+            const auto pos=std::min(s->index,scene.objects_.size());restored=next.get();scene.objects_.insert(scene.objects_.begin()+pos,std::move(next));
+        }
+        restored->setSceneEnabled(true);
+    }
+    struct SceneData {std::map<Object::Id,ObjectData> objects;Object::Id selected=0,activeCamera=0,activeLight=0;std::size_t node=Scene::noNode;std::pair<Object::Id,Object::Id> defaults;};
+    static SceneData scene(Scene& scene) {
+        SceneData r;if(auto* o=scene.selectedObject())r.selected=o->id();r.node=scene.selectedNode();r.activeCamera=scene.activeCameraId_;r.activeLight=scene.activeLightId_;r.defaults=scene.editorDefaults();
+        std::size_t i=0;for(const auto& o:scene.objects())r.objects.emplace(o->id(),object(*o,i++));return r;
+    }
+    static void restoreSelection(Scene& scene,const SceneData& s) {
+        auto* o=scene.findObject(s.selected);if(s.node==Scene::noNode)scene.selectObject(o);else scene.selectNode(o,s.node);
+        scene.activeCameraId_=s.activeCamera;scene.activeLightId_=s.activeLight;
+    }
+    static void restoreScene(Scene& scene,const SceneData& s) {
+        while(scene.objectCount())scene.destroyObject(scene.objectAt(0)->id());
+        for(const auto& [id,object]:s.objects)restoreObject(scene,id,object);
+        restoreSelection(scene,s);scene.restoreEditorDefaults(s.defaults);
+    }
+    struct PrefabCache {std::vector<Prefab> entries,overrides;};
+    static PrefabCache prefabCache(){return {Prefab::entries(),Prefab::overrides_};}
+    static void restorePrefabCache(const PrefabCache& s){Prefab::entries()=s.entries;Prefab::overrides_=s.overrides;}
+    static Json cacheKey(const PrefabCache& s){Json r=Json::array();for(const auto& p:s.entries)r.push_back(prefab(p));return r;}
+};
+}

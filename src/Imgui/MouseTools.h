@@ -7,6 +7,7 @@ class MouseTools final {
 public:
     const Scene::MouseOptions& options() const noexcept { return options_; }
     Scene::MouseTool selected() const noexcept { return selected_; }
+    void restore(const Scene::MouseOptions& options,Scene::MouseTool tool){options_=options;selected_=tool;}
     void draw(ImVec2 panelPosition) {
         const float dpi=ImGui::GetStyle().FontScaleDpi;
         ImGui::SetNextWindowPos(ImVec2(panelPosition.x,ImGui::GetMainViewport()->WorkPos.y),ImGuiCond_FirstUseEver,ImVec2(1,0));

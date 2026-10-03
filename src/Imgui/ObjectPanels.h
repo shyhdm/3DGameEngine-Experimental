@@ -15,6 +15,8 @@ class ObjectPanels final {
 public:
     static bool drawHierarchy(Scene* scene,const std::string& sceneName) {
         bool openProperties=false;
+        Object::Id deleteId=0;
+        std::size_t deleteNode=Scene::noNode;
         std::size_t count=scene?scene->objectCount():0;
         if(scene)for(const auto& object:scene->objects())if(object->assembly)count+=object->assembly->parts().size();
         ImGui::TextWrapped("Scene: %s    Objects: %zu",scene?sceneName.c_str():"None",count);
@@ -32,6 +34,7 @@ public:
                         const bool open=ImGui::TreeNodeEx("Assembly",flags,"%s",object->name.c_str());
                         if(ImGui::IsItemClicked()&&!ImGui::IsItemToggledOpen())scene->selectObject(object);
                         if(ImGui::IsItemHovered()&&ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)){scene->selectObject(object);openProperties=true;}
+                        if(hierarchyDeleteMenu(*scene,*object))deleteId=object->id();
                         if(open) {
                             auto& parts=object->assembly->parts();
                             for(std::size_t j=0;j<parts.size();++j) {
@@ -39,18 +42,36 @@ public:
                                 if(hierarchyLeaf(parts[j].name.c_str(),selectedId==object->id()&&scene->selectedNode()==j)) {
                                     scene->selectNode(object,j);openProperties=ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
                                 }
+                                if(hierarchyDeleteMenu(*scene,*object,j)){deleteId=object->id();deleteNode=j;}
                                 ImGui::PopID();
                             }
                             ImGui::TreePop();
                         }
-                    } else if(hierarchyLeaf(object->name.c_str(),selectedId==object->id())) {
-                        scene->selectObject(object);openProperties=ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
+                    } else {
+                        if(hierarchyLeaf(object->name.c_str(),selectedId==object->id())) {
+                            scene->selectObject(object);openProperties=ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
+                        }
+                        if(hierarchyDeleteMenu(*scene,*object))deleteId=object->id();
                     }
                     ImGui::PopID();
                 }
             }
         }
         ImGui::EndChild();
+        // Apply after traversal so neither the object list nor assembly parts are invalidated while drawing.
+        if(scene&&deleteId) {
+            try {
+                if(auto* object=scene->findObject(deleteId)) {
+                    if(deleteNode!=Scene::noNode) {
+                        // Reuse detachment to remove the child's meshes, materials and attached bodies together.
+                        auto& detached=scene->detachNode(*object,deleteNode);
+                        scene->destroyObject(detached.id());
+                    } else scene->destroyObject(deleteId);
+                }
+                deleteError_.clear();openProperties=false;
+            } catch(const std::exception& e){deleteError_=e.what();}
+        }
+        if(!deleteError_.empty())ImGui::TextWrapped("%s",deleteError_.c_str());
         return openProperties;
     }
     static void drawProperties(Scene* scene) {
@@ -72,7 +93,7 @@ public:
             }
             staticControl(scene,object);
             bodyProperties(*part.body,false);
-            CollisionEditor::body(*part.body);
+            CollisionEditor::body(*part.body,scene,object->id(),part.node);
             if(part.hinge) {
                 auto low=part.joint?part.joint->lowerDegrees():part.hinge->lowerDegrees;
                 auto high=part.joint?part.joint->upperDegrees():part.hinge->upperDegrees;
@@ -86,6 +107,22 @@ public:
     }
 
 private:
+    inline static std::string deleteError_;
+    static bool hierarchyDeleteMenu(Scene& scene,Object& object,std::size_t node=Scene::noNode) {
+        bool remove=false;
+        if(ImGui::BeginPopupContextItem("ObjectContextMenu")) {
+            const bool busy=scene.manipulatingObject();
+            if(!busy) {
+                if(node==Scene::noNode)scene.selectObject(&object);
+                else scene.selectNode(&object,node);
+            }
+            ImGui::BeginDisabled(busy);
+            remove=ImGui::MenuItem("删除");
+            ImGui::EndDisabled();
+            ImGui::EndPopup();
+        }
+        return remove;
+    }
     inline static std::string staticError_;
     inline static std::string scaleError_;
     static void staticControl(Scene* scene,Object* object) {
@@ -202,7 +239,7 @@ private:
         if(object.body) {
             staticControl(scene,&object);
             bodyProperties(*object.body,true,object.assembly!=nullptr,&object,scene->manipulatingObject()&&scene->mouseTool()==Scene::MouseTool::Scale);
-            if(!object.assembly)CollisionEditor::body(*object.body);
+            if(!object.assembly)CollisionEditor::body(*object.body,scene,object.id());
         }
         if(object.camera) {
             ImGui::PushID("Camera");

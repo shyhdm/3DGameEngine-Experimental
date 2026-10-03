@@ -10,6 +10,7 @@ class SceneCamera;
 class Input;
 class Object;
 class Scene {
+    friend class EditorState;
 public:
     enum class MouseTool { Drag,Move,Rotate,Scale };
     struct MouseOptions {
@@ -19,6 +20,10 @@ public:
     void setMouseOptions(const MouseOptions& options) noexcept { mouseOptions_=options; }
     const MouseOptions& mouseOptions() const noexcept { return mouseOptions_; }
     virtual ~Scene() = default;
+    virtual PhysicsWorld* editorPhysicsWorld() noexcept {return nullptr;}
+    virtual std::pair<Object::Id,Object::Id> editorDefaults() const noexcept {return {};}
+    virtual void restoreEditorDefaults(std::pair<Object::Id,Object::Id>) noexcept {}
+    std::uint64_t editorIdentity() const noexcept {return editorIdentity_;}
     void setMouseTool(MouseTool tool,bool visible) noexcept { mouseTool_=tool; toolsVisible_=visible; }
     MouseTool mouseTool() const noexcept { return mouseTool_; }
     bool toolsVisible() const noexcept { return toolsVisible_; }
@@ -97,6 +102,9 @@ public:
         const auto& source=*parent.meshRenderer;
         auto remaining=std::make_shared<ModelData>(*source.importedModel);
         auto detached=std::make_shared<ModelData>();
+        const auto group=parent.assembly->attachedGroup(index);
+        const bool grouped=group.size()>1;
+        if(grouped)detached->nodes=source.importedModel->nodes;
         detached->vertices=source.importedModel->nodes.at(part.node).mesh->vertices;
         detached->indices=source.importedModel->nodes.at(part.node).mesh->indices;
         for(auto& v:detached->vertices)v.position=glm::vec3(part.meshTransform*glm::vec4(v.position,1));
@@ -108,14 +116,16 @@ public:
         for(std::size_t i=0;i<source.importedModel->parts.size();++i) {
             auto importedPart=source.importedModel->parts[i];
             auto slot=i<source.materialSlots.size()?source.materialSlots[i]:MaterialSlot{importedPart.material,importedPart.color,source.surface};
-            if(importedPart.node==part.node) {
-                importedPart.transform=part.meshTransform;importedPart.node=0;
+            const bool included=std::any_of(group.begin(),group.end(),[&](std::size_t n){return parent.assembly->parts()[n].node==importedPart.node;});
+            if(included) {
+                if(!grouped){importedPart.transform=part.meshTransform;importedPart.node=0;}
                 detached->parts.push_back(std::move(importedPart));mesh.materialSlots.push_back(std::move(slot));
             } else {remaining->parts.push_back(std::move(importedPart));remainingMaterials.push_back(std::move(slot));}
         }
         mesh.importedModel=std::move(detached);
         objects_.reserve(objects_.size()+1);
-        object->body=parent.assembly->detach(index);
+        if(grouped)object->assembly=parent.assembly->detachGroup(index,object->body);
+        else object->body=parent.assembly->detach(index);
         parent.meshRenderer->importedModel=std::move(remaining);
         parent.meshRenderer->materialSlots=std::move(remainingMaterials);
         if(parent.meshRenderer->importedModel->parts.empty())parent.meshRenderer.reset();
@@ -144,6 +154,8 @@ protected:
     std::vector<std::unique_ptr<Object>> objects_;
     Object::Id selectedId_=0;
 private:
+    inline static std::uint64_t nextEditorIdentity_=0;
+    const std::uint64_t editorIdentity_=++nextEditorIdentity_;
     std::size_t selectedNode_=noNode;
     Object::Id activeCameraId_=0,activeLightId_=0;
     MouseOptions mouseOptions_;

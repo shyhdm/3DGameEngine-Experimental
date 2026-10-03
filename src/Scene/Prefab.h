@@ -15,6 +15,7 @@
 namespace engine {
 // Lua 配置与模型数据组成预制件；物理和绘制仍由引擎执行。
 struct Prefab {
+    friend class EditorState;
     std::string name,modelName,templateId;
     ModelType model=ModelType::Box;
     BodyShape collision=BodyShape::Box;
@@ -39,7 +40,7 @@ struct Prefab {
         parameterModel=modelName;nodePhysics.clear();materialSlots.clear();
         for(const auto& node:imported->nodes) {
             auto p=physics;p.density=density;const auto hinge=PrefabAssembly::hingeDescription(node,glm::vec3(1));
-            p.isStatic=isStatic&&!hinge;
+            p.isStatic=isStatic&&!hinge&&PrefabAssembly::fixedParentName(node).empty();
             p.collision.mode=node.collisionHulls.empty()?CollisionMode::SingleConvex:CollisionMode::Authored;
             if(hinge){p.linearDamping=.05f;p.angularDamping=1.5f;p.lowerDegrees=hinge->lowerDegrees;p.upperDegrees=hinge->upperDegrees;}
             nodePhysics.push_back(p);
@@ -48,7 +49,7 @@ struct Prefab {
     }
     void setStatic(bool value) {
         if(groundSlab)return;initializeParameters();isStatic=value;
-        for(std::size_t i=0;i<nodePhysics.size();++i)if(!value||!PrefabAssembly::hingeDescription(imported->nodes[i],glm::vec3(1)))nodePhysics[i].isStatic=value;
+        for(std::size_t i=0;i<nodePhysics.size();++i)if(!value||(!PrefabAssembly::hingeDescription(imported->nodes[i],glm::vec3(1))&&PrefabAssembly::fixedParentName(imported->nodes[i]).empty()))nodePhysics[i].isStatic=value;
     }
     // Shared source for physics, background cooking and the collision preview.
     void collisionInput(int node,std::vector<glm::vec3>& points,std::vector<std::uint32_t>& indices) const {

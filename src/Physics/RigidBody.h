@@ -29,6 +29,7 @@ struct RigidBodyDesc {
 };
 
 class RigidBody final {
+    friend class EditorState;
 public:
     RigidBody(PhysicsWorld& world,const RigidBodyDesc& desc)
         :RigidBody(world.state_,desc) {}

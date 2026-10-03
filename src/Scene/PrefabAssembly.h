@@ -9,10 +9,11 @@
 namespace engine {
 // Owns each node body and its joints; the shape-free root anchors the assembly.
 class PrefabAssembly final {
+    friend class EditorState;
 public:
     struct Part {
         std::size_t node=0;
-        std::string name;
+        std::string name,fixedParent;
         glm::mat4 meshTransform{1};
         std::unique_ptr<RigidBody> body;
         std::unique_ptr<HingeJoint> joint;
@@ -36,6 +37,9 @@ public:
         desc.parent.reference=scale*(glm::mat3(node.transform)*glm::vec3(-1,0,0));
         const auto inverse=glm::conjugate(nodeRotation(node));
         desc.child.axis=inverse*desc.parent.axis;desc.child.reference=inverse*desc.parent.reference;return desc;
+    }
+    static std::string fixedParentName(const ImportedNode& node) {
+        return node.extras.is_object()?node.extras.value("fixed_parent",std::string{}):std::string{};
     }
     static glm::quat nodeRotation(const ImportedNode& node) {
         const auto basis=glm::mat3(node.transform);
@@ -69,12 +73,12 @@ public:
                 if(desc.generation.mode==CollisionMode::Authored)desc.generatedHulls=std::move(hulls);
             }
             desc.collisionIndices=node.mesh->indices;
-            desc.isStatic=!hinge;
+            desc.isStatic=!hinge&&fixedParentName(node).empty();
             desc.collisionFamily=family;desc.excludeFamilyContacts=!hinge;
             desc.position={pose.p.x,pose.p.y,pose.p.z};desc.rotation={pose.q.w,pose.q.x,pose.q.y,pose.q.z};
             for(const auto& vertex:node.mesh->vertices)desc.collisionVertices.push_back(deformation*vertex.position);
             Part part;part.node=i;part.name=node.name;part.meshTransform=glm::mat4(deformation);part.body=std::make_unique<RigidBody>(world,desc);
-            part.hinge=hinge;
+            part.hinge=hinge;part.fixedParent=fixedParentName(node);
             part.restTransform=node.transform;part.restRotation=q;part.restHinge=hingeDescription(node,glm::vec3(1));
             if(hinge)part.body->SetDamping(.05f,1.5f);
             if(i<settings.size()) {
@@ -82,6 +86,13 @@ public:
                 if(part.hinge){part.hinge->lowerDegrees=settings[i].lowerDegrees;part.hinge->upperDegrees=settings[i].upperDegrees;}
             } else if(!root.GetProperties().isStatic)part.body->SetStatic(false);
             parts_.push_back(std::move(part));
+        }
+        for(std::size_t i=0;i<parts_.size();++i) {
+            auto cursor=i;
+            for(std::size_t depth=0;!parts_[cursor].fixedParent.empty();++depth) {
+                if(depth>=parts_.size())throw std::runtime_error("Cyclic fixed-parent metadata.");
+                cursor=parentIndex(parts_[cursor]);
+            }
         }
         rebuildJoints();
     }
@@ -156,8 +167,46 @@ public:
     void setStatic(bool value) {
         changeStatic(value,std::nullopt);
     }
+    std::vector<std::size_t> attachedGroup(std::size_t index) const {
+        if(index>=parts_.size())throw std::out_of_range("Unknown assembly node.");
+        std::vector<std::size_t> group{index};
+        for(std::size_t cursor=0;cursor<group.size();++cursor)
+            for(std::size_t i=0;i<parts_.size();++i)
+                if(!parts_[i].fixedParent.empty()&&parts_[i].fixedParent==parts_[group[cursor]].name&&
+                   std::find(group.begin(),group.end(),i)==group.end())group.push_back(i);
+        return group;
+    }
+    std::unique_ptr<PrefabAssembly> detachGroup(std::size_t index,std::unique_ptr<RigidBody>& anchor) {
+        sync();const auto group=attachedGroup(index);
+        const auto properties=parts_[index].body->GetProperties();
+        auto nextRoot=root_.replacement(properties.isStatic);
+        nextRoot->SetPose(properties.position,properties.rotationDegrees);
+        auto next=std::unique_ptr<PrefabAssembly>(new PrefabAssembly(world_,*nextRoot));
+        next->parts_.reserve(group.size());
+        std::vector<Part> remaining;remaining.reserve(parts_.size()-group.size());
+        std::unique_ptr<FixedJoint> rootJoint;
+        if(!properties.isStatic)rootJoint=std::make_unique<FixedJoint>(world_,*nextRoot,*parts_[index].body);
+        std::vector<RigidBody*> attached,retained;
+        attached.reserve(group.size());retained.reserve(parts_.size()-group.size());
+        for(std::size_t i=0;i<parts_.size();++i) {
+            auto& part=parts_[i];
+            if(std::find(group.begin(),group.end(),i)==group.end()) {
+                retained.push_back(part.body.get());remaining.push_back(std::move(part));continue;
+            }
+            if(i==index) {
+                part.joint.reset();part.hinge.reset();part.restHinge.reset();part.fixedParent.clear();
+                part.fixed=std::move(rootJoint);
+            }
+            part.body->ClearCollisionFamily();attached.push_back(part.body.get());
+            next->parts_.push_back(std::move(part));
+        }
+        parts_=std::move(remaining);balanceAnchor(root_,retained);balanceAnchor(*nextRoot,attached);
+        next->revision_=nextRoot->poseRevision();anchor=std::move(nextRoot);return next;
+    }
     std::unique_ptr<RigidBody> detach(std::size_t index) {
         if(index>=parts_.size())throw std::out_of_range("Unknown assembly node.");
+        for(const auto& part:parts_)if(part.fixedParent==parts_[index].name)
+            throw std::runtime_error("Detach attached child parts before their parent.");
         sync();
         std::vector<RigidBody*> remaining;remaining.reserve(parts_.size()-1);
         for(std::size_t i=0;i<parts_.size();++i)if(i!=index)remaining.push_back(parts_[i].body.get());
@@ -178,6 +227,7 @@ public:
     auto& parts(){return parts_;}
     const auto& parts()const{return parts_;}
 private:
+    PrefabAssembly(PhysicsWorld& world,RigidBody& root):world_(world),root_(root),revision_(root.poseRevision()),previous_(root.GetActor()->getGlobalPose()) {}
     static glm::quat hingeRotation(const HingeFrame& frame) {
         const auto x=glm::normalize(frame.axis);
         const auto y=glm::normalize(frame.reference-x*glm::dot(frame.reference,x));
@@ -186,10 +236,25 @@ private:
     PhysicsWorld& world_;
     RigidBody& root_;
     std::uint64_t revision_=0;
+    std::size_t parentIndex(const Part& part) const {
+        std::optional<std::size_t> result;
+        for(std::size_t i=0;i<parts_.size();++i)if(parts_[i].name==part.fixedParent) {
+            if(result)throw std::runtime_error("Ambiguous fixed parent: "+part.fixedParent);
+            result=i;
+        }
+        if(!result)throw std::runtime_error("Missing fixed parent: "+part.fixedParent);
+        return *result;
+    }
     void rebuildJoints() {
         std::vector<RigidBody*> bodies;for(auto& p:parts_)bodies.push_back(p.body.get());balanceAnchor(root_,bodies);
         for(auto& part:parts_) {
             part.joint.reset();part.fixed.reset();
+            if(!part.fixedParent.empty()) {
+                auto& parent=*parts_[parentIndex(part)].body;
+                if(!parent.GetProperties().isStatic||!part.body->GetProperties().isStatic)
+                    part.fixed=std::make_unique<FixedJoint>(world_,parent,*part.body);
+                continue;
+            }
             if(root_.GetProperties().isStatic&&part.body->GetProperties().isStatic)continue;
             if(part.hinge)part.joint=std::make_unique<HingeJoint>(world_,&root_,*part.body,*part.hinge);
             else if(!root_.GetProperties().isStatic)part.fixed=std::make_unique<FixedJoint>(world_,root_,*part.body);
@@ -223,11 +288,20 @@ private:
             descriptions.push_back(desc);
             bool target=part.body->GetProperties().isStatic;
             if(node){if(i==*node)target=value;}
-            else if(!value||!part.hinge)target=value;
+            else if(!value||(!part.hinge&&part.fixedParent.empty()))target=value;
             bodies.push_back(part.body->replacement(target));
-            if(rootNext->GetProperties().isStatic&&target)continue;
-            if(desc)hinges[i]=std::make_unique<HingeJoint>(world_,rootNext.get(),*bodies.back(),*desc);
-            else if(!rootNext->GetProperties().isStatic)fixed[i]=std::make_unique<FixedJoint>(world_,*rootNext,*bodies.back());
+        }
+        for(std::size_t i=0;i<parts_.size();++i) {
+            const auto& part=parts_[i];const auto& desc=descriptions[i];
+            if(!part.fixedParent.empty()) {
+                auto& parent=*bodies[parentIndex(part)];
+                if(!parent.GetProperties().isStatic||!bodies[i]->GetProperties().isStatic)
+                    fixed[i]=std::make_unique<FixedJoint>(world_,parent,*bodies[i]);
+                continue;
+            }
+            if(rootNext->GetProperties().isStatic&&bodies[i]->GetProperties().isStatic)continue;
+            if(desc)hinges[i]=std::make_unique<HingeJoint>(world_,rootNext.get(),*bodies[i],*desc);
+            else if(!rootNext->GetProperties().isStatic)fixed[i]=std::make_unique<FixedJoint>(world_,*rootNext,*bodies[i]);
         }
         std::vector<RigidBody*> pointers;for(auto& b:bodies)pointers.push_back(b.get());balanceAnchor(*rootNext,pointers);
         for(auto& part:parts_){part.joint.reset();part.fixed.reset();}

@@ -6,6 +6,7 @@
 namespace engine {
 class EditorConfig final {
 public:
+    inline static int selectedTheme=0;
     static void draw(ImGuiSystem& imgui) {
         if (!ImGui::CollapsingHeader("编辑器配置")) return;
         ImGui::PushID("EditorConfig");
@@ -14,15 +15,13 @@ public:
         bool changed=false;
         ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x*0.60f);
         static constexpr const char* themes[]={"默认","深色","浅色","紫色"};
-        const ImGuiID themeId=ImGui::GetID("SelectedTheme");
-        auto* storage=ImGui::GetStateStorage();
-        int selectedTheme=storage->GetInt(themeId,0);
+
         if (ImGui::BeginCombo("配色预设",themes[selectedTheme])) {
             for(int i=0;i<4;++i) {
                 const bool selected=selectedTheme==i;
                 if(ImGui::Selectable(themes[i],selected)) {
                     selectedTheme=i;
-                    storage->SetInt(themeId,i);
+
                     switch(i) {
                     case 0:
                         for(int color=0;color<ImGuiCol_COUNT;++color)
@@ -107,7 +106,7 @@ public:
         if (changed) imgui.setEditorStyle(style);
         if (ImGui::Button("恢复默认")) {
             imgui.resetEditorStyle();
-            storage->SetInt(themeId,0);
+            selectedTheme=0;
         }
         ImGui::PopID();
     }

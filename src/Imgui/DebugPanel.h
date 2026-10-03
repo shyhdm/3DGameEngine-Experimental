@@ -1,5 +1,6 @@
 #pragma once
 #include "Diagnostics/SystemResourceMonitor.h"
+#include "Editor/EditorHistory.h"
 #include "Imgui/EditorConfig.h"
 #include "Imgui/RenderConfig.h"
 #include "Imgui/PhysicsConfig.h"
@@ -17,11 +18,34 @@ namespace engine {
 class DebugPanel final {
 public:
     void draw(double fps,const char* debugText,ImGuiSystem& imgui,Scene* scene=nullptr,const std::string& sceneName={}) {
+        history_.beginFrame(scene);
+        history_.shortcuts(scene&&scene->manipulatingObject());
+        const auto before=captureSettings(imgui);
+        const auto sceneBefore=scene?EditorState::scene(*scene):EditorState::SceneData{};
         drawPanel(fps,debugText,imgui,scene,sceneName);
         mouseTools_.draw(panelPosition_);
         if(showDebugInfo_) drawResources();
         prefabs_.drawPreview(renderSettings_);
         prefabs_.drop(scene);
+        // Compute-mode changes rebuild the world; include that lifecycle change in this edit.
+        if(scene&&before.physics.useGpu!=physicsSettings_.useGpu)scene->configurePhysics(physicsSettings_);
+        const auto after=captureSettings(imgui);
+        const auto sceneAfter=scene?EditorState::scene(*scene):EditorState::SceneData{};
+        const bool worldChanged=scene&&before.physics.useGpu!=after.physics.useGpu;
+        using Worlds=std::pair<EditorState::SceneData,EditorState::SceneData>;
+        const auto worlds=worldChanged?std::make_shared<Worlds>(sceneBefore,sceneAfter):nullptr;
+        if(settingsKey(before)!=settingsKey(after))EditorHistory::record("panel-settings",before,after,[this,&imgui,scene,worlds,originalGpu=before.physics.useGpu](const Settings& s){
+            const bool rebuild=physicsSettings_.useGpu!=s.physics.useGpu;
+            paused_=s.paused;showDebugInfo_=s.debug;renderSettings_=s.render;physicsSettings_=s.physics;
+            mouseTools_.restore(s.mouse,s.tool);imgui.setEditorStyle(s.style);EditorConfig::selectedTheme=s.theme;
+            if(rebuild&&scene) {
+                scene->configurePhysics(physicsSettings_);
+                // World configuration runs the script and allocates fresh IDs; replace those defaults with the checkpoint.
+                if(worlds)EditorState::restoreScene(*scene,s.physics.useGpu==originalGpu?worlds->first:worlds->second);
+            }
+        },0);
+        if(scene&&!worldChanged)EditorHistory::recordScene(*scene,sceneBefore,sceneAfter);
+        history_.endFrame();
     }
     [[nodiscard]] bool wireframe() const noexcept { return physicsSettings_.collisionGrid; }
     [[nodiscard]] const Scene::MouseOptions& mouseOptions() const noexcept { return mouseTools_.options(); }
@@ -31,6 +55,21 @@ public:
     [[nodiscard]] PhysicsSettings& physicsSettings() noexcept { return physicsSettings_; }
     [[nodiscard]] const RenderSettings& renderSettings() const noexcept { return renderSettings_; }
 private:
+    EditorHistory history_;
+    struct Settings {
+        bool paused,debug;RenderSettings render;PhysicsSettings physics;
+        Scene::MouseOptions mouse;Scene::MouseTool tool;ImGuiStyle style;int theme;
+    };
+    Settings captureSettings(const ImGuiSystem& imgui) const {return {paused_,showDebugInfo_,renderSettings_,physicsSettings_,mouseTools_.options(),mouseTools_.selected(),imgui.editorStyle(),EditorConfig::selectedTheme};}
+    static EditorState::Json settingsKey(const Settings& s) {
+        using J=EditorState::Json;const auto& r=s.render;const auto& p=s.physics;const auto& m=s.mouse;const auto& t=s.style;
+        J colors=J::array();for(const auto& c:t.Colors)colors.push_back(J::array({c.x,c.y,c.z,c.w}));
+        const auto v=[](ImVec2 v){return J::array({v.x,v.y});};
+        return J::array({s.paused,s.debug,int(r.lightingModel),r.blinnPhong.exposureEV,r.blinnPhong.environmentStrength,r.cookTorranceGGX.exposureEV,r.cookTorranceGGX.environmentStrength,
+            r.wireframe,r.depthTest,r.depthWrite,r.cullBackFaces,r.lineWidth,EditorState::vector(r.background),p.collisionGrid,p.useGpu,p.middleLaunch,p.softIterations,p.softResolution,p.softSelfCollision,p.projectile,p.launchSpeed,p.launchSize,p.launchMass,
+            m.localSpace,m.dragStrength,m.dragDamping,m.dragForceLimit,int(s.tool),s.theme,t.FontSizeBase,colors,t.WindowRounding,t.ChildRounding,t.PopupRounding,t.FrameRounding,t.ScrollbarRounding,t.GrabRounding,
+            t.WindowBorderSize,t.ChildBorderSize,t.PopupBorderSize,t.FrameBorderSize,v(t.WindowPadding),v(t.FramePadding),v(t.ItemSpacing),v(t.ItemInnerSpacing),t.IndentSpacing,t.ScrollbarSize,t.GrabMinSize});
+    }
     PrefabPanel prefabs_;
     MouseTools mouseTools_;
     ImVec2 panelPosition_{0,0};
@@ -76,6 +115,7 @@ private:
                 }
                 ImGui::SetClipboardText(text.c_str());
             }
+            if(!history_.error().empty())ImGui::TextWrapped("%s",history_.error().c_str());
             ImGui::Checkbox("暂停",&paused_);
             ImGui::SameLine();
             ImGui::Checkbox("调试信息",&showDebugInfo_);

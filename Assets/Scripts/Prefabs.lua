@@ -43,4 +43,14 @@ return {
         material = "material.checkerboard", tilingX = 150, tilingY = 150,
         specular = 0.03, shininess = 8,
     },
+    Rock_House = {
+        order = 11, model = "Models/Rock_House.glb", collision = "ConvexMesh",
+        static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
+        -- 实心石头绕固定底座翻开 90 度，独立木箭头固定在石头上。
+    },
+    Squidward_House = {
+        order = 12, model = "Models/Squidward_House.glb", collision = "ConvexMesh",
+        static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
+        -- GLB 内嵌 PBR 材质和碰撞代理；门与两个窗户均由左侧铰链开合。
+    },
 }
