@@ -21,7 +21,9 @@ public:
     SceneGpuTimer& operator=(const SceneGpuTimer&) = delete;
     double Milliseconds() const { return milliseconds_; }
     bool HasResult() const { return hasResult_; }
+    double FreshMilliseconds() const { return freshSample_ ? lastMilliseconds_ : -1.0; }
     void Begin() {
+        freshSample_=false;
         if (!supported_) return;
         if (!initialized_) {
             generate_ = reinterpret_cast<decltype(generate_)>(glfwGetProcAddress("glGenQueries"));
@@ -39,6 +41,7 @@ public:
             result_(queries_[read_ * 2], 0x8866, &start);
             result_(queries_[read_ * 2 + 1], 0x8866, &end);
             const double sample = double(end - start) / 1000000.0;
+            lastMilliseconds_=sample;freshSample_=true;
             milliseconds_ = hasResult_ ? milliseconds_ * .9 + sample * .1 : sample;
             hasResult_ = true; read_ = (read_ + 1) % 4; --pending_;
         }
@@ -55,7 +58,8 @@ private:
     unsigned read_ = 0, write_ = 0, pending_ = 0;
     bool supported_ = true;
     bool initialized_ = false, measuring_ = false, hasResult_ = false;
-    double milliseconds_ = 0;
+    double milliseconds_ = 0, lastMilliseconds_ = 0;
+    bool freshSample_=false;
     void(APIENTRY* generate_)(GLsizei, GLuint*) = nullptr;
     void(APIENTRY* remove_)(GLsizei, const GLuint*) = nullptr;
     void(APIENTRY* counter_)(GLuint, GLenum) = nullptr;
@@ -96,6 +100,9 @@ public:
     }
     [[nodiscard]] double renderGpuMilliseconds() const noexcept {
         return renderTimer_ && renderTimer_->HasResult()?renderTimer_->Milliseconds():-1;
+    }
+    [[nodiscard]] double freshRenderGpuMilliseconds() const noexcept {
+        return current_ && renderTimer_ ? renderTimer_->FreshMilliseconds() : -1.0;
     }
     [[nodiscard]] double drawMilliseconds() const noexcept { return drawMilliseconds_; }
     [[nodiscard]] double updateMilliseconds() const noexcept { return updateMilliseconds_; }

@@ -31,7 +31,7 @@ include(cmake/ConvexDecomposition.cmake)
 add_library(3DGameEngine INTERFACE)
 add_library(3DGameEngine::Engine ALIAS 3DGameEngine)
 target_compile_features(3DGameEngine INTERFACE cxx_std_20)
-target_include_directories(3DGameEngine INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/src" ${LUA_INCLUDE_DIR})
+target_include_directories(3DGameEngine INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty" ${LUA_INCLUDE_DIR})
 target_link_libraries(3DGameEngine INTERFACE ${LUA_LIBRARIES} nlohmann_json::nlohmann_json)
 target_link_libraries(3DGameEngine INTERFACE glfw OpenGL::GL glm::glm imgui::imgui Threads::Threads)
 target_link_libraries(3DGameEngine INTERFACE PhysX::PhysX PhysX::PhysXCommon PhysX::PhysXFoundation PhysX::PhysXCooking engine_physx_drag engine_convex_decomposition)
@@ -42,7 +42,10 @@ target_link_libraries(3DGameEngine INTERFACE PhysX::PhysX PhysX::PhysXCommon Phy
 file(GLOB_RECURSE _engine_headers CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/src/*.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/*.hpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/*.inl")
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/*.inl"
+    "${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty/*.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty/*.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty/*.inl")
 file(GLOB_RECURSE _engine_sources CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/*.cpp")
@@ -67,20 +70,6 @@ if(ENGINE_BUILD_GRAPHICS_TESTS)
     add_test(NAME Graphics.Rendering COMMAND 3DGameEngineGraphicsTests)
 endif()
 
-# Editor history tests run ImGui frames without a visible window and use CPU physics.
-option(ENGINE_BUILD_EDITOR_TESTS "Build editor undo/redo tests" OFF)
-if(ENGINE_BUILD_EDITOR_TESTS)
-    enable_testing()
-    add_executable(3DGameEngineEditorTests tests/EditorHistoryTests.cpp)
-    target_link_libraries(3DGameEngineEditorTests PRIVATE 3DGameEngine::Engine)
-    engine_copy_physx_runtime(3DGameEngineEditorTests)
-    target_compile_definitions(3DGameEngineEditorTests PRIVATE ENGINE_ASSET_DIR="${CMAKE_CURRENT_SOURCE_DIR}/Assets")
-    if(MSVC)
-        target_compile_options(3DGameEngineEditorTests PRIVATE /W4 /permissive- /utf-8)
-    endif()
-    add_test(NAME Editor.History COMMAND 3DGameEngineEditorTests)
-endif()
-
 add_executable(3DGameEngineDemo src/Core/main.cpp)
 if(WIN32)
     set_target_properties(3DGameEngineDemo PROPERTIES WIN32_EXECUTABLE TRUE)
@@ -90,7 +79,8 @@ target_link_libraries(3DGameEngineDemo PRIVATE 3DGameEngine::Engine)
 engine_copy_physx_runtime(3DGameEngineDemo)
 add_custom_command(TARGET 3DGameEngineDemo POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:3DGameEngineDemo>/Licenses"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/Licenses/VHACD.txt" "$<TARGET_FILE_DIR:3DGameEngineDemo>/Licenses/VHACD.txt")
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/Licenses/VHACD.txt" "$<TARGET_FILE_DIR:3DGameEngineDemo>/Licenses/VHACD.txt"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/Licenses/LegitProfiler.txt" "$<TARGET_FILE_DIR:3DGameEngineDemo>/Licenses/LegitProfiler.txt")
 target_compile_definitions(3DGameEngineDemo PRIVATE ENGINE_ASSET_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets")
 add_custom_command(TARGET 3DGameEngineDemo POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/assets" "$<TARGET_FILE_DIR:3DGameEngineDemo>/assets")

@@ -6,6 +6,8 @@
 #include "Tools/Input.h"
 #include "Imgui/ImGuiSystem.h"
 #include "Imgui/DebugPanel.h"
+#include "Imgui/ProfilerPanel.h"
+#include "Diagnostics/Profiler.h"
 #include "Diagnostics/Debuger.h"
 #include "Physics/PhysicsWorld.h"
 #include <chrono>
@@ -66,6 +68,8 @@ public:
             const float deltaTime=static_cast<float>(now-previousTime);
             previousTime=now;
 
+            const auto editorBegin=std::chrono::steady_clock::now();
+            auto sceneBegin=editorBegin,sceneEnd=editorBegin;
             imgui_.beginFrame();
             try {
                 if(ImGui::IsKeyPressed(ImGuiKey_F1,false)) showDebug_=!showDebug_;
@@ -73,6 +77,8 @@ public:
                     debugPanel_.draw(debuger_.fps(),debuger_.GetText(),imgui_,scenes_.current(),scenes_.currentName());
                     if(debugPanel_.showDebugInfo()) debuger_.Draw();
                 }
+                if(showDebug_ && profilerOpen_) profilerPanel_.draw(profilerOpen_,profiler_,debuger_.fps());
+                sceneBegin=std::chrono::steady_clock::now();
                 if (!showDebug_ && scenes_.current()) scenes_.current()->cancelPrefabPreview();
                 if (!scenes_.current()) releaseActiveCamera();
                 scenes_.frame(deltaTime,static_cast<float>(now),width,height,
@@ -85,6 +91,7 @@ public:
                         updateSceneCamera(scene,dt);
                         scene.handleInput(input_,imgui_.capturesMouse());
                     });
+                sceneEnd=std::chrono::steady_clock::now();
                 if (render) render(static_cast<float>(now), width, height);
                 if(auto* scene=scenes_.current();showDebug_ && scene && scene->camera()) {
                     const auto* viewport=ImGui::GetMainViewport();
@@ -108,6 +115,14 @@ public:
                 {{frameMs,milliseconds(presentBegin-frameBegin),scenes_.updateMilliseconds(),scenes_.drawMilliseconds(),
                     milliseconds(frameEnd-presentBegin),physics.milliseconds,physics.submit,physics.fetch},physics.steps},scenes_.currentIndex(),scenes_.renderGpuMilliseconds(),
                     physics.worlds>0 && physics.gpuWorlds==physics.worlds);
+            if(showDebug_ && profilerOpen_) {
+                const double update=scenes_.updateMilliseconds()/1000.0;
+                const double draw=scenes_.drawMilliseconds()/1000.0;
+                const auto seconds=[](auto duration) { return std::chrono::duration<double>(duration).count(); };
+                profiler_.record({seconds(editorBegin-frameBegin),seconds(sceneBegin-editorBegin),update,draw,
+                    std::max(0.0,seconds(sceneEnd-sceneBegin)-update-draw),seconds(presentBegin-sceneEnd),
+                    seconds(frameEnd-presentBegin)},scenes_.freshRenderGpuMilliseconds()/1000.0,frameMs/1000.0);
+            }
             previousRecordMs_=milliseconds(std::chrono::steady_clock::now()-recordBegin);
 
         }
@@ -126,6 +141,9 @@ private:
     ImGuiSystem imgui_;
     Debuger debuger_;
     DebugPanel debugPanel_;
+    Profiler profiler_;
+    ProfilerPanel profilerPanel_;
+    bool profilerOpen_=true;
     bool showDebug_=true;
     double previousRecordMs_=0;
     SceneCamera* activeCamera_=nullptr;
