@@ -90,8 +90,8 @@ public:
         ObjectData r;r.id=o.id();r.index=index;r.name=o.name;r.transform=o.transform_;
         Json mesh=nullptr,camera=nullptr,light=nullptr,parts=Json::array();
         if(o.meshRenderer) {
-            r.mesh=*o.meshRenderer;const auto& m=*r.mesh;Json slots=Json::array();for(const auto& s:m.materialSlots)slots.push_back(slot(s));
-            mesh=Json::array({int(m.model),vector(m.color),vector(m.surface),material(m.material),m.modelLabel,reinterpret_cast<std::uintptr_t>(m.importedModel.get()),slots,m.groundSlab});
+            r.mesh=*o.meshRenderer;r.mesh->animationPose.reset();const auto& m=*r.mesh;Json slots=Json::array();for(const auto& s:m.materialSlots)slots.push_back(slot(s));
+            mesh=Json::array({int(m.model),vector(m.color),vector(m.surface),material(m.material),m.modelLabel,reinterpret_cast<std::uintptr_t>(m.importedModel.get()),slots,m.groundSlab,Json::array({m.animator.clip,m.animator.playing,m.animator.loop,m.animator.speed,m.animator.seek,m.animator.seekSerial})});
         }
         if(o.camera){r.camera=*o.camera;const auto& c=*r.camera;camera=Json::array({vector(c.position),c.yaw,c.pitch,c.fieldOfView,c.nearPlane,c.farPlane,c.moveSpeed,c.fastMultiplier,c.mouseSensitivity});}
         if(o.light){r.light=*o.light;const auto& l=*r.light;light=Json::array({l.azimuth,l.elevation,vector(l.color),l.intensity});}
@@ -114,7 +114,9 @@ public:
         if(!s){scene.destroyObject(id);return;}
         auto next=std::make_unique<Object>(s->name);next->id_=id;next->transform_=s->transform;
         auto* world=scene.editorPhysicsWorld();if(!world&&s->assembly)world=s->assembly->world;
-        if(s->mesh)next->meshRenderer=std::make_unique<MeshRenderer>(*s->mesh);
+        if(s->mesh){next->meshRenderer=std::make_unique<MeshRenderer>(*s->mesh);
+            if(auto* current=scene.findObject(id);current&&current->meshRenderer&&current->meshRenderer->importedModel==s->mesh->importedModel)next->meshRenderer->animationPose=current->meshRenderer->animationPose;
+        }
         if(s->camera){next->camera=std::make_unique<SceneCamera>(*s->camera);next->camera->reset();}
         if(s->light)next->light=std::make_unique<DirectionalLight>(*s->light);
         if(s->pointLight)next->pointLight=std::make_unique<PointLight>(*s->pointLight);

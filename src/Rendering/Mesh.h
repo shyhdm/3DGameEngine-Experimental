@@ -1,5 +1,6 @@
 #pragma once
 #include "Rendering/OpenGL.h"
+#include "Rendering/Shader.h"
 #include <glm/glm.hpp>
 #include <array>
 #include <cmath>
@@ -18,6 +19,7 @@ struct Vertex {
     glm::vec3 normal{0,1,0};
     glm::vec2 texCoord{0.0f};
     glm::vec2 texCoord1{0},texCoord2{0};glm::vec4 color{1},tangent{0};
+    glm::vec4 joints{0},weights{0};
 };
 static_assert(std::is_standard_layout_v<Vertex>);
 
@@ -68,8 +70,23 @@ public:
         gl::EnableVertexAttribArray(11);gl::VertexAttribPointer(11,2,GL_FLOAT,GL_FALSE,stride,reinterpret_cast<void*>(offsetof(Vertex,texCoord2)));
         gl::EnableVertexAttribArray(12);gl::VertexAttribPointer(12,4,GL_FLOAT,GL_FALSE,stride,reinterpret_cast<void*>(offsetof(Vertex,color)));
         gl::EnableVertexAttribArray(13);gl::VertexAttribPointer(13,4,GL_FLOAT,GL_FALSE,stride,reinterpret_cast<void*>(offsetof(Vertex,tangent)));
+        gl::EnableVertexAttribArray(14);gl::VertexAttribPointer(14,4,GL_FLOAT,GL_FALSE,stride,reinterpret_cast<void*>(offsetof(Vertex,joints)));
+        gl::EnableVertexAttribArray(15);gl::VertexAttribPointer(15,4,GL_FLOAT,GL_FALSE,stride,reinterpret_cast<void*>(offsetof(Vertex,weights)));
         gl::BindVertexArray(static_cast<GLuint>(oldVao)); gl::BindBuffer(gl::ArrayBuffer,static_cast<GLuint>(oldBuffer));
         swap(replacement);
+    }
+    void setJointPalette(std::span<const glm::mat4> matrices,std::uint64_t revision) {
+        if(poseRevision_==revision)return;poseRevision_=revision;palette_.assign(matrices.begin(),matrices.end());
+        if(palette_.empty())return;
+        GLint maximum=0;glGetIntegerv(0x8C2B,&maximum);if(palette_.size()*4>static_cast<std::size_t>(maximum))throw std::runtime_error("Joint palette exceeds GPU buffer limit.");
+        GLint active=0,binding=0;glGetIntegerv(0x84E0,&active);glGetIntegerv(0x8C2A,&binding);
+        if(!jointBuffer_)gl::GenBuffers(1,&jointBuffer_);if(!jointTexture_)glGenTextures(1,&jointTexture_);
+        gl::BindBuffer(0x8C2A,jointBuffer_);gl::BufferData(0x8C2A,static_cast<std::ptrdiff_t>(palette_.size()*sizeof(glm::mat4)),palette_.data(),0x88E8);gl::BindBuffer(0x8C2A,binding);
+        gl::ActiveTexture(gl::Texture0+29);GLint texture=0;glGetIntegerv(0x8C2C,&texture);glBindTexture(0x8C2A,jointTexture_);gl::TexBuffer(0x8C2A,0x8814,jointBuffer_);glBindTexture(0x8C2A,texture);gl::ActiveTexture(active);
+    }
+    void bindSkin(Shader& shader)const {
+        shader.setBool("skinned",!palette_.empty());if(palette_.empty())return;
+        GLint active=0;glGetIntegerv(0x84E0,&active);gl::ActiveTexture(gl::Texture0+29);glBindTexture(0x8C2A,jointTexture_);gl::BindSampler(29,0);gl::ActiveTexture(active);shader.setInt("jointMatrices",29);
     }
     void draw() const {
         gl::requireContext();
@@ -86,7 +103,9 @@ public:
     std::span<const Vertex> vertices() const noexcept { return vertices_; }
     glm::vec3 center()const noexcept{return center_;}
     bool raycast(const glm::mat4& model,glm::vec3 origin,glm::vec3 ray,float& distance,glm::vec3& normal) const {
-        return raycastTriangles(vertices_,indices_,model,origin,ray,distance,normal);
+        if(palette_.empty())return raycastTriangles(vertices_,indices_,model,origin,ray,distance,normal);
+        auto posed=vertices_;for(auto& v:posed){glm::mat4 skin{0};for(int j=0;j<4;++j)if(v.weights[j]>0)skin+=palette_.at(static_cast<std::size_t>(v.joints[j]))*v.weights[j];v.position=glm::vec3(skin*glm::vec4(v.position,1));}
+        return raycastTriangles(posed,indices_,model,origin,ray,distance,normal);
     }
     // Hit the displayed triangles, including holes and non-convex surfaces.
     static bool raycastTriangles(std::span<const Vertex> vertices,std::span<const std::uint32_t> indices,
@@ -142,11 +161,13 @@ private:
     friend class detail::InstancedRenderer;
     friend class detail::IndirectRenderer;
     friend class detail::DynamicBatchRenderer;
-    GLuint vao_=0,vbo_=0,ebo_=0;glm::vec3 center_{0};
+    GLuint vao_=0,vbo_=0,ebo_=0,jointBuffer_=0,jointTexture_=0;glm::vec3 center_{0};
+    std::vector<glm::mat4> palette_;std::uint64_t poseRevision_=std::numeric_limits<std::uint64_t>::max();
     GLsizei vertexCount_=0,indexCount_=0;
     std::vector<Vertex> vertices_;
     std::vector<std::uint32_t> indices_;
     void release() noexcept {
+        if(jointBuffer_)gl::DeleteBuffers(1,&jointBuffer_);if(jointTexture_)glDeleteTextures(1,&jointTexture_);jointBuffer_=jointTexture_=0;palette_.clear();
         if (ebo_) gl::DeleteBuffers(1,&ebo_);
         if (vbo_) gl::DeleteBuffers(1,&vbo_);
         if (vao_) gl::DeleteVertexArrays(1,&vao_);
@@ -156,7 +177,7 @@ private:
     void swap(Mesh& other) noexcept {
         std::swap(vao_,other.vao_); std::swap(vbo_,other.vbo_); std::swap(ebo_,other.ebo_);std::swap(center_,other.center_);
         std::swap(vertexCount_,other.vertexCount_); std::swap(indexCount_,other.indexCount_);
-        vertices_.swap(other.vertices_); indices_.swap(other.indices_);
+        vertices_.swap(other.vertices_); indices_.swap(other.indices_);palette_.swap(other.palette_);std::swap(poseRevision_,other.poseRevision_);std::swap(jointBuffer_,other.jointBuffer_);std::swap(jointTexture_,other.jointTexture_);
     }
 };
 } // namespace engine

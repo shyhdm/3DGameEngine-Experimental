@@ -31,6 +31,7 @@ public:
         }
         ImGui::SetNextWindowSizeConstraints(ImVec2(std::min(680*dpi,viewport->WorkSize.x*.9f),std::min(420*dpi,viewport->WorkSize.y*.9f)),ImVec2(FLT_MAX,FLT_MAX));
         if(ImGui::Begin("Prefab Preview",&open_,ImGuiWindowFlags_NoDocking)) {
+            if(renderer_&&renderer_->tickAnimation(ImGui::GetIO().DeltaTime))renderDirty_=true;
 
             if(ImGui::BeginTable("PreviewLayout",2,ImGuiTableFlags_Resizable|ImGuiTableFlags_SizingStretchProp)) {
                 ImGui::TableSetupColumn("Preview",ImGuiTableColumnFlags_WidthStretch,1.7f);
@@ -96,6 +97,7 @@ public:
                 const float footer=ImGui::GetFrameHeightWithSpacing()+ImGui::GetTextLineHeightWithSpacing()*2;
                 if(ImGui::BeginChild("PrefabParameters",ImVec2(0,std::max(40.f,ImGui::GetContentRegionAvail().y-footer)))) {
                     ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x*.60f);
+                    previewAnimationControls();
                     EditWidgets::InputText("名称",&draft_.name);
                     EditWidgets::InputText("模型资源",&draft_.modelName);
                     if(ImGui::IsItemDeactivatedAfterEdit()) refresh_=true;
@@ -209,6 +211,15 @@ private:
     }
     using RenderState=std::tuple<int,int,float,float,float,LightingModel,float,float,bool,bool,bool,bool,bool>;
     std::optional<RenderState> rendered_;
+    void previewAnimationControls() {
+        if(!renderer_||!renderer_->animationPose())return;
+        auto* pose=renderer_->animationPose();const auto& clips=pose->source->animation->clips;if(clips.empty())return;
+        auto& settings=renderer_->animationSettings();const auto index=std::clamp(settings.clip,0,int(clips.size())-1);
+        if(ImGui::BeginCombo("动画",clips[index].name.c_str())){for(std::size_t i=0;i<clips.size();++i)if(ImGui::Selectable(clips[i].name.c_str(),int(i)==index)){settings.clip=int(i);settings.seek=0;++settings.seekSerial;renderDirty_=true;}ImGui::EndCombo();}
+        if(ImGui::Checkbox("播放",&settings.playing))renderDirty_=true;ImGui::SameLine();ImGui::Checkbox("循环",&settings.loop);
+        ImGui::DragFloat("播放速度",&settings.speed,.01f,0.f,4.f,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+        float time=pose->time;if(ImGui::SliderFloat("动画时间",&time,0,clips[index].duration,"%.2f s")){settings.seek=time;++settings.seekSerial;renderer_->tickAnimation(0);renderDirty_=true;}
+    }
     bool renderDirty_=true;
     bool animatedMaterial(LightingModel lighting) const {
         const auto animated=[lighting](const MaterialSettings& material){for(std::size_t slot=0;slot<materialMapCount;++slot)if(lighting==LightingModel::CookTorranceGGX||slot==0||slot==1||slot==4||slot==5){const auto& mapping=material.mappings[slot];if(mapping.animation&&!mapping.animation->times.empty())return true;}return false;};

@@ -30,6 +30,9 @@ public:
         if(object.assembly)object.assembly->sync();
         const auto data=object.meshRenderer->importedModel;
         if(data&&!data->parts.empty()) {
+            if(auto* pose=object.meshRenderer->pose()) {
+                for(std::size_t i=0;i<data->parts.size();++i)visitor(models_.Get(pose->meshes[i]),objectMatrix(object)*pose->transforms[i],&data->parts[i]);return;
+            }
             if(geometryOnly&&!data->nodes.empty()) {
                 for(std::size_t node=0;node<data->nodes.size();++node) {
                     const ImportedPart* first=nullptr;bool compatible=true;

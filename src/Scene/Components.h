@@ -1,5 +1,6 @@
 #pragma once
 #include "Rendering/Material.h"
+#include "Animation/SkeletalAnimation.h"
 #include "Rendering/Models/ModelLibrary.h"
 #include <glm/gtc/quaternion.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -20,6 +21,13 @@ struct MeshRenderer {
     std::shared_ptr<const ModelData> importedModel;
     std::vector<MaterialSlot> materialSlots; // Instance-owned; imported resources remain shared and immutable.
     bool groundSlab=false;
+    AnimatorSettings animator;
+    mutable std::shared_ptr<AnimationPose> animationPose;
+    AnimationPose* pose(float dt=0)const {
+        if(!importedModel||!importedModel->animation)return nullptr;
+        if(!animationPose||animationPose->source!=importedModel)animationPose=std::make_shared<AnimationPose>(importedModel);
+        animationPose->update(animator,dt);return animationPose.get();
+    }
 };
 struct Transform {
     glm::vec3 position{0},rotationDegrees{0},scale{1};

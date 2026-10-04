@@ -138,7 +138,7 @@ public:
         if (current_) {
             if (beforeUpdate) beforeUpdate(*current_,deltaTime);
             const auto updateBegin=std::chrono::steady_clock::now();
-            current_->update(deltaTime);
+            current_->updateAnimations(deltaTime);current_->update(deltaTime);
             updateMilliseconds_=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-updateBegin).count();
             if(!renderTimer_) renderTimer_=std::make_unique<detail::SceneGpuTimer>();
             renderTimer_->Begin();

@@ -80,17 +80,36 @@ struct Prefab {
         if(groundSlab) {
             desc.isStatic=true; desc.position.y-=.5f; desc.size={scale.x,1,scale.z};
         }
-        const bool assembly=imported&&!imported->parts.empty();
+        const bool singleImported=imported&&!imported->parts.empty()&&imported->nodes.size()==1&&
+            !PrefabAssembly::hingeDescription(imported->nodes.front(),scale)&&
+            PrefabAssembly::fixedParentName(imported->nodes.front()).empty();
+        const bool assembly=imported&&!imported->parts.empty()&&!singleImported;
+        const auto& bodyPhysics=singleImported&&!nodePhysics.empty()?nodePhysics.front():physics;
         if(assembly) {
             desc=PrefabAssembly::rootDescription(std::move(desc));
-        } else collisionInput(-1,desc.collisionVertices,desc.collisionIndices);
+        } else {
+            collisionInput(-1,desc.collisionVertices,desc.collisionIndices);
+            if(singleImported) {
+                desc.generation=bodyPhysics.collision;
+                desc.collisionMaxVertices=static_cast<physx::PxU16>(bodyPhysics.collision.maxVertices);
+                desc.density=bodyPhysics.density;desc.isStatic=bodyPhysics.isStatic;
+                const auto& node=imported->nodes.front();
+                if(!node.collisionHulls.empty()) {
+                    auto hulls=std::make_shared<ConvexDecomposition::Hulls>(node.collisionHulls);
+                    for(auto& hull:*hulls)for(auto& point:hull)point=glm::vec3(node.transform*glm::vec4(point,1));
+                    desc.authoredHulls=hulls;
+                    if(desc.generation.mode==CollisionMode::Authored)desc.generatedHulls=std::move(hulls);
+                }
+            }
+        }
         Object object(world,desc,model,color,name);
         object.meshRenderer->groundSlab=groundSlab; object.meshRenderer->importedModel=imported;
         object.meshRenderer->modelLabel=modelName; object.meshRenderer->surface=surface; object.meshRenderer->material=material;
-        if(assembly) {
+        if(imported&&!imported->parts.empty()) {
             object.meshRenderer->materialSlots=materialSlots;
             if(materialSlots.empty())for(const auto& part:imported->parts)object.meshRenderer->materialSlots.push_back({part.material,part.color,surface});
-        } else physics.apply(*object.body);
+        }
+        if(!assembly)bodyPhysics.apply(*object.body);
         if(assembly)object.assembly=std::make_unique<PrefabAssembly>(world,*object.body,*imported,scale,density,nodePhysics);
         return object;
     }

@@ -68,7 +68,7 @@ public:
         glDepthFunc(GL_LESS);
         DrawCalls::Scope maskScope(std::nullopt,"Mask");
         shader.usePass("selection");
-        for(const auto& [mesh,model]:meshes){shader.setMatrix4("mvp", camera.projection(float(width) / height) * camera.view() * model);mesh->draw();}
+        for(const auto& [mesh,model]:meshes){shader.setMatrix4("mvp", camera.projection(float(width) / height) * camera.view() * model);mesh->bindSkin(shader);mesh->draw();}
 
         gl::BindFramebuffer(0x8CA9, static_cast<GLuint>(saved.draw));
         gl::BindFramebuffer(0x8CA8, static_cast<GLuint>(saved.read));

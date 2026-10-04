@@ -10,6 +10,13 @@
 // =================== Vertex ===================
 #if defined(VERTEX_SHADER)
 layout(location = 0) in vec3 position;
+layout(location=14) in vec4 jointIndices;
+layout(location=15) in vec4 jointWeights;
+uniform bool skinned;
+uniform samplerBuffer jointMatrices;
+mat4 JointMatrix(int index){int first=index*4;return mat4(texelFetch(jointMatrices,first),texelFetch(jointMatrices,first+1),texelFetch(jointMatrices,first+2),texelFetch(jointMatrices,first+3));}
+mat4 SkinMatrix(){if(!skinned)return mat4(1);mat4 m=mat4(0);for(int j=0;j<4;++j)if(jointWeights[j]>0)m+=JointMatrix(int(jointIndices[j]))*jointWeights[j];return m;}
+
 layout(location = 3) in vec2 batchSurface;
 layout(location = 4) in mat4 instanceModel;
 layout(location = 9) in vec4 instanceColor;
@@ -39,7 +46,7 @@ uniform mat4 mvp;
 out vec3 collisionColor;
 uniform bool overrideCollisionColor;
 uniform vec3 collisionTint;
-void main() { collisionColor=overrideCollisionColor?collisionTint:color; gl_Position=mvp*vec4(position,1.0); }
+void main() { collisionColor=overrideCollisionColor?collisionTint:color; gl_Position=mvp*SkinMatrix()*vec4(position,1.0); }
 #elif defined(PASS_OUTLINE)
 void main()
 {
@@ -48,13 +55,13 @@ void main()
 }
 #elif defined(PASS_WIREFRAME)
 uniform mat4 mvp;
-void main() { gl_Position=mvp*vec4(position,1.0); }
+void main() { gl_Position=mvp*SkinMatrix()*vec4(position,1.0); }
 #elif defined(PASS_SELECTION)
 uniform mat4 mvp;
-void main() { gl_Position=mvp*vec4(position,1.0); }
+void main() { gl_Position=mvp*SkinMatrix()*vec4(position,1.0); }
 #elif defined(PASS_SHADOW)
 out vec2 shadowUV0,shadowUV1,shadowUV2;out float shadowAlpha;
-void main() {shadowUV0=pbrUV0;shadowUV1=pbrUV1;shadowUV2=pbrUV2;shadowAlpha=pbrColor.a;gl_Position = lightSpaceMatrix * GetObjectModel() * vec4(position,1.0); }
+void main() {shadowUV0=pbrUV0;shadowUV1=pbrUV1;shadowUV2=pbrUV2;shadowAlpha=pbrColor.a;gl_Position = lightSpaceMatrix * GetObjectModel() * SkinMatrix() * vec4(position,1.0); }
 #else
 layout(location = 1) in vec3 normal;
 uniform bool softGpu;
@@ -95,16 +102,18 @@ out VS_OUT
 void main()
 {
     mat4 objectModel = GetObjectModel();
-    vec4 worldPosition = objectModel * vec4(position,1.0);
+    mat4 skin=SkinMatrix();vec3 posedPosition=vec3(skin*vec4(position,1));
+    vec3 posedNormal=GetNormal();if(skinned)posedNormal=transpose(inverse(mat3(skin)))*posedNormal;
+    vec4 worldPosition = objectModel * vec4(posedPosition,1.0);
     v.lightPosition = lightSpaceMatrix * worldPosition;
     v.uv = pbrUV0;v.uv1=pbrUV1;v.uv2=pbrUV2;v.vertexColor=pbrColor;
-    v.worldTangent=vec4(mat3(objectModel)*pbrTangent.xyz,pbrTangent.w*(determinant(mat3(objectModel))<0.0?-1.0:1.0));
+    v.worldTangent=vec4(mat3(objectModel)*mat3(skin)*pbrTangent.xyz,pbrTangent.w*(determinant(mat3(objectModel))<0.0?-1.0:1.0));
     v.worldPosition = worldPosition.xyz;
     // The explicit uniform-scale contract avoids the per-vertex inverse for rigid instances.
-    v.worldNormal = uniformScaleInstances ? mat3(objectModel) * GetNormal() : transpose(inverse(mat3(objectModel))) * GetNormal();
+    v.worldNormal = uniformScaleInstances ? mat3(objectModel) * posedNormal : transpose(inverse(mat3(objectModel))) * posedNormal;
     v.tint = instanceColors ? instanceColor.rgb : vec3(1.0);
     v.surface = batchSurface;
-    gl_Position = (instanced || indexedTransforms) ? (mvp * objectModel * vec4(position,1.0)) : (mvp * vec4(position,1.0));
+    gl_Position = (instanced || indexedTransforms) ? (mvp * objectModel * vec4(posedPosition,1.0)) : (mvp * vec4(posedPosition,1.0));
 }
 #endif
 #endif

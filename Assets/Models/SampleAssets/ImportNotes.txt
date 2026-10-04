@@ -11,4 +11,6 @@ ImportManifest.json records the active files and conversion hashes. Licenses ret
 
 Additional complete objects and scenes are selected by actual model content, including assets also tagged testing.
 AdditionalModels.json lists 24 newly added prefabs. Original GLBs remain in this directory and in the download directory.
-Static/*.glb contains compatibility copies: default skeletal poses are baked and missing normals are generated when necessary. Skeletal and node animation playback is not added. Materials and texture maps are preserved.
+Static/*.glb contains compatibility copies: default skeletal poses are baked and missing normals are generated when necessary. Fox, BrainStem, CesiumMan, RiggedFigure and RiggedSimple use original GLBs with skeletal animation playback; previous Static copies are retained but are no longer referenced by these prefabs. Materials and texture maps are preserved.
+
+Skeletal animation supports up to four joint influences per vertex and LINEAR/STEP/CUBICSPLINE node tracks. GPU skinning is shared by lit, shadow, selection mask and wireframe passes. Bone-following collision and morph animation are not implemented.

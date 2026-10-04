@@ -7,6 +7,7 @@
 #include <cstring>
 #include <exception>
 #include <cstdio>
+#include <cfloat>
 
 namespace engine {
 class PrefabPanel final {
@@ -16,8 +17,11 @@ public:
         const auto& prefabs=Prefab::all();
         ImGui::Text("Prefabs: %zu",prefabs.size());
         ImGui::Separator();
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        if(ImGui::InputTextWithHint("##PrefabSearch","搜索",filter_.InputBuf,IM_ARRAYSIZE(filter_.InputBuf)))filter_.Build();
         if(ImGui::BeginChild("PrefabObjects",ImVec2(0,0))) {
             for(const auto& prefab:prefabs) {
+                if(!filter_.PassFilter(prefab.name.c_str()))continue;
                 if(ImGui::Selectable(prefab.name.c_str(),selected_==prefab.name,ImGuiSelectableFlags_AllowDoubleClick)) {
                     selected_=prefab.name;
                     if(ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) preview_.open(prefab);
@@ -55,5 +59,6 @@ public:
 private:
     PrefabPreview preview_;
     std::string selected_;
+    ImGuiTextFilter filter_;
 };
 } // namespace engine

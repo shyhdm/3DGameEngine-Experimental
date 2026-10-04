@@ -21,16 +21,16 @@
   },
   {
     "name": "BrainStem",
-    "model": "Models/SampleAssets/Static/BrainStem.glb",
+    "model": "Models/SampleAssets/BrainStem.glb",
     "notes": [
-      "Skeleton baked to default static pose; original GLB retains skeleton and animation."
+      "Original GLB: skeletal animation playback enabled; imported clip name is generated when unnamed."
     ]
   },
   {
     "name": "CesiumMan",
-    "model": "Models/SampleAssets/Static/CesiumMan.glb",
+    "model": "Models/SampleAssets/CesiumMan.glb",
     "notes": [
-      "Skeleton baked to default static pose; original GLB retains skeleton and animation."
+      "Original GLB: skeletal animation playback enabled; imported clip name is generated when unnamed."
     ]
   },
   {
@@ -60,11 +60,9 @@
   },
   {
     "name": "Fox",
-    "model": "Models/SampleAssets/Static/Fox.glb",
+    "model": "Models/SampleAssets/Fox.glb",
     "notes": [
-      "Skeleton baked to default static pose; original GLB retains skeleton and animation.",
-      "Generated missing vertex normals from mesh triangles.",
-      "Generated missing vertex normals from mesh triangles."
+      "Original GLB: GPU skeletal animation, Survey/Walk/Run clips."
     ]
   },
   {
@@ -94,16 +92,16 @@
   },
   {
     "name": "RiggedFigure",
-    "model": "Models/SampleAssets/Static/RiggedFigure.glb",
+    "model": "Models/SampleAssets/RiggedFigure.glb",
     "notes": [
-      "Skeleton baked to default static pose; original GLB retains skeleton and animation."
+      "Original GLB: skeletal animation playback enabled; imported clip name is generated when unnamed."
     ]
   },
   {
     "name": "RiggedSimple",
-    "model": "Models/SampleAssets/Static/RiggedSimple.glb",
+    "model": "Models/SampleAssets/RiggedSimple.glb",
     "notes": [
-      "Skeleton baked to default static pose; original GLB retains skeleton and animation."
+      "Original GLB: skeletal animation playback enabled; imported clip name is generated when unnamed."
     ]
   },
   {

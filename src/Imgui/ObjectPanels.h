@@ -22,16 +22,23 @@ public:
         if(scene)for(const auto& object:scene->objects())if(object->assembly)count+=object->assembly->parts().size();
         ImGui::TextWrapped("Scene: %s    Objects: %zu",scene?sceneName.c_str():"None",count);
         ImGui::Separator();
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        const bool searchChanged=ImGui::InputTextWithHint("##HierarchySearch","搜索",hierarchyFilter_.InputBuf,IM_ARRAYSIZE(hierarchyFilter_.InputBuf));
+        if(searchChanged)hierarchyFilter_.Build();
         if(ImGui::BeginChild("HierarchyObjects",ImVec2(0,0))) {
             if(scene) {
                 auto* selected=scene->selectedObject();
                 const auto selectedId=selected?selected->id():0;
                 for(const auto& owned:scene->objects()) {
-                    auto* object=owned.get();const auto id=std::to_string(object->id());
+                    auto* object=owned.get();const bool parentMatches=hierarchyFilter_.PassFilter(object->name.c_str());
+                    bool childMatches=false;if(object->assembly)for(const auto& part:object->assembly->parts())if(hierarchyFilter_.PassFilter(part.name.c_str())){childMatches=true;break;}
+                    if(!parentMatches&&!childMatches)continue;
+                    const auto id=std::to_string(object->id());
                     ImGui::PushID(id.c_str());
                     if(object->assembly) {
                         const auto flags=ImGuiTreeNodeFlags_OpenOnArrow|ImGuiTreeNodeFlags_OpenOnDoubleClick|ImGuiTreeNodeFlags_SpanAvailWidth|
                             ((selectedId==object->id()&&scene->selectedNode()==Scene::noNode)?ImGuiTreeNodeFlags_Selected:0);
+                        if(searchChanged&&hierarchyFilter_.IsActive())ImGui::SetNextItemOpen(true,ImGuiCond_Always);
                         const bool open=ImGui::TreeNodeEx("Assembly",flags,"%s",object->name.c_str());
                         if(ImGui::IsItemClicked()&&!ImGui::IsItemToggledOpen())scene->selectObject(object);
                         if(ImGui::IsItemHovered()&&ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)){scene->selectObject(object);openProperties=true;}
@@ -39,6 +46,7 @@ public:
                         if(open) {
                             auto& parts=object->assembly->parts();
                             for(std::size_t j=0;j<parts.size();++j) {
+                                if(!parentMatches&&!hierarchyFilter_.PassFilter(parts[j].name.c_str()))continue;
                                 ImGui::PushID(static_cast<int>(j));
                                 if(hierarchyLeaf(parts[j].name.c_str(),selectedId==object->id()&&scene->selectedNode()==j)) {
                                     scene->selectNode(object,j);openProperties=ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
@@ -125,6 +133,7 @@ public:
     }
 
 private:
+    inline static ImGuiTextFilter hierarchyFilter_;
     inline static std::string deleteError_;
     struct ContextMenuLayout {
         ContextMenuLayout() {
@@ -287,12 +296,23 @@ private:
             ImGui::PopID();
         }
     }
+    static void animationControls(Object& object) {
+        if(!object.meshRenderer||!object.meshRenderer->importedModel||!object.meshRenderer->importedModel->animation)return;
+        auto& mesh=*object.meshRenderer;const auto& clips=mesh.importedModel->animation->clips;if(clips.empty())return;
+        auto& settings=mesh.animator;const auto index=std::clamp(settings.clip,0,int(clips.size())-1);
+        if(ImGui::BeginCombo("动画",clips[index].name.c_str())) {for(std::size_t i=0;i<clips.size();++i)if(ImGui::Selectable(clips[i].name.c_str(),int(i)==index)){EditorHistory::touch(&object);settings.clip=int(i);settings.seek=0;++settings.seekSerial;}ImGui::EndCombo();}
+        EditWidgets::Checkbox("播放",&settings.playing);ImGui::SameLine();EditWidgets::Checkbox("循环",&settings.loop);
+        EditWidgets::DragFloat("播放速度",&settings.speed,.01f,0.f,4.f);
+        auto* pose=mesh.pose();float time=pose?pose->time:0;
+        if(ImGui::SliderFloat("动画时间",&time,0,clips[index].duration,"%.2f s")){EditorHistory::touch(&object);settings.seek=time;++settings.seekSerial;mesh.pose();}
+    }
     static void properties(Scene* scene,Object& object,bool pbr) {
         const auto id=std::to_string(object.id());
         ImGui::PushID(id.c_str());
         ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x*0.60f);
         EditWidgets::InputText("名称",&object.name);
         readOnlyText("ID",id.c_str());
+        animationControls(object);
         if(object.body) {
             staticControl(scene,&object);
             bodyProperties(*object.body,true,object.assembly!=nullptr,&object,scene->manipulatingObject()&&scene->mouseTool()==Scene::MouseTool::Scale);
@@ -353,6 +373,7 @@ private:
             }
             if(mesh.importedModel&&!mesh.importedModel->parts.empty()) {
                 EditWidgets::ColorEdit3("整体颜色",&mesh.color.x,ImGuiColorEditFlags_Float);
+                if(!object.assembly)materialSlots(object,pbr);
             } else MaterialEditor::draw(mesh.material,mesh.color,mesh.surface,pbr);
             ImGui::PopID();
         } else if(!object.body&&!object.camera&&!object.light&&!object.pointLight&&!object.spotLight) {

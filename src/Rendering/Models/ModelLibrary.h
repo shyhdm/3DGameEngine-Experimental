@@ -164,8 +164,11 @@ public:
         gl::requireContext();
         if(!data) throw std::invalid_argument("Missing imported model data.");
         if(context_ && context_!=glfwGetCurrentContext()) throw std::logic_error("Model library belongs to a different OpenGL context.");
-        auto& mesh=imported_[data];
+        const std::weak_ptr<const ModelData> key=data;
+        if(!imported_.contains(key)){for(auto it=imported_.begin();it!=imported_.end();)if(it->first.expired())it=imported_.erase(it);else ++it;}
+        auto& mesh=imported_[key];
         if(!mesh) mesh=std::make_unique<Mesh>(data->vertices,data->indices);
+        mesh->setJointPalette(data->jointPalette,data->poseRevision);
         context_=glfwGetCurrentContext();
         return *mesh;
     }
@@ -186,7 +189,7 @@ public:
     }
 
 private:
-    std::map<std::shared_ptr<const ModelData>,std::unique_ptr<Mesh>,std::owner_less<std::shared_ptr<const ModelData>>> imported_;
+    std::map<std::weak_ptr<const ModelData>,std::unique_ptr<Mesh>,std::owner_less<std::weak_ptr<const ModelData>>> imported_;
     GLFWwindow* context_=nullptr;
     std::array<std::unique_ptr<Mesh>, static_cast<std::size_t>(ModelType::Count)> models;
 };

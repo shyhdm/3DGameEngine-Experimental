@@ -114,6 +114,8 @@ public:
         const auto& source=*parent.meshRenderer;
         auto remaining=std::make_shared<ModelData>(*source.importedModel);
         auto detached=std::make_shared<ModelData>();
+        detached->animation=source.importedModel->animation;
+        const auto animationWorld=parent.matrix()*source.importedModel->animationTransform;
         const auto group=parent.assembly->attachedGroup(index);
         const bool grouped=group.size()>1;
         if(grouped)detached->nodes=source.importedModel->nodes;
@@ -123,6 +125,8 @@ public:
         auto object=std::make_unique<Object>(part.name);
         object->meshRenderer=std::make_unique<MeshRenderer>(source);
         auto& mesh=*object->meshRenderer;mesh.materialSlots.clear();
+        if(auto* pose=source.pose()){mesh.animator.seek=pose->time;++mesh.animator.seekSerial;}
+        mesh.animationPose.reset();
         std::vector<MaterialSlot> remainingMaterials;
         remaining->parts.clear();
         for(std::size_t i=0;i<source.importedModel->parts.size();++i) {
@@ -134,13 +138,21 @@ public:
                 detached->parts.push_back(std::move(importedPart));mesh.materialSlots.push_back(std::move(slot));
             } else {remaining->parts.push_back(std::move(importedPart));remainingMaterials.push_back(std::move(slot));}
         }
-        mesh.importedModel=std::move(detached);
+        mesh.importedModel=detached;
         objects_.reserve(objects_.size()+1);
         if(grouped)object->assembly=parent.assembly->detachGroup(index,object->body);
         else object->body=parent.assembly->detach(index);
+        if(mesh.importedModel->animation)
+            detached->animationTransform=glm::inverse(object->matrix())*animationWorld;
         parent.meshRenderer->importedModel=std::move(remaining);
         parent.meshRenderer->materialSlots=std::move(remainingMaterials);
         if(parent.meshRenderer->importedModel->parts.empty())parent.meshRenderer.reset();
+        if(parent.assembly->parts().empty()) {
+            const auto transform=parent.transform();
+            parent.assembly.reset();
+            parent.body.reset();
+            parent.setTransform(transform);
+        }
         auto& result=addObject(std::move(object));selectObject(&result);return result;
     }
     virtual void cancelPrefabPreview() noexcept {}
@@ -159,6 +171,7 @@ public:
     virtual const std::string& scriptError() const noexcept { static const std::string empty; return empty; }
     virtual void onEnter() {}
     virtual void onExit() noexcept {}
+    void updateAnimations(float dt){for(const auto& object:objects_)if(object->meshRenderer)object->meshRenderer->pose(paused()?0.f:dt);}
     virtual void update(float deltaTime) { (void)deltaTime; }
     virtual void render(float time,int width,int height) = 0;
 protected:

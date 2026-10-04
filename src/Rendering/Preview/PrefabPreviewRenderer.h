@@ -36,7 +36,8 @@ public:
     PrefabPreviewRenderer& operator=(const PrefabPreviewRenderer&)=delete;
     void setModel(const Prefab& prefab) {
         auto data=prefab.imported?*prefab.imported:ModelBuilder::Create(prefab.model);
-        parts_=data.parts;collisionPreview_.reset();
+        parts_=data.parts;animationPose_=data.animation?std::make_shared<AnimationPose>(prefab.imported):nullptr;animationSettings_={};collisionPreview_.reset();
+        tickAnimation(0);
         glm::vec3 low{std::numeric_limits<float>::max()},high{-std::numeric_limits<float>::max()};
         for(const auto& v:data.vertices){low=glm::min(low,v.position);high=glm::max(high,v.position);}
         auto mesh=std::make_unique<Mesh>(data.vertices,data.indices);
@@ -51,6 +52,15 @@ public:
     const std::string& collisionError() const{return collisionPreview_.error();}
     GLuint texture() const{return color_;}
     bool collisionPending() const{return collisionPreview_.pending();}
+    bool tickAnimation(float dt) {
+        if(!animationPose_)return false;
+        const auto before=animationPose_->meshes.empty()?0:animationPose_->meshes[0]->poseRevision;
+        animationPose_->update(animationSettings_,dt);
+        for(std::size_t i=0;i<parts_.size();++i){parts_[i].mesh=animationPose_->meshes[i];parts_[i].transform=animationPose_->transforms[i];}
+        return !animationPose_->meshes.empty()&&before!=animationPose_->meshes[0]->poseRevision;
+    }
+    AnimationPose* animationPose(){return animationPose_.get();}
+    AnimatorSettings& animationSettings(){return animationSettings_;}
     GLuint render(const Prefab& prefab,int width,int height,float yaw,float pitch,float zoom,LightingModel lighting=LightingModel::CookTorranceGGX,float exposureEV=0.76f,float environmentStrength=0.60f,bool showGround=true,bool wireframe=false,bool showCollision=false,bool allowCollisionChanges=true,bool collisionOnly=false) {
         if(!mesh_) setModel(prefab);
         const bool pbr=lighting==LightingModel::CookTorranceGGX;
@@ -105,6 +115,7 @@ public:
     }
 private:
     PrefabCollisionPreview collisionPreview_;
+    std::shared_ptr<AnimationPose> animationPose_;AnimatorSettings animationSettings_;
     TransmissionBuffer transmissionBuffer_;
     std::vector<ImportedPart> parts_;
     ModelLibrary models_;

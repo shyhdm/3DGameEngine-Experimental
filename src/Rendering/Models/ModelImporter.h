@@ -1,5 +1,6 @@
 #pragma once
 #include "Rendering/Mesh.h"
+#include "Animation/AnimationData.h"
 #include "Rendering/Material.h"
 #include <nlohmann/json.hpp>
 #include <filesystem>
@@ -19,7 +20,7 @@ struct ImportedPart {
     MaterialSettings material;
     glm::vec3 color{1};
     glm::mat4 transform{1};
-    std::size_t node=0;
+    std::size_t node=0,sourceNode=0;int skin=-1;
     std::vector<ImportedMaterialVariant> variants;
 };
 struct ImportedNode {
@@ -31,6 +32,9 @@ struct ImportedNode {
     nlohmann::json extras=nlohmann::json::object(); // Uninterpreted resource metadata.
 };
 struct ModelData {
+    std::shared_ptr<const AnimationData> animation;
+    glm::mat4 animationTransform{1};
+    std::vector<glm::mat4> jointPalette;std::uint64_t poseRevision=0;
     std::vector<ImportedPart> parts;
     std::vector<ImportedNode> nodes;
     std::vector<Vertex> vertices;

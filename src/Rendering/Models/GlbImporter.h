@@ -6,7 +6,7 @@
 #include <glm/gtc/quaternion.hpp>
 
 namespace engine {
-// GLB 2.0 meshes and PBR material extensions; unsupported geometry compression and skins are rejected.
+// GLB meshes, PBR materials, skeletal skins and node animation clips.
 class GlbImporter final {
     using Json=nlohmann::json;
     Json document_;
@@ -29,14 +29,17 @@ class GlbImporter final {
     }
     std::vector<float> floats(std::size_t index,int components) const {
         const auto& a=document_.at("accessors").at(index);
-        const char* types[]={"","SCALAR","VEC2","VEC3","VEC4"};
-        if(a.at("componentType")!=5126||a.at("type")!=types[components]||a.contains("sparse"))throw std::runtime_error("GLB: unsupported vertex accessor.");
+        const char* type=components==16?"MAT4":components==4?"VEC4":components==3?"VEC3":components==2?"VEC2":"SCALAR";
+        const int component=a.at("componentType"),size=component==5126?4:component==5123?2:component==5121?1:0;
+        if(!size||a.at("type")!=type||a.contains("sparse"))throw std::runtime_error("GLB: unsupported vertex accessor.");
         auto data=view(a.at("bufferView"));const auto& v=document_.at("bufferViews").at(a.at("bufferView").get<std::size_t>());
-        auto count=a.at("count").get<std::size_t>(),offset=a.value("byteOffset",std::size_t{0}),stride=v.value("byteStride",std::size_t(components*4));
-        if(count>10000000||stride<std::size_t(components*4))throw std::runtime_error("GLB: invalid vertex count/stride.");
+        auto count=a.at("count").get<std::size_t>(),offset=a.value("byteOffset",std::size_t{0}),stride=v.value("byteStride",std::size_t(components*size));
+        if(count>10000000||stride<std::size_t(components*size))throw std::runtime_error("GLB: invalid vertex count/stride.");
         std::vector<float> result(count*components);
-        for(std::size_t i=0;i<count;++i){if(offset>data.size()||std::size_t(components*4)>data.size()-offset)throw std::runtime_error("GLB: vertex accessor out of range.");
-            std::memcpy(result.data()+i*components,data.data()+offset,components*4);offset+=stride;}
+        for(std::size_t i=0;i<count;++i){if(offset>data.size()||std::size_t(components*size)>data.size()-offset)throw std::runtime_error("GLB: vertex accessor out of range.");
+            if(component==5126)std::memcpy(result.data()+i*components,data.data()+offset,components*4);
+            else for(int c=0;c<components;++c){std::uint32_t value=0;std::memcpy(&value,data.data()+offset+c*size,size);result[i*components+c]=float(value)/(a.value("normalized",false)?(component==5123?65535.f:255.f):1.f);}
+            offset+=stride;}
         for(float x:result)if(!std::isfinite(x))throw std::runtime_error("GLB: non-finite vertex.");
         return result;
     }
@@ -50,6 +53,40 @@ class GlbImporter final {
         for(auto& value:result){value=0;std::memcpy(&value,data.data()+offset,size);offset+=size;if(value>=vertices)throw std::runtime_error("GLB: index out of range.");}
         return result;
     }
+    std::shared_ptr<const AnimationData> readAnimations() const {
+        auto result=std::make_shared<AnimationData>();const auto& nodes=document_.at("nodes");result->nodes.resize(nodes.size());
+        for(std::size_t i=0;i<nodes.size();++i){const auto& source=nodes[i];auto& target=result->nodes[i];
+            const auto t=source.value("translation",std::vector<float>{0,0,0}),q=source.value("rotation",std::vector<float>{0,0,0,1}),s=source.value("scale",std::vector<float>{1,1,1});
+            if(t.size()!=3||q.size()!=4||s.size()!=3)throw std::runtime_error("GLB: invalid animation transform.");
+            target.translation={t[0],t[1],t[2]};target.rotation=glm::quat(q[3],q[0],q[1],q[2]);target.scale={s[0],s[1],s[2]};
+            if(glm::dot(target.rotation,target.rotation)<1e-12f)throw std::runtime_error("GLB: zero quaternion.");target.rotation=glm::normalize(target.rotation);
+            if(source.contains("matrix")){auto values=source.at("matrix").get<std::vector<float>>();if(values.size()!=16)throw std::runtime_error("GLB: invalid matrix.");std::memcpy(&target.rest[0][0],values.data(),64);target.matrix=true;}
+            for(const auto& child:source.value("children",Json::array())){auto id=child.get<std::size_t>();if(id>=nodes.size()||result->nodes[id].parent>=0)throw std::runtime_error("GLB: invalid animation hierarchy.");result->nodes[id].parent=static_cast<int>(i);}
+        }
+        for(std::size_t i=0;i<nodes.size();++i){std::size_t steps=0;for(int n=static_cast<int>(i);n>=0;n=result->nodes[n].parent)if(++steps>nodes.size())throw std::runtime_error("GLB: cyclic animation hierarchy.");}
+        for(const auto& source:document_.value("skins",Json::array())){AnimationSkin skin;skin.joints=source.at("joints").get<std::vector<std::size_t>>();if(skin.joints.empty())throw std::runtime_error("GLB: empty skin.");
+            for(auto id:skin.joints)if(id>=nodes.size())throw std::runtime_error("GLB: skin joint out of range.");skin.inverseBind.resize(skin.joints.size(),glm::mat4(1));
+            if(source.contains("inverseBindMatrices")){auto values=floats(source.at("inverseBindMatrices"),16);if(values.size()!=skin.joints.size()*16)throw std::runtime_error("GLB: inverse bind count mismatch.");for(std::size_t i=0;i<skin.joints.size();++i)std::memcpy(&skin.inverseBind[i][0][0],values.data()+i*16,64);}
+            result->skins.push_back(std::move(skin));
+        }
+        for(const auto& source:document_.value("animations",Json::array())){AnimationClip clip;clip.name=source.value("name","Animation "+std::to_string(result->clips.size()+1));std::set<std::pair<std::size_t,int>> targets;
+            for(const auto& channel:source.at("channels")){const auto& target=channel.at("target");if(!target.contains("node"))continue;const auto path=target.at("path").get<std::string>();if(path=="weights")continue;
+                AnimationTrack track;track.node=target.at("node");if(track.node>=nodes.size()||result->nodes[track.node].matrix)throw std::runtime_error("GLB: invalid animated node.");int components=3;
+                if(path=="translation")track.path=AnimationTrack::Path::Translation;else if(path=="scale")track.path=AnimationTrack::Path::Scale;else if(path=="rotation"){track.path=AnimationTrack::Path::Rotation;components=4;}else throw std::runtime_error("GLB: unknown animation target.");
+                if(!targets.emplace(track.node,int(track.path)).second)throw std::runtime_error("GLB: duplicate animation channel.");
+                const auto& sampler=source.at("samplers").at(channel.at("sampler").get<std::size_t>());track.interpolation=sampler.value("interpolation","LINEAR");if(track.interpolation!="LINEAR"&&track.interpolation!="STEP"&&track.interpolation!="CUBICSPLINE")throw std::runtime_error("GLB: unsupported interpolation.");
+                track.times=floats(sampler.at("input"),1);if(track.times.empty()||track.times.front()<0||std::adjacent_find(track.times.begin(),track.times.end(),std::greater_equal<float>())!=track.times.end())throw std::runtime_error("GLB: invalid animation times.");
+                const auto values=floats(sampler.at("output"),components);if(values.size()!=track.times.size()*components*(track.interpolation=="CUBICSPLINE"?3:1))throw std::runtime_error("GLB: animation output count mismatch.");
+                for(std::size_t i=0;i<values.size();i+=components){glm::vec4 value{0};for(int c=0;c<components;++c)value[c]=values[i+c];if(components==4&&(track.interpolation!="CUBICSPLINE"||i/components%3==1)&&glm::dot(value,value)<1e-12f)throw std::runtime_error("GLB: zero animation quaternion.");track.values.push_back(value);}
+                clip.duration=std::max(clip.duration,track.times.back());clip.tracks.push_back(std::move(track));
+            }
+            if(!clip.tracks.empty())result->clips.push_back(std::move(clip));
+        }
+        if(result->skins.empty()&&result->clips.empty())return {};
+        if(result->clips.empty())result->clips.push_back({"默认姿态",0,{}});
+        return result;
+    }
+
     void texture(const Json& info,MaterialSettings& material,int slot) {
         if(info.empty())return;
         auto& mapping=material.mappings.at(slot);mapping.uv=info.value("texCoord",0);
@@ -89,7 +126,7 @@ private:
             if(length>bytes_.size()-offset)throw std::runtime_error("Truncated GLB chunk.");
             if(type==0x4e4f534a)document_=Json::parse(bytes_.begin()+offset,bytes_.begin()+offset+length);
             else if(type==0x004e4942)binary_={bytes_.data()+offset,length};offset+=length;}
-        if(binary_.empty()||document_.at("asset").at("version")!="2.0"||!document_.value("skins",Json::array()).empty())throw std::runtime_error("Unsupported GLB version, extension or skin.");
+        if(binary_.empty()||document_.at("asset").at("version")!="2.0")throw std::runtime_error("Unsupported GLB version, extension or skin.");
         const std::array<std::string_view,17> supported={"KHR_materials_clearcoat","KHR_materials_sheen","KHR_materials_specular","KHR_materials_anisotropy","KHR_materials_iridescence","KHR_materials_transmission","KHR_materials_volume","KHR_materials_ior","KHR_materials_dispersion","KHR_materials_diffuse_transmission","KHR_materials_emissive_strength","KHR_materials_retroreflection","KHR_materials_unlit","KHR_texture_transform","KHR_materials_variants","KHR_animation_pointer","KHR_lights_punctual"};
         for(const auto& required:document_.value("extensionsRequired",Json::array()))if(std::find(supported.begin(),supported.end(),required.get<std::string>())==supported.end())throw std::runtime_error("GLB: unsupported required extension: "+required.get<std::string>());
         for(const auto& image:document_.value("images",Json::array())) {
@@ -137,7 +174,7 @@ private:
             const auto& sampler=animation.at("samplers").at(channel.at("sampler").get<std::size_t>());if(sampler.value("interpolation","LINEAR")!="LINEAR")throw std::runtime_error("GLB: unsupported material animation interpolation.");
             auto track=std::make_shared<TextureRotationAnimation>();track->times=floats(sampler.at("input"),1);track->values=floats(sampler.at("output"),1);if(track->times.empty()||track->times.size()!=track->values.size()||!std::is_sorted(track->times.begin(),track->times.end()))throw std::runtime_error("GLB: invalid material animation.");materials_.at(material).mappings.at(slot).animation=std::move(track);
         }
-        ModelData result;std::vector<bool> visiting(document_.at("nodes").size());
+        ModelData result;result.animation=readAnimations();std::vector<bool> visiting(document_.at("nodes").size());
         std::function<void(std::size_t,glm::mat4,int,bool)> visit=[&](std::size_t id,glm::mat4 parent,int owner,bool collisionParent){
             if(id>=visiting.size()||visiting[id])throw std::runtime_error("GLB cyclic/duplicate node.");visiting[id]=true;
             const auto& node=document_.at("nodes").at(id);glm::mat4 local{1};
@@ -175,16 +212,22 @@ private:
                 for(const auto& primitive:document_.at("meshes").at(node.at("mesh").get<std::size_t>()).at("primitives")) {
                     if(primitive.value("mode",4)!=4)throw std::runtime_error("GLB requires triangles.");
                     if(primitive.contains("extensions"))for(auto it=primitive.at("extensions").begin();it!=primitive.at("extensions").end();++it)if(it.key()!="KHR_materials_variants")throw std::runtime_error("GLB requires uncompressed triangles.");
-                    const auto& attributes=primitive.at("attributes");auto positions=floats(attributes.at("POSITION"),3),normals=floats(attributes.at("NORMAL"),3);
+                    const auto& attributes=primitive.at("attributes");auto positions=floats(attributes.at("POSITION"),3);auto normals=attributes.contains("NORMAL")?floats(attributes.at("NORMAL"),3):std::vector<float>(positions.size(),0);
                     const auto count=positions.size()/3;
                     const auto optional=[&](const char* key,int components){auto v=attributes.contains(key)?floats(attributes.at(key),components):std::vector<float>(count*components,0);if(v.size()!=count*components)throw std::runtime_error("GLB vertex attribute count mismatch.");return v;};
                     auto uv=optional("TEXCOORD_0",2),uv1=optional("TEXCOORD_1",2),uv2=optional("TEXCOORD_2",2),tangent=optional("TANGENT",4);
                     std::vector<float> color;int colorComponents=4;if(attributes.contains("COLOR_0")){const auto& accessor=document_.at("accessors").at(attributes.at("COLOR_0").get<std::size_t>());colorComponents=accessor.at("type")=="VEC3"?3:4;color=floats(attributes.at("COLOR_0"),colorComponents);if(color.size()!=count*colorComponents)throw std::runtime_error("GLB vertex color count mismatch.");}
                     if(normals.size()!=positions.size())throw std::runtime_error("GLB normal count mismatch.");
-                    auto mesh=std::make_shared<ModelData>();for(std::size_t i=0;i<count;++i){Vertex v;v.position={positions[i*3],positions[i*3+1],positions[i*3+2]};v.normal={normals[i*3],normals[i*3+1],normals[i*3+2]};v.texCoord={uv[i*2],uv[i*2+1]};v.texCoord1={uv1[i*2],uv1[i*2+1]};v.texCoord2={uv2[i*2],uv2[i*2+1]};v.tangent={tangent[i*4],tangent[i*4+1],tangent[i*4+2],tangent[i*4+3]};if(!color.empty())v.color={color[i*colorComponents],color[i*colorComponents+1],color[i*colorComponents+2],colorComponents==4?color[i*colorComponents+3]:1.f};mesh->vertices.push_back(v);}
+                    if(attributes.contains("JOINTS_1")||attributes.contains("WEIGHTS_1"))throw std::runtime_error("GLB: more than four joint influences are not supported.");
+                    const int skin=node.value("skin",-1);std::vector<float> joints,weights;
+                    if(skin>=0){if(!result.animation||static_cast<std::size_t>(skin)>=result.animation->skins.size())throw std::runtime_error("GLB: invalid skin reference.");joints=floats(attributes.at("JOINTS_0"),4);weights=floats(attributes.at("WEIGHTS_0"),4);if(joints.size()!=count*4||weights.size()!=count*4)throw std::runtime_error("GLB: skin vertex count mismatch.");
+                        for(std::size_t i=0;i<count;++i){float total=0;for(int j=0;j<4;++j){const auto id=joints[i*4+j];if(id<0||id!=std::floor(id)||id>=result.animation->skins[skin].joints.size()||weights[i*4+j]<0)throw std::runtime_error("GLB: invalid skin influence.");total+=weights[i*4+j];}if(total<=0)throw std::runtime_error("GLB: zero skin weight.");for(int j=0;j<4;++j)weights[i*4+j]/=total;}}
+                    auto mesh=std::make_shared<ModelData>();for(std::size_t i=0;i<count;++i){Vertex v;v.position={positions[i*3],positions[i*3+1],positions[i*3+2]};v.normal={normals[i*3],normals[i*3+1],normals[i*3+2]};v.texCoord={uv[i*2],uv[i*2+1]};v.texCoord1={uv1[i*2],uv1[i*2+1]};v.texCoord2={uv2[i*2],uv2[i*2+1]};v.tangent={tangent[i*4],tangent[i*4+1],tangent[i*4+2],tangent[i*4+3]};if(!color.empty())v.color={color[i*colorComponents],color[i*colorComponents+1],color[i*colorComponents+2],colorComponents==4?color[i*colorComponents+3]:1.f};if(skin>=0){for(int j=0;j<4;++j){v.joints[j]=joints[i*4+j];v.weights[j]=weights[i*4+j];}}mesh->vertices.push_back(v);}
                     if(primitive.contains("indices"))mesh->indices=indices(primitive.at("indices"),mesh->vertices.size());else {if(count%3)throw std::runtime_error("GLB invalid triangle count.");for(std::size_t i=0;i<count;++i)mesh->indices.push_back(static_cast<std::uint32_t>(i));}
+                    if(!attributes.contains("NORMAL")){for(std::size_t i=0;i<mesh->indices.size();i+=3){const auto a=mesh->indices[i],b=mesh->indices[i+1],c=mesh->indices[i+2];const auto normal=glm::cross(mesh->vertices[b].position-mesh->vertices[a].position,mesh->vertices[c].position-mesh->vertices[a].position);mesh->vertices[a].normal+=normal;mesh->vertices[b].normal+=normal;mesh->vertices[c].normal+=normal;}for(auto& v:mesh->vertices)v.normal=glm::dot(v.normal,v.normal)>1e-12f?glm::normalize(v.normal):glm::vec3(0,1,0);}
                     const auto material=primitive.at("material").get<std::size_t>();
                     result.parts.push_back({mesh,materials_.at(material),colors_.at(material),world,index});
+                    result.parts.back().sourceNode=id;result.parts.back().skin=skin;
                     const auto variants=primitive.value("extensions",Json::object()).value("KHR_materials_variants",Json::object());
                     for(const auto& mapping:variants.value("mappings",Json::array()))for(const auto& variant:mapping.at("variants")){const auto name=document_.at("extensions").at("KHR_materials_variants").at("variants").at(variant.get<std::size_t>()).at("name").get<std::string>();const auto mat=mapping.at("material").get<std::size_t>();result.parts.back().variants.push_back({name,materials_.at(mat),colors_.at(mat)});}append(*n.mesh,*mesh,glm::mat4{1});append(result,*mesh,world);
                 }
