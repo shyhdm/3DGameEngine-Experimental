@@ -17,6 +17,7 @@ struct Vertex {
     glm::vec3 position{0.0f};
     glm::vec3 normal{0,1,0};
     glm::vec2 texCoord{0.0f};
+    glm::vec2 texCoord1{0},texCoord2{0};glm::vec4 color{1},tangent{0};
 };
 static_assert(std::is_standard_layout_v<Vertex>);
 
@@ -42,6 +43,8 @@ public:
         Mesh replacement;
         // Retain source geometry for CPU dynamic batching; no GPU readback is needed.
         replacement.vertices_.assign(vertices.begin(),vertices.end());
+        glm::vec3 low{std::numeric_limits<float>::max()},high{-std::numeric_limits<float>::max()};
+        for(const auto& v:vertices){low=glm::min(low,v.position);high=glm::max(high,v.position);}replacement.center_=(low+high)*.5f;
         replacement.indices_.assign(indices.begin(),indices.end());
         replacement.vertexCount_=static_cast<GLsizei>(vertices.size());
         replacement.indexCount_=static_cast<GLsizei>(indices.size());
@@ -61,6 +64,10 @@ public:
         gl::VertexAttribPointer(1,3,GL_FLOAT,GL_FALSE,stride,reinterpret_cast<void*>(offsetof(Vertex,normal)));
         gl::EnableVertexAttribArray(2);
         gl::VertexAttribPointer(2,2,GL_FLOAT,GL_FALSE,stride,reinterpret_cast<void*>(offsetof(Vertex,texCoord)));
+        gl::EnableVertexAttribArray(10);gl::VertexAttribPointer(10,2,GL_FLOAT,GL_FALSE,stride,reinterpret_cast<void*>(offsetof(Vertex,texCoord1)));
+        gl::EnableVertexAttribArray(11);gl::VertexAttribPointer(11,2,GL_FLOAT,GL_FALSE,stride,reinterpret_cast<void*>(offsetof(Vertex,texCoord2)));
+        gl::EnableVertexAttribArray(12);gl::VertexAttribPointer(12,4,GL_FLOAT,GL_FALSE,stride,reinterpret_cast<void*>(offsetof(Vertex,color)));
+        gl::EnableVertexAttribArray(13);gl::VertexAttribPointer(13,4,GL_FLOAT,GL_FALSE,stride,reinterpret_cast<void*>(offsetof(Vertex,tangent)));
         gl::BindVertexArray(static_cast<GLuint>(oldVao)); gl::BindBuffer(gl::ArrayBuffer,static_cast<GLuint>(oldBuffer));
         swap(replacement);
     }
@@ -77,6 +84,7 @@ public:
     [[nodiscard]] GLsizei vertexCount() const noexcept { return vertexCount_; }
     [[nodiscard]] GLsizei indexCount() const noexcept { return indexCount_; }
     std::span<const Vertex> vertices() const noexcept { return vertices_; }
+    glm::vec3 center()const noexcept{return center_;}
     bool raycast(const glm::mat4& model,glm::vec3 origin,glm::vec3 ray,float& distance,glm::vec3& normal) const {
         return raycastTriangles(vertices_,indices_,model,origin,ray,distance,normal);
     }
@@ -134,7 +142,7 @@ private:
     friend class detail::InstancedRenderer;
     friend class detail::IndirectRenderer;
     friend class detail::DynamicBatchRenderer;
-    GLuint vao_=0,vbo_=0,ebo_=0;
+    GLuint vao_=0,vbo_=0,ebo_=0;glm::vec3 center_{0};
     GLsizei vertexCount_=0,indexCount_=0;
     std::vector<Vertex> vertices_;
     std::vector<std::uint32_t> indices_;
@@ -146,7 +154,7 @@ private:
         vertices_.clear(); indices_.clear();
     }
     void swap(Mesh& other) noexcept {
-        std::swap(vao_,other.vao_); std::swap(vbo_,other.vbo_); std::swap(ebo_,other.ebo_);
+        std::swap(vao_,other.vao_); std::swap(vbo_,other.vbo_); std::swap(ebo_,other.ebo_);std::swap(center_,other.center_);
         std::swap(vertexCount_,other.vertexCount_); std::swap(indexCount_,other.indexCount_);
         vertices_.swap(other.vertices_); indices_.swap(other.indices_);
     }

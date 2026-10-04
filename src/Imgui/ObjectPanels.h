@@ -15,7 +15,7 @@ namespace engine {
 class ObjectPanels final {
 public:
     static bool drawHierarchy(Scene* scene,const std::string& sceneName) {
-        bool openProperties=false;
+        bool openProperties=false;int createKind=0;
         Object::Id deleteId=0;
         std::size_t deleteNode=Scene::noNode;
         std::size_t count=scene?scene->objectCount():0;
@@ -35,7 +35,7 @@ public:
                         const bool open=ImGui::TreeNodeEx("Assembly",flags,"%s",object->name.c_str());
                         if(ImGui::IsItemClicked()&&!ImGui::IsItemToggledOpen())scene->selectObject(object);
                         if(ImGui::IsItemHovered()&&ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)){scene->selectObject(object);openProperties=true;}
-                        if(hierarchyDeleteMenu(*scene,*object))deleteId=object->id();
+                        if(hierarchyDeleteMenu(*scene,*object,Scene::noNode,&createKind))deleteId=object->id();
                         if(open) {
                             auto& parts=object->assembly->parts();
                             for(std::size_t j=0;j<parts.size();++j) {
@@ -43,7 +43,7 @@ public:
                                 if(hierarchyLeaf(parts[j].name.c_str(),selectedId==object->id()&&scene->selectedNode()==j)) {
                                     scene->selectNode(object,j);openProperties=ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
                                 }
-                                if(hierarchyDeleteMenu(*scene,*object,j)){deleteId=object->id();deleteNode=j;}
+                                if(hierarchyDeleteMenu(*scene,*object,j,&createKind)){deleteId=object->id();deleteNode=j;}
                                 ImGui::PopID();
                             }
                             ImGui::TreePop();
@@ -52,10 +52,18 @@ public:
                         if(hierarchyLeaf(object->name.c_str(),selectedId==object->id())) {
                             scene->selectObject(object);openProperties=ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
                         }
-                        if(hierarchyDeleteMenu(*scene,*object))deleteId=object->id();
+                        if(hierarchyDeleteMenu(*scene,*object,Scene::noNode,&createKind))deleteId=object->id();
                     }
                     ImGui::PopID();
                 }
+            }
+        }
+        if(scene) {
+            ContextMenuLayout layout;
+            if(ImGui::BeginPopupContextWindow("HierarchyContextMenu",ImGuiPopupFlags_MouseButtonRight|ImGuiPopupFlags_NoOpenOverItems)) {
+                ImGui::BeginDisabled(scene->manipulatingObject());
+                createKind=createMenu();
+                ImGui::EndDisabled();ImGui::EndPopup();
             }
         }
         ImGui::EndChild();
@@ -72,6 +80,12 @@ public:
                 }
                 deleteError_.clear();openProperties=false;
             } catch(const std::exception& e){deleteError_=e.what();}
+        }
+        if(scene&&createKind) {
+            auto* camera=scene->camera();const auto position=camera?camera->position+camera->forward()*3.f:glm::vec3(0,2,0);
+            auto& object=createKind==1?scene->createPointLight("PointLight",position):scene->createSpotLight("SpotLight",position);
+            if(createKind==2&&camera){auto transform=object.transform();transform.rotationDegrees={camera->pitch,-camera->yaw-90.f,0};object.setTransform(transform);}
+            scene->selectObject(&object);openProperties=true;
         }
         if(!deleteError_.empty())ImGui::TextWrapped("%s",deleteError_.c_str());
         return openProperties;
@@ -112,15 +126,54 @@ public:
 
 private:
     inline static std::string deleteError_;
-    static bool hierarchyDeleteMenu(Scene& scene,Object& object,std::size_t node=Scene::noNode) {
+    struct ContextMenuLayout {
+        ContextMenuLayout() {
+            const float scale=ImGui::GetFontSize()/16.f;
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,ImVec2(12*scale,9*scale));
+            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,ImVec2(4*scale,5*scale));
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,ImVec2(4*scale,2*scale));
+            const float labelWidth=std::max(ImGui::CalcTextSize("创建").x,ImGui::CalcTextSize("删除").x);
+            const float width=labelWidth+ImGui::GetFontSize()*.64f+ImGui::GetStyle().WindowPadding.x*2+2*scale;
+            ImGui::SetNextWindowSizeConstraints(ImVec2(width,0),ImVec2(width,FLT_MAX));
+        }
+        ~ContextMenuLayout(){ImGui::PopStyleVar(3);}
+    };
+    static int createMenu() {
+        int kind=0;
+        auto* draw=ImGui::GetWindowDrawList();
+        const auto position=ImGui::GetCursorScreenPos();
+        const auto color=ImGui::GetColorU32(ImGuiCol_Text);
+        const auto labelSize=ImGui::CalcTextSize("创建");
+        const float unit=ImGui::GetFontSize();
+        // Keep native submenu interaction and draw a smaller indicator beside the label.
+        ImGui::PushStyleColor(ImGuiCol_Text,ImVec4(0,0,0,0));
+        const float submenuWidth=std::max(ImGui::CalcTextSize("点光源").x,ImGui::CalcTextSize("聚光灯").x)+ImGui::GetStyle().WindowPadding.x*2+unit/8;
+        ImGui::SetNextWindowSizeConstraints(ImVec2(submenuWidth,0),ImVec2(submenuWidth,FLT_MAX));
+        const bool open=ImGui::BeginMenu("创建");
+        ImGui::PopStyleColor();
+        draw->AddText(position,color,"创建");
+        const float x=position.x+labelSize.x+unit*.3f,y=position.y+labelSize.y*.5f;
+        draw->AddTriangleFilled(ImVec2(x,y-unit*.28f),ImVec2(x+unit*.34f,y),ImVec2(x,y+unit*.28f),color);
+        if(open) {
+            if(ImGui::MenuItem("点光源"))kind=1;
+            if(ImGui::MenuItem("聚光灯"))kind=2;
+            ImGui::EndMenu();
+        }
+        return kind;
+    }
+    static bool hierarchyDeleteMenu(Scene& scene,Object& object,std::size_t node=Scene::noNode,int* createKind=nullptr) {
         bool remove=false;
-        if(ImGui::BeginPopupContextItem("ObjectContextMenu")) {
+        ImGui::OpenPopupOnItemClick("ObjectContextMenu",ImGuiPopupFlags_MouseButtonRight);
+        if(!ImGui::IsPopupOpen("ObjectContextMenu"))return false;
+        ContextMenuLayout layout;
+        if(ImGui::BeginPopup("ObjectContextMenu")) {
             const bool busy=scene.manipulatingObject();
             if(!busy) {
                 if(node==Scene::noNode)scene.selectObject(&object);
                 else scene.selectNode(&object,node);
             }
             ImGui::BeginDisabled(busy);
+            if(createKind)*createKind=createMenu();
             remove=ImGui::MenuItem("删除");
             ImGui::EndDisabled();
             ImGui::EndPopup();
@@ -272,6 +325,21 @@ private:
             if(editFloat("光照强度",intensity,0,1000,0.01f)) light.intensity=intensity;
             ImGui::PopID();
         }
+        if(object.pointLight||object.spotLight) {
+            ImGui::PushID("PunctualLight");
+            auto& light=object.spotLight?static_cast<PointLight&>(*object.spotLight):*object.pointLight;
+            readOnlyText("类型",object.spotLight?"聚光灯":"点光源");
+            EditWidgets::Checkbox("启用",&light.enabled);
+            ImGui::SameLine();EditWidgets::Checkbox("调试网格",&light.debugGrid);
+            auto transform=object.transform();bool changed=editVector("位置",transform.position);
+            if(object.spotLight)changed|=editVector("旋转（度）",transform.rotationDegrees,.5f);
+            if(changed)object.setTransform(transform);
+            EditWidgets::ColorEdit3("颜色 RGB",&light.color.x);
+            editFloat("光照强度",light.intensity,0,1000,.1f);
+            editFloat("范围",light.range,0,100000,.1f);
+            if(object.spotLight){auto& spot=*object.spotLight;editFloat("内锥角（度）",spot.innerDegrees,0,spot.outerDegrees,.1f);editFloat("外锥角（度）",spot.outerDegrees,std::max(.01f,spot.innerDegrees),89.9f,.1f);}
+            ImGui::PopID();
+        }
         if(object.meshRenderer) {
             ImGui::PushID("MeshRenderer");
             auto& mesh=*object.meshRenderer;
@@ -287,7 +355,7 @@ private:
                 EditWidgets::ColorEdit3("整体颜色",&mesh.color.x,ImGuiColorEditFlags_Float);
             } else MaterialEditor::draw(mesh.material,mesh.color,mesh.surface,pbr);
             ImGui::PopID();
-        } else if(!object.body&&!object.camera&&!object.light) {
+        } else if(!object.body&&!object.camera&&!object.light&&!object.pointLight&&!object.spotLight) {
             readOnlyText("类型","对象");
             auto transform=object.transform();
             bool changed=editVector("位置",transform.position);

@@ -1,0 +1,5 @@
+Thin-film interference and Charlie visibility are adapted from Khronos glTF-Sample-Renderer.
+Upstream project: The Khronos Group, glTF-Sample-Renderer.
+Licensed under the Apache License, Version 2.0.
+Source: https://github.com/KhronosGroup/glTF-Sample-Renderer
+Modified for the engine material system and GLSL 330 renderer.

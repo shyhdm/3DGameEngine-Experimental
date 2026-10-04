@@ -4,6 +4,7 @@
 #include "Scripting/LuaScript.h"
 #include "Rendering/SceneRenderer.h"
 #include "Editor/SceneInteraction.h"
+#include "Editor/SceneObjectGizmos.h"
 #include "Editor/PrefabPlacement.h"
 #include "Physics/DebugTools/PhysicsLauncher.h"
 
@@ -51,8 +52,10 @@ public:
     }
     void handleInput(const Input& input,bool mouseBlocked) override {
         script_.setInput(input,mouseBlocked,ImGui::GetCurrentContext()&&ImGui::GetIO().WantCaptureKeyboard);
-        launcher_.handleInput(*this,settings_,input,mouseBlocked);
-        interaction_.handleInput(input,mouseBlocked,*physics_);
+        const auto* payload=ImGui::GetCurrentContext()?ImGui::GetDragDropPayload():nullptr;
+        const bool placing=payload&&payload->IsDataType("ENGINE_PREFAB");
+        launcher_.handleInput(*this,settings_,input,mouseBlocked||placing);
+        interaction_.handleInput(input,mouseBlocked||placing,*physics_);
     }
     void update(float dt) override {
         script_.input(dt);
@@ -69,7 +72,7 @@ public:
         for(auto id:invalid)destroyObject(id);
     }
     void render(float,int width,int height) override {
-        interaction_.drawMoveGizmo();renderer_.render(*physics_,width,height,placement_.object());
+        renderer_.render(*physics_,width,height,placement_.object());SceneObjectGizmos::draw(*this);interaction_.drawMoveGizmo();
     }
     void selectObject(Object* object) noexcept override {
         interaction_.clear();Scene::selectObject(object);

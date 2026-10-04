@@ -55,8 +55,8 @@ public:
             for (const auto& source:draw.mesh->vertices_) {
                 Vertex vertex=source;
                 vertex.position=glm::vec3(draw.model*glm::vec4(source.position,1.0f));
-                vertex.normal=normalMatrix*source.normal;
-                vertex.texCoord=source.texCoord*draw.style.textureTiling;
+                vertex.normal=normalMatrix*source.normal;vertex.tangent=glm::vec4(glm::mat3(draw.model)*glm::vec3(source.tangent),source.tangent.w*(glm::determinant(glm::mat3(draw.model))<0?-1.f:1.f));
+                vertex.texCoord=source.texCoord*draw.style.textureTiling;vertex.texCoord1*=draw.style.textureTiling;vertex.texCoord2*=draw.style.textureTiling;
                 if (!finite(vertex.position) || !finite(vertex.normal) ||
                     !std::isfinite(vertex.texCoord.x) || !std::isfinite(vertex.texCoord.y))
                     throw std::invalid_argument("Dynamic batch produced non-finite vertex data.");
@@ -122,6 +122,10 @@ private:
             reinterpret_cast<void*>(offsetof(BatchVertex,vertex)+offsetof(Vertex,normal)));
         gl::EnableVertexAttribArray(2); gl::VertexAttribPointer(2,2,GL_FLOAT,GL_FALSE,stride,
             reinterpret_cast<void*>(offsetof(BatchVertex,vertex)+offsetof(Vertex,texCoord)));
+        gl::EnableVertexAttribArray(10);gl::VertexAttribPointer(10,2,GL_FLOAT,GL_FALSE,stride,reinterpret_cast<void*>(offsetof(BatchVertex,vertex)+offsetof(Vertex,texCoord1)));
+        gl::EnableVertexAttribArray(11);gl::VertexAttribPointer(11,2,GL_FLOAT,GL_FALSE,stride,reinterpret_cast<void*>(offsetof(BatchVertex,vertex)+offsetof(Vertex,texCoord2)));
+        gl::EnableVertexAttribArray(12);gl::VertexAttribPointer(12,4,GL_FLOAT,GL_FALSE,stride,reinterpret_cast<void*>(offsetof(BatchVertex,vertex)+offsetof(Vertex,color)));
+        gl::EnableVertexAttribArray(13);gl::VertexAttribPointer(13,4,GL_FLOAT,GL_FALSE,stride,reinterpret_cast<void*>(offsetof(BatchVertex,vertex)+offsetof(Vertex,tangent)));
         gl::EnableVertexAttribArray(3); gl::VertexAttribPointer(3,2,GL_FLOAT,GL_FALSE,stride,
             reinterpret_cast<void*>(offsetof(BatchVertex,surface)));
     }

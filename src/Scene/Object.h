@@ -4,6 +4,7 @@
 #include "Scene/Components.h"
 #include "Tools/Camera.h"
 #include "Rendering/Lights/DirectionalLight.h"
+#include "Rendering/Lights/PunctualLight.h"
 #include <cstdint>
 #include <string>
 
@@ -78,6 +79,8 @@ public:
     std::unique_ptr<RigidBody> body;
     std::unique_ptr<SceneCamera> camera;
     std::unique_ptr<DirectionalLight> light;
+    std::unique_ptr<PointLight> pointLight;
+    std::unique_ptr<SpotLight> spotLight;
     std::unique_ptr<PrefabAssembly> assembly; // Destroy joints before the root body.
     template<class Visitor> void forEachCollisionBody(Visitor&& visitor) const {
         if(assembly){for(const auto& part:assembly->parts())visitor(*part.body);}

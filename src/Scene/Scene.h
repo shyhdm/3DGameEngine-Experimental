@@ -27,6 +27,8 @@ public:
     void setMouseTool(MouseTool tool,bool visible) noexcept { mouseTool_=tool; toolsVisible_=visible; }
     MouseTool mouseTool() const noexcept { return mouseTool_; }
     bool toolsVisible() const noexcept { return toolsVisible_; }
+    void setShowIcons(bool visible) noexcept { showIcons_=visible; }
+    bool showIcons() const noexcept { return showIcons_; }
     // 查询可见模型的三角形表面，不使用物理碰撞代理。
     virtual bool raycastSurface(glm::vec3 origin,glm::vec3 direction,float& distance) { return false; }
     virtual bool manipulatingObject() const noexcept { return false; }
@@ -58,6 +60,16 @@ public:
         objects_.push_back(std::move(object));return *objects_.back();
     }
     Object& createObject(std::string name) { return addObject(std::make_unique<Object>(std::move(name))); }
+    Object& createPointLight(std::string name="PointLight",glm::vec3 position={0,2,0}) {
+        auto value=std::make_unique<Object>(std::move(name));value->pointLight=std::make_unique<PointLight>();
+        auto transform=value->transform();transform.position=position;value->setTransform(transform);
+        return addObject(std::move(value));
+    }
+    Object& createSpotLight(std::string name="SpotLight",glm::vec3 position={0,2,0}) {
+        auto value=std::make_unique<Object>(std::move(name));value->spotLight=std::make_unique<SpotLight>();
+        auto transform=value->transform();transform.position=position;value->setTransform(transform);
+        return addObject(std::move(value));
+    }
     const auto& objects() const noexcept { return objects_; }
     virtual void configurePhysics(PhysicsSettings&) {}
     virtual void handleInput(const Input&,bool /*mouseBlocked*/) {}
@@ -160,7 +172,7 @@ private:
     Object::Id activeCameraId_=0,activeLightId_=0;
     MouseOptions mouseOptions_;
     MouseTool mouseTool_=MouseTool::Drag;
-    bool toolsVisible_=true;
+    bool toolsVisible_=true,showIcons_=true;
     RenderSettings renderSettings_;
     bool wireframe_=false,paused_=false;
 };

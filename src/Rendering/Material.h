@@ -9,10 +9,24 @@
 
 namespace engine {
 // 每个模板和实例各自持有参数，切换材质不修改模型或碰撞。
+inline constexpr std::size_t materialMapCount=21;
+inline constexpr std::array<const char*,materialMapCount> materialMapNames={
+    "baseTexture","normalTexture","metallicTexture","roughnessTexture","aoTexture","emissiveTexture",
+    "clearcoatTexture","clearcoatRoughnessTexture","clearcoatNormalTexture","sheenColorTexture","sheenRoughnessTexture",
+    "specularTexture","specularColorTexture","anisotropyTexture","iridescenceTexture","iridescenceThicknessTexture",
+    "transmissionTexture","thicknessTexture","diffuseTransmissionTexture","diffuseTransmissionColorTexture","retroreflectionTexture"};
+struct TextureRotationAnimation {std::vector<float> times,values;};
+struct MaterialMapping {
+    int uv=0,wrapS=10497,wrapT=10497,minFilter=9987,magFilter=9729;
+    glm::vec2 offset{0},scale{1};float rotation=0;
+    std::shared_ptr<const TextureRotationAnimation> animation;
+};
 struct MaterialSettings {
     std::string id="material.standard";
     std::string name="Standard";
-    std::array<std::shared_ptr<const std::vector<std::uint8_t>>,6> images{};
+    std::array<std::shared_ptr<const std::vector<std::uint8_t>>,materialMapCount> images{};
+    std::array<MaterialMapping,materialMapCount> mappings{};
+    std::array<std::filesystem::path,materialMapCount-6> extraTextures{};
     int metallicChannel=0,roughnessChannel=0;
     bool doubleSided=false;
     std::filesystem::path texture,normalTexture,metallicTexture,roughnessTexture,aoTexture,emissiveTexture;
@@ -20,6 +34,15 @@ struct MaterialSettings {
     float normalScale=1,aoStrength=1,emissiveStrength=0;
     glm::vec2 tiling{1};
     float metallic=0,roughness=.3f,ambient=.2f,diffuse=.8f;
+    float clearcoat=0,clearcoatRoughness=.1f,clearcoatNormalScale=1;
+    int alphaMode=0;float opacity=1,alphaCutoff=.5f;
+    bool unlit=false;
+    glm::vec3 sheenColor{0},specularColor{1},attenuationColor{1},diffuseTransmissionColor{1};
+    float sheenRoughness=.5f,specularFactor=1,anisotropy=0,anisotropyRotation=0;
+    float iridescence=0,iridescenceIor=1.3f,iridescenceThicknessMin=100,iridescenceThicknessMax=400;
+    float transmission=0,ior=1.5f,thickness=0,attenuationDistance=0,dispersion=0,diffuseTransmission=0,retroreflection=0;
+    bool advanced()const{for(std::size_t slot=6;slot<materialMapCount;++slot)if(images[slot]||!extraTextures[slot-6].empty())return true;return clearcoat>0||glm::any(glm::greaterThan(sheenColor,glm::vec3(0)))||specularFactor!=1||specularColor!=glm::vec3(1)||anisotropy>0||iridescence>0||transmission>0||ior!=1.5f||diffuseTransmission>0||retroreflection>0;}
+    bool transparent(bool pbr=true)const{return alphaMode==2||(pbr&&!unlit&&transmission>0);}
 };
 // Non-owning shader/texture references must outlive the material.
 class Material final {
@@ -28,19 +51,27 @@ public:
     explicit Material(Shader& shader) : shader_(shader) {}
     [[nodiscard]] Shader& shader() const noexcept { return shader_; }
     void set(const std::string& name, Uniform value) { uniforms_.insert_or_assign(name,std::move(value)); }
-    void setTexture(const std::string& name,const Texture& texture,unsigned int unit) {
-        textures_.insert_or_assign(name,TextureBinding{&texture,unit});
+    void setTexture(const std::string& name,const Texture& texture,unsigned int unit,GLuint sampler=0) {
+        textures_.insert_or_assign(name,TextureBinding{&texture,unit,sampler});
     }
+    void setPunctualLighting(bool enabled){punctualLighting_=enabled;}
+    bool usesPbr()const{return litPass_!="LitClassic";}
+    void setLitPass(bool advanced,bool pbr=true){litPass_=pbr?(advanced?"Lit":"LitBasic"):"LitClassic";}
+    void clearUniform(const std::string& name){uniforms_.erase(name);}
     void clearTexture(const std::string& name) { textures_.erase(name); }
     void use(const std::string& pass="Default") {
-        shader_.usePass(pass);
+        const std::string& selected=punctualLighting_?(litPass_=="LitBasic"?basicPunctualPass_:litPass_=="LitClassic"?classicPunctualPass_:litPass_):litPass_;
+        shader_.usePass(pass=="Lit"&&shader_.passes().contains(Shader::normalizePassName(selected))?selected:pass);
         for (const auto& [name,value] : uniforms_) std::visit([&](const auto& v) { apply(name,v); },value);
         for (const auto& [name,binding] : textures_) {
-            binding.texture->bind(binding.unit); shader_.setInt(name,static_cast<int>(binding.unit));
+            binding.texture->bind(binding.unit);gl::BindSampler(binding.unit,binding.sampler); shader_.setInt(name,static_cast<int>(binding.unit));
         }
     }
 private:
-    struct TextureBinding { const Texture* texture; unsigned int unit; };
+    struct TextureBinding { const Texture* texture; unsigned int unit;GLuint sampler; };
+    bool punctualLighting_=false;
+    inline static const std::string basicPunctualPass_="LitBasicPunctual",classicPunctualPass_="LitClassicPunctual";
+    std::string litPass_="Lit";
     Shader& shader_;
     std::map<std::string,Uniform> uniforms_;
     std::map<std::string,TextureBinding> textures_;

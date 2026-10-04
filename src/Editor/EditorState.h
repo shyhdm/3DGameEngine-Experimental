@@ -19,9 +19,11 @@ public:
     }
     static Json material(const MaterialSettings& m) {
         Json images=Json::array();for(const auto& i:m.images)images.push_back(reinterpret_cast<std::uintptr_t>(i.get()));
-        return Json::array({m.id,m.name,images,m.metallicChannel,m.roughnessChannel,m.doubleSided,
+        Json mappings=Json::array();for(const auto& map:m.mappings)mappings.push_back(Json::array({map.uv,vector(map.offset),vector(map.scale),map.rotation,map.wrapS,map.wrapT,map.minFilter,map.magFilter,reinterpret_cast<std::uintptr_t>(map.animation.get())}));
+        Json extraTextures=Json::array();for(const auto& p:m.extraTextures)extraTextures.push_back(p.generic_string());
+        return Json::array({mappings,extraTextures,m.id,m.name,images,m.metallicChannel,m.roughnessChannel,m.doubleSided,
             m.texture.generic_string(),m.normalTexture.generic_string(),m.metallicTexture.generic_string(),m.roughnessTexture.generic_string(),m.aoTexture.generic_string(),m.emissiveTexture.generic_string(),
-            vector(m.emissiveColor),m.normalScale,m.aoStrength,m.emissiveStrength,vector(m.tiling),m.metallic,m.roughness,m.ambient,m.diffuse});
+            vector(m.emissiveColor),m.normalScale,m.aoStrength,m.emissiveStrength,vector(m.tiling),m.metallic,m.roughness,m.ambient,m.diffuse,m.clearcoat,m.clearcoatRoughness,m.clearcoatNormalScale,m.opacity,m.alphaCutoff,m.sheenRoughness,m.specularFactor,m.anisotropy,m.anisotropyRotation,m.iridescence,m.iridescenceIor,m.iridescenceThicknessMin,m.iridescenceThicknessMax,m.transmission,m.ior,m.thickness,m.attenuationDistance,m.dispersion,m.diffuseTransmission,m.retroreflection,vector(m.sheenColor),vector(m.specularColor),vector(m.attenuationColor),vector(m.diffuseTransmissionColor),m.alphaMode,m.unlit});
     }
     static Json slot(const MaterialSlot& s){return Json::array({material(s.material),vector(s.color),vector(s.surface)});}
     static Json physics(const PrefabPhysics& p) {
@@ -29,7 +31,7 @@ public:
     }
     static Json prefab(const Prefab& p) {
         Json nodes=Json::array(),slots=Json::array();for(const auto& n:p.nodePhysics)nodes.push_back(physics(n));for(const auto& s:p.materialSlots)slots.push_back(slot(s));
-        return Json::array({p.name,p.modelName,p.templateId,int(p.model),int(p.collision),vector(p.color),vector(p.initialScale),vector(p.surface),material(p.material),p.groundSlab,p.isStatic,p.density,p.maxVertices,p.order,physics(p.physics),nodes,slots,p.parameterModel});
+        return Json::array({p.name,p.modelName,p.templateId,int(p.model),int(p.collision),vector(p.color),vector(p.initialScale),vector(p.surface),material(p.material),p.groundSlab,p.isStatic,p.density,p.maxVertices,physics(p.physics),nodes,slots,p.parameterModel});
     }
     struct Body {
         std::weak_ptr<physics_detail::WorldState> world;
@@ -78,6 +80,8 @@ public:
         std::optional<MeshRenderer> mesh;
         std::optional<SceneCamera> camera;
         std::optional<DirectionalLight> light;
+        std::optional<PointLight> pointLight;
+        std::optional<SpotLight> spotLight;
         std::optional<Body> rigidBody;
         std::optional<Assembly> assembly;
         Json key;
@@ -91,6 +95,9 @@ public:
         }
         if(o.camera){r.camera=*o.camera;const auto& c=*r.camera;camera=Json::array({vector(c.position),c.yaw,c.pitch,c.fieldOfView,c.nearPlane,c.farPlane,c.moveSpeed,c.fastMultiplier,c.mouseSensitivity});}
         if(o.light){r.light=*o.light;const auto& l=*r.light;light=Json::array({l.azimuth,l.elevation,vector(l.color),l.intensity});}
+        Json point=nullptr,spot=nullptr;
+        if(o.pointLight){r.pointLight=*o.pointLight;const auto& l=*r.pointLight;point=Json::array({vector(l.color),l.intensity,l.range,l.enabled,l.debugGrid});}
+        if(o.spotLight){r.spotLight=*o.spotLight;const auto& l=*r.spotLight;spot=Json::array({vector(l.color),l.intensity,l.range,l.enabled,l.debugGrid,l.innerDegrees,l.outerDegrees});}
         if(o.body)r.rigidBody=body(*o.body);
         if(o.assembly) {
             r.assembly=Assembly{&o.assembly->world_,{}};
@@ -100,7 +107,7 @@ public:
                 parts.push_back(Json::array({p.node,p.name,p.fixedParent,matrix(p.meshTransform),r.assembly->parts.back().rigidBody.key,hinge(joint),matrix(p.restTransform),hinge(p.restHinge)}));
             }
         }
-        r.key=Json::array({r.name,vector(r.transform.position),vector(r.transform.rotationDegrees),vector(r.transform.scale),mesh,camera,light,r.rigidBody?r.rigidBody->key:Json(nullptr),parts});
+        r.key=Json::array({r.name,vector(r.transform.position),vector(r.transform.rotationDegrees),vector(r.transform.scale),mesh,camera,light,point,spot,r.rigidBody?r.rigidBody->key:Json(nullptr),parts});
         return r;
     }
     static void restoreObject(Scene& scene,Object::Id id,const std::optional<ObjectData>& s) {
@@ -110,6 +117,8 @@ public:
         if(s->mesh)next->meshRenderer=std::make_unique<MeshRenderer>(*s->mesh);
         if(s->camera){next->camera=std::make_unique<SceneCamera>(*s->camera);next->camera->reset();}
         if(s->light)next->light=std::make_unique<DirectionalLight>(*s->light);
+        if(s->pointLight)next->pointLight=std::make_unique<PointLight>(*s->pointLight);
+        if(s->spotLight)next->spotLight=std::make_unique<SpotLight>(*s->spotLight);
         if(s->rigidBody)next->body=restoreBody(*s->rigidBody,world);
         if(s->assembly) {
             next->assembly=std::unique_ptr<PrefabAssembly>(new PrefabAssembly(*world,*next->body));

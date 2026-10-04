@@ -1,5 +1,6 @@
 #pragma once
 #include "Scene/Scene.h"
+#include "Editor/SceneObjectGizmos.h"
 #include "Tools/TranslationGizmo.h"
 #include "Tools/RotationScaleGizmo.h"
 #include "Physics/MousePicker.h"
@@ -38,6 +39,11 @@ public:
         }
         int width=0,height=0; glfwGetWindowSize(glfwGetCurrentContext(),&width,&height);
         const auto mouse=input.mousePosition();
+        if(leftDown&&!leftWasDown_&&!active()) {
+            if(auto* object=SceneObjectGizmos::pick(scene_,{mouse.x,mouse.y},{width,height},ImGui::GetStyle().FontScaleDpi)) {
+                picker_.ReleaseDrag();scene_.selectObject(object);leftWasDown_=true;return;
+            }
+        }
         glm::vec3 direction{0};
         const bool valid=MousePicker::MakeRay((*scene_.camera()),mouse.x,mouse.y,width,height,direction);
         if(scene_.mouseTool()!=Scene::MouseTool::Drag && scene_.toolsVisible()) {
@@ -59,18 +65,22 @@ public:
     void drawMoveGizmo() {
         if(!scene_.camera() || scene_.mouseTool()==Scene::MouseTool::Drag || !scene_.toolsVisible()) return;
         auto* object=scene_.selectedObject();
-        if(!object || !object->body || scene_.selectedNode()!=Scene::noNode) return;
+        if(!object || !editable(*object) || !scalable(*object) || scene_.selectedNode()!=Scene::noNode) return;
         int width=0,height=0; glfwGetWindowSize(glfwGetCurrentContext(),&width,&height);
         const float dpi=ImGui::GetStyle().FontScaleDpi;
         if(scene_.mouseTool()==Scene::MouseTool::Move) {
-            const auto shape=TranslationGizmo::layout((*scene_.camera()),object->body->GetPosition(),{width,height},dpi,moveBasis(*object));
+            const auto shape=TranslationGizmo::layout((*scene_.camera()),object->transform().position,{width,height},dpi,moveBasis(*object));
             gizmo_.draw(shape,ImGui::GetMainViewport()->Pos,dpi);
         } else {
-            const auto shape=RotationScaleGizmo::layout(*scene_.camera(),object->body->GetPosition(),{width,height},dpi,moveBasis(*object));
+            const auto shape=RotationScaleGizmo::layout(*scene_.camera(),object->transform().position,{width,height},dpi,moveBasis(*object));
             transformGizmo_.draw(shape,ImGui::GetMainViewport()->Pos,dpi,scene_.mouseTool()==Scene::MouseTool::Rotate);
         }
     }
 private:
+    static bool editable(const Object& object){return object.body||object.pointLight||object.spotLight;}
+    bool scalable(const Object& object)const{return scene_.mouseTool()!=Scene::MouseTool::Scale||object.body;}
+    static void beginMove(Object& object){if(object.body)object.body->BeginEditorMove();object.forEachCollisionBody([](RigidBody& body){body.BeginEditorMove();});}
+    static void move(Object& object,glm::vec3 position){if(object.body)object.body->SetEditorPosition(position);else {auto transform=object.transform();transform.position=position;object.setTransform(transform);}}
     Scene& scene_;
     TranslationGizmo gizmo_;
     RotationScaleGizmo transformGizmo_;
@@ -82,9 +92,9 @@ private:
     unsigned focusRevision_=0;
     void finishMove(bool cancel=false) noexcept {
         if(!movingId_) { gizmo_.reset();transformGizmo_.reset(); return; }
-        if(auto* object=scene_.findObject(movingId_); object && object->body) {
-            try {if(cancel){if(transformGizmo_.active())object->setTransform(originalTransform_);else object->body->SetEditorPosition(gizmo_.original());}if(object->assembly)object->assembly->sync();}catch(...){}
-            object->body->EndEditorMove();object->forEachCollisionBody([](RigidBody& body){body.EndEditorMove();});
+        if(auto* object=scene_.findObject(movingId_); object && editable(*object)) {
+            try {if(cancel){if(transformGizmo_.active())object->setTransform(originalTransform_);else move(*object,gizmo_.original());}if(object->assembly)object->assembly->sync();}catch(...){}
+            if(object->body)object->body->EndEditorMove();object->forEachCollisionBody([](RigidBody& body){body.EndEditorMove();});
         }
         movingId_=0; gizmo_.reset();transformGizmo_.reset();
     }
@@ -92,6 +102,7 @@ private:
         if(gizmo_.active()) return gizmo_.basis();
         if(transformGizmo_.active())return transformGizmo_.basis();
         if(scene_.mouseTool()!=Scene::MouseTool::Scale&&!scene_.mouseOptions().localSpace) return glm::mat3{1};
+        if(!object.body)return glm::mat3_cast(glm::quat(glm::radians(object.transform().rotationDegrees)));
         const auto q=object.body->GetActor()->getGlobalPose().q;
         return glm::mat3_cast(glm::quat{q.w,q.x,q.y,q.z});
     }
@@ -101,7 +112,7 @@ private:
         const float dpi=ImGui::GetStyle().FontScaleDpi;
         if(transformGizmo_.active()) {
             auto* object=scene_.findObject(movingId_);
-            if(!down||!valid||!object||!object->body||scene_.selectedObject()!=object){finishMove();return;}
+            if(!down||!valid||!object||!editable(*object)||scene_.selectedObject()!=object){finishMove();return;}
             glm::quat rotation;glm::vec3 factor;
             if(transformGizmo_.update(m,scene_.camera()->position,ray,rotation,factor,false,dpi)) {
                 auto next=originalTransform_;
@@ -113,11 +124,11 @@ private:
             return;
         }
         auto* object=scene_.selectedObject();int handle=-1;RotationScaleGizmo::Layout shape;
-        if(object&&object->body&&scene_.selectedNode()==Scene::noNode&&valid){shape=RotationScaleGizmo::layout(*scene_.camera(),object->body->GetPosition(),{width,height},dpi,moveBasis(*object));handle=transformGizmo_.hover(shape,m,dpi,scene_.mouseTool()==Scene::MouseTool::Rotate);}
+        if(object&&editable(*object)&&scalable(*object)&&scene_.selectedNode()==Scene::noNode&&valid){shape=RotationScaleGizmo::layout(*scene_.camera(),object->transform().position,{width,height},dpi,moveBasis(*object));handle=transformGizmo_.hover(shape,m,dpi,scene_.mouseTool()==Scene::MouseTool::Rotate);}
         if(!down||leftWasDown_||!valid)return;
-        if(object&&object->body&&handle>=0&&transformGizmo_.begin(handle,shape,moveBasis(*object),m,scene_.camera()->position,ray,scene_.mouseTool()==Scene::MouseTool::Rotate)) {
+        if(object&&editable(*object)&&scalable(*object)&&handle>=0&&transformGizmo_.begin(handle,shape,moveBasis(*object),m,scene_.camera()->position,ray,scene_.mouseTool()==Scene::MouseTool::Rotate)) {
             movingId_=object->id();activeTool_=scene_.mouseTool();originalTransform_=object->transform();
-            object->body->BeginEditorMove();object->forEachCollisionBody([](RigidBody& b){b.BeginEditorMove();});return;
+            beginMove(*object);return;
         }
         physx::PxRaycastBuffer hit;const auto origin=scene_.camera()->position;scene_.Scene::selectObject(nullptr);
         if(physics.GetScene().raycast({origin.x,origin.y,origin.z},{ray.x,ray.y,ray.z},scene_.camera()->farPlane,hit)&&hit.hasBlock){scene_.selectActor(hit.block.actor);if(auto* selected=scene_.selectedObject();selected&&selected->assembly)scene_.Scene::selectObject(selected);}
@@ -128,23 +139,23 @@ private:
         if(gizmo_.active()) {
             if(!down || !valid) { finishMove(); return; }
             auto* object=scene_.findObject(movingId_);
-            if(!object || !object->body) { finishMove(); return; }
+            if(!object || !editable(*object)) { finishMove(); return; }
             glm::vec3 position;
-            if(gizmo_.move((*scene_.camera()).position,ray,position)) object->body->SetEditorPosition(position);
+            if(gizmo_.move((*scene_.camera()).position,ray,position)) move(*object,position);
             return;
         }
         auto* object=scene_.selectedObject();
         const auto mouse=input.mousePosition();
         const float dpi=ImGui::GetStyle().FontScaleDpi;
         auto handle=TranslationGizmo::None;
-        if(object && object->body && scene_.selectedNode()==Scene::noNode && valid) {
-            const auto shape=TranslationGizmo::layout((*scene_.camera()),object->body->GetPosition(),{width,height},dpi,moveBasis(*object));
+        if(object && editable(*object) && scene_.selectedNode()==Scene::noNode && valid) {
+            const auto shape=TranslationGizmo::layout((*scene_.camera()),object->transform().position,{width,height},dpi,moveBasis(*object));
             handle=gizmo_.hover(shape,{static_cast<float>(mouse.x),static_cast<float>(mouse.y)},dpi);
         }
         if(!down || leftWasDown_ || !valid) return;
-        if(object && object->body && handle!=TranslationGizmo::None &&
-           gizmo_.begin(handle,object->body->GetPosition(),(*scene_.camera()).position,ray,moveBasis(*object))) {
-            movingId_=object->id();activeTool_=Scene::MouseTool::Move;object->body->BeginEditorMove();object->forEachCollisionBody([](RigidBody& b){b.BeginEditorMove();});return;
+        if(object && editable(*object) && handle!=TranslationGizmo::None &&
+           gizmo_.begin(handle,object->transform().position,(*scene_.camera()).position,ray,moveBasis(*object))) {
+            movingId_=object->id();activeTool_=Scene::MouseTool::Move;beginMove(*object);return;
         }
         // Move mode selects both static and dynamic objects, without creating a physics joint.
         physx::PxRaycastBuffer hit;

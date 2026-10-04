@@ -84,6 +84,8 @@ add_custom_command(TARGET 3DGameEngineDemo POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:3DGameEngineDemo>/Licenses"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/Licenses/VHACD.txt" "$<TARGET_FILE_DIR:3DGameEngineDemo>/Licenses/VHACD.txt"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/Licenses/LegitProfiler.txt" "$<TARGET_FILE_DIR:3DGameEngineDemo>/Licenses/LegitProfiler.txt"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/Licenses/glTF-Sample-Renderer.txt" "$<TARGET_FILE_DIR:3DGameEngineDemo>/Licenses/glTF-Sample-Renderer.txt"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/Licenses/glTF-Sample-Renderer-NOTICE.txt" "$<TARGET_FILE_DIR:3DGameEngineDemo>/Licenses/glTF-Sample-Renderer-NOTICE.txt"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty/ImGui/LICENSE.txt" "$<TARGET_FILE_DIR:3DGameEngineDemo>/Licenses/ImGui.txt")
 target_compile_definitions(3DGameEngineDemo PRIVATE ENGINE_ASSET_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets")
 add_custom_command(TARGET 3DGameEngineDemo POST_BUILD

@@ -1,0 +1,15 @@
+{
+  "source": "https://github.com/KhronosGroup/glTF-Sample-Assets",
+  "commit": "edc7c9e67c639d230715049ee31f9a96a6babbbe",
+  "indexed_models": 150,
+  "selected_models": 31,
+  "files_verified": 2540,
+  "converted_models": [
+    "SheenCloth",
+    "Sponza",
+    "StainedGlassLamp"
+  ],
+  "glb_bytes": 271413632,
+  "selection": "Exclude official testing/test/pbrtest tags, names containing Test, TwoSidedPlane and USDShaderBallForGltf",
+  "verification": "Repository hashes; GLB structure, internal resource bounds, preserved meshes/nodes/animations/materials, and unchanged embedded texture bytes"
+}

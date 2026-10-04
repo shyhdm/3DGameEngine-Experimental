@@ -1,0 +1,252 @@
+[
+  {
+    "name": "ABeautifulGame",
+    "source_sha256": "bd7133b4b322aae97c589b8839dae8155ad2546acb35ae32a127e722a959d007",
+    "source_triangles": 573952,
+    "render_file": "ABeautifulGame.glb",
+    "render_sha256": "bd7133b4b322aae97c589b8839dae8155ad2546acb35ae32a127e722a959d007",
+    "conversions": []
+  },
+  {
+    "name": "AnisotropyBarnLamp",
+    "source_sha256": "0e728826c30bd6f3a18a0911db9f5f9ddc2dafa8e20bf9c3312c9625d1e32a24",
+    "source_triangles": 10203,
+    "render_file": "AnisotropyBarnLamp.glb",
+    "render_sha256": "0e728826c30bd6f3a18a0911db9f5f9ddc2dafa8e20bf9c3312c9625d1e32a24",
+    "conversions": []
+  },
+  {
+    "name": "CarbonFibre",
+    "source_sha256": "2def0763e86c723bccdf6ad234f4f858c678f2f2c3beee7fd1f003a1881c656e",
+    "source_triangles": 3968,
+    "render_file": "CarbonFibre.glb",
+    "render_sha256": "2def0763e86c723bccdf6ad234f4f858c678f2f2c3beee7fd1f003a1881c656e",
+    "conversions": []
+  },
+  {
+    "name": "CarConcept",
+    "source_sha256": "c272098089d78c5cd9fd9f24ff50ee8acf8d932c55f2d55fc10adb6c8998966b",
+    "source_triangles": 213347,
+    "render_file": "CarConcept.glb",
+    "render_sha256": "c272098089d78c5cd9fd9f24ff50ee8acf8d932c55f2d55fc10adb6c8998966b",
+    "conversions": []
+  },
+  {
+    "name": "ChairDamaskPurplegold",
+    "source_sha256": "9862ff753f25ca6738bf5924afbfde01b794fae73db3f94bcd8cdc7cc570d9bb",
+    "source_triangles": 9984,
+    "render_file": "ChairDamaskPurplegold.glb",
+    "render_sha256": "9862ff753f25ca6738bf5924afbfde01b794fae73db3f94bcd8cdc7cc570d9bb",
+    "conversions": []
+  },
+  {
+    "name": "ChronographWatch",
+    "source_sha256": "8e875fcd83efb433afed9ef1c18b2c2b2e075e2bf48371cadfd2a3cf529f1aef",
+    "source_triangles": 100002,
+    "render_file": "ChronographWatch.glb",
+    "render_sha256": "8e875fcd83efb433afed9ef1c18b2c2b2e075e2bf48371cadfd2a3cf529f1aef",
+    "conversions": []
+  },
+  {
+    "name": "CommercialRefrigerator",
+    "source_sha256": "ef8da8b144e650c277ac953e6d9e50ac1689ff1ee88c2c5bd9551ae8bccb6065",
+    "source_triangles": 208679,
+    "render_file": "CommercialRefrigerator.glb",
+    "render_sha256": "ef8da8b144e650c277ac953e6d9e50ac1689ff1ee88c2c5bd9551ae8bccb6065",
+    "conversions": []
+  },
+  {
+    "name": "DiffuseTransmissionPlant",
+    "source_sha256": "1748be8847e24bdd5cb6c5ac2bfd0afe8f11efc4f85091148550555e47c7ee83",
+    "source_triangles": 68409,
+    "render_file": "DiffuseTransmissionPlant.glb",
+    "render_sha256": "1748be8847e24bdd5cb6c5ac2bfd0afe8f11efc4f85091148550555e47c7ee83",
+    "conversions": []
+  },
+  {
+    "name": "DiffuseTransmissionTeacup",
+    "source_sha256": "d4f567186fea262819aac6664cb9d7cef7f4600406038046771a69e10363935b",
+    "source_triangles": 28184,
+    "render_file": "DiffuseTransmissionTeacup.glb",
+    "render_sha256": "d4f567186fea262819aac6664cb9d7cef7f4600406038046771a69e10363935b",
+    "conversions": []
+  },
+  {
+    "name": "DragonAttenuation",
+    "source_sha256": "ec97df715d4207c0e39b60c329db43032872794df60e1279b7652314cf0a999e",
+    "source_triangles": 134995,
+    "render_file": "DragonAttenuation.glb",
+    "render_sha256": "ec97df715d4207c0e39b60c329db43032872794df60e1279b7652314cf0a999e",
+    "conversions": []
+  },
+  {
+    "name": "DragonDispersion",
+    "source_sha256": "4656f3c0fd3fe3f2b69831dfbf1a33b66ca8ce51d5e46efd277f96b37de0b706",
+    "source_triangles": 134995,
+    "render_file": "DragonDispersion.glb",
+    "render_sha256": "4656f3c0fd3fe3f2b69831dfbf1a33b66ca8ce51d5e46efd277f96b37de0b706",
+    "conversions": []
+  },
+  {
+    "name": "GlamVelvetSofa",
+    "source_sha256": "67202c74a1a33377771f162dc7fad612a6c9bd51ee15124c488e9851d9ac5266",
+    "source_triangles": 4196,
+    "render_file": "GlamVelvetSofa.glb",
+    "render_sha256": "67202c74a1a33377771f162dc7fad612a6c9bd51ee15124c488e9851d9ac5266",
+    "conversions": []
+  },
+  {
+    "name": "GlassBrokenWindow",
+    "source_sha256": "66c4261fc0f5fe77f11a4f457b61774e5c7f43f9a382b49720cef0e128738416",
+    "source_triangles": 987,
+    "render_file": "GlassBrokenWindow.glb",
+    "render_sha256": "66c4261fc0f5fe77f11a4f457b61774e5c7f43f9a382b49720cef0e128738416",
+    "conversions": []
+  },
+  {
+    "name": "GlassHurricaneCandleHolder",
+    "source_sha256": "add23791ee6f5f550b94a21232a323720c92c20d280f4f7d19cf954234f0b7b8",
+    "source_triangles": 4126,
+    "render_file": "GlassHurricaneCandleHolder.glb",
+    "render_sha256": "add23791ee6f5f550b94a21232a323720c92c20d280f4f7d19cf954234f0b7b8",
+    "conversions": []
+  },
+  {
+    "name": "GlassVaseFlowers",
+    "source_sha256": "430c9937664cfc74299205dcc388e4269bb688817f3d3866ef35aab71e93b852",
+    "source_triangles": 10218,
+    "render_file": "GlassVaseFlowers.glb",
+    "render_sha256": "430c9937664cfc74299205dcc388e4269bb688817f3d3866ef35aab71e93b852",
+    "conversions": []
+  },
+  {
+    "name": "IridescenceAbalone",
+    "source_sha256": "d15ab000d3b04f177e101b2a36aacbf1c99490fc9bfe3868d481d75736946bab",
+    "source_triangles": 6036,
+    "render_file": "IridescenceAbalone.glb",
+    "render_sha256": "d15ab000d3b04f177e101b2a36aacbf1c99490fc9bfe3868d481d75736946bab",
+    "conversions": []
+  },
+  {
+    "name": "IridescenceLamp",
+    "source_sha256": "17cfdc79ec9e38fadb28db159734c5f9592ca423977b546e5057e350ba29ff13",
+    "source_triangles": 18866,
+    "render_file": "IridescenceLamp.glb",
+    "render_sha256": "17cfdc79ec9e38fadb28db159734c5f9592ca423977b546e5057e350ba29ff13",
+    "conversions": []
+  },
+  {
+    "name": "IridescentDishWithOlives",
+    "source_sha256": "1540b4a36b790a907f4824cfe848ba481b3da3cc8070172b7b3ba178f78a7ed1",
+    "source_triangles": 24448,
+    "render_file": "IridescentDishWithOlives.glb",
+    "render_sha256": "1540b4a36b790a907f4824cfe848ba481b3da3cc8070172b7b3ba178f78a7ed1",
+    "conversions": []
+  },
+  {
+    "name": "MaterialsVariantsShoe",
+    "source_sha256": "e1d7cb190382111e5a5b37b51e9a7f007f7eb2ab1b6185e0188e8d0a0d1265a7",
+    "source_triangles": 22700,
+    "render_file": "MaterialsVariantsShoe.glb",
+    "render_sha256": "e1d7cb190382111e5a5b37b51e9a7f007f7eb2ab1b6185e0188e8d0a0d1265a7",
+    "conversions": []
+  },
+  {
+    "name": "MosquitoInAmber",
+    "source_sha256": "1c0b49000650e8a8c00d69bc8d64e46d33527871a47d74e4f2278887325cc35f",
+    "source_triangles": 14349,
+    "render_file": "MosquitoInAmber.glb",
+    "render_sha256": "1c0b49000650e8a8c00d69bc8d64e46d33527871a47d74e4f2278887325cc35f",
+    "conversions": []
+  },
+  {
+    "name": "PotOfCoals",
+    "source_sha256": "fac3323e77309413e96285e3ee86dd92ef5e797325e173aa180ba6472aba58ed",
+    "source_triangles": 18223,
+    "render_file": "PotOfCoals.glb",
+    "render_sha256": "fac3323e77309413e96285e3ee86dd92ef5e797325e173aa180ba6472aba58ed",
+    "conversions": []
+  },
+  {
+    "name": "PotOfCoalsAnimationPointer",
+    "source_sha256": "eb370d1aa20e997cdd67f3be5590b80ab0d2292dda7fa01bd10b6414a182ad5f",
+    "source_triangles": 18311,
+    "render_file": "PotOfCoalsAnimationPointer.glb",
+    "render_sha256": "eb370d1aa20e997cdd67f3be5590b80ab0d2292dda7fa01bd10b6414a182ad5f",
+    "conversions": []
+  },
+  {
+    "name": "SheenChair",
+    "source_sha256": "f0af2a2b102d28d540236306ae19f8fb36842df76bd38cf76f063f9bd2853399",
+    "source_triangles": 39936,
+    "render_file": "SheenChair.glb",
+    "render_sha256": "f0af2a2b102d28d540236306ae19f8fb36842df76bd38cf76f063f9bd2853399",
+    "conversions": []
+  },
+  {
+    "name": "SheenCloth",
+    "source_sha256": "70ed463f99bd50c0b9993d42a803578215117b4a735db92024686e05fa0046b4",
+    "source_triangles": 115200,
+    "render_file": "SheenCloth.glb",
+    "render_sha256": "70ed463f99bd50c0b9993d42a803578215117b4a735db92024686e05fa0046b4",
+    "conversions": []
+  },
+  {
+    "name": "SheenWoodLeatherSofa",
+    "source_sha256": "5349e042ad41e695e89f1110230c4ee0c75b2bc62ef830c7016be6ecf665bfb6",
+    "source_triangles": 46492,
+    "render_file": "PNG/SheenWoodLeatherSofa.glb",
+    "render_sha256": "179b5c4cd6779db5a27bef78ece6193ab2d5ffc99b2640c5492370794058b920",
+    "conversions": [
+      "WebP decoded pixels re-encoded losslessly as PNG; all material extensions, UVs, mesh and animation data preserved"
+    ]
+  },
+  {
+    "name": "SpecularSilkPouf",
+    "source_sha256": "a028bc6a7ac8981044fba414c1de633ac775b53602ad386f8ece74aec81d1006",
+    "source_triangles": 81280,
+    "render_file": "SpecularSilkPouf.glb",
+    "render_sha256": "a028bc6a7ac8981044fba414c1de633ac775b53602ad386f8ece74aec81d1006",
+    "conversions": []
+  },
+  {
+    "name": "Sponza",
+    "source_sha256": "cfeb63690478031757a1629ae7602896f8f6bd35522380d084b1a47b2c4d28fe",
+    "source_triangles": 262267,
+    "render_file": "Sponza.glb",
+    "render_sha256": "cfeb63690478031757a1629ae7602896f8f6bd35522380d084b1a47b2c4d28fe",
+    "conversions": []
+  },
+  {
+    "name": "StainedGlassLamp",
+    "source_sha256": "109b63f3b051fb6ba277d4b7b4308b0c7b7f6b39468db40872e0920584e2e170",
+    "source_triangles": 35132,
+    "render_file": "StainedGlassLamp.glb",
+    "render_sha256": "109b63f3b051fb6ba277d4b7b4308b0c7b7f6b39468db40872e0920584e2e170",
+    "conversions": []
+  },
+  {
+    "name": "SunglassesKhronos",
+    "source_sha256": "25d72dd0869c99f94a3c0d6dfe0707714eca056e531f6ff77e7545719c86ab8c",
+    "source_triangles": 13396,
+    "render_file": "SunglassesKhronos.glb",
+    "render_sha256": "25d72dd0869c99f94a3c0d6dfe0707714eca056e531f6ff77e7545719c86ab8c",
+    "conversions": []
+  },
+  {
+    "name": "ToyCar",
+    "source_sha256": "01a60862de55cd4b9f3acfab0b0def86451800f9c42467fcd61052c16cb9838c",
+    "source_triangles": 108936,
+    "render_file": "ToyCar.glb",
+    "render_sha256": "01a60862de55cd4b9f3acfab0b0def86451800f9c42467fcd61052c16cb9838c",
+    "conversions": []
+  },
+  {
+    "name": "TrafficCone",
+    "source_sha256": "59afb65f620573b8a3ed1b5a5e0d5b55e4d4456c60130a670bb32d2cd7b384d7",
+    "source_triangles": 17224,
+    "render_file": "TrafficCone.glb",
+    "render_sha256": "59afb65f620573b8a3ed1b5a5e0d5b55e4d4456c60130a670bb32d2cd7b384d7",
+    "conversions": []
+  }
+]

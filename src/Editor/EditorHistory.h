@@ -63,7 +63,15 @@ public:
         ObjectEdit(const ObjectEdit&)=delete;
     private:Object* previous_;
     };
+    class ValueEdit final {
+    public:
+        explicit ValueEdit(std::function<void()> capture):previous_(std::move(valueCapture_)){valueCapture_=std::move(capture);}
+        ~ValueEdit(){valueCapture_=std::move(previous_);}
+        ValueEdit(const ValueEdit&)=delete;
+    private:std::function<void()> previous_;
+    };
     static void touch(Object* object=nullptr) {
+        if(!object&&valueCapture_){valueCapture_();return;}
         auto* h=current_;if(!h||h->applying_||!h->scene_)return;
         if(!object)object=editing_;if(!object||h->touched_.contains(object->id()))return;
         if(!std::binary_search(h->initialIds_.begin(),h->initialIds_.end(),object->id()))return;
@@ -104,6 +112,7 @@ public:
 private:
     inline static EditorHistory* current_=nullptr;
     inline static Object* editing_=nullptr;
+    inline static std::function<void()> valueCapture_;
     std::map<Object::Id,EditorState::ObjectData> touched_;
     std::vector<Object::Id> initialIds_;
     EditorState::SceneData selectionBefore_;

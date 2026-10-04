@@ -5,6 +5,8 @@
 #include "Rendering/Graphics/Graphics.h"
 #include "Rendering/Models/ModelLibrary.h"
 #include "Rendering/MaterialLibrary.h"
+#include "Rendering/TransmissionBuffer.h"
+#include "Rendering/PbrLighting.h"
 #include "Rendering/Effects/OutlineEffect.h"
 #include "Physics/PhysicsDebugRenderer.h"
 
@@ -12,7 +14,7 @@ namespace engine {
 class SceneRenderer final {
 public:
     SceneRenderer(Scene& scene,const std::filesystem::path& shaderPath)
-        :scene_(scene),shader_(shaderPath,{"Lit","Shadow","Wireframe"}),cube_(Mesh::cube()),plane_(ground()),environment_(shaderPath.parent_path().parent_path()/"Environments"/"kiara_1_dawn.ibl"),material_(shader_),outline_(shaderPath) {
+        :scene_(scene),shader_(shaderPath,{"Lit","LitBasic","LitBasicPunctual","LitClassic","LitClassicPunctual","Shadow","Wireframe"}),cube_(Mesh::cube()),plane_(ground()),environment_(shaderPath.parent_path().parent_path()/"Environments"/"kiara_1_dawn.ibl"),material_(shader_),outline_(shaderPath) {
         environment_.configure(material_);
         material_.set("hasShadowMap",true);material_.set("shadowMap",1);
         material_.set("shadowBias",.0002f);material_.set("shadowStrength",.85f);
@@ -32,7 +34,8 @@ public:
                 for(std::size_t node=0;node<data->nodes.size();++node) {
                     const ImportedPart* first=nullptr;bool compatible=true;
                     const auto sided=[&](const ImportedPart& p){const auto i=static_cast<std::size_t>(&p-data->parts.data());return i<object.meshRenderer->materialSlots.size()?object.meshRenderer->materialSlots[i].material.doubleSided:p.material.doubleSided;};
-                    for(const auto& part:data->parts)if(part.node==node){if(!first)first=&part;else if(preserveCull&&sided(part)!=sided(*first))compatible=false;}
+                    for(const auto& part:data->parts)if(part.node==node){if(!first)first=&part;else if(preserveCull&&sided(part)!=sided(*first))compatible=false;
+                        const auto i=static_cast<std::size_t>(&part-data->parts.data());const auto& settings=i<object.meshRenderer->materialSlots.size()?object.meshRenderer->materialSlots[i].material:part.material;if(preserveCull&&(settings.alphaMode!=0||settings.transparent(usesPbr())))compatible=false;}
                     if(!first)continue;
                     if(compatible) {
                         const auto fallback=objectMatrix(object)*first->transform;
@@ -58,6 +61,7 @@ public:
     void render(PhysicsWorld& physics,int width,int height,const Object* preview=nullptr) {
         if (width<=0 || height<=0) return;
         DrawCalls::Scope sceneScope(DrawCalls::Stage::Scene,"Lit");
+        transparentDraws_.clear();TransparentState restoreTransparency;glDisable(GL_BLEND);material_.set("hasSceneColor",false);
         if(!scene_.camera()) {
             const auto& background=scene_.renderSettings().background;
             glClearColor(background.x,background.y,background.z,1);
@@ -100,6 +104,7 @@ public:
         const DrawStyle cubeStyle{{1,1},0.4f,48.0f};
         material_.set("lightSpaceMatrix",lightSpace);
         material_.set("cameraPosition",cameraPosition);
+        setPunctualLights(material_,scenePunctualLights(scene_));
         if(!settings.wireframe) {
             auto target=shadow_.bind();
             drawBodies(glm::mat4{1},"Shadow",cubeStyle,preview);
@@ -127,29 +132,47 @@ public:
                     DrawCalls::Scope meshScope(std::nullopt,{},{},name);graphics_.DrawMesh(mesh,shader_,matrix,viewProjection);
                 });
             }
+            if(preview&&preview->meshRenderer) {
+                DrawCalls::Scope objectScope(DrawCalls::Stage::Scene,"Wireframe",preview->name,preview->meshRenderer->modelLabel,preview->id());
+                visitMeshes(*preview,[&](const Mesh& mesh,const glm::mat4& matrix,const ImportedPart*){graphics_.DrawMesh(mesh,shader_,matrix,viewProjection);});
+            }
+            drawSelectionOutline(width,height,preview);
             return;
         }
         shadow_.bindTexture(1);
-        environment_.bind();
+        if(usesPbr())environment_.bind();
         drawBodies(viewProjection,"Lit",cubeStyle,preview);
+        drawTransparent(viewProjection,width,height);
         if(scene_.wireframe()) {DrawCalls::Scope debugScope(DrawCalls::Stage::Physics,"Collision","World","CollisionLines");physicsDebug_.Draw(physics,viewProjection);}
-        for(const auto& owned:scene_.objects()) if(scene_.selectedObject()==owned.get()&&owned->meshRenderer) {
-            const auto& item=*owned;
-            std::vector<std::pair<const Mesh*,glm::mat4>> meshes;
-            visitMeshes(item,[&](const Mesh& mesh,const glm::mat4& matrix,const ImportedPart* part){
-                if(scene_.selectedModelNode()==Scene::noNode||!part||part->node==scene_.selectedModelNode())meshes.emplace_back(&mesh,matrix);
-            },true,false);
-            DrawCalls::Scope outlineScope(DrawCalls::Stage::Outline,"Selection",item.name,item.meshRenderer->modelLabel,item.id());
-            outline_.DrawGroup(meshes,(*scene_.camera()),width,height);
-            break;
-        }
+        drawSelectionOutline(width,height,preview);
     }
 private:
+    void drawSelectionOutline(int width,int height,const Object* preview) {
+        const auto* object=preview?preview:scene_.selectedObject();
+        if(!object||!object->meshRenderer)return;
+        const auto node=preview?Scene::noNode:scene_.selectedModelNode();
+        std::vector<std::pair<const Mesh*,glm::mat4>> meshes;
+        visitMeshes(*object,[&](const Mesh& mesh,const glm::mat4& matrix,const ImportedPart* part){
+            if(node==Scene::noNode||!part||part->node==node)meshes.emplace_back(&mesh,matrix);
+        },true,false);
+        DrawCalls::Scope scope(DrawCalls::Stage::Outline,preview?"Placement":"Selection",object->name,object->meshRenderer->modelLabel,object->id());
+        outline_.DrawGroup(meshes,*scene_.camera(),width,height);
+    }
     Scene& scene_;
     Shader shader_;
     Mesh cube_,plane_;
     EnvironmentLighting environment_;
+    bool usesPbr()const{return scene_.renderSettings().lightingModel==LightingModel::CookTorranceGGX;}
     MaterialTextures materialTextures_;
+    TransmissionBuffer transmissionBuffer_;
+    struct TransparentDraw {const Object* object;const Mesh* mesh;glm::mat4 matrix;const MaterialSettings* settings;glm::vec3 color;DrawStyle style;std::string_view meshName;float depth;};
+    std::vector<TransparentDraw> transparentDraws_;
+    void drawTransparent(const glm::mat4& viewProjection,int width,int height) {
+        if(transparentDraws_.empty())return;std::stable_sort(transparentDraws_.begin(),transparentDraws_.end(),[](const auto& a,const auto& b){return a.depth>b.depth;});TransparentState restore;
+        for(const auto& draw:transparentDraws_){const auto& settings=*draw.settings;if(usesPbr()&&!settings.unlit&&settings.transmission>0)transmissionBuffer_.capture(material_,viewProjection,width,height);restore.apply(settings);materialTextures_.apply(material_,settings,draw.color,usesPbr());if(usesPbr()&&!settings.unlit&&settings.transmission>0)material_.set("thicknessScale",std::max({glm::length(glm::vec3(draw.matrix[0])),glm::length(glm::vec3(draw.matrix[1])),glm::length(glm::vec3(draw.matrix[2]))}));
+            DrawCalls::Scope scope(DrawCalls::Stage::Scene,settings.alphaMode==2?"Transparent":"Transmission",draw.object->name,draw.meshName,draw.object->id());const auto cull=glIsEnabled(GL_CULL_FACE);if(settings.doubleSided)glDisable(GL_CULL_FACE);glFrontFace(glm::determinant(glm::mat3(draw.matrix))<0?GL_CW:GL_CCW);graphics_.DrawMesh(*draw.mesh,material_,draw.matrix,viewProjection,"Lit",draw.style);if(cull)glEnable(GL_CULL_FACE);
+        }glFrontFace(GL_CCW);
+    }
     ShadowMap shadow_;
     Material material_;
     Graphics graphics_;
@@ -175,9 +198,11 @@ private:
                 const auto color=part?(slot?slot->color:part->color)*item.meshRenderer->color:item.meshRenderer->color;
                 auto drawStyle=objectStyle;drawStyle.textureTiling=settings.tiling;
                 if(slot){drawStyle.specularStrength=slot->surface.x;drawStyle.shininess=slot->surface.y;}
-                if(pass!="Shadow")materialTextures_.apply(material,settings,color);
+                if(pass=="Shadow"&&settings.transparent(usesPbr()))return;
+                if(pass=="Lit"&&settings.transparent(usesPbr())){const auto center=matrix*glm::vec4(mesh.center(),1);const auto camera=scene_.camera()->view()*center;transparentDraws_.push_back({&item,&mesh,matrix,&settings,color,drawStyle,meshName,-camera.z});return;}
+                if(pass!="Shadow"||settings.alphaMode==1)materialTextures_.apply(material,settings,color,usesPbr());else material.set("alphaMode",0);
                 const auto cull=glIsEnabled(GL_CULL_FACE);if(settings.doubleSided)glDisable(GL_CULL_FACE);
-                graphics_.DrawMesh(mesh,material,matrix,viewProjection,pass,drawStyle);
+                glFrontFace(glm::determinant(glm::mat3(matrix))<0?GL_CW:GL_CCW);graphics_.DrawMesh(mesh,material,matrix,viewProjection,pass,drawStyle);glFrontFace(GL_CCW);
                 if(cull)glEnable(GL_CULL_FACE);
             },pass=="Shadow");
         };

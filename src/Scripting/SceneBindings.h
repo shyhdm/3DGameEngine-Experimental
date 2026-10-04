@@ -21,6 +21,8 @@ public:
         bind(L,"light",guarded<light>);
         bind(L,"create_camera",guarded<createCamera,true>);
         bind(L,"create_light",guarded<createLight,true>);
+        bind(L,"create_point_light",guarded<createPointLight,true>);
+        bind(L,"create_spot_light",guarded<createSpotLight,true>);
         bind(L,"set_active_camera",guarded<activeCamera,true>);
         bind(L,"set_active_light",guarded<activeLight,true>);
         bind(L,"set_position",guarded<setPosition,true>);
@@ -124,6 +126,8 @@ private:
         const char* name=luaL_optstring(L,1,"Light");auto value=std::make_unique<Object>(name);
         value->light=std::make_unique<DirectionalLight>();return identifier(L,&scene(L).addObject(std::move(value)));
     }
+    static int createPointLight(lua_State* L){return identifier(L,&scene(L).createPointLight(luaL_optstring(L,1,"PointLight")));}
+    static int createSpotLight(lua_State* L){return identifier(L,&scene(L).createSpotLight(luaL_optstring(L,1,"SpotLight")));}
     static int activeCamera(lua_State* L){lua_pushboolean(L,scene(L).setActiveCamera(id(L)));return 1;}
     static int activeLight(lua_State* L){lua_pushboolean(L,scene(L).setActiveLight(id(L)));return 1;}
     static int setPosition(lua_State* L){
@@ -192,7 +196,18 @@ private:
     }
     static int setLight(lua_State* L){
         const auto idValue=id(L);luaL_checktype(L,2,LUA_TTABLE);
-        auto* item=scene(L).findObject(idValue);if(!item||!item->light)throw std::runtime_error("Light is unavailable.");
+        auto* item=scene(L).findObject(idValue);
+        if(item&&(item->pointLight||item->spotLight)) {
+            PointLight value=item->spotLight?static_cast<const PointLight&>(*item->spotLight):*item->pointLight;
+            value.color=vectorField(L,"color",value.color,0,1);
+            value.intensity=numberField(L,"intensity",value.intensity,0,1000);
+            value.range=numberField(L,"range",value.range,0,100000);
+            lua_getfield(L,2,"enabled");if(!lua_isnil(L,-1)){if(!lua_isboolean(L,-1))throw std::runtime_error("Expected boolean: enabled");value.enabled=lua_toboolean(L,-1)!=0;}lua_pop(L,1);
+            if(item->spotLight){auto spot=*item->spotLight;static_cast<PointLight&>(spot)=value;spot.innerDegrees=numberField(L,"inner_angle",spot.innerDegrees,0,89.9f);spot.outerDegrees=numberField(L,"outer_angle",spot.outerDegrees,.01f,89.9f);if(spot.innerDegrees>spot.outerDegrees)throw std::runtime_error("inner_angle must not exceed outer_angle.");*item->spotLight=spot;}
+            else *item->pointLight=value;
+            return success(L);
+        }
+        if(!item||!item->light)throw std::runtime_error("Light is unavailable.");
         auto value=*item->light;
         value.azimuth=numberField(L,"azimuth",value.azimuth,-std::numeric_limits<float>::max(),std::numeric_limits<float>::max());
         value.elevation=numberField(L,"elevation",value.elevation,-std::numeric_limits<float>::max(),std::numeric_limits<float>::max());

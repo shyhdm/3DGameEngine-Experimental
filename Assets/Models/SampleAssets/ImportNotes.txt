@@ -1,0 +1,14 @@
+Original GLBs are preserved in this directory and are now used by the prefabs.
+SheenWoodLeatherSofa uses PNG/SheenWoodLeatherSofa.glb: only WebP encodings are converted, decoded pixels and all glTF material/geometry data are retained.
+Materials: metallic-roughness, clearcoat, sheen, specular, anisotropy, iridescence, transmission, volume attenuation, IOR, dispersion, diffuse transmission, retroreflection, emissive strength and unlit.
+Alpha MASK/BLEND, double-sided materials, vertex color, three UV sets, per-map transforms and sampler settings are rendered.
+Default material variants are used initially; alternate variants can be selected in the material editor.
+PotOfCoalsAnimationPointer texture-transform rotation tracks are evaluated. Other glTF node animation remains in the initial pose.
+GLB punctual-light metadata is ignored. Point and spot lights are created as scene objects (up to 16 enabled lights; no separate shadows for these lights).
+Transmission is a screen-space approximation with environment fallback outside the viewport. Intersecting transparent parts and multiple internal refractions are not path traced.
+BasicPBR contains the previous compatibility copies; current prefabs do not reference them.
+ImportManifest.json records the active files and conversion hashes. Licenses retains original asset attribution.
+
+Additional complete objects and scenes are selected by actual model content, including assets also tagged testing.
+AdditionalModels.json lists 24 newly added prefabs. Original GLBs remain in this directory and in the download directory.
+Static/*.glb contains compatibility copies: default skeletal poses are baked and missing normals are generated when necessary. Skeletal and node animation playback is not added. Materials and texture maps are preserved.

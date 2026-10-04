@@ -1,0 +1,134 @@
+[
+  {
+    "name": "AntiqueCamera",
+    "model": "Models/SampleAssets/AntiqueCamera.glb",
+    "notes": []
+  },
+  {
+    "name": "Avocado",
+    "model": "Models/SampleAssets/Avocado.glb",
+    "notes": []
+  },
+  {
+    "name": "BarramundiFish",
+    "model": "Models/SampleAssets/BarramundiFish.glb",
+    "notes": []
+  },
+  {
+    "name": "BoomBox",
+    "model": "Models/SampleAssets/BoomBox.glb",
+    "notes": []
+  },
+  {
+    "name": "BrainStem",
+    "model": "Models/SampleAssets/Static/BrainStem.glb",
+    "notes": [
+      "Skeleton baked to default static pose; original GLB retains skeleton and animation."
+    ]
+  },
+  {
+    "name": "CesiumMan",
+    "model": "Models/SampleAssets/Static/CesiumMan.glb",
+    "notes": [
+      "Skeleton baked to default static pose; original GLB retains skeleton and animation."
+    ]
+  },
+  {
+    "name": "CesiumMilkTruck",
+    "model": "Models/SampleAssets/CesiumMilkTruck.glb",
+    "notes": []
+  },
+  {
+    "name": "Corset",
+    "model": "Models/SampleAssets/Corset.glb",
+    "notes": []
+  },
+  {
+    "name": "DamagedHelmet",
+    "model": "Models/SampleAssets/DamagedHelmet.glb",
+    "notes": []
+  },
+  {
+    "name": "Duck",
+    "model": "Models/SampleAssets/Duck.glb",
+    "notes": []
+  },
+  {
+    "name": "FlightHelmet",
+    "model": "Models/SampleAssets/FlightHelmet.glb",
+    "notes": []
+  },
+  {
+    "name": "Fox",
+    "model": "Models/SampleAssets/Static/Fox.glb",
+    "notes": [
+      "Skeleton baked to default static pose; original GLB retains skeleton and animation.",
+      "Generated missing vertex normals from mesh triangles.",
+      "Generated missing vertex normals from mesh triangles."
+    ]
+  },
+  {
+    "name": "IridescenceSuzanne",
+    "model": "Models/SampleAssets/IridescenceSuzanne.glb",
+    "notes": []
+  },
+  {
+    "name": "Lantern",
+    "model": "Models/SampleAssets/Lantern.glb",
+    "notes": []
+  },
+  {
+    "name": "LightsPunctualLamp",
+    "model": "Models/SampleAssets/LightsPunctualLamp.glb",
+    "notes": []
+  },
+  {
+    "name": "MandarinOrange",
+    "model": "Models/SampleAssets/MandarinOrange.glb",
+    "notes": []
+  },
+  {
+    "name": "PlaysetLightTest",
+    "model": "Models/SampleAssets/PlaysetLightTest.glb",
+    "notes": []
+  },
+  {
+    "name": "RiggedFigure",
+    "model": "Models/SampleAssets/Static/RiggedFigure.glb",
+    "notes": [
+      "Skeleton baked to default static pose; original GLB retains skeleton and animation."
+    ]
+  },
+  {
+    "name": "RiggedSimple",
+    "model": "Models/SampleAssets/Static/RiggedSimple.glb",
+    "notes": [
+      "Skeleton baked to default static pose; original GLB retains skeleton and animation."
+    ]
+  },
+  {
+    "name": "ScatteringSkull",
+    "model": "Models/SampleAssets/ScatteringSkull.glb",
+    "notes": []
+  },
+  {
+    "name": "SciFiHelmet",
+    "model": "Models/SampleAssets/SciFiHelmet.glb",
+    "notes": []
+  },
+  {
+    "name": "USDShaderBallForGltf",
+    "model": "Models/SampleAssets/USDShaderBallForGltf.glb",
+    "notes": []
+  },
+  {
+    "name": "VirtualCity",
+    "model": "Models/SampleAssets/VirtualCity.glb",
+    "notes": []
+  },
+  {
+    "name": "WaterBottle",
+    "model": "Models/SampleAssets/WaterBottle.glb",
+    "notes": []
+  }
+]

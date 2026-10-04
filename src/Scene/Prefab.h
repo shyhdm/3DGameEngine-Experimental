@@ -26,7 +26,6 @@ struct Prefab {
     bool groundSlab=false,isStatic=false;
     float density=10;
     physx::PxU16 maxVertices=64;
-    int order=0;
     std::shared_ptr<const ModelData> imported;
     PrefabPhysics physics;
     std::vector<PrefabPhysics> nodePhysics;
@@ -147,7 +146,7 @@ struct Prefab {
         auto verified=parse(serialize(candidate),assets_);
         for(auto& value:verified)for(const auto& source:candidate)if(value.templateId==source.templateId) {
             source.physics.validate();for(const auto& p:source.nodePhysics)p.validate();
-            value.physics=source.physics;value.nodePhysics=source.nodePhysics;value.materialSlots=source.materialSlots;value.parameterModel=source.parameterModel;value.initializeParameters();
+            value.material=source.material;value.physics=source.physics;value.nodePhysics=source.nodePhysics;value.materialSlots=source.materialSlots;value.parameterModel=source.parameterModel;value.initializeParameters();
         }
         auto effective=merge(defaults_,verified);
         overrides_=std::move(verified);entries()=std::move(effective);
@@ -163,7 +162,6 @@ private:
         }
         for(std::size_t i=0;i<result.size();++i) for(std::size_t j=0;j<i;++j)
             if(result[i].name==result[j].name) throw std::runtime_error("Prefab names must be unique.");
-        std::sort(result.begin(),result.end(),[](const Prefab& a,const Prefab& b){return a.order==b.order?a.name<b.name:a.order<b.order;});
         return result;
     }
     static std::string quote(const std::string& text) {
@@ -184,8 +182,8 @@ private:
         for(const auto& p:values) {
             const auto shape=static_cast<std::size_t>(p.collision);
             if(shape>=std::size(shapes)) throw std::runtime_error("Invalid collision shape.");
-            out<<"  ["<<quote(p.templateId)<<"] = { name="<<quote(p.name)<<", model="<<quote(p.modelName)<<", collision="<<quote(shapes[shape])
-               <<", order="<<p.order<<", density="<<p.density<<", static="<<(p.isStatic?"true":"false")<<", groundSlab="<<(p.groundSlab?"true":"false")
+            out<<"  { templateId="<<quote(p.templateId)<<", name="<<quote(p.name)<<", model="<<quote(p.modelName)<<", collision="<<quote(shapes[shape])
+               <<", density="<<p.density<<", static="<<(p.isStatic?"true":"false")<<", groundSlab="<<(p.groundSlab?"true":"false")
                <<", scale={"<<p.initialScale.x<<","<<p.initialScale.y<<","<<p.initialScale.z<<"}"
                <<", material="<<quote(p.material.id)
                <<", texture="<<quote(utf8Path(p.material.texture))<<", normalTexture="<<quote(utf8Path(p.material.normalTexture))
@@ -194,8 +192,34 @@ private:
                <<", normalScale="<<p.material.normalScale<<", aoStrength="<<p.material.aoStrength<<", emissiveStrength="<<p.material.emissiveStrength
                <<", emissiveColor={"<<p.material.emissiveColor.x<<","<<p.material.emissiveColor.y<<","<<p.material.emissiveColor.z<<"}"
                <<", metallic="<<p.material.metallic<<", roughness="<<p.material.roughness<<", ambient="<<p.material.ambient<<", diffuse="<<p.material.diffuse
+               <<", clearcoat="<<p.material.clearcoat<<", clearcoatRoughness="<<p.material.clearcoatRoughness
+               <<", clearcoatNormalScale="<<p.material.clearcoatNormalScale
+               <<", opacity="<<p.material.opacity
+               <<", alphaCutoff="<<p.material.alphaCutoff
+               <<", sheenRoughness="<<p.material.sheenRoughness
+               <<", specularFactor="<<p.material.specularFactor
+               <<", anisotropy="<<p.material.anisotropy
+               <<", anisotropyRotation="<<p.material.anisotropyRotation
+               <<", iridescence="<<p.material.iridescence
+               <<", iridescenceIor="<<p.material.iridescenceIor
+               <<", iridescenceThicknessMin="<<p.material.iridescenceThicknessMin
+               <<", iridescenceThicknessMax="<<p.material.iridescenceThicknessMax
+               <<", transmission="<<p.material.transmission
+               <<", ior="<<p.material.ior
+               <<", thickness="<<p.material.thickness
+               <<", attenuationDistance="<<p.material.attenuationDistance
+               <<", dispersion="<<p.material.dispersion
+               <<", diffuseTransmission="<<p.material.diffuseTransmission
+               <<", retroreflection="<<p.material.retroreflection
+               <<", sheenColor={"<<p.material.sheenColor.x<<","<<p.material.sheenColor.y<<","<<p.material.sheenColor.z<<"}"
+               <<", specularColor={"<<p.material.specularColor.x<<","<<p.material.specularColor.y<<","<<p.material.specularColor.z<<"}"
+               <<", attenuationColor={"<<p.material.attenuationColor.x<<","<<p.material.attenuationColor.y<<","<<p.material.attenuationColor.z<<"}"
+               <<", diffuseTransmissionColor={"<<p.material.diffuseTransmissionColor.x<<","<<p.material.diffuseTransmissionColor.y<<","<<p.material.diffuseTransmissionColor.z<<"}"
+               <<", alphaMode="<<quote(p.material.alphaMode==1?"MASK":p.material.alphaMode==2?"BLEND":"OPAQUE")<<", unlit="<<(p.material.unlit?"true":"false")<<", doubleSided="<<(p.material.doubleSided?"true":"false")
                <<", tilingX="<<p.material.tiling.x<<", tilingY="<<p.material.tiling.y
-               <<", maxVertices="<<p.maxVertices<<", specular="<<p.surface.x<<", shininess="<<p.surface.y<<", color={"<<p.color.x<<","<<p.color.y<<","<<p.color.z<<"} },\n";
+               ;
+            for(std::size_t slot=6;slot<materialMapCount;++slot)out<<", "<<materialMapNames[slot]<<"="<<quote(utf8Path(p.material.extraTextures[slot-6]));
+            out<<", maxVertices="<<p.maxVertices<<", specular="<<p.surface.x<<", shininess="<<p.surface.y<<", color={"<<p.color.x<<","<<p.color.y<<","<<p.color.z<<"} },\n";
         }
         out<<"}\n";return out.str();
     }
@@ -216,17 +240,28 @@ private:
         if(!lua_istable(L,-1)) throw std::runtime_error("Prefabs.lua must return a table.");
         std::vector<Prefab> loaded;
         std::map<std::filesystem::path,std::shared_ptr<const ModelData>> models;
+        const auto count=lua_rawlen(L,-1);
         lua_pushnil(L);
         while(lua_next(L,-2)) {
-            if(lua_type(L,-2)!=LUA_TSTRING || !lua_istable(L,-1)) throw std::runtime_error("Prefab entries must be named tables.");
-            Prefab entry; entry.name=lua_tostring(L,-2);entry.templateId=entry.name;
-            lua_getfield(L,-1,"name");
+            if(!lua_isinteger(L,-2)||lua_tointeger(L,-2)<1||static_cast<lua_Unsigned>(lua_tointeger(L,-2))>count)
+                throw std::runtime_error("Prefabs.lua must return an ordered list.");
+            lua_pop(L,1);
+        }
+        for(std::size_t index=1;index<=count;++index) {
+            lua_rawgeti(L,-1,static_cast<lua_Integer>(index));
+            if(!lua_istable(L,-1))throw std::runtime_error("Each prefab list entry must be a table.");
+            Prefab entry;entry.name=string(L,"name");entry.templateId=entry.name;
+            lua_getfield(L,-1,"templateId");
             if(!lua_isnil(L,-1)) {
-                if(lua_type(L,-1)!=LUA_TSTRING) throw std::runtime_error("Prefab name must be a string.");
-                std::size_t length=0;const auto* value=lua_tolstring(L,-1,&length);entry.name.assign(value,length);
+                if(lua_type(L,-1)!=LUA_TSTRING)throw std::runtime_error("Prefab templateId must be a string.");
+                std::size_t length=0;const auto* value=lua_tolstring(L,-1,&length);entry.templateId.assign(value,length);
             }
             lua_pop(L,1);
-            if(entry.name.empty() || entry.name.find('\0')!=std::string::npos || entry.name.find("##")!=std::string::npos) throw std::runtime_error("Invalid prefab name.");
+            if(entry.name.find("##")!=std::string::npos)throw std::runtime_error("Invalid prefab name.");
+            if(entry.templateId.empty()||entry.templateId.find('\0')!=std::string::npos||entry.templateId.find("##")!=std::string::npos)
+                throw std::runtime_error("Invalid prefab templateId.");
+            if(std::any_of(loaded.begin(),loaded.end(),[&](const Prefab& value){return value.templateId==entry.templateId;}))
+                throw std::runtime_error("Duplicate prefab templateId: "+entry.templateId);
             try {
                 entry.modelName=string(L,"model");
                 const auto shape=string(L,"collision");
@@ -263,7 +298,6 @@ private:
                 const float limit=number(L,"maxVertices",64,4,255);
                 if(std::floor(limit)!=limit) throw std::runtime_error("maxVertices must be an integer.");
                 entry.maxVertices=static_cast<physx::PxU16>(limit);
-                entry.order=static_cast<int>(number(L,"order",0,-100000,100000));
                 entry.isStatic=boolean(L,"static",false);
                 entry.groundSlab=boolean(L,"groundSlab",boolean(L,"checkerGround",false));
                 if(entry.groundSlab && (entry.model!=ModelType::Plane || entry.collision!=BodyShape::Box))
@@ -299,7 +333,6 @@ private:
             entry.initializeParameters();
             loaded.push_back(std::move(entry)); lua_pop(L,1);
         }
-        std::sort(loaded.begin(),loaded.end(),[](const Prefab& a,const Prefab& b){return a.order==b.order?a.name<b.name:a.order<b.order;});
         return loaded;
     }
 private:

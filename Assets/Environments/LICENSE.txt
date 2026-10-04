@@ -15,3 +15,10 @@ then LUT (RG float32). Faces: +X -X +Y -Y +Z -Z.
 
 Regenerate (Python with numpy):
 python Tools/PrefilterEnvironment.py Assets/Environments/kiara_1_dawn_1k.hdr Assets/Environments/kiara_1_dawn.ibl
+
+Sheen: kiara_1_dawn.sheen.ibl contains 64px Charlie convolution (7 levels),
+128px directional albedo LUT. 2048 / 4096 integration samples.
+The environment convolution regularizes roughness below 0.3 to limit aliasing.
+Binary SIBL version 1: five uint32 (magic, version, face size, mip count, LUT size),
+then RGB float32 mip faces and RG float32 LUT. Same CC0 source.
+Regenerate: python Tools/PrefilterSheen.py Assets/Environments/kiara_1_dawn_1k.hdr Assets/Environments/kiara_1_dawn.sheen.ibl

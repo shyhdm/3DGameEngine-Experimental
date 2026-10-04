@@ -6,8 +6,7 @@
 #include <glm/gtc/quaternion.hpp>
 
 namespace engine {
-// Static GLB 2.0 meshes, embedded PNG/JPEG textures and uninterpreted node metadata.
-// Unsupported skins, compression and texture transforms are rejected rather than silently lost.
+// GLB 2.0 meshes and PBR material extensions; unsupported geometry compression and skins are rejected.
 class GlbImporter final {
     using Json=nlohmann::json;
     Json document_;
@@ -53,18 +52,28 @@ class GlbImporter final {
     }
     void texture(const Json& info,MaterialSettings& material,int slot) {
         if(info.empty())return;
-        if(info.value("texCoord",0)!=0||info.contains("extensions"))throw std::runtime_error("GLB: only untransformed TEXCOORD_0 is supported.");
+        auto& mapping=material.mappings.at(slot);mapping.uv=info.value("texCoord",0);
+        if(info.contains("extensions")) {
+            for(auto it=info.at("extensions").begin();it!=info.at("extensions").end();++it)if(it.key()!="KHR_texture_transform")throw std::runtime_error("GLB: unsupported texture extension.");
+            const auto transform=info.at("extensions").value("KHR_texture_transform",Json::object());
+            const auto offset=transform.value("offset",std::vector<float>{0,0}),scale=transform.value("scale",std::vector<float>{1,1});
+            if(offset.size()!=2||scale.size()!=2)throw std::runtime_error("GLB: invalid texture transform.");
+            mapping.offset={offset[0],offset[1]};mapping.scale={scale[0],scale[1]};mapping.rotation=transform.value("rotation",0.f);mapping.uv=transform.value("texCoord",mapping.uv);
+        }
+        if(mapping.uv<0||mapping.uv>2)throw std::runtime_error("GLB: texture coordinates above TEXCOORD_2 are unsupported.");
         const auto& texture=document_.at("textures").at(info.at("index").get<std::size_t>());
         material.images.at(slot)=images_.at(texture.at("source").get<std::size_t>());
         if(texture.contains("sampler")) {
             const auto& sampler=document_.at("samplers").at(texture.at("sampler").get<std::size_t>());
-            if(sampler.value("wrapS",10497)!=10497||sampler.value("wrapT",10497)!=10497)throw std::runtime_error("GLB: non-repeat sampler unsupported.");
+            mapping.wrapS=sampler.value("wrapS",10497);mapping.wrapT=sampler.value("wrapT",10497);mapping.minFilter=sampler.value("minFilter",9987);mapping.magFilter=sampler.value("magFilter",9729);
+            for(auto wrap:{mapping.wrapS,mapping.wrapT})if(wrap!=10497&&wrap!=33071&&wrap!=33648)throw std::runtime_error("GLB: invalid sampler addressing.");
         }
     }
+
     static void append(ModelData& target,const ModelData& source,const glm::mat4& matrix) {
         const auto base=static_cast<std::uint32_t>(target.vertices.size());
         const auto normal=glm::transpose(glm::inverse(glm::mat3(matrix)));
-        for(auto v:source.vertices){v.position=glm::vec3(matrix*glm::vec4(v.position,1));v.normal=glm::normalize(normal*v.normal);target.vertices.push_back(v);}
+        for(auto v:source.vertices){v.position=glm::vec3(matrix*glm::vec4(v.position,1));v.normal=glm::normalize(normal*v.normal);v.tangent=glm::vec4(glm::mat3(matrix)*glm::vec3(v.tangent),v.tangent.w*(glm::determinant(glm::mat3(matrix))<0?-1.f:1.f));target.vertices.push_back(v);}
         const bool mirror=glm::determinant(glm::mat3(matrix))<0;
         for(std::size_t i=0;i<source.indices.size();i+=3){target.indices.push_back(base+source.indices[i]);target.indices.push_back(base+source.indices[i+(mirror?2:1)]);target.indices.push_back(base+source.indices[i+(mirror?1:2)]);}
     }
@@ -80,26 +89,53 @@ private:
             if(length>bytes_.size()-offset)throw std::runtime_error("Truncated GLB chunk.");
             if(type==0x4e4f534a)document_=Json::parse(bytes_.begin()+offset,bytes_.begin()+offset+length);
             else if(type==0x004e4942)binary_={bytes_.data()+offset,length};offset+=length;}
-        if(binary_.empty()||document_.at("asset").at("version")!="2.0"||!document_.value("extensionsRequired",Json::array()).empty()||!document_.value("skins",Json::array()).empty())throw std::runtime_error("Unsupported GLB version, extension or skin.");
+        if(binary_.empty()||document_.at("asset").at("version")!="2.0"||!document_.value("skins",Json::array()).empty())throw std::runtime_error("Unsupported GLB version, extension or skin.");
+        const std::array<std::string_view,17> supported={"KHR_materials_clearcoat","KHR_materials_sheen","KHR_materials_specular","KHR_materials_anisotropy","KHR_materials_iridescence","KHR_materials_transmission","KHR_materials_volume","KHR_materials_ior","KHR_materials_dispersion","KHR_materials_diffuse_transmission","KHR_materials_emissive_strength","KHR_materials_retroreflection","KHR_materials_unlit","KHR_texture_transform","KHR_materials_variants","KHR_animation_pointer","KHR_lights_punctual"};
+        for(const auto& required:document_.value("extensionsRequired",Json::array()))if(std::find(supported.begin(),supported.end(),required.get<std::string>())==supported.end())throw std::runtime_error("GLB: unsupported required extension: "+required.get<std::string>());
         for(const auto& image:document_.value("images",Json::array())) {
             if(!image.contains("bufferView")||(image.value("mimeType","")!="image/png"&&image.value("mimeType","")!="image/jpeg"))throw std::runtime_error("GLB requires embedded PNG/JPEG images.");
             auto data=view(image.at("bufferView"));images_.push_back(std::make_shared<const std::vector<std::uint8_t>>(data.begin(),data.end()));
         }
         for(const auto& source:document_.value("materials",Json::array())) {
-            if(source.value("alphaMode","OPAQUE")!="OPAQUE")throw std::runtime_error("GLB transparent materials are not supported by this opaque renderer.");
+
             MaterialSettings m;
             const auto sourceId=std::filesystem::absolute(path).lexically_normal().generic_u8string();
             m.id="imported:"+std::string(reinterpret_cast<const char*>(sourceId.data()),sourceId.size())+"#"+std::to_string(materials_.size());
             m.name=source.value("name","GLB Material");m.doubleSided=source.value("doubleSided",false);
+            const auto alpha=source.value("alphaMode","OPAQUE");if(alpha!="OPAQUE"&&alpha!="MASK"&&alpha!="BLEND")throw std::runtime_error("GLB: invalid alpha mode.");
+            m.alphaMode=alpha=="MASK"?1:alpha=="BLEND"?2:0;m.alphaCutoff=source.value("alphaCutoff",.5f);
             const auto pbr=source.value("pbrMetallicRoughness",Json::object());auto color=pbr.value("baseColorFactor",std::vector<float>{1,1,1,1});
-            if(color.size()!=4)throw std::runtime_error("GLB invalid base color.");colors_.push_back(srgb({color[0],color[1],color[2]}));
+            if(color.size()!=4)throw std::runtime_error("GLB invalid base color.");colors_.push_back(srgb({color[0],color[1],color[2]}));m.opacity=color[3];
             m.metallic=pbr.value("metallicFactor",1.f);m.roughness=pbr.value("roughnessFactor",1.f);
             texture(pbr.value("baseColorTexture",Json::object()),m,0);
-            texture(pbr.value("metallicRoughnessTexture",Json::object()),m,2);m.images[3]=m.images[2];m.metallicChannel=2;m.roughnessChannel=1;
+            texture(pbr.value("metallicRoughnessTexture",Json::object()),m,2);m.images[3]=m.images[2];m.mappings[3]=m.mappings[2];m.metallicChannel=2;m.roughnessChannel=1;
             const auto normal=source.value("normalTexture",Json::object());texture(normal,m,1);m.normalScale=normal.value("scale",1.f);
             const auto ao=source.value("occlusionTexture",Json::object());texture(ao,m,4);m.aoStrength=ao.value("strength",1.f);
             texture(source.value("emissiveTexture",Json::object()),m,5);auto emission=source.value("emissiveFactor",std::vector<float>{0,0,0});
-            if(emission.size()!=3)throw std::runtime_error("GLB invalid emission.");m.emissiveColor=srgb({emission[0],emission[1],emission[2]});m.emissiveStrength=1;materials_.push_back(m);
+            if(emission.size()!=3)throw std::runtime_error("GLB invalid emission.");m.emissiveColor=srgb({emission[0],emission[1],emission[2]});m.emissiveStrength=1;
+            const auto extensions=source.value("extensions",Json::object());
+            const auto scalar=[&](const Json& e,const char* key,float fallback){const float value=e.value(key,fallback);if(!std::isfinite(value)||value<0)throw std::runtime_error(std::string("GLB: invalid material parameter ")+key);return value;};
+            const auto colorValue=[&](const Json& e,const char* key,glm::vec3 fallback){auto v=e.value(key,std::vector<float>{fallback.x,fallback.y,fallback.z});if(v.size()!=3)throw std::runtime_error("GLB: invalid extension color.");for(float x:v)if(!std::isfinite(x)||x<0)throw std::runtime_error("GLB: invalid extension color.");return glm::vec3(v[0],v[1],v[2]);};
+            auto e=extensions.value("KHR_materials_clearcoat",Json::object());m.clearcoat=scalar(e,"clearcoatFactor",0);m.clearcoatRoughness=scalar(e,"clearcoatRoughnessFactor",0);texture(e.value("clearcoatTexture",Json::object()),m,6);texture(e.value("clearcoatRoughnessTexture",Json::object()),m,7);texture(e.value("clearcoatNormalTexture",Json::object()),m,8);m.clearcoatNormalScale=e.value("clearcoatNormalTexture",Json::object()).value("scale",1.f);
+            e=extensions.value("KHR_materials_sheen",Json::object());m.sheenColor=colorValue(e,"sheenColorFactor",glm::vec3(0));m.sheenRoughness=scalar(e,"sheenRoughnessFactor",0);texture(e.value("sheenColorTexture",Json::object()),m,9);texture(e.value("sheenRoughnessTexture",Json::object()),m,10);
+            e=extensions.value("KHR_materials_specular",Json::object());m.specularFactor=scalar(e,"specularFactor",1);m.specularColor=colorValue(e,"specularColorFactor",glm::vec3(1));texture(e.value("specularTexture",Json::object()),m,11);texture(e.value("specularColorTexture",Json::object()),m,12);
+            e=extensions.value("KHR_materials_anisotropy",Json::object());m.anisotropy=scalar(e,"anisotropyStrength",0);m.anisotropyRotation=e.value("anisotropyRotation",0.f);texture(e.value("anisotropyTexture",Json::object()),m,13);
+            e=extensions.value("KHR_materials_iridescence",Json::object());m.iridescence=scalar(e,"iridescenceFactor",0);m.iridescenceIor=scalar(e,"iridescenceIor",1.3f);m.iridescenceThicknessMin=scalar(e,"iridescenceThicknessMinimum",100);m.iridescenceThicknessMax=scalar(e,"iridescenceThicknessMaximum",400);texture(e.value("iridescenceTexture",Json::object()),m,14);texture(e.value("iridescenceThicknessTexture",Json::object()),m,15);
+            e=extensions.value("KHR_materials_transmission",Json::object());m.transmission=scalar(e,"transmissionFactor",0);texture(e.value("transmissionTexture",Json::object()),m,16);
+            e=extensions.value("KHR_materials_volume",Json::object());m.thickness=scalar(e,"thicknessFactor",0);m.attenuationDistance=scalar(e,"attenuationDistance",0);m.attenuationColor=colorValue(e,"attenuationColor",glm::vec3(1));texture(e.value("thicknessTexture",Json::object()),m,17);
+            m.ior=scalar(extensions.value("KHR_materials_ior",Json::object()),"ior",1.5f);m.dispersion=scalar(extensions.value("KHR_materials_dispersion",Json::object()),"dispersion",0);
+            e=extensions.value("KHR_materials_diffuse_transmission",Json::object());m.diffuseTransmission=scalar(e,"diffuseTransmissionFactor",0);m.diffuseTransmissionColor=colorValue(e,"diffuseTransmissionColorFactor",glm::vec3(1));texture(e.value("diffuseTransmissionTexture",Json::object()),m,18);texture(e.value("diffuseTransmissionColorTexture",Json::object()),m,19);
+            e=extensions.value("KHR_materials_retroreflection",Json::object());m.retroreflection=scalar(e,"retroreflectionFactor",0);texture(e.value("retroreflectionTexture",Json::object()),m,20);
+            m.emissiveStrength=scalar(extensions.value("KHR_materials_emissive_strength",Json::object()),"emissiveStrength",1);m.unlit=extensions.contains("KHR_materials_unlit");
+            materials_.push_back(std::move(m));
+        }
+        for(const auto& animation:document_.value("animations",Json::array()))for(const auto& channel:animation.value("channels",Json::array())) {
+            const auto target=channel.value("target",Json::object());const auto extension=target.value("extensions",Json::object()).value("KHR_animation_pointer",Json::object());const auto pointer=extension.value("pointer",std::string{});
+            if(!pointer.starts_with("/materials/")||!pointer.ends_with("/rotation"))continue;
+            const auto separator=pointer.find('/',11);if(separator==std::string::npos)continue;const auto material=std::stoul(pointer.substr(11,separator-11));
+            const int slot=pointer.find("/normalTexture/")!=std::string::npos?1:pointer.find("/thicknessTexture/")!=std::string::npos?17:-1;if(slot<0)continue;
+            const auto& sampler=animation.at("samplers").at(channel.at("sampler").get<std::size_t>());if(sampler.value("interpolation","LINEAR")!="LINEAR")throw std::runtime_error("GLB: unsupported material animation interpolation.");
+            auto track=std::make_shared<TextureRotationAnimation>();track->times=floats(sampler.at("input"),1);track->values=floats(sampler.at("output"),1);if(track->times.empty()||track->times.size()!=track->values.size()||!std::is_sorted(track->times.begin(),track->times.end()))throw std::runtime_error("GLB: invalid material animation.");materials_.at(material).mappings.at(slot).animation=std::move(track);
         }
         ModelData result;std::vector<bool> visiting(document_.at("nodes").size());
         std::function<void(std::size_t,glm::mat4,int,bool)> visit=[&](std::size_t id,glm::mat4 parent,int owner,bool collisionParent){
@@ -108,7 +144,14 @@ private:
             if(node.contains("matrix")){auto v=node.at("matrix").get<std::vector<float>>();if(v.size()!=16)throw std::runtime_error("Invalid GLB matrix.");std::memcpy(&local[0][0],v.data(),64);}
             else {auto t=node.value("translation",std::vector<float>{0,0,0}),q=node.value("rotation",std::vector<float>{0,0,0,1}),scale=node.value("scale",std::vector<float>{1,1,1});
                 if(t.size()!=3||q.size()!=4||scale.size()!=3)throw std::runtime_error("Invalid GLB transform.");local=glm::translate(glm::mat4{1},glm::vec3(t[0],t[1],t[2]))*glm::mat4_cast(glm::quat(q[3],q[0],q[1],q[2]));local=glm::scale(local,glm::vec3(scale[0],scale[1],scale[2]));}
-            const auto world=parent*local;if(std::abs(glm::determinant(glm::mat3(world)))<1e-8)throw std::runtime_error("Singular GLB node transform.");
+            const auto world=parent*local;
+            auto basis=glm::mat3(world);
+            for(int axis=0;axis<3;++axis) {
+                const float length=glm::length(basis[axis]);
+                if(!std::isfinite(length)||length<=0)throw std::runtime_error("Singular GLB node transform.");
+                basis[axis]/=length;
+            }
+            if(std::abs(glm::determinant(basis))<1e-8)throw std::runtime_error("Singular GLB node transform.");
             const bool proxy=collisionParent||node.value("name",std::string{}).starts_with("COL_");
             if(proxy&&node.contains("mesh")) {
                 if(owner<0)throw std::runtime_error("GLB: COL_ proxy must be parented under its visible mesh node.");
@@ -130,12 +173,20 @@ private:
                 n.extras=node.value("extras",Json::object());
                 auto index=result.nodes.size();
                 for(const auto& primitive:document_.at("meshes").at(node.at("mesh").get<std::size_t>()).at("primitives")) {
-                    if(primitive.value("mode",4)!=4||primitive.contains("extensions"))throw std::runtime_error("GLB requires uncompressed triangles.");
-                    const auto& attributes=primitive.at("attributes");auto positions=floats(attributes.at("POSITION"),3),normals=floats(attributes.at("NORMAL"),3),uvs=floats(attributes.at("TEXCOORD_0"),2);
-                    if(normals.size()!=positions.size()||uvs.size()/2!=positions.size()/3)throw std::runtime_error("GLB vertex attribute count mismatch.");
-                    auto mesh=std::make_shared<ModelData>();for(std::size_t i=0;i<positions.size()/3;++i)mesh->vertices.push_back({{positions[i*3],positions[i*3+1],positions[i*3+2]},{normals[i*3],normals[i*3+1],normals[i*3+2]},{uvs[i*2],uvs[i*2+1]}});
-                    mesh->indices=indices(primitive.at("indices"),mesh->vertices.size());const auto material=primitive.at("material").get<std::size_t>();
-                    result.parts.push_back({mesh,materials_.at(material),colors_.at(material),world,index});append(*n.mesh,*mesh,glm::mat4{1});append(result,*mesh,world);
+                    if(primitive.value("mode",4)!=4)throw std::runtime_error("GLB requires triangles.");
+                    if(primitive.contains("extensions"))for(auto it=primitive.at("extensions").begin();it!=primitive.at("extensions").end();++it)if(it.key()!="KHR_materials_variants")throw std::runtime_error("GLB requires uncompressed triangles.");
+                    const auto& attributes=primitive.at("attributes");auto positions=floats(attributes.at("POSITION"),3),normals=floats(attributes.at("NORMAL"),3);
+                    const auto count=positions.size()/3;
+                    const auto optional=[&](const char* key,int components){auto v=attributes.contains(key)?floats(attributes.at(key),components):std::vector<float>(count*components,0);if(v.size()!=count*components)throw std::runtime_error("GLB vertex attribute count mismatch.");return v;};
+                    auto uv=optional("TEXCOORD_0",2),uv1=optional("TEXCOORD_1",2),uv2=optional("TEXCOORD_2",2),tangent=optional("TANGENT",4);
+                    std::vector<float> color;int colorComponents=4;if(attributes.contains("COLOR_0")){const auto& accessor=document_.at("accessors").at(attributes.at("COLOR_0").get<std::size_t>());colorComponents=accessor.at("type")=="VEC3"?3:4;color=floats(attributes.at("COLOR_0"),colorComponents);if(color.size()!=count*colorComponents)throw std::runtime_error("GLB vertex color count mismatch.");}
+                    if(normals.size()!=positions.size())throw std::runtime_error("GLB normal count mismatch.");
+                    auto mesh=std::make_shared<ModelData>();for(std::size_t i=0;i<count;++i){Vertex v;v.position={positions[i*3],positions[i*3+1],positions[i*3+2]};v.normal={normals[i*3],normals[i*3+1],normals[i*3+2]};v.texCoord={uv[i*2],uv[i*2+1]};v.texCoord1={uv1[i*2],uv1[i*2+1]};v.texCoord2={uv2[i*2],uv2[i*2+1]};v.tangent={tangent[i*4],tangent[i*4+1],tangent[i*4+2],tangent[i*4+3]};if(!color.empty())v.color={color[i*colorComponents],color[i*colorComponents+1],color[i*colorComponents+2],colorComponents==4?color[i*colorComponents+3]:1.f};mesh->vertices.push_back(v);}
+                    if(primitive.contains("indices"))mesh->indices=indices(primitive.at("indices"),mesh->vertices.size());else {if(count%3)throw std::runtime_error("GLB invalid triangle count.");for(std::size_t i=0;i<count;++i)mesh->indices.push_back(static_cast<std::uint32_t>(i));}
+                    const auto material=primitive.at("material").get<std::size_t>();
+                    result.parts.push_back({mesh,materials_.at(material),colors_.at(material),world,index});
+                    const auto variants=primitive.value("extensions",Json::object()).value("KHR_materials_variants",Json::object());
+                    for(const auto& mapping:variants.value("mappings",Json::array()))for(const auto& variant:mapping.at("variants")){const auto name=document_.at("extensions").at("KHR_materials_variants").at("variants").at(variant.get<std::size_t>()).at("name").get<std::string>();const auto mat=mapping.at("material").get<std::size_t>();result.parts.back().variants.push_back({name,materials_.at(mat),colors_.at(mat)});}append(*n.mesh,*mesh,glm::mat4{1});append(result,*mesh,world);
                 }
                 owner=static_cast<int>(result.nodes.size());result.nodes.push_back(std::move(n));
             }

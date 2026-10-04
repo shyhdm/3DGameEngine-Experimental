@@ -72,6 +72,11 @@ ENGINE_GL_FUNCTION(void, Uniform4fv, GLint, GLsizei, const GLfloat*);
 ENGINE_GL_FUNCTION(void, UniformMatrix4fv, GLint, GLsizei, GLboolean, const GLfloat*);
 ENGINE_GL_FUNCTION(void, ActiveTexture, GLenum);
 ENGINE_GL_FUNCTION(void, GenerateMipmap, GLenum);
+ENGINE_GL_FUNCTION(void, BlendFuncSeparate, GLenum, GLenum, GLenum, GLenum);
+ENGINE_GL_FUNCTION(void, GenSamplers, GLsizei, GLuint*);
+ENGINE_GL_FUNCTION(void, DeleteSamplers, GLsizei, const GLuint*);
+ENGINE_GL_FUNCTION(void, BindSampler, GLuint, GLuint);
+ENGINE_GL_FUNCTION(void, SamplerParameteri, GLuint, GLenum, GLint);
 ENGINE_GL_FUNCTION(void, GenFramebuffers, GLsizei, GLuint*);
 ENGINE_GL_FUNCTION(void, DeleteFramebuffers, GLsizei, const GLuint*);
 ENGINE_GL_FUNCTION(void, BindFramebuffer, GLenum, GLuint);
@@ -117,6 +122,7 @@ inline void initialize() {
     ENGINE_LOAD(UseProgram); ENGINE_LOAD(GetUniformLocation); ENGINE_LOAD(Uniform1i);
     ENGINE_LOAD(Uniform1f); ENGINE_LOAD(Uniform2fv); ENGINE_LOAD(Uniform3fv); ENGINE_LOAD(Uniform4fv);
     ENGINE_LOAD(UniformMatrix4fv); ENGINE_LOAD(ActiveTexture); ENGINE_LOAD(GenerateMipmap);
+    ENGINE_LOAD(BlendFuncSeparate);ENGINE_LOAD(GenSamplers);ENGINE_LOAD(DeleteSamplers);ENGINE_LOAD(BindSampler);ENGINE_LOAD(SamplerParameteri);
     ENGINE_LOAD(GenFramebuffers); ENGINE_LOAD(DeleteFramebuffers); ENGINE_LOAD(BindFramebuffer);
     ENGINE_LOAD(FramebufferTexture2D); ENGINE_LOAD(CheckFramebufferStatus);
 #undef ENGINE_LOAD

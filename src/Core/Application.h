@@ -89,6 +89,7 @@ public:
                         scene.setMouseTool(debugPanel_.mouseTool(),showDebug_);
                         scene.setMouseOptions(debugPanel_.mouseOptions());
                         scene.setDebugOptions(debugPanel_.wireframe(),debugPanel_.paused());
+                        scene.setShowIcons(debugPanel_.showIcons());
                         scene.setRenderSettings(debugPanel_.renderSettings());
                         scene.configurePhysics(debugPanel_.physicsSettings());
                         updateSceneCamera(scene,dt);

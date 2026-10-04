@@ -3,6 +3,7 @@
 #include <lua.hpp>
 #include <algorithm>
 #include <cmath>
+#include <chrono>
 #include <fstream>
 #include <iterator>
 #include <memory>
@@ -32,10 +33,38 @@ public:
         map("aoTexture",value.aoTexture);map("emissiveTexture",value.emissiveTexture);
         value.metallic=number(L,"metallic",value.metallic,0,1);
         value.roughness=number(L,"roughness",value.roughness,0,1);
+        value.clearcoat=number(L,"clearcoat",value.clearcoat,0,1);
+        value.clearcoatRoughness=number(L,"clearcoatRoughness",value.clearcoatRoughness,0,1);
         value.normalScale=number(L,"normalScale",value.normalScale,0,4);
         value.aoStrength=number(L,"aoStrength",value.aoStrength,0,1);
         value.emissiveStrength=number(L,"emissiveStrength",value.emissiveStrength,0,1000);
         vector(L,"emissiveColor",&value.emissiveColor.x,3,0,1);
+        value.clearcoatNormalScale=number(L,"clearcoatNormalScale",value.clearcoatNormalScale,0,4);
+        value.opacity=number(L,"opacity",value.opacity,0,1);
+        value.alphaCutoff=number(L,"alphaCutoff",value.alphaCutoff,0,1);
+        value.sheenRoughness=number(L,"sheenRoughness",value.sheenRoughness,0,1);
+        value.specularFactor=number(L,"specularFactor",value.specularFactor,0,1);
+        value.anisotropy=number(L,"anisotropy",value.anisotropy,0,1);
+        value.anisotropyRotation=number(L,"anisotropyRotation",value.anisotropyRotation,-10000,10000);
+        value.iridescence=number(L,"iridescence",value.iridescence,0,1);
+        value.iridescenceIor=number(L,"iridescenceIor",value.iridescenceIor,1,3);
+        value.iridescenceThicknessMin=number(L,"iridescenceThicknessMin",value.iridescenceThicknessMin,0,10000);
+        value.iridescenceThicknessMax=number(L,"iridescenceThicknessMax",value.iridescenceThicknessMax,0,10000);
+        value.transmission=number(L,"transmission",value.transmission,0,1);
+        value.ior=number(L,"ior",value.ior,1,3);
+        value.thickness=number(L,"thickness",value.thickness,0,10000);
+        value.attenuationDistance=number(L,"attenuationDistance",value.attenuationDistance,0,1000000000.0);
+        value.dispersion=number(L,"dispersion",value.dispersion,0,10);
+        value.diffuseTransmission=number(L,"diffuseTransmission",value.diffuseTransmission,0,1);
+        value.retroreflection=number(L,"retroreflection",value.retroreflection,0,1);
+        vector(L,"sheenColor",&value.sheenColor.x,3,0,1);
+        vector(L,"specularColor",&value.specularColor.x,3,0,1000);
+        vector(L,"attenuationColor",&value.attenuationColor.x,3,0,1);
+        vector(L,"diffuseTransmissionColor",&value.diffuseTransmissionColor.x,3,0,1);
+        const auto mode=string(L,"alphaMode",value.alphaMode==1?"MASK":value.alphaMode==2?"BLEND":"OPAQUE");if(mode!="OPAQUE"&&mode!="MASK"&&mode!="BLEND")throw std::runtime_error("Invalid alphaMode");value.alphaMode=mode=="MASK"?1:mode=="BLEND"?2:0;
+        lua_getfield(L,-1,"unlit");if(!lua_isnil(L,-1)){if(!lua_isboolean(L,-1))throw std::runtime_error("unlit must be boolean");value.unlit=lua_toboolean(L,-1)!=0;}lua_pop(L,1);
+        lua_getfield(L,-1,"doubleSided");if(!lua_isnil(L,-1)){if(!lua_isboolean(L,-1))throw std::runtime_error("doubleSided must be boolean");value.doubleSided=lua_toboolean(L,-1)!=0;}lua_pop(L,1);
+        for(std::size_t slot=6;slot<materialMapCount;++slot)map(materialMapNames[slot],value.extraTextures[slot-6]);
     }
     static const std::vector<MaterialDefinition>& all() { return definitions_; }
     static const MaterialDefinition* find(std::string_view name,const std::vector<MaterialDefinition>& values) {
@@ -57,14 +86,23 @@ public:
         }
         if(!lua_istable(L,-1)) throw std::runtime_error("Materials.lua must return a table.");
         std::vector<MaterialDefinition> values;
+        const auto count=lua_rawlen(L,-1);
         lua_pushnil(L);
         while(lua_next(L,-2)) {
-            if(lua_type(L,-2)!=LUA_TSTRING || !lua_istable(L,-1)) throw std::runtime_error("Materials must be named tables.");
+            if(!lua_isinteger(L,-2)||lua_tointeger(L,-2)<1||static_cast<lua_Unsigned>(lua_tointeger(L,-2))>count)
+                throw std::runtime_error("Materials.lua must return an ordered list.");
+            lua_pop(L,1);
+        }
+        for(std::size_t index=1;index<=count;++index) {
+            lua_rawgeti(L,-1,static_cast<lua_Integer>(index));
+            if(!lua_istable(L,-1))throw std::runtime_error("Each material list entry must be a table.");
             MaterialDefinition entry;
-            std::size_t size=0;const char* key=lua_tolstring(L,-2,&size);entry.settings.name.assign(key,size);
             try {
+                entry.settings.name=string(L,"name","");
                 if(entry.settings.name.empty() || entry.settings.name.find('\0')!=std::string::npos || entry.settings.name.find("##")!=std::string::npos)
                     throw std::runtime_error("Invalid material name.");
+                if(std::any_of(values.begin(),values.end(),[&](const auto& value){return value.settings.name==entry.settings.name;}))
+                    throw std::runtime_error("Duplicate material name: "+entry.settings.name);
                 entry.settings.id=string(L,"id","");
                 if(entry.settings.id.empty() || entry.settings.id.find("##")!=std::string::npos)
                     throw std::runtime_error("Material requires a non-empty stable id.");
@@ -82,7 +120,6 @@ public:
             values.push_back(std::move(entry));lua_pop(L,1);
         }
         if(values.empty()) throw std::runtime_error("Materials.lua contains no materials.");
-        std::sort(values.begin(),values.end(),[](const auto& a,const auto& b){return a.settings.name<b.settings.name;});
         return values;
     }
 private:
@@ -121,25 +158,76 @@ private:
 // GPU 资源由渲染器拥有和释放，同一贴图在同一渲染器中只加载一次。
 class MaterialTextures final {
 public:
-    void apply(Material& material,const MaterialSettings& settings,const glm::vec3& color) {
-        const auto map=[&](const char* sampler,const char* enabled,const std::filesystem::path& path,unsigned unit,std::size_t slot) {
-            material.set(enabled,!path.empty()||bool(settings.images[slot]));
-            if(settings.images[slot]) material.setTexture(sampler,get(settings.images[slot]),unit);
-            else if(path.empty()) material.clearTexture(sampler);
-            else material.setTexture(sampler,get(path),unit);
-        };
-        map("baseTexture","hasBaseTexture",settings.texture,0,0);
-        map("normalTexture","hasNormalTexture",settings.normalTexture,2,1);
-        map("metallicTexture","hasMetallicTexture",settings.metallicTexture,3,2);
-        map("roughnessTexture","hasRoughnessTexture",settings.roughnessTexture,4,3);
-        map("aoTexture","hasAoTexture",settings.aoTexture,5,4);
-        map("emissiveTexture","hasEmissiveTexture",settings.emissiveTexture,6,5);
-        material.set("metallicChannel",settings.metallicChannel);material.set("roughnessChannel",settings.roughnessChannel);
+    ~MaterialTextures(){for(const auto& [key,id]:samplers_)gl::DeleteSamplers(1,&id);}
+    void apply(Material& material,const MaterialSettings& settings,const glm::vec3& color,bool pbr=true) {
+        if(!pbr&&material.usesPbr()) {
+            for(const char* name:{"metallic","roughness","clearcoat","clearcoatRoughness","clearcoatNormalScale","sheenRoughness","specularFactor","anisotropy","anisotropyRotation","iridescence","iridescenceIor","iridescenceThicknessMin","iridescenceThicknessMax","transmission","ior","thickness","attenuationDistance","dispersion","diffuseTransmission","retroreflection","sheenColor","specularColor","attenuationColor","diffuseTransmissionColor","metallicChannel","roughnessChannel"})material.clearUniform(name);
+            for(std::size_t slot=2;slot<materialMapCount;++slot)if(slot!=4&&slot!=5) {
+                material.clearTexture(materialMapNames[slot]);
+                const auto index="["+std::to_string(slot)+"]";
+                for(const char* prefix:{"hasMap","mapCoord","mapTransform","mapRotation"})material.clearUniform(std::string(prefix)+index);
+            }
+        }
+        material.setLitPass(pbr&&settings.advanced(),pbr);
+        const std::array<const std::filesystem::path*,6> paths={&settings.texture,&settings.normalTexture,&settings.metallicTexture,&settings.roughnessTexture,&settings.aoTexture,&settings.emissiveTexture};
+        for(std::size_t slot=0;slot<(pbr?materialMapCount:6);++slot) {
+            if(!pbr&&(slot==2||slot==3))continue;
+            const auto& path=slot<6?*paths[slot]:settings.extraTextures[slot-6];
+            const bool enabled=!path.empty()||bool(settings.images[slot]);
+            material.set("hasMap["+std::to_string(slot)+"]",enabled);
+            if(!enabled){material.clearTexture(materialMapNames[slot]);continue;}
+            const auto unit=slot==0?0:slot<6?static_cast<unsigned>(slot+1):static_cast<unsigned>(slot+4);
+            const auto& mapping=settings.mappings[slot];
+            material.setTexture(materialMapNames[slot],settings.images[slot]?get(settings.images[slot]):get(path),unit,sampler(mapping));
+            const auto index="["+std::to_string(slot)+"]";
+            material.set("mapCoord"+index,mapping.uv);
+            material.set("mapTransform"+index,glm::vec4(mapping.offset,mapping.scale));
+            float rotation=mapping.rotation;
+            if(mapping.animation&&!mapping.animation->times.empty()) {
+                const auto& a=*mapping.animation;const float duration=a.times.back();
+                const float t=duration>0?std::fmod(std::chrono::duration<float>(std::chrono::steady_clock::now()-animationStart_).count(),duration):0;
+                const auto upper=std::upper_bound(a.times.begin(),a.times.end(),t);const auto next=std::min(static_cast<std::size_t>(upper-a.times.begin()),a.times.size()-1);const auto previous=next?next-1:0;
+                const float delta=a.times[next]-a.times[previous];rotation=glm::mix(a.values[previous],a.values[next],delta>0?(t-a.times[previous])/delta:0.f);
+            }
+            material.set("mapRotation"+index,rotation);
+        }
+        material.set("hasBaseTexture",!settings.texture.empty()||bool(settings.images[0]));
+        material.set("hasNormalTexture",!settings.normalTexture.empty()||bool(settings.images[1]));
+        material.set("hasMetallicTexture",pbr&&(!settings.metallicTexture.empty()||bool(settings.images[2])));
+        material.set("hasRoughnessTexture",pbr&&(!settings.roughnessTexture.empty()||bool(settings.images[3])));
+        material.set("hasAoTexture",!settings.aoTexture.empty()||bool(settings.images[4]));
+        material.set("hasEmissiveTexture",!settings.emissiveTexture.empty()||bool(settings.images[5]));
+
         material.set("materialColor",color);
-        material.set("metallic",settings.metallic);material.set("roughness",settings.roughness);
         material.set("ambientStrength",settings.ambient);material.set("diffuseStrength",settings.diffuse);
         material.set("normalScale",settings.normalScale);material.set("aoStrength",settings.aoStrength);
         material.set("emissiveColor",settings.emissiveColor);material.set("emissiveStrength",settings.emissiveStrength);
+        material.set("opacity",settings.opacity);material.set("alphaCutoff",settings.alphaCutoff);
+        material.set("alphaMode",settings.alphaMode);material.set("unlit",settings.unlit);
+        if(!pbr)return;
+        material.set("metallicChannel",settings.metallicChannel);material.set("roughnessChannel",settings.roughnessChannel);
+        material.set("metallic",settings.metallic);material.set("roughness",settings.roughness);
+        material.set("clearcoat",settings.clearcoat);material.set("clearcoatRoughness",settings.clearcoatRoughness);
+        material.set("clearcoatNormalScale",settings.clearcoatNormalScale);
+        material.set("sheenRoughness",settings.sheenRoughness);
+        material.set("specularFactor",settings.specularFactor);
+        material.set("anisotropy",settings.anisotropy);
+        material.set("anisotropyRotation",settings.anisotropyRotation);
+        material.set("iridescence",settings.iridescence);
+        material.set("iridescenceIor",settings.iridescenceIor);
+        material.set("iridescenceThicknessMin",settings.iridescenceThicknessMin);
+        material.set("iridescenceThicknessMax",settings.iridescenceThicknessMax);
+        material.set("transmission",settings.transmission);
+        material.set("ior",settings.ior);
+        material.set("thickness",settings.thickness);
+        material.set("attenuationDistance",settings.attenuationDistance);
+        material.set("dispersion",settings.dispersion);
+        material.set("diffuseTransmission",settings.diffuseTransmission);
+        material.set("retroreflection",settings.retroreflection);
+        material.set("sheenColor",settings.sheenColor);
+        material.set("specularColor",settings.specularColor);
+        material.set("attenuationColor",settings.attenuationColor);
+        material.set("diffuseTransmissionColor",settings.diffuseTransmissionColor);
     }
     const Texture& get(const std::shared_ptr<const std::vector<std::uint8_t>>& data) {
         auto it=embedded_.find(data);if(it!=embedded_.end())return *it->second;
@@ -152,6 +240,13 @@ public:
         auto* result=texture.get();textures_.emplace(path,std::move(texture));return *result;
     }
 private:
+    std::chrono::steady_clock::time_point animationStart_=std::chrono::steady_clock::now();
+    std::map<std::array<int,4>,GLuint> samplers_;
+    GLuint sampler(const MaterialMapping& mapping) {
+        const std::array<int,4> key={mapping.wrapS,mapping.wrapT,mapping.minFilter,mapping.magFilter};
+        if(auto it=samplers_.find(key);it!=samplers_.end())return it->second;
+        GLuint id=0;gl::GenSamplers(1,&id);gl::SamplerParameteri(id,GL_TEXTURE_WRAP_S,key[0]);gl::SamplerParameteri(id,GL_TEXTURE_WRAP_T,key[1]);gl::SamplerParameteri(id,GL_TEXTURE_MIN_FILTER,key[2]);gl::SamplerParameteri(id,GL_TEXTURE_MAG_FILTER,key[3]);samplers_.emplace(key,id);return id;
+    }
     std::map<std::filesystem::path,std::unique_ptr<Texture>> textures_;
     std::map<std::shared_ptr<const std::vector<std::uint8_t>>,std::unique_ptr<Texture>,std::owner_less<std::shared_ptr<const std::vector<std::uint8_t>>>> embedded_;
 };

@@ -83,6 +83,7 @@ public:
         {
             gl::ActiveTexture(0x84C2 + i);
             glBindTexture(GL_TEXTURE_2D, textures[i]);
+            gl::BindSampler(2+i,0);
         }
         gl::BindVertexArray(vao);
         {DrawCalls::Scope compositeScope(std::nullopt,"Composite",{},"Fullscreen");glDrawArrays(GL_TRIANGLES, 0, 3);}
@@ -94,7 +95,7 @@ private:
 
     struct State
     {
-        GLint draw = 0, read = 0, viewport[4] = {}, depthFunc = 0, program = 0, vao = 0, activeTexture = 0, bindings[3] = {};
+        GLint draw = 0, read = 0, viewport[4] = {}, depthFunc = 0, program = 0, vao = 0, activeTexture = 0, bindings[3] = {}, samplers[3] = {};
         GLint polygonMode[2]{};
         GLboolean depthWrite = GL_TRUE, colorWrite[4] = {};
         GLfloat clearColor[4] = {};
@@ -117,6 +118,7 @@ private:
             {
                 gl::ActiveTexture(0x84C2 + i);
                 glGetIntegerv(GL_TEXTURE_BINDING_2D, &bindings[i]);
+                glGetIntegerv(0x8919 /* GL_SAMPLER_BINDING */, &samplers[i]);
             }
         }
         ~State()
@@ -130,7 +132,7 @@ private:
             glClearColor(clearColor[0], clearColor[1], clearColor[2], clearColor[3]);
             glClearDepth(clearDepth);
             for (int i = 0; i < 6; ++i) { if (enabled[i]) glEnable(capabilities[i]); else glDisable(capabilities[i]); }
-            for (int i = 0; i < 3; ++i) { gl::ActiveTexture(0x84C2 + i); glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(bindings[i])); }
+            for (int i = 0; i < 3; ++i) { gl::ActiveTexture(0x84C2 + i); glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(bindings[i])); gl::BindSampler(2+i,static_cast<GLuint>(samplers[i])); }
             gl::ActiveTexture(static_cast<GLenum>(activeTexture));
             gl::UseProgram(static_cast<GLuint>(program));
             gl::BindVertexArray(static_cast<GLuint>(vao));

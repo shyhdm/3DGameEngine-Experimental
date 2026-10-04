@@ -8,6 +8,7 @@
 #include <imgui.h>
 #include <imgui_stdlib.h>
 #include <cfloat>
+#include <tuple>
 
 namespace engine {
 class PrefabPreview final {
@@ -19,8 +20,8 @@ public:
     void draw(LightingModel lighting=LightingModel::CookTorranceGGX,float exposureEV=0.76f,float environmentStrength=0.60f) {
         if(!open_)return;
         if(refresh_)refresh();
-        const auto before=checkpoint();
-        const auto cacheBefore=EditorState::prefabCache();
+        std::optional<Prefab> before;
+        EditorHistory::ValueEdit edit([&]{if(!before)before=draft_;renderDirty_=true;});
         const auto* viewport=ImGui::GetMainViewport();
         const float dpi=ImGui::GetStyle().FontScaleDpi;
         if(center_) {
@@ -74,10 +75,17 @@ public:
                                 yaw_=std::remainder(yaw_-delta.x*.009f,turn);
                                 pitch_=std::remainder(pitch_+delta.y*.009f,turn);
                             }
-                            if(ImGui::IsItemHovered()) zoom_=std::clamp(zoom_*std::exp(-ImGui::GetIO().MouseWheel*.12f),.15f,4.f);
+                            if(ImGui::IsItemHovered()&&ImGui::GetIO().MouseWheel!=0) {
+                                zoom_=std::clamp(zoom_*std::exp(-ImGui::GetIO().MouseWheel*.12f),.15f,4.f);
+                            }
                             try {
                                 const auto scale=ImGui::GetIO().DisplayFramebufferScale;
-                                const auto texture=renderer_->render(draft_,static_cast<int>(size.x*scale.x),static_cast<int>(size.y*scale.y),yaw_,pitch_,zoom_,lighting,exposureEV,environmentStrength,showGround_,wireframe_,showCollision_,!ImGui::IsAnyItemActive(),collisionOnly_);
+                                const RenderState state{std::clamp(static_cast<int>(size.x*scale.x),64,2048),std::clamp(static_cast<int>(size.y*scale.y),64,2048),yaw_,pitch_,zoom_,lighting,exposureEV,environmentStrength,showGround_,wireframe_,showCollision_,!ImGui::IsAnyItemActive(),collisionOnly_};
+                                if(renderDirty_||!rendered_||*rendered_!=state||renderer_->collisionPending()||animatedMaterial(lighting)) {
+                                    renderer_->render(draft_,std::get<0>(state),std::get<1>(state),yaw_,pitch_,zoom_,lighting,exposureEV,environmentStrength,showGround_,wireframe_,showCollision_,!ImGui::IsAnyItemActive(),collisionOnly_);
+                                    rendered_=state;renderDirty_=false;
+                                }
+                                const auto texture=renderer_->texture();
                                 ImGui::GetWindowDrawList()->AddImage(ImTextureRef(static_cast<ImTextureID>(texture)),position,ImVec2(position.x+size.x,position.y+size.y),ImVec2(0,1),ImVec2(1,0));
                             } catch(const std::exception& e) {error_="预览绘制失败，请检查模型资源。";std::fprintf(stderr,"Preview: %s\n",e.what());}
                         }
@@ -88,11 +96,11 @@ public:
                 const float footer=ImGui::GetFrameHeightWithSpacing()+ImGui::GetTextLineHeightWithSpacing()*2;
                 if(ImGui::BeginChild("PrefabParameters",ImVec2(0,std::max(40.f,ImGui::GetContentRegionAvail().y-footer)))) {
                     ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x*.60f);
-                    ImGui::InputText("名称",&draft_.name);
-                    if(ImGui::InputText("模型资源",&draft_.modelName,ImGuiInputTextFlags_EnterReturnsTrue)) refresh_=true;
+                    EditWidgets::InputText("名称",&draft_.name);
+                    EditWidgets::InputText("模型资源",&draft_.modelName);
                     if(ImGui::IsItemDeactivatedAfterEdit()) refresh_=true;
                     int modelIndex=draft_.model==ModelType::Imported?7:static_cast<int>(draft_.model);
-                    if(ImGui::Combo("模型类型",&modelIndex,"方块\0平面\0球体\0圆柱\0圆锥\0胶囊\0圆环\0导入模型\0")) {
+                    if(EditWidgets::Combo("模型类型",&modelIndex,"方块\0平面\0球体\0圆柱\0圆锥\0胶囊\0圆环\0导入模型\0")) {
                         if(modelIndex<7){draft_.modelName=Object::ModelName(static_cast<ModelType>(modelIndex));refresh_=true;}
                         else {draft_.model=ModelType::Imported;draft_.modelName="Models/";refresh_=false;error_.clear();}
                     }
@@ -104,21 +112,21 @@ public:
                     if(assembly) {
                         const char* label=selectedNode_>=0&&selectedNode_<static_cast<int>(draft_.nodePhysics.size())?draft_.imported->nodes[selectedNode_].name.c_str():"整体";
                         if(ImGui::BeginCombo("编辑对象",label)) {
-                            if(ImGui::Selectable("整体",selectedNode_<0))selectedNode_=-1;
+                            if(ImGui::Selectable("整体",selectedNode_<0)){selectedNode_=-1;}
                             for(std::size_t i=0;i<draft_.nodePhysics.size();++i) {
                                 ImGui::PushID(static_cast<int>(i));
-                                if(ImGui::Selectable(draft_.imported->nodes[i].name.c_str(),selectedNode_==static_cast<int>(i)))selectedNode_=static_cast<int>(i);
+                                if(ImGui::Selectable(draft_.imported->nodes[i].name.c_str(),selectedNode_==static_cast<int>(i))){selectedNode_=static_cast<int>(i);}
                                 ImGui::PopID();
                             }
                             ImGui::EndCombo();
                         }
                         if(selectedNode_>=static_cast<int>(draft_.nodePhysics.size()))selectedNode_=-1;
                         if(selectedNode_<0) {
-                            bool value=draft_.isStatic;if(ImGui::Checkbox("静态",&value))draft_.setStatic(value);
-                            ImGui::ColorEdit3("整体颜色",&draft_.color.x,ImGuiColorEditFlags_Float);
+                            bool value=draft_.isStatic;if(EditWidgets::Checkbox("静态",&value))draft_.setStatic(value);
+                            EditWidgets::ColorEdit3("整体颜色",&draft_.color.x,ImGuiColorEditFlags_Float);
                         } else {
                             auto& physics=draft_.nodePhysics[selectedNode_];
-                            ImGui::Checkbox("静态",&physics.isStatic);
+                            EditWidgets::Checkbox("静态",&physics.isStatic);
                             collisionOptions(physics.collision,selectedNode_);
                             PrefabPhysicsEditor::draw(physics,PrefabAssembly::hingeDescription(draft_.imported->nodes[selectedNode_],glm::vec3(1)).has_value());
                             for(std::size_t i=0;i<draft_.materialSlots.size();++i)if(draft_.imported->parts[i].node==static_cast<std::size_t>(selectedNode_)) {
@@ -131,13 +139,13 @@ public:
                         }
                     } else {
                         ImGui::BeginDisabled(draft_.groundSlab);
-                        ImGui::Checkbox("静态",&draft_.isStatic);ImGui::EndDisabled();
+                        EditWidgets::Checkbox("静态",&draft_.isStatic);ImGui::EndDisabled();
                         draft_.physics.isStatic=draft_.isStatic||draft_.groundSlab;draft_.physics.density=draft_.density;
                         PrefabPhysicsEditor::draw(draft_.physics);draft_.density=draft_.physics.density;
                         collisionOptions(draft_.physics.collision,-1);
                         if(!draft_.imported && draft_.physics.collision.mode==CollisionMode::Primitive) {
                         int collision=static_cast<int>(draft_.collision);
-                        if(ImGui::Combo("基础碰撞体",&collision,"方盒\0球体\0平面\0圆柱\0圆锥\0胶囊\0圆环\0"))draft_.collision=static_cast<BodyShape>(collision);
+                        if(EditWidgets::Combo("基础碰撞体",&collision,"方盒\0球体\0平面\0圆柱\0圆锥\0胶囊\0圆环\0"))draft_.collision=static_cast<BodyShape>(collision);
                         }
                         draft_.maxVertices=static_cast<physx::PxU16>(draft_.physics.collision.maxVertices);
                         MaterialEditor::draw(draft_.material,draft_.color,draft_.surface,lighting==LightingModel::CookTorranceGGX);
@@ -146,12 +154,18 @@ public:
                 }
                 ImGui::EndChild();
                 if(ImGui::Button("恢复默认")) {
-                    if(const auto* value=Prefab::defaults(draft_.templateId)){draft_=*value;refresh_=true;error_.clear();collisionJobs_.clear();}
+                    if(const auto* value=Prefab::defaults(draft_.templateId)){EditorHistory::touch();draft_=*value;refresh_=true;error_.clear();collisionJobs_.clear();}
                 }
                 ImGui::SameLine();
                 ImGui::BeginDisabled(collisionBusy());
                 if(ImGui::Button("保存")) {
-                    try {Prefab::save(draft_);error_="已保存到运行缓存";}
+                    try {
+                        const auto cacheBefore=EditorState::prefabCache();
+                        Prefab::save(draft_);
+                        const auto cacheAfter=EditorState::prefabCache();
+                        if(EditorState::cacheKey(cacheBefore)!=EditorState::cacheKey(cacheAfter))EditorHistory::record("prefab-cache",cacheBefore,cacheAfter,[](const auto& s){EditorState::restorePrefabCache(s);},5);
+                        error_="已保存到运行缓存";
+                    }
                     catch(const std::exception& e){error_="保存失败，请检查名称是否重复、模型路径及参数是否有效。";std::fprintf(stderr,"Save prefab: %s\n",e.what());}
                 }
                 ImGui::EndDisabled();
@@ -160,18 +174,13 @@ public:
             }
         }
         ImGui::End();
-        const auto after=checkpoint();
-        if(checkpointKey(before)!=checkpointKey(after))EditorHistory::record("prefab-preview",before,after,[this](const Checkpoint& s){
-            draft_=s.draft;selectedNode_=s.node;showGround_=s.ground;wireframe_=s.wire;showCollision_=s.collision;collisionOnly_=s.only;
-            yaw_=s.yaw;pitch_=s.pitch;zoom_=s.zoom;open_=true;refresh_=true;error_.clear();collisionJobs_.clear();
-        });
-        const auto cacheAfter=EditorState::prefabCache();
-        if(EditorState::cacheKey(cacheBefore)!=EditorState::cacheKey(cacheAfter))EditorHistory::record("prefab-cache",cacheBefore,cacheAfter,[](const auto& s){EditorState::restorePrefabCache(s);},5);
+        if(before&&EditorState::prefab(*before)!=EditorState::prefab(draft_)) {
+            EditorHistory::record("prefab-preview",*before,draft_,[this](const Prefab& prefab){
+                draft_=prefab;open_=true;refresh_=true;error_.clear();collisionJobs_.clear();
+            });
+        }
     }
 private:
-    struct Checkpoint {Prefab draft;int node;bool ground,wire,collision,only;float yaw,pitch,zoom;};
-    Checkpoint checkpoint()const{return {draft_,selectedNode_,showGround_,wireframe_,showCollision_,collisionOnly_,yaw_,pitch_,zoom_};}
-    static EditorState::Json checkpointKey(const Checkpoint& s){return EditorState::Json::array({EditorState::prefab(s.draft),s.node,s.ground,s.wire,s.collision,s.only,s.yaw,s.pitch,s.zoom});}
     struct CollisionJob {CollisionSettings settings;std::string model;ConvexDecomposition::Job job;};
     std::map<int,CollisionJob> collisionJobs_;
     bool collisionBusy() const {
@@ -198,13 +207,22 @@ private:
             else ImGui::TextUnformatted("正在生成碰撞网格…");
         }catch(const std::exception& e){error_=e.what();}
     }
+    using RenderState=std::tuple<int,int,float,float,float,LightingModel,float,float,bool,bool,bool,bool,bool>;
+    std::optional<RenderState> rendered_;
+    bool renderDirty_=true;
+    bool animatedMaterial(LightingModel lighting) const {
+        const auto animated=[lighting](const MaterialSettings& material){for(std::size_t slot=0;slot<materialMapCount;++slot)if(lighting==LightingModel::CookTorranceGGX||slot==0||slot==1||slot==4||slot==5){const auto& mapping=material.mappings[slot];if(mapping.animation&&!mapping.animation->times.empty())return true;}return false;};
+        if(animated(draft_.material))return true;
+        for(const auto& slot:draft_.materialSlots)if(animated(slot.material))return true;
+        return false;
+    }
     int selectedNode_=-1;
     Prefab draft_;bool open_=false,center_=false,refresh_=false;
     bool showGround_=true,wireframe_=false,showCollision_=false,collisionOnly_=false;
     float yaw_=.6f,pitch_=.3f,zoom_=1;
     std::string error_;std::unique_ptr<PrefabPreviewRenderer> renderer_;
     void refresh() {
-        refresh_=false;
+        refresh_=false;renderDirty_=true;rendered_.reset();
         try {
             draft_=Prefab::prepare(draft_);
             if(!renderer_)renderer_=std::make_unique<PrefabPreviewRenderer>(Prefab::assetsDirectory());

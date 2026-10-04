@@ -19,6 +19,13 @@ namespace engine {
 class DebugPanel final {
 public:
     void draw(double fps,const char* debugText,ImGuiSystem& imgui,Scene* scene=nullptr,const std::string& sceneName={}) {
+        if(scene&&namedScene_!=scene->editorIdentity()) {
+            for(const auto& object:scene->objects()) {
+                const char* base=object->pointLight?"PointLight":object->spotLight?"SpotLight":nullptr;
+                if(base&&object->name==std::string(base)+" #"+std::to_string(object->id()))object->name=base;
+            }
+            namedScene_=scene->editorIdentity();
+        }
         history_.beginFrame(scene);
         history_.shortcuts(scene&&scene->manipulatingObject());
         const auto before=captureSettings(imgui);
@@ -37,7 +44,7 @@ public:
         const auto worlds=worldChanged?std::make_shared<Worlds>(sceneBefore,sceneAfter):nullptr;
         if(!sameSettings(before,after))EditorHistory::record("panel-settings",before,after,[this,&imgui,scene,worlds,originalGpu=before.physics.useGpu](const Settings& s){
             const bool rebuild=physicsSettings_.useGpu!=s.physics.useGpu;
-            paused_=s.paused;showDebugInfo_=s.debug;renderSettings_=s.render;physicsSettings_=s.physics;
+            paused_=s.paused;showDebugInfo_=s.debug;showIcons_=s.icons;renderSettings_=s.render;physicsSettings_=s.physics;
             mouseTools_.restore(s.mouse,s.tool);imgui.setEditorStyle(s.style);EditorConfig::selectedTheme=s.theme;
             if(rebuild&&scene) {
                 scene->configurePhysics(physicsSettings_);
@@ -54,19 +61,21 @@ public:
     [[nodiscard]] Scene::MouseTool mouseTool() const noexcept { return mouseTools_.selected(); }
     [[nodiscard]] bool paused() const noexcept { return paused_; }
     [[nodiscard]] bool showDebugInfo() const noexcept { return showDebugInfo_; }
+    [[nodiscard]] bool showIcons() const noexcept { return showIcons_; }
     [[nodiscard]] PhysicsSettings& physicsSettings() noexcept { return physicsSettings_; }
     [[nodiscard]] const RenderSettings& renderSettings() const noexcept { return renderSettings_; }
 private:
     EditorHistory history_;
+    std::uint64_t namedScene_=0;
     struct Settings {
-        bool paused,debug;RenderSettings render;PhysicsSettings physics;
+        bool paused,debug,icons;RenderSettings render;PhysicsSettings physics;
         Scene::MouseOptions mouse;Scene::MouseTool tool;ImGuiStyle style;int theme;
     };
-    Settings captureSettings(const ImGuiSystem& imgui) const {return {paused_,showDebugInfo_,renderSettings_,physicsSettings_,mouseTools_.options(),mouseTools_.selected(),imgui.editorStyle(),EditorConfig::selectedTheme};}
+    Settings captureSettings(const ImGuiSystem& imgui) const {return {paused_,showDebugInfo_,showIcons_,renderSettings_,physicsSettings_,mouseTools_.options(),mouseTools_.selected(),imgui.editorStyle(),EditorConfig::selectedTheme};}
     static bool sameSettings(const Settings& a,const Settings& b) {
         const auto values=[](const Settings& s) {
             const auto& r=s.render;const auto& p=s.physics;const auto& m=s.mouse;const auto& t=s.style;
-            return std::tuple{s.paused,s.debug,int(r.lightingModel),r.blinnPhong.exposureEV,r.blinnPhong.environmentStrength,r.cookTorranceGGX.exposureEV,r.cookTorranceGGX.environmentStrength,
+            return std::tuple{s.paused,s.debug,s.icons,int(r.lightingModel),r.blinnPhong.exposureEV,r.blinnPhong.environmentStrength,r.cookTorranceGGX.exposureEV,r.cookTorranceGGX.environmentStrength,
                 r.wireframe,r.depthTest,r.depthWrite,r.cullBackFaces,r.lineWidth,r.background,p.collisionGrid,p.useGpu,p.middleLaunch,p.softIterations,p.softResolution,p.softSelfCollision,p.projectile,p.launchSpeed,p.launchSize,p.launchMass,
                 m.localSpace,m.dragStrength,m.dragDamping,m.dragForceLimit,int(s.tool),s.theme,t.FontSizeBase,t.WindowRounding,t.ChildRounding,t.PopupRounding,t.FrameRounding,t.ScrollbarRounding,t.GrabRounding,
                 t.WindowBorderSize,t.ChildBorderSize,t.PopupBorderSize,t.FrameBorderSize,t.WindowPadding.x,t.WindowPadding.y,t.FramePadding.x,t.FramePadding.y,t.ItemSpacing.x,t.ItemSpacing.y,t.ItemInnerSpacing.x,t.ItemInnerSpacing.y,t.IndentSpacing,t.ScrollbarSize,t.GrabMinSize};
@@ -80,6 +89,7 @@ private:
     ImVec2 panelPosition_{0,0};
     bool paused_=false;
     bool showDebugInfo_=true;
+    bool showIcons_=true;
     bool dockInitialized_=false;
     PhysicsSettings physicsSettings_;
     SystemResourceMonitor resources_;
@@ -124,6 +134,7 @@ private:
             ImGui::Checkbox("暂停",&paused_);
             ImGui::SameLine();
             ImGui::Checkbox("调试信息",&showDebugInfo_);
+            ImGui::SameLine();ImGui::Checkbox("显示图标",&showIcons_);
             EditorConfig::draw(imgui);
             RenderConfig::draw(renderSettings_);
             RenderConfig::drawLighting(renderSettings_);

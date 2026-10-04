@@ -13,12 +13,14 @@
 
 namespace engine {
 struct ModelData;
+struct ImportedMaterialVariant {std::string name;MaterialSettings material;glm::vec3 color{1};};
 struct ImportedPart {
     std::shared_ptr<const ModelData> mesh;
     MaterialSettings material;
     glm::vec3 color{1};
     glm::mat4 transform{1};
     std::size_t node=0;
+    std::vector<ImportedMaterialVariant> variants;
 };
 struct ImportedNode {
     // Each authored proxy is an independent convex part, in this node's local space.

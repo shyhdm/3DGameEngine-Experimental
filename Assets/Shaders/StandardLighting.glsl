@@ -1,3 +1,12 @@
+#if defined(PASS_LITCLASSIC) || defined(PASS_LITCLASSICPUNCTUAL)
+#define PASS_LIT
+#define BASIC_PBR
+#define CLASSIC_LIGHTING
+#endif
+#if defined(PASS_LITBASIC) || defined(PASS_LITBASICPUNCTUAL)
+#define PASS_LIT
+#define BASIC_PBR
+#endif
 // =================== Vertex ===================
 #if defined(VERTEX_SHADER)
 layout(location = 0) in vec3 position;
@@ -19,6 +28,11 @@ mat4 GetIndexedModel()
 }
 mat4 GetObjectModel() { return indexedTransforms ? GetIndexedModel() : (instanced ? instanceModel * instanceRotation : model); }
 uniform mat4 lightSpaceMatrix;
+layout(location=2) in vec2 pbrUV0;
+layout(location=10) in vec2 pbrUV1;
+layout(location=11) in vec2 pbrUV2;
+layout(location=12) in vec4 pbrColor;
+layout(location=13) in vec4 pbrTangent;
 #if defined(PASS_COLLISION)
 layout(location=1) in vec3 color;
 uniform mat4 mvp;
@@ -39,7 +53,8 @@ void main() { gl_Position=mvp*vec4(position,1.0); }
 uniform mat4 mvp;
 void main() { gl_Position=mvp*vec4(position,1.0); }
 #elif defined(PASS_SHADOW)
-void main() { gl_Position = lightSpaceMatrix * GetObjectModel() * vec4(position,1.0); }
+out vec2 shadowUV0,shadowUV1,shadowUV2;out float shadowAlpha;
+void main() {shadowUV0=pbrUV0;shadowUV1=pbrUV1;shadowUV2=pbrUV2;shadowAlpha=pbrColor.a;gl_Position = lightSpaceMatrix * GetObjectModel() * vec4(position,1.0); }
 #else
 layout(location = 1) in vec3 normal;
 uniform bool softGpu;
@@ -65,12 +80,13 @@ vec3 GetNormal()
     }
     return dot(sum,sum)>1e-16 ? normalize(sum) : vec3(0,1,0);
 }
-layout(location = 2) in vec2 texCoord;
+
 uniform mat4 mvp;
 out VS_OUT
 {
     vec4 lightPosition;
     vec2 uv;
+    vec2 uv1,uv2;vec4 vertexColor,worldTangent;
     vec3 worldPosition;
     vec3 worldNormal;
     vec3 tint;
@@ -81,7 +97,8 @@ void main()
     mat4 objectModel = GetObjectModel();
     vec4 worldPosition = objectModel * vec4(position,1.0);
     v.lightPosition = lightSpaceMatrix * worldPosition;
-    v.uv = texCoord;
+    v.uv = pbrUV0;v.uv1=pbrUV1;v.uv2=pbrUV2;v.vertexColor=pbrColor;
+    v.worldTangent=vec4(mat3(objectModel)*pbrTangent.xyz,pbrTangent.w*(determinant(mat3(objectModel))<0.0?-1.0:1.0));
     v.worldPosition = worldPosition.xyz;
     // The explicit uniform-scale contract avoids the per-vertex inverse for rigid instances.
     v.worldNormal = uniformScaleInstances ? mat3(objectModel) * GetNormal() : transpose(inverse(mat3(objectModel))) * GetNormal();
@@ -134,13 +151,20 @@ void main()
     outputColor=vec4(outlineColor,1.0);
 }
 #elif defined(PASS_SHADOW)
-void main() {}
+in vec2 shadowUV0,shadowUV1,shadowUV2;in float shadowAlpha;
+uniform sampler2D baseTexture;uniform bool hasBaseTexture;
+uniform int alphaMode;uniform float opacity=1.0,alphaCutoff=0.5;
+uniform int mapCoord[21];uniform vec4 mapTransform[21];uniform float mapRotation[21];uniform vec2 textureTiling;
+void main() {
+    if(alphaMode==1){vec2 uv=mapCoord[0]==1?shadowUV1:mapCoord[0]==2?shadowUV2:shadowUV0;uv*=textureTiling;vec4 t=mapTransform[0];uv*=t.zw;float c=cos(mapRotation[0]),s=sin(mapRotation[0]);uv=mat2(c,s,-s,c)*uv+t.xy;float alpha=opacity*shadowAlpha*(hasBaseTexture?texture(baseTexture,uv).a:1.0);if(alpha<alphaCutoff)discard;}
+}
 #else
 in VS_OUT
 {
 
     vec4 lightPosition;
     vec2 uv;
+    vec2 uv1,uv2;vec4 vertexColor,worldTangent;
     vec3 worldPosition;
     vec3 worldNormal;
     vec3 tint;
@@ -151,6 +175,27 @@ uniform sampler2D baseTexture;
 uniform bool hasBaseTexture;
 uniform sampler2D normalTexture,metallicTexture,roughnessTexture,aoTexture,emissiveTexture;
 uniform bool hasNormalTexture,hasMetallicTexture,hasRoughnessTexture,hasAoTexture,hasEmissiveTexture;
+
+uniform sampler2D clearcoatTexture,clearcoatRoughnessTexture,clearcoatNormalTexture,sheenColorTexture,sheenRoughnessTexture,specularTexture,specularColorTexture,anisotropyTexture,iridescenceTexture,iridescenceThicknessTexture,transmissionTexture,thicknessTexture,diffuseTransmissionTexture,diffuseTransmissionColorTexture,retroreflectionTexture;
+uniform bool hasMap[21];
+uniform int mapCoord[21];
+uniform vec4 mapTransform[21]=vec4[21](vec4(0,0,1,1),vec4(0,0,1,1),vec4(0,0,1,1),vec4(0,0,1,1),vec4(0,0,1,1),vec4(0,0,1,1),vec4(0,0,1,1),vec4(0,0,1,1),vec4(0,0,1,1),vec4(0,0,1,1),vec4(0,0,1,1),vec4(0,0,1,1),vec4(0,0,1,1),vec4(0,0,1,1),vec4(0,0,1,1),vec4(0,0,1,1),vec4(0,0,1,1),vec4(0,0,1,1),vec4(0,0,1,1),vec4(0,0,1,1),vec4(0,0,1,1));
+uniform float mapRotation[21];
+uniform int alphaMode=0;uniform float opacity=1.0,alphaCutoff=0.5;
+uniform bool unlit=false;
+uniform float clearcoatNormalScale=1.0;
+uniform vec3 sheenColor=vec3(0),specularColor=vec3(1),attenuationColor=vec3(1),diffuseTransmissionColor=vec3(1);
+uniform float sheenRoughness=0.5,specularFactor=1.0,anisotropy=0.0,anisotropyRotation=0.0;
+uniform float iridescence=0.0,iridescenceIor=1.3,iridescenceThicknessMin=100.0,iridescenceThicknessMax=400.0;
+uniform float transmission=0.0,ior=1.5,thickness=0.0,attenuationDistance=0.0,dispersion=0.0,diffuseTransmission=0.0,retroreflection=0.0;
+uniform sampler2D sceneColor,sceneDepth,environmentCharlieLut;
+uniform samplerCube environmentCharlie;
+uniform float charlieMaxLod=6.0,thicknessScale=1.0;
+uniform bool hasSceneColor=false;
+uniform mat4 transmissionViewProjection=mat4(1);
+uniform vec2 transmissionViewport=vec2(1);
+uniform int punctualCount=0;
+uniform vec4 punctualPositionRange[16],punctualColorIntensity[16],punctualDirectionOuter[16],punctualInnerType[16];
 uniform float normalScale = 1.0;
 uniform float aoStrength = 1.0;
 uniform vec3 emissiveColor = vec3(1.0);
@@ -173,6 +218,8 @@ uniform float shininess;
 uniform bool dynamicBatch;
 uniform float metallic;
 uniform float roughness;
+uniform float clearcoat = 0.0;
+uniform float clearcoatRoughness = 0.1;
 uniform int metallicChannel=0,roughnessChannel=0;
 // 0: Lambert + Blinn-Phong; 1: metallic-roughness Cook-Torrance GGX.
 uniform int lightingModel = 1;
@@ -211,6 +258,7 @@ vec3 EnvironmentColor(float up)
 vec3 EnvironmentLight(vec3 N,vec3 V,vec3 albedo,vec3 f0,float metal,float r)
 {
     float nv=max(dot(N,V),0.0);
+#if !defined(CLASSIC_LIGHTING)
     if(hasEnvironmentMap&&lightingModel==1) {
         vec3 F=f0+(max(vec3(1.0-r),f0)-f0)*pow(1.0-nv,5.0);
         vec3 diffuse=(1.0-F)*(1.0-metal)*albedo*texture(environmentIrradiance,N).rgb*max(ambientStrength,0.0);
@@ -219,6 +267,7 @@ vec3 EnvironmentLight(vec3 N,vec3 V,vec3 albedo,vec3 f0,float metal,float r)
         vec3 specular=reflected*(f0*brdf.x+brdf.y);
         return (diffuse+specular)*max(environmentStrength,0.0);
     }
+#endif
     vec3 F=f0+(max(vec3(1.0-r),f0)-f0)*pow(1.0-nv,5.0);
     vec3 diffuse=(1.0-F)*(1.0-metal)*albedo*EnvironmentColor(N.y)*max(ambientStrength,0.0);
     vec3 R=reflect(-V,N);
@@ -226,30 +275,41 @@ vec3 EnvironmentLight(vec3 N,vec3 V,vec3 albedo,vec3 f0,float metal,float r)
     vec3 specular=reflected*F*(1.0-0.5*r);
     return (diffuse+specular)*max(environmentStrength,0.0);
 }
+vec3 ClearcoatEnvironment(vec3 N,vec3 V,float r)
+{
+    float nv=max(dot(N,V),0.0);
+    if(hasEnvironmentMap) {
+        vec3 reflected=textureLod(environmentSpecular,reflect(-V,N),r*environmentMaxLod).rgb;
+        vec2 brdf=texture(environmentBrdf,vec2(nv,r)).rg;
+        return reflected*(0.04*brdf.x+brdf.y)*max(environmentStrength,0.0);
+    }
+    vec3 R=reflect(-V,N);
+    float F=0.04+0.96*pow(1.0-nv,5.0);
+    return mix(EnvironmentColor(R.y),EnvironmentColor(0.0),r*r)*F*(1.0-0.5*r)*max(environmentStrength,0.0);
+}
 vec3 DisplayColor(vec3 radiance)
 {
     vec3 exposed=max(radiance,vec3(0.0))*exp2(clamp(exposureEV,-6.0,6.0));
     return LinearToSrgb(exposed/(1.0+exposed));
 }
 
-vec3 MaterialNormal(vec3 N,vec2 uv)
+vec2 MapUV(int slot)
 {
-    // Reconstruct a tangent frame from position/UV derivatives, including mirrored UVs.
-    vec3 dx=dFdx(i.worldPosition),dy=dFdy(i.worldPosition);
-    vec2 tx=dFdx(uv),ty=dFdy(uv);
+    vec2 uv=mapCoord[slot]==1?i.uv1:mapCoord[slot]==2?i.uv2:i.uv;
+    uv*=textureTiling;vec4 transform=mapTransform[slot];uv*=transform.zw;
+    float c=cos(mapRotation[slot]),s=sin(mapRotation[slot]);return mat2(c,s,-s,c)*uv+transform.xy;
+}
+mat3 TangentFrame(vec3 N,vec2 uv)
+{
+    if(abs(i.worldTangent.w)>0.5){vec3 T=SafeNormalize(i.worldTangent.xyz-N*dot(N,i.worldTangent.xyz));return mat3(T,cross(N,T)*sign(i.worldTangent.w),N);}
+    vec3 dx=dFdx(i.worldPosition),dy=dFdy(i.worldPosition);vec2 tx=dFdx(uv),ty=dFdy(uv);
     float determinant=tx.x*ty.y-tx.y*ty.x;
-    if(!hasNormalTexture || abs(determinant)<1e-10) return N;
-    vec3 T=(dx*ty.y-dy*tx.y)/determinant;
-    vec3 B=(dy*tx.x-dx*ty.x)/determinant;
-    T-=N*dot(N,T);
-    if(dot(T,T)<1e-12 || dot(B,B)<1e-12) return N;
-    T=SafeNormalize(T);
-    float handedness=dot(cross(N,T),B)<0.0?-1.0:1.0;
-    B=cross(N,T)*handedness;
-    vec3 mapped=texture(normalTexture,uv).xyz*2.0-1.0;
-    mapped.xy*=max(normalScale,0.0);
-    if(dot(mapped,mapped)<1e-12) return N;
-    return SafeNormalize(mat3(T,B,N)*mapped);
+    if(abs(determinant)>1e-10){vec3 T=(dx*ty.y-dy*tx.y)/determinant;vec3 B=(dy*tx.x-dx*ty.x)/determinant;T-=N*dot(N,T);if(dot(T,T)>1e-12){T=SafeNormalize(T);return mat3(T,cross(N,T)*(dot(cross(N,T),B)<0.0?-1.0:1.0),N);}}
+    vec3 up=abs(N.y)<0.99?vec3(0,1,0):vec3(1,0,0);vec3 T=SafeNormalize(cross(up,N));return mat3(T,cross(N,T),N);
+}
+vec3 MapNormal(vec3 N,sampler2D image,int slot,float strength)
+{
+    vec2 uv=MapUV(slot);vec3 value=texture(image,uv).xyz*2.0-1.0;value.xy*=max(strength,0.0);return dot(value,value)>1e-12?SafeNormalize(TangentFrame(N,uv)*value):N;
 }
 
 float CalculateShadow(vec3 N, vec3 L)
@@ -289,57 +349,291 @@ float CalculateShadow(vec3 N, vec3 L)
         }
     return shadow/max(totalWeight,0.00001)*clamp(shadowStrength,0.0,1.0);
 }
+// Thin-film interference adapted from Khronos glTF-Sample-Renderer (Apache-2.0).
+// Adapted from Khronos glTF-Sample-Renderer; see Licenses/glTF-Sample-Renderer.txt.
+const float M_PI=3.141592653589793;
+float sq(float x){return x*x;}vec3 sq(vec3 x){return x*x;}
+float F_Schlick(float f0,float cosine){return f0+(1.0-f0)*pow(clamp(1.0-cosine,0.0,1.0),5.0);}
+vec3 F_Schlick(vec3 f0,float cosine){return f0+(1.0-f0)*pow(clamp(1.0-cosine,0.0,1.0),5.0);}
+// XYZ to sRGB color space
+const mat3 XYZ_TO_REC709 = mat3(
+     3.2404542, -0.9692660,  0.0556434,
+    -1.5371385,  1.8760108, -0.2040259,
+    -0.4985314,  0.0415560,  1.0572252
+);
+
+// Assume air interface for top
+// Note: We don't handle the case fresnel0 == 1
+vec3 Fresnel0ToIor(vec3 fresnel0) {
+    vec3 sqrtF0 = sqrt(fresnel0);
+    return (vec3(1.0) + sqrtF0) / (vec3(1.0) - sqrtF0);
+}
+
+// Conversion FO/IOR
+vec3 IorToFresnel0(vec3 transmittedIor, float incidentIor) {
+    return sq((transmittedIor - vec3(incidentIor)) / (transmittedIor + vec3(incidentIor)));
+}
+
+// ior is a value between 1.0 and 3.0. 1.0 is air interface
+float IorToFresnel0(float transmittedIor, float incidentIor) {
+    return sq((transmittedIor - incidentIor) / (transmittedIor + incidentIor));
+}
+
+// Fresnel equations for dielectric/dielectric interfaces.
+// Ref: https://belcour.github.io/blog/research/2017/05/01/brdf-thin-film.html
+// Evaluation XYZ sensitivity curves in Fourier space
+vec3 evalSensitivity(float OPD, vec3 shift) {
+    float phase = 2.0 * M_PI * OPD * 1.0e-9;
+    vec3 val = vec3(5.4856e-13, 4.4201e-13, 5.2481e-13);
+    vec3 pos = vec3(1.6810e+06, 1.7953e+06, 2.2084e+06);
+    vec3 var = vec3(4.3278e+09, 9.3046e+09, 6.6121e+09);
+
+    vec3 xyz = val * sqrt(2.0 * M_PI * var) * cos(pos * phase + shift) * exp(-sq(phase) * var);
+    xyz.x += 9.7470e-14 * sqrt(2.0 * M_PI * 4.5282e+09) * cos(2.2399e+06 * phase + shift[0]) * exp(-4.5282e+09 * sq(phase));
+    xyz /= 1.0685e-7;
+
+    vec3 srgb = XYZ_TO_REC709 * xyz;
+    return srgb;
+}
+
+vec3 evalIridescence(float outsideIOR, float eta2, float cosTheta1, float thinFilmThickness, vec3 baseF0) {
+    vec3 I;
+
+    // Force iridescenceIor -> outsideIOR when thinFilmThickness -> 0.0
+    float iridescenceIor = mix(outsideIOR, eta2, smoothstep(0.0, 0.03, thinFilmThickness));
+    // Evaluate the cosTheta on the base layer (Snell law)
+    float sinTheta2Sq = sq(outsideIOR / iridescenceIor) * (1.0 - sq(cosTheta1));
+
+    // Handle TIR:
+    float cosTheta2Sq = 1.0 - sinTheta2Sq;
+    if (cosTheta2Sq < 0.0) {
+        return vec3(1.0);
+    }
+
+    float cosTheta2 = sqrt(cosTheta2Sq);
+
+    // First interface
+    float R0 = IorToFresnel0(iridescenceIor, outsideIOR);
+    float R12 = F_Schlick(R0, cosTheta1);
+    float R21 = R12;
+    float T121 = 1.0 - R12;
+    float phi12 = 0.0;
+    if (iridescenceIor < outsideIOR) phi12 = M_PI;
+    float phi21 = M_PI - phi12;
+
+    // Second interface
+    vec3 baseIOR = Fresnel0ToIor(clamp(baseF0, 0.0, 0.9999)); // guard against 1.0
+    vec3 R1 = IorToFresnel0(baseIOR, iridescenceIor);
+    vec3 R23 = F_Schlick(R1, cosTheta2);
+    vec3 phi23 = vec3(0.0);
+    if (baseIOR[0] < iridescenceIor) phi23[0] = M_PI;
+    if (baseIOR[1] < iridescenceIor) phi23[1] = M_PI;
+    if (baseIOR[2] < iridescenceIor) phi23[2] = M_PI;
+
+    // Phase shift
+    float OPD = 2.0 * iridescenceIor * thinFilmThickness * cosTheta2;
+    vec3 phi = vec3(phi21) + phi23;
+
+    // Compound terms
+    vec3 R123 = clamp(R12 * R23, 1e-5, 0.9999);
+    vec3 r123 = sqrt(R123);
+    vec3 Rs = sq(T121) * R23 / (vec3(1.0) - R123);
+
+    // Reflectance term for m = 0 (DC term amplitude)
+    vec3 C0 = R12 + Rs;
+    I = C0;
+
+    // Reflectance term for m > 0 (pairs of diracs)
+    vec3 Cm = Rs - T121;
+    for (int m = 1; m <= 2; ++m)
+    {
+        Cm *= r123;
+        vec3 Sm = 2.0 * evalSensitivity(float(m) * OPD, float(m) * phi);
+        I += Cm * Sm;
+    }
+
+    // Since out of gamut colors might be produced, negative color values are clamped to 0.
+    return max(I, vec3(0.0));
+}
+
+struct Surface {
+    vec3 base,N,C,T,B,f0,sheen,diffuseColor;
+    float metal,r,coat,coatR,sheenR,aniso,film,filmThickness,trans,dt,retro,specWeight;
+};
+float CharlieDistribution(float nh,float r)
+{
+    float invR=1.0/max(r*r,0.001);return (2.0+invR)*pow(max(1.0-nh*nh,0.0),invR*0.5)/(2.0*M_PI);
+}
+float SheenLambdaHelper(float x,float alpha)
+{
+    float a=sq(1.0-alpha);return mix(21.5473,25.3245,a)/(1.0+mix(3.82987,3.32435,a)*pow(max(x,0.0),mix(0.19823,0.16801,a)))+mix(-1.97760,-1.27393,a)*x+mix(-4.32054,-4.85967,a);
+}
+float SheenLambda(float x,float alpha){return exp(x<0.5?SheenLambdaHelper(x,alpha):2.0*SheenLambdaHelper(0.5,alpha)-SheenLambdaHelper(1.0-x,alpha));}
+float SheenVisibility(float nl,float nv,float r){return clamp(1.0/max((1.0+SheenLambda(nv,r*r)+SheenLambda(nl,r*r))*4.0*nv*nl,0.000001),0.0,1.0);}
+vec3 Fresnel(Surface s,float cosine)
+{
+    vec3 f=s.f0+(vec3(s.specWeight)-s.f0)*pow(clamp(1.0-cosine,0.0,1.0),5.0);
+    if(s.film>0.0)f=mix(f,evalIridescence(1.0,iridescenceIor,cosine,s.filmThickness,s.f0),s.film);
+    return clamp(f,0.0,1.0);
+}
+float GgxSpecular(Surface s,vec3 V,vec3 L,vec3 H)
+{
+    float nv=max(dot(s.N,V),0.0),nl=max(dot(s.N,L),0.0),nh=max(dot(s.N,H),0.0);
+    float alpha=max(s.r*s.r,0.001);
+    if(s.aniso>0.0){float at=mix(alpha,1.0,s.aniso*s.aniso),ab=alpha;vec3 f=vec3(ab*dot(s.T,H),at*dot(s.B,H),at*ab*nh);float w=at*ab/max(dot(f,f),0.000000000001);float D=at*ab*w*w/M_PI;float g=nl*length(vec3(at*dot(s.T,V),ab*dot(s.B,V),nv))+nv*length(vec3(at*dot(s.T,L),ab*dot(s.B,L),nl));return D*0.5/max(g,0.000001);}
+    float a2=alpha*alpha;float denom=nh*nh*(a2-1.0)+1.0;float D=a2/max(M_PI*denom*denom,0.000000000001);return D*GeometryGGX(nv,a2)*GeometryGGX(nl,a2)/max(4.0*nv*nl,0.000001);
+}
+vec3 EvaluatePunctual(Surface s,vec3 V,vec3 L)
+{
+    float nl=max(dot(s.N,L),0.0),nv=max(dot(s.N,V),0.0);vec3 H=SafeNormalize(V+L);
+    vec3 F=Fresnel(s,max(dot(V,H),0.0));vec3 specular=GgxSpecular(s,V,L,H)*F;
+    if(s.retro>0.0){vec3 retroV=2.0*s.N*dot(s.N,V)-V;vec3 retroH=SafeNormalize(retroV+L);vec3 retroF=Fresnel(s,max(dot(retroV,retroH),0.0));specular=mix(specular,GgxSpecular(s,retroV,L,retroH)*retroF,s.retro);F=mix(F,retroF,s.retro);}
+    vec3 kd=(1.0-F)*(1.0-s.metal)*(1.0-s.trans);
+    vec3 result=(kd*s.base*(1.0-s.dt)/M_PI+specular)*nl;
+    result+=kd*s.diffuseColor*s.dt*max(-dot(s.N,L),0.0)/M_PI;
+    float sheenMax=max(max(s.sheen.r,s.sheen.g),s.sheen.b);
+    if(sheenMax>0.0){float energy=max(texture(environmentCharlieLut,vec2(nv,s.sheenR)).r,texture(environmentCharlieLut,vec2(nl,s.sheenR)).r);result*=max(1.0-sheenMax*energy,0.0);result+=s.sheen*CharlieDistribution(max(dot(s.N,H),0.0),s.sheenR)*SheenVisibility(nl,nv,s.sheenR)*nl;}
+    if(s.coat>0.0){float cnv=max(dot(s.C,V),0.0),cnl=max(dot(s.C,L),0.0),cnh=max(dot(s.C,H),0.0);float a2=pow(s.coatR,4.0),denom=cnh*cnh*(a2-1.0)+1.0;float Fc=F_Schlick(0.04,cnv);float spec=a2/max(M_PI*denom*denom,0.000000000001)*GeometryGGX(cnv,a2)*GeometryGGX(cnl,a2)/max(4.0*cnv*cnl,0.000001);result=result*(1.0-s.coat*Fc)+vec3(s.coat*Fc*spec*cnl);}
+    return result;
+}
+void GetPunctualLight(int index,out vec3 L,out vec3 radiance)
+{
+    vec4 position=punctualPositionRange[index],color=punctualColorIntensity[index];
+    vec4 direction=punctualDirectionOuter[index],kind=punctualInnerType[index];
+    vec3 toLight=position.xyz-i.worldPosition;
+    float distance2=max(dot(toLight,toLight),0.000001);
+    L=kind.y<0.5?-direction.xyz:SafeNormalize(toLight);
+    if(kind.y>=0.5&&position.w<=0.0){radiance=vec3(0);return;}
+    float attenuation=kind.y<0.5?1.0:1.0/distance2;
+    if(position.w>0.0&&kind.y>=0.5)
+        attenuation*=pow(clamp(1.0-pow(sqrt(distance2)/position.w,4.0),0.0,1.0),2.0);
+    if(kind.y>1.5) {
+        float angle=dot(-L,direction.xyz);
+        attenuation*=pow(clamp((angle-direction.w)/max(kind.x-direction.w,0.000001),0.0,1.0),2.0);
+    }
+    radiance=color.rgb*color.a*attenuation;
+}
+vec3 BlinnPhongLight(vec3 N,vec3 V,vec3 L,vec3 albedo,float exponent,float strength)
+{
+    float nl=max(dot(N,L),0.0),nh=max(dot(N,SafeNormalize(L+V)),0.0);
+    return max(diffuseStrength,0.0)*albedo*nl+max(strength,0.0)*(nl>0.0?pow(nh,max(exponent,1.0)):0.0);
+}
+vec3 PunctualBlinnPhongLighting(vec3 N,vec3 V,vec3 albedo,float exponent,float strength)
+{
+    vec3 result=vec3(0);
+    for(int index=0;index<min(punctualCount,16);++index) {
+        vec3 L,radiance;GetPunctualLight(index,L,radiance);
+        result+=BlinnPhongLight(N,V,L,albedo,exponent,strength)*radiance;
+    }
+    return result;
+}
+vec3 PunctualLighting(Surface s,vec3 V)
+{
+    vec3 result=vec3(0);
+    for(int index=0;index<min(punctualCount,16);++index) {
+        vec3 L,radiance;GetPunctualLight(index,L,radiance);
+        result+=EvaluatePunctual(s,V,L)*radiance;
+    }
+    return result;
+}
+vec3 Absorption(vec3 value,float distance)
+{
+    return attenuationDistance>0.0?value*pow(clamp(attenuationColor,vec3(0.000001),vec3(1)),vec3(distance/attenuationDistance)):value;
+}
+vec3 InverseDisplay(vec3 color)
+{
+    vec3 linear=SrgbToLinear(clamp(color,0.0,0.9999));return linear/max(vec3(1.0)-linear,vec3(0.0001))/exp2(clamp(exposureEV,-6.0,6.0));
+}
+vec3 TransmissionSample(vec3 N,vec3 V,float r,float eta,float distance)
+{
+    vec3 ray=refract(-V,N,1.0/max(eta,1.0));if(dot(ray,ray)<0.000001)ray=reflect(-V,N);
+    vec3 environment=hasEnvironmentMap?textureLod(environmentSpecular,ray,r*environmentMaxLod).rgb*max(environmentStrength,0.0):EnvironmentColor(ray.y);
+    if(!hasSceneColor)return environment;
+    vec4 end=transmissionViewProjection*vec4(i.worldPosition+ray*distance,1.0);
+    vec2 uv=end.xy/max(end.w,0.000001)*0.5+0.5;
+    if(end.w<=0.0||any(lessThan(uv,vec2(0)))||any(greaterThan(uv,vec2(1))))return environment;
+    if(texture(sceneDepth,uv).r<gl_FragCoord.z-0.0001)uv=gl_FragCoord.xy/transmissionViewport;
+    float lod=r*r*max(log2(max(transmissionViewport.x,transmissionViewport.y))-2.0,0.0);
+    return InverseDisplay(textureLod(sceneColor,uv,lod).rgb);
+}
+vec3 EnvironmentSurface(Surface s,vec3 V,float ao)
+{
+    float nv=max(dot(s.N,V),0.0);vec3 F=s.f0+(max(vec3(1.0-s.r),s.f0)-s.f0)*pow(1.0-nv,5.0);
+    vec3 diffuseRadiance=hasEnvironmentMap?texture(environmentIrradiance,s.N).rgb:EnvironmentColor(s.N.y);
+    vec3 backRadiance=hasEnvironmentMap?texture(environmentIrradiance,-s.N).rgb:EnvironmentColor(-s.N.y);
+    vec3 diffuse=(1.0-F)*(1.0-s.metal)*(1.0-s.trans)*(s.base*diffuseRadiance*(1.0-s.dt)+s.diffuseColor*backRadiance*s.dt)*max(ambientStrength,0.0);
+    vec3 reflectionNormal=s.N;
+    if(s.aniso>0.0){vec3 bent=SafeNormalize(cross(cross(s.B,V),s.B));float blend=pow(1.0-s.aniso*(1.0-s.r),4.0);reflectionNormal=SafeNormalize(mix(bent,s.N,blend));}
+    vec3 R=reflect(-V,reflectionNormal);if(s.retro>0.0)R=SafeNormalize(mix(R,V,s.retro));vec3 reflected=hasEnvironmentMap?textureLod(environmentSpecular,R,s.r*environmentMaxLod).rgb:mix(EnvironmentColor(R.y),EnvironmentColor(0.0),s.r*s.r);
+    vec3 f0=s.f0;if(s.film>0.0){float power=clamp(pow(1.0-nv,5.0),0.0,0.9999);vec3 film0=clamp((evalIridescence(1.0,iridescenceIor,nv,s.filmThickness,s.f0)-power)/max(1.0-power,0.0001),0.0,1.0);f0=mix(f0,film0,s.film);}
+    vec2 brdf=hasEnvironmentMap?texture(environmentBrdf,vec2(nv,s.r)).rg:vec2(1.0-0.5*s.r,0.0);
+    vec3 specular=reflected*(f0*brdf.x+vec3(s.specWeight)*brdf.y);
+    vec3 result=(diffuse+specular)*max(environmentStrength,0.0)*ao;
+    float sheenMax=max(max(s.sheen.r,s.sheen.g),s.sheen.b);
+    if(sheenMax>0.0){float energy=texture(environmentCharlieLut,vec2(nv,s.sheenR)).r;vec3 sheenRadiance=hasEnvironmentMap?textureLod(environmentCharlie,reflect(-V,s.N),s.sheenR*charlieMaxLod).rgb:EnvironmentColor(s.N.y);result=result*max(1.0-sheenMax*energy,0.0)+sheenRadiance*s.sheen*energy*max(environmentStrength,0.0)*ao;}
+    return result;
+}
 void main()
 {
-    vec3 geometricNormal=SafeNormalize(i.worldNormal);
-    if(!gl_FrontFacing) geometricNormal=-geometricNormal;
-    vec2 uv=i.uv*textureTiling;
-    vec3 N=MaterialNormal(geometricNormal,uv);
-    vec3 L=SafeNormalize(-lightDirection);
-    vec3 V=SafeNormalize(cameraPosition-i.worldPosition);
-    vec3 H=SafeNormalize(L+V);
-    // Color, normal, AO and emissive maps are usable by either model.
-    vec3 albedo=SrgbToLinear(clamp(materialColor*i.tint,0.0,1.0));
-    if(hasBaseTexture) albedo*=SrgbToLinear(texture(baseTexture,uv).rgb);
-    float ao=hasAoTexture?mix(1.0,texture(aoTexture,uv).r,clamp(aoStrength,0.0,1.0)):1.0;
-    vec3 emission=SrgbToLinear(clamp(emissiveColor,0.0,1.0))*max(emissiveStrength,0.0);
-    if(hasEmissiveTexture) emission*=SrgbToLinear(texture(emissiveTexture,uv).rgb);
-    vec3 illumination=max(lightColor,vec3(0.0));
-    float nl=max(dot(N,L),0.0),nv=max(dot(N,V),0.0);
-    float nh=max(dot(N,H),0.0),vh=max(dot(V,H),0.0);
-    float shadow=CalculateShadow(geometricNormal,L);
-    if(lightingModel==0)
+    vec3 geometric=SafeNormalize(i.worldNormal);if(!gl_FrontFacing)geometric=-geometric;
+    vec4 baseSample=hasBaseTexture?texture(baseTexture,MapUV(0)):vec4(1);
+    float alpha=clamp(opacity*baseSample.a*i.vertexColor.a,0.0,1.0);if(alphaMode==1&&alpha<alphaCutoff)discard;
+    vec3 albedo=SrgbToLinear(clamp(materialColor*i.tint,0.0,1.0))*SrgbToLinear(baseSample.rgb)*i.vertexColor.rgb;
+    vec3 emission=SrgbToLinear(clamp(emissiveColor,0.0,1.0))*max(emissiveStrength,0.0);if(hasEmissiveTexture)emission*=SrgbToLinear(texture(emissiveTexture,MapUV(5)).rgb);
+    if(unlit){outputColor=vec4(DisplayColor(albedo+emission),alphaMode==2?alpha:1.0);return;}
+    vec3 N=hasNormalTexture?MapNormal(geometric,normalTexture,1,normalScale):geometric;
+    vec3 L=SafeNormalize(-lightDirection),V=SafeNormalize(cameraPosition-i.worldPosition);float shadow=CalculateShadow(geometric,L);
+    float ao=hasAoTexture?mix(1.0,texture(aoTexture,MapUV(4)).r,clamp(aoStrength,0.0,1.0)):1.0;
+#if defined(CLASSIC_LIGHTING)
     {
-        // Traditional Lambert diffuse + Blinn-Phong highlight. No metallic/roughness conversion.
+#else
+    if(lightingModel==0) {
+#endif
         float exponent=dynamicBatch?i.surface.y:shininess;
         float strength=dynamicBatch?i.surface.x:specularStrength;
-        float highlight=nl>0.0?pow(nh,max(exponent,1.0)):0.0;
-        vec3 diffuse=max(diffuseStrength,0.0)*albedo*illumination*nl;
-        vec3 specular=max(strength,0.0)*highlight*illumination;
-        vec3 ambient=(max(ambientStrength,0.0)*albedo*illumination+
-                      EnvironmentLight(N,V,albedo,vec3(0.04),0.0,0.5))*ao;
-        outputColor=vec4(DisplayColor(ambient+(1.0-shadow)*(diffuse+specular)+emission),1.0);
+        vec3 illumination=max(lightColor,vec3(0));
+        vec3 ambient=(max(ambientStrength,0.0)*albedo*illumination+EnvironmentLight(N,V,albedo,vec3(0.04),0.0,0.5))*ao;
+        vec3 color=ambient+(1.0-shadow)*BlinnPhongLight(N,V,L,albedo,exponent,strength)*illumination+emission;
+#if !defined(BASIC_PBR) || defined(PASS_LITBASICPUNCTUAL) || defined(PASS_LITCLASSICPUNCTUAL)
+        color+=PunctualBlinnPhongLighting(N,V,albedo,exponent,strength);
+#endif
+        outputColor=vec4(DisplayColor(color),alphaMode==2?alpha:1.0);
         return;
     }
-    float metal=clamp(metallic*(hasMetallicTexture?texture(metallicTexture,uv)[clamp(metallicChannel,0,3)]:1.0),0.0,1.0);
-    float r=clamp(roughness*(hasRoughnessTexture?texture(roughnessTexture,uv)[clamp(roughnessChannel,0,3)]:1.0),0.08,1.0);
+#if !defined(CLASSIC_LIGHTING)
+#if defined(BASIC_PBR)
+    float metal=clamp(metallic*(hasMetallicTexture?texture(metallicTexture,MapUV(2))[clamp(metallicChannel,0,3)]:1.0),0.0,1.0);
+    float r=clamp(roughness*(hasRoughnessTexture?texture(roughnessTexture,MapUV(3))[clamp(roughnessChannel,0,3)]:1.0),0.04,1.0);
     vec3 f0=mix(vec3(0.04),albedo,metal);
-    vec3 F=f0+(1.0-f0)*pow(1.0-vh,5.0);
-    vec3 kD=(1.0-F)*(1.0-metal);
-    float alpha2=pow(r,4.0);
-    float denominator=nh*nh*(alpha2-1.0)+1.0;
-    float D=alpha2/(3.14159265*denominator*denominator);
-    float G=GeometryGGX(nv,alpha2)*GeometryGGX(nl,alpha2);
-    vec3 specular=D*G*F/max(4.0*nv*nl,0.000001);
-    vec3 direct=(kD*albedo/3.14159265+specular)*illumination*nl;
-    // AO affects ambient only; emissive is independent of light, shadows and AO.
-    vec3 ambientF=f0+(1.0-f0)*pow(1.0-nv,5.0);
-    vec3 ambient=max(ambientStrength,0.0)*(1.0-ambientF)*(1.0-metal)*albedo*illumination*ao;
-    if(hasEnvironmentMap)ambient=EnvironmentLight(N,V,albedo,f0,metal,r)*ao;
-    else ambient+=EnvironmentLight(N,V,albedo,f0,metal,r)*ao;
-    vec3 linearColor=max(ambient+(1.0-shadow)*direct+emission,vec3(0.0));
-    outputColor=vec4(DisplayColor(linearColor),1.0);
+    vec3 color=EnvironmentLight(N,V,albedo,f0,metal,r)*ao;
+    Surface s;s.base=albedo;s.N=N;s.C=N;s.T=vec3(1,0,0);s.B=vec3(0,1,0);s.f0=f0;s.sheen=vec3(0);s.diffuseColor=vec3(1);
+    s.metal=metal;s.r=r;s.coat=0.0;s.coatR=0.1;s.sheenR=0.5;s.aniso=0.0;s.film=0.0;s.filmThickness=0.0;s.trans=0.0;s.dt=0.0;s.retro=0.0;s.specWeight=1.0;
+    color+=(1.0-shadow)*EvaluatePunctual(s,V,L)*max(lightColor,vec3(0));
+#if defined(PASS_LITBASICPUNCTUAL)
+    color+=PunctualLighting(s,V);
+#endif
+    outputColor=vec4(DisplayColor(color+emission),alphaMode==2?alpha:1.0);
+#else
+    Surface s;s.base=albedo;s.N=N;s.C=hasMap[8]?MapNormal(geometric,clearcoatNormalTexture,8,clearcoatNormalScale):geometric;
+    s.metal=clamp(metallic*(hasMetallicTexture?texture(metallicTexture,MapUV(2))[clamp(metallicChannel,0,3)]:1.0),0.0,1.0);
+    s.r=clamp(roughness*(hasRoughnessTexture?texture(roughnessTexture,MapUV(3))[clamp(roughnessChannel,0,3)]:1.0),0.04,1.0);
+    float specFactor=specularFactor*(hasMap[11]?texture(specularTexture,MapUV(11)).a:1.0);vec3 specColor=specularColor*(hasMap[12]?SrgbToLinear(texture(specularColorTexture,MapUV(12)).rgb):vec3(1));float dielectricF0=sq((max(ior,1.0)-1.0)/(max(ior,1.0)+1.0));s.f0=mix(min(vec3(dielectricF0)*specColor,vec3(1))*specFactor,albedo,s.metal);s.specWeight=mix(specFactor,1.0,s.metal);
+    s.coat=clamp(clearcoat*(hasMap[6]?texture(clearcoatTexture,MapUV(6)).r:1.0),0.0,1.0);s.coatR=clamp(clearcoatRoughness*(hasMap[7]?texture(clearcoatRoughnessTexture,MapUV(7)).g:1.0),0.04,1.0);
+    s.sheen=sheenColor*(hasMap[9]?SrgbToLinear(texture(sheenColorTexture,MapUV(9)).rgb):vec3(1));s.sheenR=clamp(sheenRoughness*(hasMap[10]?texture(sheenRoughnessTexture,MapUV(10)).a:1.0),0.04,1.0);
+    vec3 anisoMap=hasMap[13]?texture(anisotropyTexture,MapUV(13)).rgb:vec3(1,0.5,1);s.aniso=clamp(anisotropy*anisoMap.b,0.0,1.0);vec2 anisoDirection=anisoMap.rg*2.0-1.0;anisoDirection=dot(anisoDirection,anisoDirection)>0.000001?normalize(anisoDirection):vec2(1,0);float c=cos(anisotropyRotation),sn=sin(anisotropyRotation);anisoDirection=mat2(c,sn,-sn,c)*anisoDirection;mat3 frame=TangentFrame(N,hasMap[13]?MapUV(13):i.uv);s.T=SafeNormalize(frame[0]*anisoDirection.x+frame[1]*anisoDirection.y);s.B=SafeNormalize(cross(N,s.T));
+    s.film=clamp(iridescence*(hasMap[14]?texture(iridescenceTexture,MapUV(14)).r:1.0),0.0,1.0);s.filmThickness=hasMap[15]?mix(iridescenceThicknessMin,iridescenceThicknessMax,texture(iridescenceThicknessTexture,MapUV(15)).g):iridescenceThicknessMax;
+    s.trans=clamp(transmission*(hasMap[16]?texture(transmissionTexture,MapUV(16)).r:1.0),0.0,1.0);s.dt=clamp(diffuseTransmission*(hasMap[18]?texture(diffuseTransmissionTexture,MapUV(18)).a:1.0),0.0,1.0);s.diffuseColor=diffuseTransmissionColor*(hasMap[19]?SrgbToLinear(texture(diffuseTransmissionColorTexture,MapUV(19)).rgb):vec3(1));s.retro=clamp(retroreflection*(hasMap[20]?texture(retroreflectionTexture,MapUV(20)).r:1.0),0.0,1.0);
+    vec3 color=EnvironmentSurface(s,V,ao)+(1.0-shadow)*EvaluatePunctual(s,V,L)*max(lightColor,vec3(0));
+    color+=PunctualLighting(s,V);
+    if(s.trans>0.0){float volumeThickness=thickness*(hasMap[17]?texture(thicknessTexture,MapUV(17)).g:1.0)*thicknessScale;vec3 refracted=refract(-V,N,1.0/max(ior,1.0));float path=volumeThickness/max(abs(dot(refracted,N)),0.1);vec3 transmitted;if(dispersion>0.0){float spread=(max(ior,1.0)-1.0)*dispersion*0.025;vec3 r=TransmissionSample(N,V,s.r,max(ior-spread,1.0),path);vec3 g=TransmissionSample(N,V,s.r,ior,path);vec3 b=TransmissionSample(N,V,s.r,ior+spread,path);transmitted=vec3(r.r,g.g,b.b);}else transmitted=TransmissionSample(N,V,s.r,ior,path);vec3 weight=(1.0-Fresnel(s,max(dot(N,V),0.0)))*(1.0-s.metal)*s.trans;float coatF=F_Schlick(0.04,max(dot(s.C,V),0.0));color+=Absorption(transmitted,path)*albedo*weight*(1.0-s.coat*coatF);}
+    color+=emission*(1.0-s.coat*F_Schlick(0.04,max(dot(s.C,V),0.0)));
+    // The clearcoat contribution to IBL is layered over the base and transmission.
+    if(s.coat>0.0){float F=F_Schlick(0.04,max(dot(s.C,V),0.0));vec3 baseEnvironment=EnvironmentSurface(s,V,ao);color-=baseEnvironment*s.coat*F;color+=ClearcoatEnvironment(s.C,V,s.coatR)*s.coat*ao;}
+    outputColor=vec4(DisplayColor(max(color,vec3(0))),alphaMode==2?alpha:1.0);
+#endif
+#endif
 }
+
 
 #endif
 #endif
