@@ -77,9 +77,12 @@ public:
     void selectObject(Object* object) noexcept override {
         interaction_.clear();Scene::selectObject(object);
     }
-    Object* spawnPrefab(std::string_view name,glm::vec3 position,float size) override {
+    Object* spawnPrefab(std::string_view name,glm::vec3 position,float size,bool collision=true) override {
         const auto* prefab=Prefab::find(name);if(!prefab)return nullptr;
-        return &addObject(std::make_unique<Object>(prefab->instantiate(*physics_,position,glm::vec3{size})));
+        if(collision)return &addObject(std::make_unique<Object>(prefab->instantiate(*physics_,position,glm::vec3{size})));
+        auto display=*prefab;display.physics.collision.mode=CollisionMode::None;
+        for(auto& node:display.nodePhysics)node.collision.mode=CollisionMode::None;
+        return &addObject(std::make_unique<Object>(display.instantiate(*physics_,position,glm::vec3{size})));
     }
     bool destroyObject(Object::Id id) override {
         auto* object=findObject(id);if(!object)return false;

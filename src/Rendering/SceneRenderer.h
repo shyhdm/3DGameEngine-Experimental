@@ -2,6 +2,7 @@
 #include "Scene/Scene.h"
 #include "Rendering/ShadowMap.h"
 #include "Rendering/EnvironmentLighting.h"
+#include "Rendering/SkyboxRenderer.h"
 #include "Rendering/Graphics/Graphics.h"
 #include "Rendering/Models/ModelLibrary.h"
 #include "Rendering/Models/StaticModelBatches.h"
@@ -18,7 +19,7 @@ namespace engine {
 class SceneRenderer final {
 public:
     SceneRenderer(Scene& scene,const std::filesystem::path& shaderPath)
-        :scene_(scene),shader_(shaderPath,{"Lit","LitBasic","LitBasicPunctual","LitClassic","LitClassicPunctual","Shadow","Wireframe","Scatter","ScatterDepth"}),cube_(Mesh::cube()),plane_(ground()),environment_(shaderPath.parent_path().parent_path()/"Environments"/"kiara_1_dawn.ibl"),material_(shader_),outline_(shaderPath),subsurface_(shaderPath.parent_path()/"Subsurface.glsl") {
+        :scene_(scene),shader_(shaderPath,{"Lit","LitBasic","LitBasicPunctual","LitClassic","LitClassicPunctual","Shadow","Wireframe","Scatter","ScatterDepth"}),cube_(Mesh::cube()),plane_(ground()),environment_(shaderPath.parent_path().parent_path()/"Environments"/"kiara_1_dawn.ibl"),skybox_(shaderPath.parent_path()/"Skybox.glsl"),material_(shader_),outline_(shaderPath),subsurface_(shaderPath.parent_path()/"Subsurface.glsl") {
         environment_.configure(material_);
         material_.set("hasShadowMap",true);material_.set("shadowMap",1);
         material_.set("shadowBias",.0002f);material_.set("shadowStrength",.85f);
@@ -115,16 +116,30 @@ public:
         setPunctualLights(material_,scenePunctualLights(scene_));
         lightSpace_=lightSpace;
         if(!settings.wireframe) {
-            auto state=shadowState(preview);
-            if(!shadowValid_||state.animated||state!=shadowState_) {
-                auto target=shadow_.bind();drawBodies(glm::mat4{1},"Shadow",cubeStyle,preview);
-                shadowState_=std::move(state);shadowValid_=true;
+            auto [fixed,moving]=shadowStates(preview);
+            const bool fixedChanged=!shadowValid_||fixed!=staticShadowState_;
+            const bool hasMoving=!moving.draws.empty();
+            if(hasMoving) {
+                if(!staticShadow_)staticShadow_=std::make_unique<ShadowMap>();
+                if(fixedChanged||!staticShadowValid_) {
+                    auto target=staticShadow_->bind();drawBodies(glm::mat4(1),"Shadow",cubeStyle,preview,ShadowSubset::Static);
+                    staticShadowValid_=true;
+                }
+                if(fixedChanged||!shadowValid_||moving!=dynamicShadowState_||moving.animated||!hadDynamicShadow_) {
+                    auto target=shadow_.bind();shadow_.copyDepthFrom(*staticShadow_);
+                    drawBodies(glm::mat4(1),"Shadow",cubeStyle,preview,ShadowSubset::Dynamic);
+                }
+            } else {
+                if(fixedChanged||hadDynamicShadow_) {auto target=shadow_.bind();drawBodies(glm::mat4(1),"Shadow",cubeStyle,preview,ShadowSubset::Static);}
+                staticShadowValid_=false;
             }
+            staticShadowState_=std::move(fixed);dynamicShadowState_=std::move(moving);hadDynamicShadow_=hasMoving;shadowValid_=true;
         }
         glViewport(0,0,width,height);
         glClearColor(settings.background.x,settings.background.y,settings.background.z,1);
         glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
         const auto viewProjection=(*scene_.camera()).projection(static_cast<float>(width)/static_cast<float>(height))*(*scene_.camera()).view();
+        if(settings.skybox)skybox_.draw(scene_.camera()->projection(float(width)/height),scene_.camera()->view(),direction);
         if(settings.depthTest) glEnable(GL_DEPTH_TEST); else glDisable(GL_DEPTH_TEST);
         glDepthMask(settings.depthWrite?GL_TRUE:GL_FALSE);
         if(settings.cullBackFaces) glEnable(GL_CULL_FACE); else glDisable(GL_CULL_FACE);
@@ -180,6 +195,7 @@ private:
     Shader shader_;
     Mesh cube_,plane_;
     EnvironmentLighting environment_;
+    SkyboxRenderer skybox_;
     bool usesPbr()const{return scene_.renderSettings().lightingModel==LightingModel::CookTorranceGGX;}
     MaterialTextures materialTextures_;
     TransmissionBuffer transmissionBuffer_;
@@ -200,7 +216,18 @@ private:
     ScatterThickness scatterThickness_;
     int renderWidth_=0,renderHeight_=0;
     PhysicsDebugRenderer physicsDebug_;
-    void drawBodies(const glm::mat4& viewProjection,const std::string& pass,const DrawStyle& style,const Object* preview) {
+    enum class ShadowSubset {All,Static,Dynamic};
+    bool dynamicShadow(const Object& object,const Mesh& mesh,const ImportedPart* part)const {
+        if(mesh.skinned())return true;
+        if(part&&object.meshRenderer->importedModel->animation) {
+            const auto i=static_cast<std::size_t>(part-object.meshRenderer->importedModel->parts.data());
+            if(object.meshRenderer->pose()->animatedParts[i])return true;
+        }
+        if(object.body&&object.body->GetActor()->is<physx::PxRigidDynamic>())return true;
+        if(part&&object.assembly)for(const auto& item:object.assembly->parts())if(item.node==part->node&&item.body->GetActor()->is<physx::PxRigidDynamic>())return true;
+        return false;
+    }
+    void drawBodies(const glm::mat4& viewProjection,const std::string& pass,const DrawStyle& style,const Object* preview,ShadowSubset subset=ShadowSubset::All) {
         DrawCalls::Scope passScope(DrawCalls::Stage::Scene,pass);
         bodyDraws_.clear();
         const bool shadow=pass=="Shadow";
@@ -222,12 +249,14 @@ private:
                 auto drawStyle=objectStyle;drawStyle.textureTiling=settings.tiling;
                 if(slot){drawStyle.specularStrength=slot->surface.x;drawStyle.shininess=slot->surface.y;}
                 if(shadow&&settings.transparent(usesPbr()))return;
+                const bool moving=dynamicShadow(item,mesh,part)||&item==preview||(settings.alphaMode==1&&settings.mappings[0].animation);
+                if(shadow&&subset!=ShadowSubset::All&&(moving!=(subset==ShadowSubset::Dynamic)))return;
                 if(!shadow&&settings.transparent(usesPbr())) {
                     const auto center=matrix*glm::vec4(mesh.center(),1);const auto camera=scene_.camera()->view()*center;
                     transparentDraws_.push_back({&item,&mesh,matrix,&settings,color,drawStyle,meshName,-camera.z});return;
                 }
                 const bool scatter=!shadow&&usesPbr()&&settings.volumeScatter>0&&settings.thickness>0&&!settings.unlit&&settings.metallic<1;
-                const bool animated=data&&data->animation;
+                const bool animated=part&&data&&data->animation&&renderer.pose()->animatedParts[slotIndex];
                 bodyDraws_.push_back({&item,&mesh,matrix,&settings,color,drawStyle,meshName,canReorder&&!scatter&&!animated&&!mesh.skinned()});
             },shadow);
         };
@@ -254,9 +283,12 @@ private:
     template<class Visitor> void visitDrawMeshes(const Object& object,Visitor&& visitor,bool geometryOnly=false) {
         if(const auto* groups=staticBatches_.get(object)) {
             const auto& source=*object.meshRenderer->importedModel;
-            for(const auto& group:*groups){const auto& part=source.parts[group.first];const auto matrix=object.matrix()*(group.count>1?glm::mat4(1):part.transform);
+            auto* pose=source.animation?object.meshRenderer->pose():nullptr;
+            for(const auto& group:*groups){const auto& part=source.parts[group.first];
+                const bool animated=pose&&pose->animatedParts[group.first];
+                const auto matrix=object.matrix()*(animated?pose->transforms[group.first]:group.count>1?glm::mat4(1):part.transform);
                 DrawCalls::Scope groupScope(std::nullopt,{}, {},group.count>1?"StaticBatch":"");
-                visitor(models_.Get(group.mesh),matrix,&part,group.count>1);
+                visitor(models_.Get(animated?pose->meshes[group.first]:group.mesh),matrix,&part,group.count>1);
             }
         } else visitMeshes(object,[&](const Mesh& mesh,const glm::mat4& matrix,const ImportedPart* part){visitor(mesh,matrix,part,false);},geometryOnly);
     }
@@ -270,23 +302,27 @@ private:
         glm::mat4 lightSpace{1};GLuint program=0;bool cull=false,animated=false;std::vector<ShadowItem> draws;
         bool operator==(const ShadowState&)const=default;
     };
-    ShadowState shadowState(const Object* preview) {
-        ShadowState state;state.lightSpace=lightSpace_;state.program=shader_.passes().at("PASS_SHADOW");state.cull=glIsEnabled(GL_CULL_FACE)!=0;
+    std::pair<ShadowState,ShadowState> shadowStates(const Object* preview) {
+        ShadowState fixed;fixed.lightSpace=lightSpace_;fixed.program=shader_.passes().at("PASS_SHADOW");fixed.cull=glIsEnabled(GL_CULL_FACE)!=0;
+        ShadowState dynamic=fixed;
         const auto append=[&](const Object& object){if(!object.meshRenderer)return;
             visitDrawMeshes(object,[&](const Mesh& mesh,const glm::mat4& matrix,const ImportedPart* part,bool){
                 if(!mesh.visible(lightSpace_,matrix))return;
                 const auto& renderer=*object.meshRenderer;const auto index=part?static_cast<std::size_t>(part-renderer.importedModel->parts.data()):0;
                 const auto& settings=part?(index<renderer.materialSlots.size()?renderer.materialSlots[index].material:part->material):renderer.material;
                 if(settings.transparent(usesPbr()))return;
+                const bool moving=dynamicShadow(object,mesh,part)||&object==preview||(settings.alphaMode==1&&settings.mappings[0].animation);
+                auto& state=moving?dynamic:fixed;
                 ShadowItem item;item.mesh=&mesh;item.geometry=mesh.geometryRevision();item.pose=mesh.poseRevision();item.matrix=matrix;item.doubleSided=settings.doubleSided;item.alpha=settings.alphaMode;
                 if(settings.alphaMode==1){item.opacity=settings.opacity;item.cutoff=settings.alphaCutoff;item.tiling=settings.tiling;item.mapping=settings.mappings[0];item.texture=settings.texture;item.image=settings.images[0].get();state.animated|=bool(item.mapping.animation);}
                 state.draws.push_back(std::move(item));
             },true);
         };
-        for(const auto& object:scene_.objects())append(*object);if(preview)append(*preview);return state;
+        for(const auto& object:scene_.objects())append(*object);if(preview)append(*preview);return {std::move(fixed),std::move(dynamic)};
     }
     StaticModelBatches staticBatches_;
-    glm::mat4 lightSpace_{1};bool shadowValid_=false;ShadowState shadowState_;
+    glm::mat4 lightSpace_{1};bool shadowValid_=false,staticShadowValid_=false,hadDynamicShadow_=false;
+    std::unique_ptr<ShadowMap> staticShadow_;ShadowState staticShadowState_,dynamicShadowState_;
     void captureScatterThickness(const Mesh& mesh,const glm::mat4& matrix,const glm::mat4& vp,const DrawStyle& style) {
         glFrontFace(glm::determinant(glm::mat3(matrix))<0?GL_CW:GL_CCW);
         const float scale=std::max({glm::length(glm::vec3(matrix[0])),glm::length(glm::vec3(matrix[1])),glm::length(glm::vec3(matrix[2]))});

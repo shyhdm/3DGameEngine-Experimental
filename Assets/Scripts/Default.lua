@@ -4,7 +4,7 @@ function on_start()
         position = {9, 7, 12}, target = {0, 2, 0}, fov = 60,
     })
     scene.set_light(scene.light(), {
-        azimuth = 21, elevation = 59, color = {1, 1, 1}, intensity = 1,
+        azimuth = 21, elevation = 59, color = {1, 1, 1}, intensity = 3,
     })
     scene.spawn("Ground", 0, 0, 0, 200)
     scene.spawn("Cube", 0, 3, 0, 1)

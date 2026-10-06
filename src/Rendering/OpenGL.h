@@ -83,6 +83,7 @@ ENGINE_GL_FUNCTION(void, DeleteFramebuffers, GLsizei, const GLuint*);
 ENGINE_GL_FUNCTION(void, BindFramebuffer, GLenum, GLuint);
 ENGINE_GL_FUNCTION(void, FramebufferTexture2D, GLenum, GLenum, GLenum, GLuint, GLint);
 ENGINE_GL_FUNCTION(GLenum, CheckFramebufferStatus, GLenum);
+ENGINE_GL_FUNCTION(void, BlitFramebuffer, GLint,GLint,GLint,GLint,GLint,GLint,GLint,GLint,GLbitfield,GLenum);
 #undef ENGINE_GL_FUNCTION
 
 inline DrawArraysInstancedFunction realDrawArraysInstanced=nullptr;
@@ -125,7 +126,7 @@ inline void initialize() {
     ENGINE_LOAD(UniformMatrix4fv); ENGINE_LOAD(ActiveTexture); ENGINE_LOAD(GenerateMipmap);ENGINE_LOAD(TexBuffer);
     ENGINE_LOAD(BlendFuncSeparate);ENGINE_LOAD(GenSamplers);ENGINE_LOAD(DeleteSamplers);ENGINE_LOAD(BindSampler);ENGINE_LOAD(SamplerParameteri);
     ENGINE_LOAD(GenFramebuffers); ENGINE_LOAD(DeleteFramebuffers); ENGINE_LOAD(BindFramebuffer);
-    ENGINE_LOAD(FramebufferTexture2D); ENGINE_LOAD(CheckFramebufferStatus);
+    ENGINE_LOAD(FramebufferTexture2D); ENGINE_LOAD(CheckFramebufferStatus); ENGINE_LOAD(BlitFramebuffer);
 #undef ENGINE_LOAD
     realDrawArraysInstanced=DrawArraysInstanced;DrawArraysInstanced=trackedArraysInstanced;
     realDrawElementsInstanced=DrawElementsInstanced;DrawElementsInstanced=trackedElementsInstanced;

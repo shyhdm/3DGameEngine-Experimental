@@ -6,6 +6,7 @@
 #include <variant>
 #include <array>
 #include <memory>
+#include <tuple>
 
 namespace engine {
 // 每个模板和实例各自持有参数，切换材质不修改模型或碰撞。
@@ -45,6 +46,9 @@ struct MaterialSettings {
     float transmission=0,ior=1.5f,thickness=0,attenuationDistance=0,dispersion=0,diffuseTransmission=0,retroreflection=0;
     float volumeScatter=0,scatterAnisotropy=0;
     glm::vec3 multiscatterColor{0};
+    // Material labels affect editing, not the pixels submitted to the renderer.
+    auto renderKey()const{return std::tie(images,mappings,extraTextures,metallicChannel,roughnessChannel,doubleSided,texture,normalTexture,metallicTexture,roughnessTexture,aoTexture,emissiveTexture,emissiveColor,normalScale,aoStrength,emissiveStrength,tiling,metallic,roughness,ambient,diffuse,clearcoat,clearcoatRoughness,clearcoatNormalScale,alphaMode,opacity,alphaCutoff,unlit,sheenColor,specularColor,attenuationColor,diffuseTransmissionColor,sheenRoughness,specularFactor,anisotropy,anisotropyRotation,iridescence,iridescenceIor,iridescenceThicknessMin,iridescenceThicknessMax,transmission,ior,thickness,attenuationDistance,dispersion,diffuseTransmission,retroreflection,volumeScatter,scatterAnisotropy,multiscatterColor);}
+    bool renderEquivalent(const MaterialSettings& other)const{return renderKey()==other.renderKey();}
     bool advanced()const{for(std::size_t slot=6;slot<materialMapCount;++slot)if(images[slot]||!extraTextures[slot-6].empty())return true;return clearcoat>0||glm::any(glm::greaterThan(sheenColor,glm::vec3(0)))||specularFactor!=1||specularColor!=glm::vec3(1)||anisotropy>0||iridescence>0||transmission>0||ior!=1.5f||diffuseTransmission>0||retroreflection>0||volumeScatter>0;}
     bool transparent(bool pbr=true)const{return alphaMode==2||(pbr&&!unlit&&transmission>0);}
 };

@@ -79,7 +79,7 @@ private:
         return true;
     }
     static bool compatible(const SceneMeshDraw& a,const SceneMeshDraw& b) {
-        return a.mesh==b.mesh&&*a.settings==*b.settings&&a.color==b.color&&
+        return a.mesh==b.mesh&&a.settings->renderEquivalent(*b.settings)&&a.color==b.color&&
             a.style.textureTiling==b.style.textureTiling&&a.style.specularStrength==b.style.specularStrength&&
             a.style.shininess==b.style.shininess&&a.style.instanceRotation==b.style.instanceRotation&&
             a.style.uniformScaleInstances==b.style.uniformScaleInstances&&

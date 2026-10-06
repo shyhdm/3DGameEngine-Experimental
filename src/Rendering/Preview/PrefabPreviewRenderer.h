@@ -56,10 +56,9 @@ public:
     bool collisionPending() const{return collisionPreview_.pending();}
     bool tickAnimation(float dt) {
         if(!animationPose_)return false;
-        const auto before=animationPose_->meshes.empty()?0:animationPose_->meshes[0]->poseRevision;
-        animationPose_->update(animationSettings_,dt);
+        const bool changed=animationPose_->update(animationSettings_,dt);
         for(std::size_t i=0;i<parts_.size();++i){parts_[i].mesh=animationPose_->meshes[i];parts_[i].transform=animationPose_->transforms[i];}
-        return !animationPose_->meshes.empty()&&before!=animationPose_->meshes[0]->poseRevision;
+        return changed;
     }
     AnimationPose* animationPose(){return animationPose_.get();}
     AnimatorSettings& animationSettings(){return animationSettings_;}

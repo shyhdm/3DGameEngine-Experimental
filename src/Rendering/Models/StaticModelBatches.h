@@ -16,7 +16,8 @@ public:
         if(!object.meshRenderer||!object.meshRenderer->importedModel)return nullptr;
         const auto& renderer=*object.meshRenderer;
         const auto& source=renderer.importedModel;
-        if(source->animation||source->parts.size()<2)return nullptr;
+        if(source->parts.size()<2)return nullptr;
+        const auto* pose=source->animation?renderer.pose():nullptr;
         if(object.assembly) {
             if(!object.body||!object.body->GetActor()->is<physx::PxRigidStatic>())return nullptr;
             object.assembly->sync();
@@ -60,13 +61,13 @@ public:
             const auto settings=slot(i);
             const auto& material=settings.material;
             // Keep transparent, masked and scattering draws in their original order.
-            const bool eligible=material.alphaMode==0&&material.transmission<=0&&material.volumeScatter<=0;
+            const bool eligible=(!pose||!pose->animatedParts[i])&&material.alphaMode==0&&material.transmission<=0&&material.volumeScatter<=0;
             const auto center=(bounds[i].low+bounds[i].high)*.5f;
             const glm::ivec3 cell=glm::floor((center-modelBounds.low)/cellSize);
             auto found=buckets.size();
             if(eligible)for(std::size_t j=runStart;j<buckets.size();++j) {
                 const auto& bucket=buckets[j];
-                if(!bucket.eligible||bucket.cell!=cell||!(bucket.slot==settings))continue;
+                if(!bucket.eligible||bucket.cell!=cell||!bucket.slot.renderEquivalent(settings))continue;
                 const auto size=glm::max(bucket.bounds.high,bounds[i].high)-glm::min(bucket.bounds.low,bounds[i].low);
                 // A batch cannot span the entire building and defeat frustum culling.
                 if(glm::any(glm::greaterThan(size,cellSize)))continue;

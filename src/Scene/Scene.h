@@ -115,7 +115,7 @@ public:
         }
         return nullptr;
     }
-    virtual Object* spawnPrefab(std::string_view,glm::vec3,float) { return nullptr; }
+    virtual Object* spawnPrefab(std::string_view,glm::vec3,float,bool=true) { return nullptr; }
     Object& detachNode(Object& parent,std::size_t index) {
         if(manipulatingObject())throw std::logic_error("Finish the active tool operation before detaching.");
         if(findObject(parent.id())!=&parent||!parent.assembly||index>=parent.assembly->parts().size()||

@@ -2,6 +2,8 @@
 #include "Scene/Scene.h"
 #include "Rendering/OpenGL.h"
 #include <array>
+#include <algorithm>
+#include <vector>
 #include <chrono>
 #include <functional>
 #include <map>
@@ -82,11 +84,23 @@ public:
         static_assert(std::is_base_of_v<Scene,T>);
         requireIdle();
         if (name.empty()) throw std::invalid_argument("Scene name must not be empty.");
-        if (scenes_.contains(name)) throw std::invalid_argument("Scene already registered: "+name);
+        if (scenes_.contains(name)||factories_.contains(name)) throw std::invalid_argument("Scene already registered: "+name);
         auto scene=std::make_unique<T>(std::forward<Args>(args)...);
         auto& result=*scene;
         scenes_.emplace(name,std::move(scene));
         return result;
+    }
+    void registerScene(const std::string& name,std::function<std::unique_ptr<Scene>()> factory) {
+        requireIdle();
+        if(name.empty()||!factory)throw std::invalid_argument("Scene name and factory are required.");
+        if(scenes_.contains(name)||factories_.contains(name))throw std::invalid_argument("Scene already registered: "+name);
+        factories_.emplace(name,std::move(factory));
+    }
+    [[nodiscard]] std::vector<std::string> names() const {
+        std::vector<std::string> result;result.reserve(scenes_.size()+factories_.size());
+        for(const auto& [name,scene]:scenes_)result.push_back(name);
+        for(const auto& [name,factory]:factories_)result.push_back(name);
+        std::sort(result.begin(),result.end());return result;
     }
     [[nodiscard]] Scene* find(const std::string& name) const noexcept {
         const auto it=scenes_.find(name);
@@ -94,9 +108,9 @@ public:
     }
     [[nodiscard]] Scene* current() const noexcept { return current_; }
     [[nodiscard]] int currentIndex() const noexcept {
-        int index=0;
-        for(const auto& entry:scenes_) { if(entry.second.get()==current_) return index; ++index; }
-        return -1;
+        if(!current_)return -1;
+        return static_cast<int>(std::distance(scenes_.begin(),scenes_.lower_bound(currentName_))+
+            std::distance(factories_.begin(),factories_.lower_bound(currentName_)));
     }
     [[nodiscard]] double renderGpuMilliseconds() const noexcept {
         return renderTimer_ && renderTimer_->HasResult()?renderTimer_->Milliseconds():-1;
@@ -108,10 +122,12 @@ public:
     [[nodiscard]] double updateMilliseconds() const noexcept { return updateMilliseconds_; }
     [[nodiscard]] const std::string& currentName() const noexcept { return currentName_; }
 
+    [[nodiscard]] std::uint64_t activationRevision() const noexcept {return activationRevision_;}
+
     // Last request wins. Apply at the next frame boundary, never inside a callback.
-    void requestSwitch(const std::string& name) {
-        if (!find(name)) throw std::out_of_range("Unknown scene: "+name);
-        pending_=name;
+    void requestSwitch(const std::string& name,bool reload=false) {
+        if (!scenes_.contains(name)&&!factories_.contains(name)) throw std::out_of_range("Unknown scene: "+name);
+        pending_=name;pendingReload_=reload;
     }
     void frame(float deltaTime,float time,int width,int height,
                const std::function<void(Scene&,float)>& beforeUpdate={}) {
@@ -126,13 +142,14 @@ public:
         } guard(busy_);
         if (!pending_.empty()) {
             std::string next=std::exchange(pending_,{});
-            if (next!=currentName_) {
+            const bool reload=std::exchange(pendingReload_,false);
+            if (next!=currentName_||reload) {
+                Scene* scene=realize(next);
                 deactivate();
-                Scene* scene=find(next);
                 try { scene->onEnter(); }
                 catch (...) { scene->onExit(); throw; }
                 current_=scene;
-                currentName_=std::move(next);
+                currentName_=std::move(next);++activationRevision_;
             }
         }
         if (current_) {
@@ -153,22 +170,32 @@ public:
         requireIdle();
         if (name==currentName_ || name==pending_)
             throw std::logic_error("Cannot remove an active or pending scene.");
-        if (!scenes_.erase(name)) throw std::out_of_range("Unknown scene: "+name);
+        if (!scenes_.erase(name)&&!factories_.erase(name)) throw std::out_of_range("Unknown scene: "+name);
     }
     void clear() {
         requireIdle();
         // Reject structural changes from onExit as well.
         busy_=true;
         deactivate();
-        pending_.clear();
-        scenes_.clear();
+        pending_.clear();pendingReload_=false;
+        factories_.clear();scenes_.clear();
         busy_=false;
     }
 private:
     std::map<std::string,std::unique_ptr<Scene>> scenes_;
+    std::map<std::string,std::function<std::unique_ptr<Scene>()>> factories_;
+    Scene* realize(const std::string& name) {
+        if(auto* scene=find(name))return scene;
+        auto factory=factories_.find(name);
+        if(factory==factories_.end())throw std::out_of_range("Unknown scene: "+name);
+        auto scene=factory->second();
+        if(!scene)throw std::runtime_error("Scene factory returned no scene: "+name);
+        auto* result=scene.get();scenes_.emplace(name,std::move(scene));factories_.erase(factory);return result;
+    }
     Scene* current_=nullptr;
     std::string currentName_,pending_;
-    bool busy_=false;
+    bool busy_=false,pendingReload_=false;
+    std::uint64_t activationRevision_=0;
     std::unique_ptr<detail::SceneGpuTimer> renderTimer_;
     double drawMilliseconds_=0;
     double updateMilliseconds_=0;

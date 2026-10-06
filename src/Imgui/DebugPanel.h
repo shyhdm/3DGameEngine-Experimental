@@ -1,9 +1,7 @@
 #pragma once
 #include "Diagnostics/SystemResourceMonitor.h"
 #include "Editor/EditorHistory.h"
-#include "Imgui/EditorConfig.h"
-#include "Imgui/RenderConfig.h"
-#include "Imgui/PhysicsConfig.h"
+#include "Imgui/SettingsPanel.h"
 #include "Imgui/ObjectPanels.h"
 #include "Imgui/PrefabPanel.h"
 #include "Imgui/MouseTools.h"
@@ -18,7 +16,7 @@
 namespace engine {
 class DebugPanel final {
 public:
-    void draw(double fps,const char* debugText,ImGuiSystem& imgui,Scene* scene=nullptr,const std::string& sceneName={}) {
+    void draw(double fps,const char* debugText,ImGuiSystem& imgui,Scene* scene=nullptr,const std::string& sceneName={},std::uint64_t activationRevision=0) {
         if(scene&&namedScene_!=scene->editorIdentity()) {
             for(const auto& object:scene->objects()) {
                 const char* base=object->pointLight?"PointLight":object->spotLight?"SpotLight":nullptr;
@@ -26,11 +24,13 @@ public:
             }
             namedScene_=scene->editorIdentity();
         }
+        if(historyActivationRevision_!=activationRevision){history_.clear();historyActivationRevision_=activationRevision;}
         history_.beginFrame(scene);
         history_.shortcuts(scene&&scene->manipulatingObject(),imgui.historyShortcut());
         const auto before=captureSettings(imgui);
         EditorState::SceneData sceneBefore;
         drawPanel(fps,debugText,imgui,scene,sceneName);
+        settingsPanel_.draw(imgui,renderSettings_,physicsSettings_);
         mouseTools_.draw(panelPosition_);
         if(showDebugInfo_) drawResources();
         prefabs_.drawPreview(renderSettings_);
@@ -66,6 +66,7 @@ public:
     [[nodiscard]] const RenderSettings& renderSettings() const noexcept { return renderSettings_; }
 private:
     EditorHistory history_;
+    std::uint64_t historyActivationRevision_=0;
     std::uint64_t namedScene_=0;
     struct Settings {
         bool paused,debug,icons;RenderSettings render;PhysicsSettings physics;
@@ -76,7 +77,7 @@ private:
         const auto values=[](const Settings& s) {
             const auto& r=s.render;const auto& p=s.physics;const auto& m=s.mouse;const auto& t=s.style;
             return std::tuple{s.paused,s.debug,s.icons,int(r.lightingModel),r.blinnPhong.exposureEV,r.blinnPhong.environmentStrength,r.cookTorranceGGX.exposureEV,r.cookTorranceGGX.environmentStrength,
-                r.wireframe,r.depthTest,r.depthWrite,r.cullBackFaces,r.lineWidth,r.background,p.collisionGrid,p.useGpu,p.middleLaunch,p.softIterations,p.softResolution,p.softSelfCollision,p.projectile,p.launchSpeed,p.launchSize,p.launchMass,
+                r.skybox,r.wireframe,r.depthTest,r.depthWrite,r.cullBackFaces,r.lineWidth,r.background,p.collisionGrid,p.useGpu,p.middleLaunch,p.softIterations,p.softResolution,p.softSelfCollision,p.projectile,p.launchSpeed,p.launchSize,p.launchMass,
                 m.localSpace,m.dragStrength,m.dragDamping,m.dragForceLimit,int(s.tool),s.theme,t.FontSizeBase,t.WindowRounding,t.ChildRounding,t.PopupRounding,t.FrameRounding,t.ScrollbarRounding,t.GrabRounding,
                 t.WindowBorderSize,t.ChildBorderSize,t.PopupBorderSize,t.FrameBorderSize,t.WindowPadding.x,t.WindowPadding.y,t.FramePadding.x,t.FramePadding.y,t.ItemSpacing.x,t.ItemSpacing.y,t.ItemInnerSpacing.x,t.ItemInnerSpacing.y,t.IndentSpacing,t.ScrollbarSize,t.GrabMinSize};
         };
@@ -84,6 +85,7 @@ private:
         for(int i=0;i<ImGuiCol_COUNT;++i){const auto& x=a.style.Colors[i];const auto& y=b.style.Colors[i];if(x.x!=y.x||x.y!=y.y||x.z!=y.z||x.w!=y.w)return false;}
         return true;
     }
+    SettingsPanel settingsPanel_;
     PrefabPanel prefabs_;
     MouseTools mouseTools_;
     ImVec2 panelPosition_{0,0};
@@ -106,10 +108,14 @@ private:
             ImGui::DockBuilderAddNode(dockId);
             ImGui::DockBuilderSetNodePos(dockId,ImVec2(viewport->WorkPos.x+viewport->WorkSize.x-width,viewport->WorkPos.y));
             ImGui::DockBuilderSetNodeSize(dockId,ImVec2(width,viewport->WorkSize.y));
-            ImGui::DockBuilderDockWindow("Debug",dockId);
-            ImGui::DockBuilderDockWindow("Hierarchy",dockId);
-            ImGui::DockBuilderDockWindow("Properties",dockId);
-            ImGui::DockBuilderDockWindow("Prefabs",dockId);
+            ImGuiID mainDock=0;
+            const float sceneHeight=std::min(100.f*scale/viewport->WorkSize.y,.35f);
+            const ImGuiID sceneDock=ImGui::DockBuilderSplitNode(dockId,ImGuiDir_Down,sceneHeight,nullptr,&mainDock);
+            ImGui::DockBuilderDockWindow("Debug",mainDock);
+            ImGui::DockBuilderDockWindow("Hierarchy",mainDock);
+            ImGui::DockBuilderDockWindow("Properties",mainDock);
+            ImGui::DockBuilderDockWindow("Prefabs",mainDock);
+            ImGui::DockBuilderDockWindow("Scene",sceneDock);
             ImGui::DockBuilderFinish(dockId);
             dockInitialized_=true;
         }
@@ -135,10 +141,7 @@ private:
             ImGui::SameLine();
             ImGui::Checkbox("调试信息",&showDebugInfo_);
             ImGui::SameLine();ImGui::Checkbox("显示图标",&showIcons_);
-            EditorConfig::draw(imgui);
-            RenderConfig::draw(renderSettings_);
-            RenderConfig::drawLighting(renderSettings_);
-            PhysicsConfig::draw(physicsSettings_,renderSettings_.wireframe);
+
         }
         // Anchor beside the docking panel itself, including its top tab bar.
         const auto* panelDock=ImGui::GetWindowDockNode();

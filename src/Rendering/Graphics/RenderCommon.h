@@ -21,6 +21,7 @@ struct RenderSettings {
     const LightingSettings& lighting() const noexcept {
         return lightingModel==LightingModel::BlinnPhong?blinnPhong:cookTorranceGGX;
     }
+    bool skybox=true;
     bool wireframe=false;
     bool depthTest=true,depthWrite=true,cullBackFaces=true;
     float lineWidth=1.0f;

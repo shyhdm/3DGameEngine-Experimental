@@ -6,6 +6,7 @@
 #include "Tools/Input.h"
 #include "Imgui/ImGuiSystem.h"
 #include "Imgui/DebugPanel.h"
+#include "Imgui/ScenePanel.h"
 #include "Imgui/ProfilerPanel.h"
 #include "Imgui/DrawCallsPanel.h"
 #include "Diagnostics/Profiler.h"
@@ -76,7 +77,8 @@ public:
             try {
                 if(ImGui::IsKeyPressed(ImGuiKey_F1,false)) showDebug_=!showDebug_;
                 if(showDebug_) {
-                    debugPanel_.draw(debuger_.fps(),debuger_.GetText(),imgui_,scenes_.current(),scenes_.currentName());
+                    debugPanel_.draw(debuger_.fps(),debuger_.GetText(),imgui_,scenes_.current(),scenes_.currentName(),scenes_.activationRevision());
+                    scenePanel_.draw(scenes_);
                     if(debugPanel_.showDebugInfo()) debuger_.Draw();
                 }
                 if(showDebug_ && profilerOpen_) profilerPanel_.draw(profilerOpen_,profiler_,debuger_.fps());
@@ -146,6 +148,7 @@ private:
     ImGuiSystem imgui_;
     Debuger debuger_;
     DebugPanel debugPanel_;
+    ScenePanel scenePanel_;
     Profiler profiler_;
     ProfilerPanel profilerPanel_;
     bool profilerOpen_=true;

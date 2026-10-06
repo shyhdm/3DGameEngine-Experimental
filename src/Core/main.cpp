@@ -20,11 +20,20 @@ int main() {
             assets = std::filesystem::path(executable).parent_path() / "assets";
         }
 #endif
-        // Read the editable project script during development; use packaged assets when deployed.
-        auto script=std::filesystem::path(ENGINE_ASSET_DIR)/"Scripts"/"Game.lua";
-        if(!std::filesystem::exists(script)) script=assets/"Scripts"/"Game.lua";
-        app.scenes().emplace<engine::StandardScene>("Scene",assets / "shaders" / "StandardLighting.glsl",script);
-        app.scenes().requestSwitch("Scene");
+        // Development scripts take precedence over packaged scripts.
+        auto scripts=std::filesystem::path(ENGINE_ASSET_DIR)/"Scripts";
+        if(!std::filesystem::exists(scripts/"Default.lua"))scripts=assets/"Scripts";
+        const auto shader=assets/"shaders"/"StandardLighting.glsl";
+        for(const auto& entry:std::filesystem::directory_iterator(scripts)) {
+            if(!entry.is_regular_file()||entry.path().extension()!=".lua")continue;
+            const auto filename=entry.path().filename();
+            if(filename=="Materials.lua"||filename=="Prefabs.lua")continue;
+            const auto utf8=entry.path().stem().u8string();const std::string name(utf8.begin(),utf8.end());
+            app.scenes().registerScene(name,[shader,script=entry.path()] {
+                return std::make_unique<engine::StandardScene>(shader,script);
+            });
+        }
+        app.scenes().requestSwitch("Default");
         return app.run();
     } catch (const std::exception& error) {
 #ifdef _WIN32

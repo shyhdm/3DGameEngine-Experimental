@@ -3,6 +3,7 @@
 #include "Scene/Prefab.h"
 #include "Tools/Input.h"
 #include <lua.hpp>
+#include <limits>
 namespace engine {
 // Lua 只操作场景接口和组件；GPU、物理及资源所有权仍由 C++ 管理。
 class SceneBindings final {
@@ -13,6 +14,7 @@ public:
     void registerAll(lua_State* L){
         lua_newtable(L);
         bind(L,"spawn",guarded<spawn,true>);
+        bind(L,"prefabs",guarded<prefabs>);
         bind(L,"destroy",guarded<destroy,true>);
         bind(L,"position",guarded<position>);
         bind(L,"set_velocity",guarded<velocity,true>);
@@ -54,10 +56,36 @@ private:
         const auto p=vector(L,2);
         const float size=static_cast<float>(luaL_optnumber(L,5,1));
         try {
-            if(auto* object=scene(L).spawnPrefab(name,p,size)) { lua_pushinteger(L,static_cast<lua_Integer>(object->id())); return 1; }
+            if(auto* object=scene(L).spawnPrefab(name,p,size,lua_isnoneornil(L,6)||lua_toboolean(L,6))) { lua_pushinteger(L,static_cast<lua_Integer>(object->id())); return 1; }
             lua_pushnil(L); lua_pushliteral(L,"Unknown prefab or unsupported scene.");
         } catch(const std::exception& e) { lua_pushnil(L); lua_pushstring(L,e.what()); }
         return 2;
+    }
+    static void pushVector(lua_State* L,glm::vec3 value) {
+        lua_createtable(L,3,0);
+        for(int i=0;i<3;++i){lua_pushnumber(L,value[i]);lua_rawseti(L,-2,i+1);}
+    }
+    static int prefabs(lua_State* L) {
+        const std::string_view prefix=luaL_optstring(L,1,"");
+        lua_newtable(L);int index=0;
+        for(const auto& prefab:Prefab::all()) {
+            if(!std::string_view(prefab.modelName).starts_with(prefix))continue;
+            ModelData primitive;const auto* model=prefab.imported.get();
+            if(!model){primitive=ModelBuilder::Create(prefab.model);model=&primitive;}
+            glm::vec3 low(std::numeric_limits<float>::max()),high(std::numeric_limits<float>::lowest());
+            for(const auto& vertex:model->vertices) {
+                const auto position=vertex.position*prefab.initialScale;
+                low=glm::min(low,position);high=glm::max(high,position);
+            }
+            if(model->vertices.empty()){low=glm::vec3(0);high=glm::vec3(0);}
+            lua_createtable(L,0,4);
+            lua_pushlstring(L,prefab.name.data(),prefab.name.size());lua_setfield(L,-2,"name");
+            lua_pushlstring(L,prefab.modelName.data(),prefab.modelName.size());lua_setfield(L,-2,"model");
+            pushVector(L,low);lua_setfield(L,-2,"bounds_min");
+            pushVector(L,high);lua_setfield(L,-2,"bounds_max");
+            lua_rawseti(L,-2,++index);
+        }
+        return 1;
     }
     static int destroy(lua_State* L) {
         const auto value=id(L);

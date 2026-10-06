@@ -23,10 +23,12 @@ public:
             ImGui::SliderFloat("线宽",&settings.lineWidth,1.0f,maximum,"%.1f",ImGuiSliderFlags_AlwaysClamp);
             ImGui::EndDisabled();
         }
+        ImGui::BeginDisabled(settings.skybox);
         ImGui::ColorEdit3("背景颜色",&settings.background.x,ImGuiColorEditFlags_NoInputs);
+        ImGui::EndDisabled();
         if(ImGui::Button("恢复默认")) {
             const auto previous=settings;settings=RenderSettings{};
-            settings.lightingModel=previous.lightingModel;settings.blinnPhong=previous.blinnPhong;settings.cookTorranceGGX=previous.cookTorranceGGX;
+            settings.skybox=previous.skybox;settings.lightingModel=previous.lightingModel;settings.blinnPhong=previous.blinnPhong;settings.cookTorranceGGX=previous.cookTorranceGGX;
         }
         ImGui::PopItemWidth();
         ImGui::PopID();
@@ -38,12 +40,13 @@ public:
         int model=static_cast<int>(settings.lightingModel);
         if(ImGui::Combo("光照模型",&model,"Lambert + Blinn-Phong\0Cook-Torrance GGX\0"))
             settings.lightingModel=static_cast<LightingModel>(model);
+        ImGui::Checkbox("天空盒",&settings.skybox);
         auto& lighting=settings.lighting();
         ImGui::SliderFloat("曝光（EV）",&lighting.exposureEV,-6,6,"%.2f",ImGuiSliderFlags_AlwaysClamp);
         ImGui::SliderFloat("环境光强度",&lighting.environmentStrength,0,4,"%.2f",ImGuiSliderFlags_AlwaysClamp);
         if(ImGui::Button("恢复默认")) {
             RenderSettings defaults;defaults.lightingModel=settings.lightingModel;
-            lighting=defaults.lighting();
+            lighting=defaults.lighting();settings.skybox=defaults.skybox;
         }
         ImGui::PopItemWidth();ImGui::PopID();
     }

@@ -9,6 +9,7 @@ namespace engine {
 // 可选的可视网格组件；不要求对象同时拥有刚体。
 struct MaterialSlot {
     bool operator==(const MaterialSlot&)const=default;
+    bool renderEquivalent(const MaterialSlot& other)const{return material.renderEquivalent(other.material)&&color==other.color&&surface==other.surface;}
     MaterialSettings material;
     glm::vec3 color{1};
     glm::vec2 surface{.25f,32};

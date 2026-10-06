@@ -1,0 +1,34 @@
+local display_size = 2.4
+local gap = 0.45
+
+function on_start()
+    local models = scene.prefabs("Models/SampleAssets/")
+    local columns = math.max(1, math.ceil(math.sqrt(#models)))
+    local rows = math.max(1, math.ceil(#models / columns))
+    local pitch = display_size + gap
+    local width, depth = columns * pitch, rows * pitch
+    local span = math.max(width, depth)
+
+    scene.spawn("Ground", 0, 0, 0, span + 4)
+    scene.set_camera(scene.camera(), {
+        position = {span * 0.72, span * 0.95, span * 0.98},
+        target = {0, display_size * 0.4, 0},
+        fov = 55, near = 0.05, far = math.max(100, span * 6),
+        move_speed = 6,
+    })
+    scene.set_light(scene.light(), {
+        azimuth = 21, elevation = 59, color = {1, 1, 1}, intensity = 3,
+    })
+
+    for index, model in ipairs(models) do
+        local low, high = model.bounds_min, model.bounds_max
+        local extent = math.max(high[1] - low[1], high[2] - low[2], high[3] - low[3], 0.001)
+        local scale = math.max(0.001, math.min(1000, display_size / extent))
+        local column = (index - 1) % columns
+        local row = math.floor((index - 1) / columns)
+        local x = (column - (columns - 1) / 2) * pitch - (low[1] + high[1]) * 0.5 * scale
+        local y = 0.02 - low[2] * scale
+        local z = (row - (rows - 1) / 2) * pitch - (low[3] + high[3]) * 0.5 * scale
+        scene.spawn(model.name, x, y, z, scale, false)
+    end
+end

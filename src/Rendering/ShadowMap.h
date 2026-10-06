@@ -72,6 +72,15 @@ public:
         if (unit>=static_cast<unsigned int>(limit)) throw std::out_of_range("Invalid shadow texture unit.");
         gl::ActiveTexture(gl::Texture0+unit); glBindTexture(GL_TEXTURE_2D,depth_);
     }
+    void copyDepthFrom(const ShadowMap& source) const {
+        if(size_!=source.size_)throw std::invalid_argument("Shadow map sizes differ.");
+        GLint draw=0,read=0;glGetIntegerv(0x8CA6,&draw);glGetIntegerv(0x8CAA,&read);
+        const auto scissor=glIsEnabled(GL_SCISSOR_TEST);glDisable(GL_SCISSOR_TEST);
+        gl::BindFramebuffer(0x8CA8,source.framebuffer_);gl::BindFramebuffer(0x8CA9,framebuffer_);
+        gl::BlitFramebuffer(0,0,size_,size_,0,0,size_,size_,GL_DEPTH_BUFFER_BIT,GL_NEAREST);
+        gl::BindFramebuffer(0x8CA9,draw);gl::BindFramebuffer(0x8CA8,read);
+        if(scissor)glEnable(GL_SCISSOR_TEST);
+    }
     [[nodiscard]] GLuint textureId() const noexcept { return depth_; }
 private:
     int size_=0;

@@ -8,7 +8,7 @@ class DirectionalLight final {
 public:
     float azimuth=21.f,elevation=59.f;
     glm::vec3 color{1};
-    float intensity=1.f;
+    float intensity=3.f;
 
     [[nodiscard]] glm::vec3 direction() const noexcept {
         const float az=glm::radians(std::remainder(azimuth,360.f));
