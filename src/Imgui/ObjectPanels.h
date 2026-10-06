@@ -29,6 +29,20 @@ public:
             if(scene) {
                 auto* selected=scene->selectedObject();
                 const auto selectedId=selected?selected->id():0;
+                const auto node=scene->selectedNode();
+                const bool revealSelection=hierarchyScene_!=scene->editorIdentity()||hierarchySelectionRevision_!=scene->selectionRevision()||
+                    hierarchySelectedId_!=selectedId||hierarchySelectedNode_!=node;
+                hierarchyScene_=scene->editorIdentity();hierarchySelectionRevision_=scene->selectionRevision();
+                hierarchySelectedId_=selectedId;hierarchySelectedNode_=node;
+                std::vector<Object::Id> revealParents;
+                if(revealSelection&&selected) {
+                    if(selected->assembly&&node!=Scene::noNode)revealParents.push_back(selectedId);
+                    auto parentId=selected->parentId();
+                    for(std::size_t depth=0;parentId&&depth<scene->objectCount();++depth) {
+                        auto* parent=scene->findObject(parentId);if(!parent)break;
+                        revealParents.push_back(parentId);parentId=parent->parentId();
+                    }
+                }
                 std::function<bool(Object*)> matches=[&](Object* object) {
                     if(hierarchyFilter_.PassFilter(object->name.c_str()))return true;
                     if(object->assembly)for(const auto& part:object->assembly->parts())if(hierarchyFilter_.PassFilter(part.name.c_str()))return true;
@@ -43,7 +57,7 @@ public:
                     if(object->assembly||hasChildren) {
                         const auto flags=ImGuiTreeNodeFlags_OpenOnArrow|ImGuiTreeNodeFlags_OpenOnDoubleClick|ImGuiTreeNodeFlags_SpanAvailWidth|
                             ((selectedId==object->id()&&scene->selectedNode()==Scene::noNode)?ImGuiTreeNodeFlags_Selected:0);
-                        if(searchChanged&&hierarchyFilter_.IsActive())ImGui::SetNextItemOpen(true,ImGuiCond_Always);
+                        if((searchChanged&&hierarchyFilter_.IsActive())||std::find(revealParents.begin(),revealParents.end(),object->id())!=revealParents.end())ImGui::SetNextItemOpen(true,ImGuiCond_Always);
                         const bool open=ImGui::TreeNodeEx("Assembly",flags,"%s",object->name.c_str());
                         if(ImGui::IsItemClicked()&&!ImGui::IsItemToggledOpen())scene->selectObject(object);
                         if(ImGui::IsItemHovered()&&ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)){scene->selectObject(object);openProperties=true;}
@@ -142,6 +156,9 @@ public:
     }
 
 private:
+    inline static std::uint64_t hierarchyScene_=0,hierarchySelectionRevision_=0;
+    inline static Object::Id hierarchySelectedId_=0;
+    inline static std::size_t hierarchySelectedNode_=Scene::noNode;
     inline static ImGuiTextFilter hierarchyFilter_;
     inline static std::string deleteError_;
     struct ContextMenuLayout {

@@ -46,7 +46,7 @@ public:
         // Retain source geometry for CPU dynamic batching; no GPU readback is needed.
         replacement.vertices_.assign(vertices.begin(),vertices.end());
         glm::vec3 low{std::numeric_limits<float>::max()},high{-std::numeric_limits<float>::max()};
-        for(const auto& v:vertices){low=glm::min(low,v.position);high=glm::max(high,v.position);}replacement.center_=(low+high)*.5f;replacement.extent_=std::max({high.x-low.x,high.y-low.y,high.z-low.z});
+        for(const auto& v:vertices){low=glm::min(low,v.position);high=glm::max(high,v.position);}replacement.center_=(low+high)*.5f;replacement.halfSize_=(high-low)*.5f;replacement.geometryRevision_=++nextGeometryRevision_;replacement.extent_=std::max({high.x-low.x,high.y-low.y,high.z-low.z});
         replacement.indices_.assign(indices.begin(),indices.end());
         replacement.vertexCount_=static_cast<GLsizei>(vertices.size());
         replacement.indexCount_=static_cast<GLsizei>(indices.size());
@@ -101,8 +101,29 @@ public:
     [[nodiscard]] GLsizei vertexCount() const noexcept { return vertexCount_; }
     [[nodiscard]] GLsizei indexCount() const noexcept { return indexCount_; }
     std::span<const Vertex> vertices() const noexcept { return vertices_; }
+    std::span<const std::uint32_t> indices() const noexcept { return indices_; }
     glm::vec3 center()const noexcept{return center_;}
+    std::pair<glm::vec3,glm::vec3> worldBounds(const glm::mat4& matrix)const {
+        const auto center=glm::vec3(matrix*glm::vec4(center_,1));
+        const auto half=glm::abs(glm::vec3(matrix[0]))*halfSize_.x+glm::abs(glm::vec3(matrix[1]))*halfSize_.y+glm::abs(glm::vec3(matrix[2]))*halfSize_.z;
+        return {center-half,center+half};
+    }
+    bool skinned()const noexcept{return !palette_.empty();}
     float extent()const noexcept{return extent_;}
+    std::uint64_t geometryRevision()const noexcept{return geometryRevision_;}
+    std::uint64_t poseRevision()const noexcept{return poseRevision_;}
+    bool visible(const glm::mat4& vp,const glm::mat4& model)const {
+        // Animated bounds remain conservative until bone envelopes are available.
+        if(!palette_.empty())return true;
+        const auto clip=vp*model;
+        for(int axis=0;axis<3;++axis)for(float sign:{-1.f,1.f}){
+            glm::vec4 plane;for(int column=0;column<4;++column)plane[column]=clip[column][3]+sign*clip[column][axis];
+            const float center=glm::dot(plane,glm::vec4(center_,1));
+            const float radius=glm::dot(glm::abs(glm::vec3(plane)),halfSize_);
+            if(center+radius<-.00001f)return false;
+        }
+        return true;
+    }
     bool raycast(const glm::mat4& model,glm::vec3 origin,glm::vec3 ray,float& distance,glm::vec3& normal) const {
         if(palette_.empty())return raycastTriangles(vertices_,indices_,model,origin,ray,distance,normal);
         auto posed=vertices_;for(auto& v:posed){glm::mat4 skin{0};for(int j=0;j<4;++j)if(v.weights[j]>0)skin+=palette_.at(static_cast<std::size_t>(v.joints[j]))*v.weights[j];v.position=glm::vec3(skin*glm::vec4(v.position,1));}
@@ -162,7 +183,8 @@ private:
     friend class detail::InstancedRenderer;
     friend class detail::IndirectRenderer;
     friend class detail::DynamicBatchRenderer;
-    GLuint vao_=0,vbo_=0,ebo_=0,jointBuffer_=0,jointTexture_=0;glm::vec3 center_{0};float extent_=0;
+    GLuint vao_=0,vbo_=0,ebo_=0,jointBuffer_=0,jointTexture_=0;glm::vec3 center_{0},halfSize_{0};float extent_=0;
+    inline static std::uint64_t nextGeometryRevision_=0;std::uint64_t geometryRevision_=0;
     std::vector<glm::mat4> palette_;std::uint64_t poseRevision_=std::numeric_limits<std::uint64_t>::max();
     GLsizei vertexCount_=0,indexCount_=0;
     std::vector<Vertex> vertices_;
@@ -176,7 +198,7 @@ private:
         vertices_.clear(); indices_.clear();
     }
     void swap(Mesh& other) noexcept {
-        std::swap(vao_,other.vao_); std::swap(vbo_,other.vbo_); std::swap(ebo_,other.ebo_);std::swap(center_,other.center_);std::swap(extent_,other.extent_);
+        std::swap(vao_,other.vao_); std::swap(vbo_,other.vbo_); std::swap(ebo_,other.ebo_);std::swap(center_,other.center_);std::swap(halfSize_,other.halfSize_);std::swap(geometryRevision_,other.geometryRevision_);std::swap(extent_,other.extent_);
         std::swap(vertexCount_,other.vertexCount_); std::swap(indexCount_,other.indexCount_);
         vertices_.swap(other.vertices_); indices_.swap(other.indices_);palette_.swap(other.palette_);std::swap(poseRevision_,other.poseRevision_);std::swap(jointBuffer_,other.jointBuffer_);std::swap(jointTexture_,other.jointTexture_);
     }

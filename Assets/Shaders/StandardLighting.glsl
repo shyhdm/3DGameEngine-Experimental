@@ -64,7 +64,7 @@ uniform mat4 mvp;
 void main() { gl_Position=mvp*SkinMatrix()*vec4(position,1.0); }
 #elif defined(PASS_SELECTION)
 uniform mat4 mvp;
-void main() { gl_Position=mvp*SkinMatrix()*vec4(position,1.0); }
+void main() { gl_Position=(indexedTransforms?GetIndexedModel():mvp)*SkinMatrix()*vec4(position,1.0); }
 #elif defined(PASS_SHADOW)
 out vec2 shadowUV0,shadowUV1,shadowUV2;out float shadowAlpha;
 void main() {shadowUV0=pbrUV0;shadowUV1=pbrUV1;shadowUV2=pbrUV2;shadowAlpha=pbrColor.a;gl_Position = lightSpaceMatrix * GetObjectModel() * SkinMatrix() * vec4(position,1.0); }

@@ -4,6 +4,8 @@
 #include "Rendering/EnvironmentLighting.h"
 #include "Rendering/Graphics/Graphics.h"
 #include "Rendering/Models/ModelLibrary.h"
+#include "Rendering/Models/StaticModelBatches.h"
+#include "Rendering/SceneInstanceBatches.h"
 #include "Rendering/MaterialLibrary.h"
 #include "Rendering/TransmissionBuffer.h"
 #include "Rendering/PbrLighting.h"
@@ -65,7 +67,7 @@ public:
     }
     void render(PhysicsWorld& physics,int width,int height,const Object* preview=nullptr) {
         if (width<=0 || height<=0) return;
-        renderWidth_=width;renderHeight_=height;
+        renderWidth_=width;renderHeight_=height;staticBatches_.beginFrame();
         DrawCalls::Scope sceneScope(DrawCalls::Stage::Scene,"Lit");
         transparentDraws_.clear();scatterDraws_.clear();TransparentState restoreTransparency;glDisable(GL_BLEND);material_.set("hasSceneColor",false);
         if(!scene_.camera()) {
@@ -111,9 +113,13 @@ public:
         material_.set("lightSpaceMatrix",lightSpace);
         material_.set("cameraPosition",cameraPosition);
         setPunctualLights(material_,scenePunctualLights(scene_));
+        lightSpace_=lightSpace;
         if(!settings.wireframe) {
-            auto target=shadow_.bind();
-            drawBodies(glm::mat4{1},"Shadow",cubeStyle,preview);
+            auto state=shadowState(preview);
+            if(!shadowValid_||state.animated||state!=shadowState_) {
+                auto target=shadow_.bind();drawBodies(glm::mat4{1},"Shadow",cubeStyle,preview);
+                shadowState_=std::move(state);shadowValid_=true;
+            }
         }
         glViewport(0,0,width,height);
         glClearColor(settings.background.x,settings.background.y,settings.background.z,1);
@@ -133,6 +139,7 @@ public:
                 if(!item.meshRenderer)continue;
                 DrawCalls::Scope objectScope(DrawCalls::Stage::Scene,"Wireframe",item.name,item.meshRenderer->modelLabel,item.id());
                 visitMeshes(item,[&](const Mesh& mesh,const glm::mat4& matrix,const ImportedPart* part){
+                    if(!mesh.visible(viewProjection,matrix))return;
                     const auto& data=item.meshRenderer->importedModel;
                     const std::string_view name=part&&data&&part->node<data->nodes.size()?std::string_view(data->nodes[part->node].name):std::string_view(item.meshRenderer->modelLabel);
                     DrawCalls::Scope meshScope(std::nullopt,{},{},name);graphics_.DrawMesh(mesh,shader_,matrix,viewProjection);
@@ -142,7 +149,7 @@ public:
                 DrawCalls::Scope objectScope(DrawCalls::Stage::Scene,"Wireframe",preview->name,preview->meshRenderer->modelLabel,preview->id());
                 visitMeshes(*preview,[&](const Mesh& mesh,const glm::mat4& matrix,const ImportedPart*){graphics_.DrawMesh(mesh,shader_,matrix,viewProjection);});
             }
-            drawSelectionOutline(width,height,preview);
+            drawSelectionOutline(width,height,preview);staticBatches_.endFrame();
             return;
         }
         shadow_.bindTexture(1);
@@ -155,7 +162,7 @@ public:
         }
         drawTransparent(viewProjection,width,height);
         if(scene_.wireframe()) {DrawCalls::Scope debugScope(DrawCalls::Stage::Physics,"Collision","World","CollisionLines");physicsDebug_.Draw(physics,viewProjection);}
-        drawSelectionOutline(width,height,preview);
+        drawSelectionOutline(width,height,preview);staticBatches_.endFrame();
     }
 private:
     void drawSelectionOutline(int width,int height,const Object* preview) {
@@ -195,39 +202,91 @@ private:
     PhysicsDebugRenderer physicsDebug_;
     void drawBodies(const glm::mat4& viewProjection,const std::string& pass,const DrawStyle& style,const Object* preview) {
         DrawCalls::Scope passScope(DrawCalls::Stage::Scene,pass);
-        const auto drawObject=[&](const Object& item) {
+        bodyDraws_.clear();
+        const bool shadow=pass=="Shadow";
+        const bool canReorder=shadow||(scene_.renderSettings().depthTest&&scene_.renderSettings().depthWrite);
+        const auto collect=[&](const Object& item) {
             if(!item.meshRenderer)return;
-            DrawCalls::Scope objectScope(std::nullopt,{},item.name,item.meshRenderer->modelLabel,item.id());
             auto objectStyle=style;
             objectStyle.textureTiling=item.meshRenderer->material.tiling;
             objectStyle.specularStrength=item.meshRenderer->surface.x;objectStyle.shininess=item.meshRenderer->surface.y;
-            auto& material=material_;
-            visitMeshes(item,[&](const Mesh& mesh,const glm::mat4& matrix,const ImportedPart* part) {
-                const auto& data=item.meshRenderer->importedModel;
-                const std::string_view meshName=part&&data&&part->node<data->nodes.size()?std::string_view(data->nodes[part->node].name):std::string_view(item.meshRenderer->modelLabel);
-                DrawCalls::Scope meshScope(std::nullopt,{},{},meshName);
-                const auto slotIndex=part?static_cast<std::size_t>(part-item.meshRenderer->importedModel->parts.data()):0;
-                const auto* slot=part&&slotIndex<item.meshRenderer->materialSlots.size()?&item.meshRenderer->materialSlots[slotIndex]:nullptr;
-                const auto& settings=slot?slot->material:(part?part->material:item.meshRenderer->material);
-                const auto color=part?(slot?slot->color:part->color)*item.meshRenderer->color:item.meshRenderer->color;
+            visitDrawMeshes(item,[&](const Mesh& mesh,const glm::mat4& matrix,const ImportedPart* part,bool batched) {
+                if(!mesh.visible(shadow?lightSpace_:viewProjection,matrix))return;
+                const auto& renderer=*item.meshRenderer;
+                const auto& data=renderer.importedModel;
+                const std::string_view meshName=batched?std::string_view("StaticBatch"):part&&data&&part->node<data->nodes.size()?std::string_view(data->nodes[part->node].name):std::string_view(renderer.modelLabel);
+                const auto slotIndex=part?static_cast<std::size_t>(part-data->parts.data()):0;
+                const auto* slot=part&&slotIndex<renderer.materialSlots.size()?&renderer.materialSlots[slotIndex]:nullptr;
+                const auto& settings=slot?slot->material:(part?part->material:renderer.material);
+                const auto color=part?(slot?slot->color:part->color)*renderer.color:renderer.color;
                 auto drawStyle=objectStyle;drawStyle.textureTiling=settings.tiling;
                 if(slot){drawStyle.specularStrength=slot->surface.x;drawStyle.shininess=slot->surface.y;}
-                if(pass=="Shadow"&&settings.transparent(usesPbr()))return;
-                if(pass=="Lit"&&settings.transparent(usesPbr())){const auto center=matrix*glm::vec4(mesh.center(),1);const auto camera=scene_.camera()->view()*center;transparentDraws_.push_back({&item,&mesh,matrix,&settings,color,drawStyle,meshName,-camera.z});return;}
-                if(pass!="Shadow"||settings.alphaMode==1)materialTextures_.apply(material,settings,color,usesPbr());else material.set("alphaMode",0);
-                if(pass=="Lit"&&usesPbr()&&settings.volumeScatter>0&&settings.thickness>0&&!settings.unlit&&settings.metallic<1) {
-                    material.set("thicknessScale",std::max({glm::length(glm::vec3(matrix[0])),glm::length(glm::vec3(matrix[1])),glm::length(glm::vec3(matrix[2]))}));
-                    captureScatterThickness(mesh,matrix,viewProjection,drawStyle);
-                    scatterDraws_.push_back({&item,&mesh,matrix,&settings,color,drawStyle,meshName,0});
+                if(shadow&&settings.transparent(usesPbr()))return;
+                if(!shadow&&settings.transparent(usesPbr())) {
+                    const auto center=matrix*glm::vec4(mesh.center(),1);const auto camera=scene_.camera()->view()*center;
+                    transparentDraws_.push_back({&item,&mesh,matrix,&settings,color,drawStyle,meshName,-camera.z});return;
                 }
-                const auto cull=glIsEnabled(GL_CULL_FACE);if(settings.doubleSided)glDisable(GL_CULL_FACE);
-                glFrontFace(glm::determinant(glm::mat3(matrix))<0?GL_CW:GL_CCW);graphics_.DrawMesh(mesh,material,matrix,viewProjection,pass,drawStyle);glFrontFace(GL_CCW);
-                if(cull)glEnable(GL_CULL_FACE);
-            },pass=="Shadow");
+                const bool scatter=!shadow&&usesPbr()&&settings.volumeScatter>0&&settings.thickness>0&&!settings.unlit&&settings.metallic<1;
+                const bool animated=data&&data->animation;
+                bodyDraws_.push_back({&item,&mesh,matrix,&settings,color,drawStyle,meshName,canReorder&&!scatter&&!animated&&!mesh.skinned()});
+            },shadow);
         };
-        for(const auto& item:scene_.objects()) drawObject(*item);
-        if(preview) drawObject(*preview);
+        for(const auto& item:scene_.objects())collect(*item);
+        if(preview)collect(*preview);
+        instanceBatches_.draw(graphics_,bodyDraws_,shadow,[&](const SceneMeshDraw& draw,GpuDrawBatch* batch,std::string_view sources) {
+            const auto& settings=*draw.settings;
+            DrawCalls::Scope scope(std::nullopt,{},batch?sources:std::string_view(draw.object->name),draw.meshName,draw.object->id());
+            if(!shadow||settings.alphaMode==1)materialTextures_.apply(material_,settings,draw.color,usesPbr());else material_.set("alphaMode",0);
+            if(!shadow&&usesPbr()&&settings.volumeScatter>0&&settings.thickness>0&&!settings.unlit&&settings.metallic<1) {
+                material_.set("thicknessScale",std::max({glm::length(glm::vec3(draw.matrix[0])),glm::length(glm::vec3(draw.matrix[1])),glm::length(glm::vec3(draw.matrix[2]))}));
+                captureScatterThickness(*draw.mesh,draw.matrix,viewProjection,draw.style);
+                scatterDraws_.push_back({draw.object,draw.mesh,draw.matrix,draw.settings,draw.color,draw.style,draw.meshName,0});
+            }
+            const auto cull=glIsEnabled(GL_CULL_FACE);if(settings.doubleSided)glDisable(GL_CULL_FACE);
+            glFrontFace(glm::determinant(glm::mat3(draw.matrix))<0?GL_CW:GL_CCW);
+            if(batch)graphics_.DrawMeshInstanced(*draw.mesh,material_,*batch,viewProjection,pass,draw.style);
+            else graphics_.DrawMesh(*draw.mesh,material_,draw.matrix,viewProjection,pass,draw.style);
+            glFrontFace(GL_CCW);if(cull)glEnable(GL_CULL_FACE);
+        });
     }
+    std::vector<SceneMeshDraw> bodyDraws_;
+    SceneInstanceBatches instanceBatches_;
+    template<class Visitor> void visitDrawMeshes(const Object& object,Visitor&& visitor,bool geometryOnly=false) {
+        if(const auto* groups=staticBatches_.get(object)) {
+            const auto& source=*object.meshRenderer->importedModel;
+            for(const auto& group:*groups){const auto& part=source.parts[group.first];const auto matrix=object.matrix()*(group.count>1?glm::mat4(1):part.transform);
+                DrawCalls::Scope groupScope(std::nullopt,{}, {},group.count>1?"StaticBatch":"");
+                visitor(models_.Get(group.mesh),matrix,&part,group.count>1);
+            }
+        } else visitMeshes(object,[&](const Mesh& mesh,const glm::mat4& matrix,const ImportedPart* part){visitor(mesh,matrix,part,false);},geometryOnly);
+    }
+    struct ShadowItem {
+        const Mesh* mesh=nullptr;std::uint64_t geometry=0,pose=0;glm::mat4 matrix{1};bool doubleSided=false;int alpha=0;
+        float opacity=1,cutoff=.5f;glm::vec2 tiling{1};MaterialMapping mapping;
+        std::filesystem::path texture;const void* image=nullptr;
+        bool operator==(const ShadowItem&)const=default;
+    };
+    struct ShadowState {
+        glm::mat4 lightSpace{1};GLuint program=0;bool cull=false,animated=false;std::vector<ShadowItem> draws;
+        bool operator==(const ShadowState&)const=default;
+    };
+    ShadowState shadowState(const Object* preview) {
+        ShadowState state;state.lightSpace=lightSpace_;state.program=shader_.passes().at("PASS_SHADOW");state.cull=glIsEnabled(GL_CULL_FACE)!=0;
+        const auto append=[&](const Object& object){if(!object.meshRenderer)return;
+            visitDrawMeshes(object,[&](const Mesh& mesh,const glm::mat4& matrix,const ImportedPart* part,bool){
+                if(!mesh.visible(lightSpace_,matrix))return;
+                const auto& renderer=*object.meshRenderer;const auto index=part?static_cast<std::size_t>(part-renderer.importedModel->parts.data()):0;
+                const auto& settings=part?(index<renderer.materialSlots.size()?renderer.materialSlots[index].material:part->material):renderer.material;
+                if(settings.transparent(usesPbr()))return;
+                ShadowItem item;item.mesh=&mesh;item.geometry=mesh.geometryRevision();item.pose=mesh.poseRevision();item.matrix=matrix;item.doubleSided=settings.doubleSided;item.alpha=settings.alphaMode;
+                if(settings.alphaMode==1){item.opacity=settings.opacity;item.cutoff=settings.alphaCutoff;item.tiling=settings.tiling;item.mapping=settings.mappings[0];item.texture=settings.texture;item.image=settings.images[0].get();state.animated|=bool(item.mapping.animation);}
+                state.draws.push_back(std::move(item));
+            },true);
+        };
+        for(const auto& object:scene_.objects())append(*object);if(preview)append(*preview);return state;
+    }
+    StaticModelBatches staticBatches_;
+    glm::mat4 lightSpace_{1};bool shadowValid_=false;ShadowState shadowState_;
     void captureScatterThickness(const Mesh& mesh,const glm::mat4& matrix,const glm::mat4& vp,const DrawStyle& style) {
         glFrontFace(glm::determinant(glm::mat3(matrix))<0?GL_CW:GL_CCW);
         const float scale=std::max({glm::length(glm::vec3(matrix[0])),glm::length(glm::vec3(matrix[1])),glm::length(glm::vec3(matrix[2]))});

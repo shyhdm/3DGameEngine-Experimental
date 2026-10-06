@@ -17,11 +17,13 @@ inline constexpr std::array<const char*,materialMapCount> materialMapNames={
     "transmissionTexture","thicknessTexture","diffuseTransmissionTexture","diffuseTransmissionColorTexture","retroreflectionTexture"};
 struct TextureRotationAnimation {std::vector<float> times,values;};
 struct MaterialMapping {
+    bool operator==(const MaterialMapping&)const=default;
     int uv=0,wrapS=10497,wrapT=10497,minFilter=9987,magFilter=9729;
     glm::vec2 offset{0},scale{1};float rotation=0;
     std::shared_ptr<const TextureRotationAnimation> animation;
 };
 struct MaterialSettings {
+    bool operator==(const MaterialSettings&)const=default;
     std::string id="material.standard";
     std::string name="Standard";
     std::array<std::shared_ptr<const std::vector<std::uint8_t>>,materialMapCount> images{};

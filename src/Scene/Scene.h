@@ -86,7 +86,8 @@ public:
     [[nodiscard]] virtual std::size_t objectCount() const noexcept { return objects_.size(); }
     [[nodiscard]] virtual Object* objectAt(std::size_t index) noexcept { return index<objects_.size()?objects_[index].get():nullptr; }
     [[nodiscard]] virtual Object* selectedObject() noexcept { return findObject(selectedId_); }
-    virtual void selectObject(Object* object) noexcept { selectedId_=object&&findObject(object->id())==object?object->id():0; selectedNode_=noNode; }
+    std::uint64_t selectionRevision()const noexcept{return selectionRevision_;}
+    virtual void selectObject(Object* object) noexcept { ++selectionRevision_;selectedId_=object&&findObject(object->id())==object?object->id():0; selectedNode_=noNode; }
     static constexpr std::size_t noNode=static_cast<std::size_t>(-1);
     std::size_t selectedNode() const noexcept {return selectedNode_;}
     std::size_t selectedModelNode() noexcept {
@@ -189,6 +190,7 @@ public:
 protected:
     // unique_ptr 保证增加、删除其他对象时，对象和组件地址仍然稳定。
     std::vector<std::unique_ptr<Object>> objects_;
+    std::uint64_t selectionRevision_=0;
     Object::Id selectedId_=0;
 private:
     inline static std::uint64_t nextEditorIdentity_=0;

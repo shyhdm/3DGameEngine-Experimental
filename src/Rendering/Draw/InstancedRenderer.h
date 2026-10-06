@@ -11,6 +11,11 @@ public:
         checkContext(); checkBatchContext(batch); checkInstances(models);
         if (!colors.empty() && colors.size()!=models.size())
             throw std::invalid_argument("Instance color count must equal transform count.");
+        if(batch.instances_&&batch.count_==models.size()&&bool(batch.colors_)==!colors.empty()) {
+            batch.instances_.Update(0,std::as_bytes(models));
+            if(!colors.empty())batch.colors_.Update(0,std::as_bytes(colors));
+            batch.commandReady_=false;return;
+        }
         Bindings restore;
         // Validate first and build new storage before replacing the existing batch.
         GpuBuffer instanceData,colorData;

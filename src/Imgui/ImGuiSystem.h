@@ -53,6 +53,9 @@ public:
             if (!ImGui_ImplOpenGL3_Init("#version 330 core"))
                 throw std::runtime_error("Cannot initialize ImGui OpenGL backend.");
             rendererReady_=true;
+#ifdef _WIN32
+            installShortcutInput();
+#endif
         } catch (...) { shutdown(); throw; }
     }
     ~ImGuiSystem() { shutdown(); }
@@ -83,9 +86,19 @@ public:
         return ImGui::GetIO().WantCaptureMouse || ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow);
     }
     [[nodiscard]] bool capturesKeyboard() const { return ImGui::GetIO().WantCaptureKeyboard; }
+    int historyShortcut() {
+#ifdef _WIN32
+        const int command=shortcutCommand_;shortcutCommand_=0;return command;
+#else
+        return -1;
+#endif
+    }
     void render() {
         ImGui::Render(); frameActive_=false;
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+#ifdef _WIN32
+        shortcutCommand_=0;
+#endif
     }
     void cancelFrame() noexcept { if (frameActive_) { ImGui::EndFrame(); frameActive_=false; } }
 private:
@@ -97,6 +110,44 @@ private:
     float scale_=0;
     std::vector<char> fontData;
 #ifdef _WIN32
+    HWND shortcutWindow_=nullptr;
+    WNDPROC previousWindowProc_=nullptr;
+    bool shortcutZDown_=false;
+    int shortcutCommand_=0;
+    static constexpr const wchar_t* shortcutProperty_=L"3DGameEngine.ImGuiShortcuts";
+    void installShortcutInput() {
+        shortcutWindow_=static_cast<HWND>(ImGui::GetMainViewport()->PlatformHandleRaw);
+        if(!shortcutWindow_||!SetPropW(shortcutWindow_,shortcutProperty_,this))throw std::runtime_error("Cannot attach editor shortcut input.");
+        SetLastError(0);
+        previousWindowProc_=reinterpret_cast<WNDPROC>(SetWindowLongPtrW(shortcutWindow_,GWLP_WNDPROC,reinterpret_cast<LONG_PTR>(shortcutWindowProc)));
+        if(!previousWindowProc_&&GetLastError()!=0){RemovePropW(shortcutWindow_,shortcutProperty_);shortcutWindow_=nullptr;throw std::runtime_error("Cannot attach editor shortcut input.");}
+    }
+    void releaseShortcutInput() noexcept {
+        if(!shortcutWindow_)return;
+        if(reinterpret_cast<WNDPROC>(GetWindowLongPtrW(shortcutWindow_,GWLP_WNDPROC))==shortcutWindowProc)
+            SetWindowLongPtrW(shortcutWindow_,GWLP_WNDPROC,reinterpret_cast<LONG_PTR>(previousWindowProc_));
+        RemovePropW(shortcutWindow_,shortcutProperty_);shortcutWindow_=nullptr;previousWindowProc_=nullptr;
+    }
+    static LRESULT CALLBACK shortcutWindowProc(HWND hwnd,UINT message,WPARAM key,LPARAM data) {
+        auto* self=static_cast<ImGuiSystem*>(GetPropW(hwnd,shortcutProperty_));
+        if(!self)return DefWindowProcW(hwnd,message,key,data);
+        const bool down=message==WM_KEYDOWN||message==WM_SYSKEYDOWN||message==WM_IME_KEYDOWN;
+        const bool up=message==WM_KEYUP||message==WM_SYSKEYUP||message==WM_IME_KEYUP;
+        if(down||up) {
+            // An IME may replace the virtual key with VK_PROCESSKEY. The scan code still identifies Z.
+            const auto scan=static_cast<UINT>((static_cast<ULONG_PTR>(data)>>16)&0xff);
+            const auto physical=scan?MapVirtualKeyW(scan,MAPVK_VSC_TO_VK_EX):static_cast<UINT>(key);
+            if(physical=='Z') {
+                if(up)self->shortcutZDown_=false;
+                else if(!self->shortcutZDown_&&(static_cast<ULONG_PTR>(data)&(1u<<30))==0) {
+                    self->shortcutZDown_=true;
+                    if((GetKeyState(VK_CONTROL)&0x8000)!=0&&(GetKeyState(VK_MENU)&0x8000)==0)
+                        self->shortcutCommand_=(GetKeyState(VK_SHIFT)&0x8000)!=0?2:1;
+                }
+            }
+        } else if(message==WM_KILLFOCUS) {self->shortcutZDown_=false;self->shortcutCommand_=0;}
+        return CallWindowProcW(self->previousWindowProc_,hwnd,message,key,data);
+    }
     inline static thread_local HWND imeCaretWindow_=nullptr;
     inline static thread_local LONG imeCaretHeight_=0;
     static void releaseImeCaret() {
@@ -165,7 +216,7 @@ private:
         if (!context_) return;
         ImGui::SetCurrentContext(context_); cancelFrame();
 #ifdef _WIN32
-        releaseImeCaret();
+        releaseShortcutInput();releaseImeCaret();
 #endif
         if (rendererReady_) ImGui_ImplOpenGL3_Shutdown();
         if (platformReady_) ImGui_ImplGlfw_Shutdown();

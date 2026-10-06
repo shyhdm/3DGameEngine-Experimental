@@ -27,7 +27,7 @@ public:
             namedScene_=scene->editorIdentity();
         }
         history_.beginFrame(scene);
-        history_.shortcuts(scene&&scene->manipulatingObject());
+        history_.shortcuts(scene&&scene->manipulatingObject(),imgui.historyShortcut());
         const auto before=captureSettings(imgui);
         EditorState::SceneData sceneBefore;
         drawPanel(fps,debugText,imgui,scene,sceneName);

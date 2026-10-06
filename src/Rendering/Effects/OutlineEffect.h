@@ -1,6 +1,7 @@
 #pragma once
 #include "Rendering/Shader.h"
 #include "Rendering/Mesh.h"
+#include "Rendering/Effects/OutlineMaskBatch.h"
 #include "Tools/Camera.h"
 
 namespace engine {
@@ -68,7 +69,14 @@ public:
         glDepthFunc(GL_LESS);
         DrawCalls::Scope maskScope(std::nullopt,"Mask");
         shader.usePass("selection");
-        for(const auto& [mesh,model]:meshes){shader.setMatrix4("mvp", camera.projection(float(width) / height) * camera.view() * model);mesh->bindSkin(shader);mesh->draw();}
+        const auto vp=camera.projection(float(width)/height)*camera.view();
+        const bool batched=maskBatch.prepare(meshes,vp);
+        shader.setBool("indexedTransforms",false);
+        for(std::size_t i=0;i<meshes.size();++i) {
+            const auto& [mesh,model]=meshes[i];
+            if(batched&&!mesh->skinned()){if(i==maskBatch.first())maskBatch.draw(shader);continue;}
+            shader.setMatrix4("mvp",vp*model);mesh->bindSkin(shader);mesh->draw();
+        }
 
         gl::BindFramebuffer(0x8CA9, static_cast<GLuint>(saved.draw));
         gl::BindFramebuffer(0x8CA8, static_cast<GLuint>(saved.read));
@@ -90,13 +98,14 @@ public:
     }
 private:
     Shader shader;
+    OutlineMaskBatch maskBatch;
     GLuint framebuffer = 0, vao = 0, textures[3] = {};
     int storedWidth = 0, storedHeight = 0;
 
     struct State
     {
         GLint draw = 0, read = 0, viewport[4] = {}, depthFunc = 0, program = 0, vao = 0, activeTexture = 0, bindings[3] = {}, samplers[3] = {};
-        GLint polygonMode[2]{};
+        GLint polygonMode[2]{},transformTexture=0,transformSampler=0;
         GLboolean depthWrite = GL_TRUE, colorWrite[4] = {};
         GLfloat clearColor[4] = {};
         GLdouble clearDepth = 1;
@@ -114,6 +123,7 @@ private:
             glGetFloatv(GL_COLOR_CLEAR_VALUE, clearColor);
             glGetDoublev(GL_DEPTH_CLEAR_VALUE, &clearDepth);
             for (int i = 0; i < 6; ++i) enabled[i] = glIsEnabled(capabilities[i]) != 0;
+            gl::ActiveTexture(gl::Texture0+31);glGetIntegerv(0x8C2C,&transformTexture);glGetIntegerv(0x8919,&transformSampler);
             for (int i = 0; i < 3; ++i)
             {
                 gl::ActiveTexture(0x84C2 + i);
@@ -133,6 +143,7 @@ private:
             glClearDepth(clearDepth);
             for (int i = 0; i < 6; ++i) { if (enabled[i]) glEnable(capabilities[i]); else glDisable(capabilities[i]); }
             for (int i = 0; i < 3; ++i) { gl::ActiveTexture(0x84C2 + i); glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(bindings[i])); gl::BindSampler(2+i,static_cast<GLuint>(samplers[i])); }
+            gl::ActiveTexture(gl::Texture0+31);glBindTexture(0x8C2A,static_cast<GLuint>(transformTexture));gl::BindSampler(31,static_cast<GLuint>(transformSampler));
             gl::ActiveTexture(static_cast<GLenum>(activeTexture));
             gl::UseProgram(static_cast<GLuint>(program));
             gl::BindVertexArray(static_cast<GLuint>(vao));

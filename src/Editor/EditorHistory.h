@@ -16,10 +16,12 @@ public:
         if(scene){selectionBefore_=selection(*scene);for(const auto& o:scene->objects())initialIds_.push_back(o->id());std::sort(initialIds_.begin(),initialIds_.end());}
         startActive_=ImGui::GetActiveID();
     }
-    void shortcuts(bool blocked=false) {
+    void shortcuts(bool blocked=false,int nativeCommand=-1) {
         constexpr auto flags=ImGuiInputFlags_RouteGlobal|ImGuiInputFlags_RouteOverActive|ImGuiInputFlags_RouteOverFocused;
-        const bool redoKey=ImGui::Shortcut(ImGuiMod_Ctrl|ImGuiMod_Shift|ImGuiKey_Z,flags);
-        const bool undoKey=ImGui::Shortcut(ImGuiMod_Ctrl|ImGuiKey_Z,flags);
+        const bool routedRedo=ImGui::Shortcut(ImGuiMod_Ctrl|ImGuiMod_Shift|ImGuiKey_Z,flags);
+        const bool routedUndo=ImGui::Shortcut(ImGuiMod_Ctrl|ImGuiKey_Z,flags);
+        const bool redoKey=nativeCommand>=0?nativeCommand==2:routedRedo;
+        const bool undoKey=nativeCommand>=0?nativeCommand==1:routedUndo;
         if(!blocked&&(redoKey||undoKey)) {
             ImGui::ClearActiveID();
             // InputText normally reapplies its deactivated buffer next draw; that would overwrite restored text.
