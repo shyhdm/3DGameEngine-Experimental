@@ -75,7 +75,7 @@ private:
     static void debugLight(ImDrawList& draw,const glm::mat4& vp,glm::vec2 size,ImVec2 offset,const Object& object,float dpi) {
         const auto transform=object.transform();const auto origin=transform.position;
         const auto& light=object.spotLight?static_cast<const PointLight&>(*object.spotLight):*object.pointLight;
-        if(light.range<=0)return;
+        if(light.unlimitedRange||light.range<=0)return;
         const ImU32 color=IM_COL32(245,205,90,210),innerColor=IM_COL32(245,205,90,110);
         const auto screen=[&](glm::vec2 p){return ImVec2(offset.x+p.x,offset.y+p.y);};
         const auto line=[&](glm::vec3 a,glm::vec3 b,ImU32 tint){glm::vec2 start,end;if(segment(vp,a,b,size,start,end))draw.AddLine(screen(start),screen(end),tint,1.2f*dpi);};

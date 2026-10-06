@@ -103,6 +103,13 @@ return {
         retroreflection = 1,
     },
     {
+        name = "散射玉石",
+        id = "material.volume.jade", shader = "StandardLighting",
+        color = {0.7, 0.85, 0.7}, metallic = 0, roughness = 0.35,
+        volumeScatter = 1, multiscatterColor = {0.18, 0.65, 0.35},
+        thickness = 0.2, attenuationDistance = 0.15,
+    },
+    {
         name = "无光照白",
         id = "material.unlit.white", shader = "StandardLighting",
         color = {1, 1, 1}, metallic = 0, roughness = 0.3,

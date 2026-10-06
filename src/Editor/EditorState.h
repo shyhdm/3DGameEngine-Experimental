@@ -23,7 +23,7 @@ public:
         Json extraTextures=Json::array();for(const auto& p:m.extraTextures)extraTextures.push_back(p.generic_string());
         return Json::array({mappings,extraTextures,m.id,m.name,images,m.metallicChannel,m.roughnessChannel,m.doubleSided,
             m.texture.generic_string(),m.normalTexture.generic_string(),m.metallicTexture.generic_string(),m.roughnessTexture.generic_string(),m.aoTexture.generic_string(),m.emissiveTexture.generic_string(),
-            vector(m.emissiveColor),m.normalScale,m.aoStrength,m.emissiveStrength,vector(m.tiling),m.metallic,m.roughness,m.ambient,m.diffuse,m.clearcoat,m.clearcoatRoughness,m.clearcoatNormalScale,m.opacity,m.alphaCutoff,m.sheenRoughness,m.specularFactor,m.anisotropy,m.anisotropyRotation,m.iridescence,m.iridescenceIor,m.iridescenceThicknessMin,m.iridescenceThicknessMax,m.transmission,m.ior,m.thickness,m.attenuationDistance,m.dispersion,m.diffuseTransmission,m.retroreflection,vector(m.sheenColor),vector(m.specularColor),vector(m.attenuationColor),vector(m.diffuseTransmissionColor),m.alphaMode,m.unlit});
+            vector(m.emissiveColor),m.normalScale,m.aoStrength,m.emissiveStrength,vector(m.tiling),m.metallic,m.roughness,m.ambient,m.diffuse,m.clearcoat,m.clearcoatRoughness,m.clearcoatNormalScale,m.opacity,m.alphaCutoff,m.sheenRoughness,m.specularFactor,m.anisotropy,m.anisotropyRotation,m.iridescence,m.iridescenceIor,m.iridescenceThicknessMin,m.iridescenceThicknessMax,m.transmission,m.ior,m.thickness,m.attenuationDistance,m.dispersion,m.diffuseTransmission,m.retroreflection,m.volumeScatter,m.scatterAnisotropy,vector(m.multiscatterColor),vector(m.sheenColor),vector(m.specularColor),vector(m.attenuationColor),vector(m.diffuseTransmissionColor),m.alphaMode,m.unlit});
     }
     static Json slot(const MaterialSlot& s){return Json::array({material(s.material),vector(s.color),vector(s.surface)});}
     static Json physics(const PrefabPhysics& p) {
@@ -76,7 +76,7 @@ public:
     };
     struct Assembly {PhysicsWorld* world=nullptr;std::vector<Part> parts;};
     struct ObjectData {
-        Object::Id id=0;std::size_t index=0;std::string name;Transform transform;
+        Object::Id id=0,parentId=0;std::size_t index=0;std::string name;Transform transform;
         std::optional<MeshRenderer> mesh;
         std::optional<SceneCamera> camera;
         std::optional<DirectionalLight> light;
@@ -87,7 +87,7 @@ public:
         Json key;
     };
     static ObjectData object(const Object& o,std::size_t index=0) {
-        ObjectData r;r.id=o.id();r.index=index;r.name=o.name;r.transform=o.transform_;
+        ObjectData r;r.parentId=o.parentId_;r.id=o.id();r.index=index;r.name=o.name;r.transform=o.transform_;
         Json mesh=nullptr,camera=nullptr,light=nullptr,parts=Json::array();
         if(o.meshRenderer) {
             r.mesh=*o.meshRenderer;r.mesh->animationPose.reset();const auto& m=*r.mesh;Json slots=Json::array();for(const auto& s:m.materialSlots)slots.push_back(slot(s));
@@ -96,8 +96,8 @@ public:
         if(o.camera){r.camera=*o.camera;const auto& c=*r.camera;camera=Json::array({vector(c.position),c.yaw,c.pitch,c.fieldOfView,c.nearPlane,c.farPlane,c.moveSpeed,c.fastMultiplier,c.mouseSensitivity});}
         if(o.light){r.light=*o.light;const auto& l=*r.light;light=Json::array({l.azimuth,l.elevation,vector(l.color),l.intensity});}
         Json point=nullptr,spot=nullptr;
-        if(o.pointLight){r.pointLight=*o.pointLight;const auto& l=*r.pointLight;point=Json::array({vector(l.color),l.intensity,l.range,l.enabled,l.debugGrid});}
-        if(o.spotLight){r.spotLight=*o.spotLight;const auto& l=*r.spotLight;spot=Json::array({vector(l.color),l.intensity,l.range,l.enabled,l.debugGrid,l.innerDegrees,l.outerDegrees});}
+        if(o.pointLight){r.pointLight=*o.pointLight;const auto& l=*r.pointLight;point=Json::array({vector(l.color),l.intensity,l.range,l.enabled,l.debugGrid,l.unlimitedRange});}
+        if(o.spotLight){r.spotLight=*o.spotLight;const auto& l=*r.spotLight;spot=Json::array({vector(l.color),l.intensity,l.range,l.enabled,l.debugGrid,l.innerDegrees,l.outerDegrees,l.unlimitedRange});}
         if(o.body)r.rigidBody=body(*o.body);
         if(o.assembly) {
             r.assembly=Assembly{&o.assembly->world_,{}};
@@ -107,12 +107,12 @@ public:
                 parts.push_back(Json::array({p.node,p.name,p.fixedParent,matrix(p.meshTransform),r.assembly->parts.back().rigidBody.key,hinge(joint),matrix(p.restTransform),hinge(p.restHinge)}));
             }
         }
-        r.key=Json::array({r.name,vector(r.transform.position),vector(r.transform.rotationDegrees),vector(r.transform.scale),mesh,camera,light,point,spot,r.rigidBody?r.rigidBody->key:Json(nullptr),parts});
+        r.key=Json::array({r.parentId,r.name,vector(r.transform.position),vector(r.transform.rotationDegrees),vector(r.transform.scale),mesh,camera,light,point,spot,r.rigidBody?r.rigidBody->key:Json(nullptr),parts});
         return r;
     }
     static void restoreObject(Scene& scene,Object::Id id,const std::optional<ObjectData>& s) {
         if(!s){scene.destroyObject(id);return;}
-        auto next=std::make_unique<Object>(s->name);next->id_=id;next->transform_=s->transform;
+        auto next=std::make_unique<Object>(s->name);next->id_=id;next->parentId_=s->parentId;next->transform_=s->transform;
         auto* world=scene.editorPhysicsWorld();if(!world&&s->assembly)world=s->assembly->world;
         if(s->mesh){next->meshRenderer=std::make_unique<MeshRenderer>(*s->mesh);
             if(auto* current=scene.findObject(id);current&&current->meshRenderer&&current->meshRenderer->importedModel==s->mesh->importedModel)next->meshRenderer->animationPose=current->meshRenderer->animationPose;
@@ -139,7 +139,7 @@ public:
         } else {
             const auto pos=std::min(s->index,scene.objects_.size());restored=next.get();scene.objects_.insert(scene.objects_.begin()+pos,std::move(next));
         }
-        restored->setSceneEnabled(true);
+        scene.resolveParents();restored->setSceneEnabled(true);
     }
     struct SceneData {std::map<Object::Id,ObjectData> objects;Object::Id selected=0,activeCamera=0,activeLight=0;std::size_t node=Scene::noNode;std::pair<Object::Id,Object::Id> defaults;};
     static SceneData selection(Scene& scene) {

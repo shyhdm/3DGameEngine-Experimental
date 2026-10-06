@@ -111,6 +111,15 @@ struct Prefab {
         }
         if(!assembly)bodyPhysics.apply(*object.body);
         if(assembly)object.assembly=std::make_unique<PrefabAssembly>(world,*object.body,*imported,scale,density,nodePhysics);
+        if(imported)for(const auto& source:imported->lights) {
+            if(source.type!="point"&&source.type!="spot")continue;
+            auto child=std::make_unique<Object>(source.name);child->transform_=Object::fromMatrix(source.transform);
+            if(source.type=="spot") {child->spotLight=std::make_unique<SpotLight>();child->spotLight->innerDegrees=source.innerDegrees;child->spotLight->outerDegrees=source.outerDegrees;}
+            else child->pointLight=std::make_unique<PointLight>();
+            auto& light=child->spotLight?static_cast<PointLight&>(*child->spotLight):*child->pointLight;
+            light.color=source.color;light.intensity=source.intensity;light.range=source.range;light.unlimitedRange=source.unlimitedRange;
+            child->parentId_=object.id();object.pendingChildren_.push_back(std::move(child));
+        }
         return object;
     }
     static const std::vector<Prefab>& all() { return entries(); }
@@ -230,6 +239,8 @@ private:
                <<", dispersion="<<p.material.dispersion
                <<", diffuseTransmission="<<p.material.diffuseTransmission
                <<", retroreflection="<<p.material.retroreflection
+               <<", volumeScatter="<<p.material.volumeScatter<<", scatterAnisotropy="<<p.material.scatterAnisotropy
+               <<", multiscatterColor={"<<p.material.multiscatterColor.x<<","<<p.material.multiscatterColor.y<<","<<p.material.multiscatterColor.z<<"}"
                <<", sheenColor={"<<p.material.sheenColor.x<<","<<p.material.sheenColor.y<<","<<p.material.sheenColor.z<<"}"
                <<", specularColor={"<<p.material.specularColor.x<<","<<p.material.specularColor.y<<","<<p.material.specularColor.z<<"}"
                <<", attenuationColor={"<<p.material.attenuationColor.x<<","<<p.material.attenuationColor.y<<","<<p.material.attenuationColor.z<<"}"

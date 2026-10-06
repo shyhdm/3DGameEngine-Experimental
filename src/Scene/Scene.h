@@ -57,7 +57,17 @@ public:
     }
     Object& addObject(std::unique_ptr<Object> object) {
         if(!object) throw std::invalid_argument("Cannot add a null object.");
-        objects_.push_back(std::move(object));return *objects_.back();
+        auto* result=object.get();auto children=std::move(object->pendingChildren_);
+        objects_.push_back(std::move(object));resolveParents();
+        for(auto& child:children)addObject(std::move(child));return *result;
+    }
+    void resolveParents() {
+        for(const auto& object:objects_)object->parent_=object->parentId_?findObject(object->parentId_):nullptr;
+    }
+    std::vector<Object*> descendants(Object::Id id) const {
+        std::vector<Object*> result;
+        for(const auto& object:objects_)if(object->parentId()==id){result.push_back(object.get());auto nested=descendants(object->id());result.insert(result.end(),nested.begin(),nested.end());}
+        return result;
     }
     Object& createObject(std::string name) { return addObject(std::make_unique<Object>(std::move(name))); }
     Object& createPointLight(std::string name="PointLight",glm::vec3 position={0,2,0}) {
@@ -159,6 +169,8 @@ public:
     virtual bool previewPrefab(std::string_view,float,float,int,int) { return false; }
     virtual bool dropPrefab(std::string_view,float,float,int,int) { return false; }
     virtual bool destroyObject(Object::Id id) {
+        std::vector<Object::Id> children;for(const auto& object:objects_)if(object->parentId()==id)children.push_back(object->id());
+        for(auto child:children)destroyObject(child);
         const auto it=std::find_if(objects_.begin(),objects_.end(),[id](const auto& object){return object->id()==id;});
         if(it==objects_.end())return false;
         if(selectedId_==id)selectedId_=0;

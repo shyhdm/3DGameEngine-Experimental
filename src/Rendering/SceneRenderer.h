@@ -8,13 +8,15 @@
 #include "Rendering/TransmissionBuffer.h"
 #include "Rendering/PbrLighting.h"
 #include "Rendering/Effects/OutlineEffect.h"
+#include "Rendering/Effects/SubsurfaceEffect.h"
+#include "Rendering/Effects/ScatterThickness.h"
 #include "Physics/PhysicsDebugRenderer.h"
 
 namespace engine {
 class SceneRenderer final {
 public:
     SceneRenderer(Scene& scene,const std::filesystem::path& shaderPath)
-        :scene_(scene),shader_(shaderPath,{"Lit","LitBasic","LitBasicPunctual","LitClassic","LitClassicPunctual","Shadow","Wireframe"}),cube_(Mesh::cube()),plane_(ground()),environment_(shaderPath.parent_path().parent_path()/"Environments"/"kiara_1_dawn.ibl"),material_(shader_),outline_(shaderPath) {
+        :scene_(scene),shader_(shaderPath,{"Lit","LitBasic","LitBasicPunctual","LitClassic","LitClassicPunctual","Shadow","Wireframe","Scatter","ScatterDepth"}),cube_(Mesh::cube()),plane_(ground()),environment_(shaderPath.parent_path().parent_path()/"Environments"/"kiara_1_dawn.ibl"),material_(shader_),outline_(shaderPath),subsurface_(shaderPath.parent_path()/"Subsurface.glsl") {
         environment_.configure(material_);
         material_.set("hasShadowMap",true);material_.set("shadowMap",1);
         material_.set("shadowBias",.0002f);material_.set("shadowStrength",.85f);
@@ -63,8 +65,9 @@ public:
     }
     void render(PhysicsWorld& physics,int width,int height,const Object* preview=nullptr) {
         if (width<=0 || height<=0) return;
+        renderWidth_=width;renderHeight_=height;
         DrawCalls::Scope sceneScope(DrawCalls::Stage::Scene,"Lit");
-        transparentDraws_.clear();TransparentState restoreTransparency;glDisable(GL_BLEND);material_.set("hasSceneColor",false);
+        transparentDraws_.clear();scatterDraws_.clear();TransparentState restoreTransparency;glDisable(GL_BLEND);material_.set("hasSceneColor",false);
         if(!scene_.camera()) {
             const auto& background=scene_.renderSettings().background;
             glClearColor(background.x,background.y,background.z,1);
@@ -145,6 +148,11 @@ public:
         shadow_.bindTexture(1);
         if(usesPbr())environment_.bind();
         drawBodies(viewProjection,"Lit",cubeStyle,preview);
+        if(!scatterDraws_.empty()&&settings.depthTest&&settings.depthWrite) {
+            subsurface_.apply(width,height,scene_.camera()->projection(float(width)/height),settings.lighting().exposureEV,[&]{
+                for(const auto& draw:scatterDraws_){materialTextures_.apply(material_,*draw.settings,draw.color,true);material_.set("thicknessScale",std::max({glm::length(glm::vec3(draw.matrix[0])),glm::length(glm::vec3(draw.matrix[1])),glm::length(glm::vec3(draw.matrix[2]))}));if(draw.settings->doubleSided)glDisable(GL_CULL_FACE);else if(settings.cullBackFaces)glEnable(GL_CULL_FACE);glFrontFace(glm::determinant(glm::mat3(draw.matrix))<0?GL_CW:GL_CCW);DrawCalls::Scope scope(DrawCalls::Stage::Scene,"Scatter",draw.object->name,draw.meshName,draw.object->id());captureScatterThickness(*draw.mesh,draw.matrix,viewProjection,draw.style);graphics_.DrawMesh(*draw.mesh,material_,draw.matrix,viewProjection,"Scatter",draw.style);}
+            });
+        }
         drawTransparent(viewProjection,width,height);
         if(scene_.wireframe()) {DrawCalls::Scope debugScope(DrawCalls::Stage::Physics,"Collision","World","CollisionLines");physicsDebug_.Draw(physics,viewProjection);}
         drawSelectionOutline(width,height,preview);
@@ -169,7 +177,7 @@ private:
     MaterialTextures materialTextures_;
     TransmissionBuffer transmissionBuffer_;
     struct TransparentDraw {const Object* object;const Mesh* mesh;glm::mat4 matrix;const MaterialSettings* settings;glm::vec3 color;DrawStyle style;std::string_view meshName;float depth;};
-    std::vector<TransparentDraw> transparentDraws_;
+    std::vector<TransparentDraw> transparentDraws_,scatterDraws_;
     void drawTransparent(const glm::mat4& viewProjection,int width,int height) {
         if(transparentDraws_.empty())return;std::stable_sort(transparentDraws_.begin(),transparentDraws_.end(),[](const auto& a,const auto& b){return a.depth>b.depth;});TransparentState restore;
         for(const auto& draw:transparentDraws_){const auto& settings=*draw.settings;if(usesPbr()&&!settings.unlit&&settings.transmission>0)transmissionBuffer_.capture(material_,viewProjection,width,height);restore.apply(settings);materialTextures_.apply(material_,settings,draw.color,usesPbr());if(usesPbr()&&!settings.unlit&&settings.transmission>0)material_.set("thicknessScale",std::max({glm::length(glm::vec3(draw.matrix[0])),glm::length(glm::vec3(draw.matrix[1])),glm::length(glm::vec3(draw.matrix[2]))}));
@@ -181,6 +189,9 @@ private:
     Graphics graphics_;
     OutlineEffect outline_;
     ModelLibrary models_;
+    SubsurfaceEffect subsurface_;
+    ScatterThickness scatterThickness_;
+    int renderWidth_=0,renderHeight_=0;
     PhysicsDebugRenderer physicsDebug_;
     void drawBodies(const glm::mat4& viewProjection,const std::string& pass,const DrawStyle& style,const Object* preview) {
         DrawCalls::Scope passScope(DrawCalls::Stage::Scene,pass);
@@ -204,6 +215,11 @@ private:
                 if(pass=="Shadow"&&settings.transparent(usesPbr()))return;
                 if(pass=="Lit"&&settings.transparent(usesPbr())){const auto center=matrix*glm::vec4(mesh.center(),1);const auto camera=scene_.camera()->view()*center;transparentDraws_.push_back({&item,&mesh,matrix,&settings,color,drawStyle,meshName,-camera.z});return;}
                 if(pass!="Shadow"||settings.alphaMode==1)materialTextures_.apply(material,settings,color,usesPbr());else material.set("alphaMode",0);
+                if(pass=="Lit"&&usesPbr()&&settings.volumeScatter>0&&settings.thickness>0&&!settings.unlit&&settings.metallic<1) {
+                    material.set("thicknessScale",std::max({glm::length(glm::vec3(matrix[0])),glm::length(glm::vec3(matrix[1])),glm::length(glm::vec3(matrix[2]))}));
+                    captureScatterThickness(mesh,matrix,viewProjection,drawStyle);
+                    scatterDraws_.push_back({&item,&mesh,matrix,&settings,color,drawStyle,meshName,0});
+                }
                 const auto cull=glIsEnabled(GL_CULL_FACE);if(settings.doubleSided)glDisable(GL_CULL_FACE);
                 glFrontFace(glm::determinant(glm::mat3(matrix))<0?GL_CW:GL_CCW);graphics_.DrawMesh(mesh,material,matrix,viewProjection,pass,drawStyle);glFrontFace(GL_CCW);
                 if(cull)glEnable(GL_CULL_FACE);
@@ -211,6 +227,11 @@ private:
         };
         for(const auto& item:scene_.objects()) drawObject(*item);
         if(preview) drawObject(*preview);
+    }
+    void captureScatterThickness(const Mesh& mesh,const glm::mat4& matrix,const glm::mat4& vp,const DrawStyle& style) {
+        glFrontFace(glm::determinant(glm::mat3(matrix))<0?GL_CW:GL_CCW);
+        const float scale=std::max({glm::length(glm::vec3(matrix[0])),glm::length(glm::vec3(matrix[1])),glm::length(glm::vec3(matrix[2]))});
+        scatterThickness_.capture(material_,renderWidth_,renderHeight_,vp,mesh.extent()*scale,[&]{graphics_.DrawMesh(mesh,material_,matrix,vp,"ScatterDepth",style);});
     }
     static Mesh ground() {
         const std::array<Vertex,4> vertices{{

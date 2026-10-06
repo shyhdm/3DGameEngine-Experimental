@@ -29,13 +29,18 @@ public:
             if(scene) {
                 auto* selected=scene->selectedObject();
                 const auto selectedId=selected?selected->id():0;
-                for(const auto& owned:scene->objects()) {
-                    auto* object=owned.get();const bool parentMatches=hierarchyFilter_.PassFilter(object->name.c_str());
-                    bool childMatches=false;if(object->assembly)for(const auto& part:object->assembly->parts())if(hierarchyFilter_.PassFilter(part.name.c_str())){childMatches=true;break;}
-                    if(!parentMatches&&!childMatches)continue;
+                std::function<bool(Object*)> matches=[&](Object* object) {
+                    if(hierarchyFilter_.PassFilter(object->name.c_str()))return true;
+                    if(object->assembly)for(const auto& part:object->assembly->parts())if(hierarchyFilter_.PassFilter(part.name.c_str()))return true;
+                    for(const auto& child:scene->objects())if(child->parentId()==object->id()&&matches(child.get()))return true;
+                    return false;
+                };
+                std::function<void(Object*,bool)> draw=[&](Object* object,bool ancestorMatches) {const bool parentMatches=ancestorMatches||hierarchyFilter_.PassFilter(object->name.c_str());
+                    if(!parentMatches&&!matches(object))return;
+                    const bool hasChildren=std::any_of(scene->objects().begin(),scene->objects().end(),[&](const auto& child){return child->parentId()==object->id();});
                     const auto id=std::to_string(object->id());
                     ImGui::PushID(id.c_str());
-                    if(object->assembly) {
+                    if(object->assembly||hasChildren) {
                         const auto flags=ImGuiTreeNodeFlags_OpenOnArrow|ImGuiTreeNodeFlags_OpenOnDoubleClick|ImGuiTreeNodeFlags_SpanAvailWidth|
                             ((selectedId==object->id()&&scene->selectedNode()==Scene::noNode)?ImGuiTreeNodeFlags_Selected:0);
                         if(searchChanged&&hierarchyFilter_.IsActive())ImGui::SetNextItemOpen(true,ImGuiCond_Always);
@@ -44,7 +49,7 @@ public:
                         if(ImGui::IsItemHovered()&&ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)){scene->selectObject(object);openProperties=true;}
                         if(hierarchyDeleteMenu(*scene,*object,Scene::noNode,&createKind))deleteId=object->id();
                         if(open) {
-                            auto& parts=object->assembly->parts();
+                            if(object->assembly) {auto& parts=object->assembly->parts();
                             for(std::size_t j=0;j<parts.size();++j) {
                                 if(!parentMatches&&!hierarchyFilter_.PassFilter(parts[j].name.c_str()))continue;
                                 ImGui::PushID(static_cast<int>(j));
@@ -54,6 +59,8 @@ public:
                                 if(hierarchyDeleteMenu(*scene,*object,j,&createKind)){deleteId=object->id();deleteNode=j;}
                                 ImGui::PopID();
                             }
+                            }
+                            for(const auto& child:scene->objects())if(child->parentId()==object->id())draw(child.get(),parentMatches);
                             ImGui::TreePop();
                         }
                     } else {
@@ -63,7 +70,8 @@ public:
                         if(hierarchyDeleteMenu(*scene,*object,Scene::noNode,&createKind))deleteId=object->id();
                     }
                     ImGui::PopID();
-                }
+                };
+                for(const auto& owned:scene->objects())if(!owned->parentId())draw(owned.get(),false);
             }
         }
         if(scene) {
@@ -80,6 +88,7 @@ public:
             try {
                 if(auto* object=scene->findObject(deleteId)) {
                     EditorHistory::touch(object);
+                    if(deleteNode==Scene::noNode)for(auto* child:scene->descendants(deleteId))EditorHistory::touch(child);
                     if(deleteNode!=Scene::noNode) {
                         // Reuse detachment to remove the child's meshes, materials and attached bodies together.
                         auto& detached=scene->detachNode(*object,deleteNode);
@@ -356,7 +365,8 @@ private:
             if(changed)object.setTransform(transform);
             EditWidgets::ColorEdit3("颜色 RGB",&light.color.x);
             editFloat("光照强度",light.intensity,0,1000,.1f);
-            editFloat("范围",light.range,0,100000,.1f);
+            EditWidgets::Checkbox("无限范围",&light.unlimitedRange);
+            ImGui::BeginDisabled(light.unlimitedRange);editFloat("范围",light.range,0,100000,.1f);ImGui::EndDisabled();
             if(object.spotLight){auto& spot=*object.spotLight;editFloat("内锥角（度）",spot.innerDegrees,0,spot.outerDegrees,.1f);editFloat("外锥角（度）",spot.outerDegrees,std::max(.01f,spot.innerDegrees),89.9f,.1f);}
             ImGui::PopID();
         }

@@ -1,3 +1,9 @@
+#if defined(PASS_SCATTERDEPTH)
+#define PASS_LIT
+#endif
+#if defined(PASS_SCATTER)
+#define PASS_LIT
+#endif
 #if defined(PASS_LITCLASSIC) || defined(PASS_LITCLASSICPUNCTUAL)
 #define PASS_LIT
 #define BASIC_PBR
@@ -196,6 +202,14 @@ uniform float clearcoatNormalScale=1.0;
 uniform vec3 sheenColor=vec3(0),specularColor=vec3(1),attenuationColor=vec3(1),diffuseTransmissionColor=vec3(1);
 uniform float sheenRoughness=0.5,specularFactor=1.0,anisotropy=0.0,anisotropyRotation=0.0;
 uniform float iridescence=0.0,iridescenceIor=1.3,iridescenceThicknessMin=100.0,iridescenceThicknessMax=400.0;
+uniform mat4 lightSpaceMatrix;
+uniform bool hasScatterDepth=false;
+uniform sampler2D scatterBackDepth;
+uniform mat4 scatterInverseVP;
+uniform vec2 scatterViewport;
+uniform float scatterExtent=1.0;
+uniform float volumeScatter=0.0,scatterAnisotropy=0.0;
+uniform vec3 multiscatterColor=vec3(0);
 uniform float transmission=0.0,ior=1.5,thickness=0.0,attenuationDistance=0.0,dispersion=0.0,diffuseTransmission=0.0,retroreflection=0.0;
 uniform sampler2D sceneColor,sceneDepth,environmentCharlieLut;
 uniform samplerCube environmentCharlie;
@@ -468,6 +482,7 @@ vec3 evalIridescence(float outsideIOR, float eta2, float cosTheta1, float thinFi
 struct Surface {
     vec3 base,N,C,T,B,f0,sheen,diffuseColor;
     float metal,r,coat,coatR,sheenR,aniso,film,filmThickness,trans,dt,retro,specWeight;
+    float scatterWeight,scatterOpticalDepth;
 };
 float CharlieDistribution(float nh,float r)
 {
@@ -492,6 +507,29 @@ float GgxSpecular(Surface s,vec3 V,vec3 L,vec3 H)
     if(s.aniso>0.0){float at=mix(alpha,1.0,s.aniso*s.aniso),ab=alpha;vec3 f=vec3(ab*dot(s.T,H),at*dot(s.B,H),at*ab*nh);float w=at*ab/max(dot(f,f),0.000000000001);float D=at*ab*w*w/M_PI;float g=nl*length(vec3(at*dot(s.T,V),ab*dot(s.B,V),nv))+nv*length(vec3(at*dot(s.T,L),ab*dot(s.B,L),nl));return D*0.5/max(g,0.000001);}
     float a2=alpha*alpha;float denom=nh*nh*(a2-1.0)+1.0;float D=a2/max(M_PI*denom*denom,0.000000000001);return D*GeometryGGX(nv,a2)*GeometryGGX(nl,a2)/max(4.0*nv*nl,0.000001);
 }
+vec3 ScatterBackLight(Surface s,vec3 V,vec3 L)
+{
+    float back=max(-dot(s.N,L),0.0);
+    float forward=pow(max(dot(-L,V),0.0),mix(2.0,8.0,clamp(scatterAnisotropy*.5+.5,0.0,1.0)));
+    float through=exp(-s.scatterOpticalDepth/max(back,0.2));
+    vec3 F=Fresnel(s,max(dot(s.N,V),0.0));
+    return (1.0-F)*(1.0-s.metal)*multiscatterColor*back*through*(1.0+forward*3.0)/M_PI;
+}
+float BackShadow(vec3 position)
+{
+    if(!hasShadowMap)return 0.0;
+    vec4 projected=lightSpaceMatrix*vec4(position,1.0);if(projected.w<=0.0)return 0.0;
+    vec3 p=projected.xyz/projected.w*0.5+0.5;if(any(lessThan(p,vec3(0)))||any(greaterThan(p,vec3(1))))return 0.0;
+    vec2 texel=1.0/vec2(textureSize(shadowMap,0));float blocked=0.0;
+    for(int x=-1;x<=1;++x)for(int y=-1;y<=1;++y)blocked+=p.z-max(shadowBias*2.0,0.0001)>texture(shadowMap,p.xy+vec2(x,y)*texel).r?1.0:0.0;
+    return blocked/9.0*clamp(shadowStrength,0.0,1.0);
+}
+vec3 ScatterLight(Surface s,vec3 V,vec3 L)
+{
+    float front=clamp((dot(s.N,L)+0.5)/1.5,0.0,1.0);
+    vec3 F=Fresnel(s,max(dot(s.N,V),0.0));
+    return (1.0-F)*(1.0-s.metal)*multiscatterColor*front/M_PI+ScatterBackLight(s,V,L);
+}
 vec3 EvaluatePunctual(Surface s,vec3 V,vec3 L)
 {
     float nl=max(dot(s.N,L),0.0),nv=max(dot(s.N,V),0.0);vec3 H=SafeNormalize(V+L);
@@ -500,6 +538,15 @@ vec3 EvaluatePunctual(Surface s,vec3 V,vec3 L)
     vec3 kd=(1.0-F)*(1.0-s.metal)*(1.0-s.trans);
     vec3 result=(kd*s.base*(1.0-s.dt)/M_PI+specular)*nl;
     result+=kd*s.diffuseColor*s.dt*max(-dot(s.N,L),0.0)/M_PI;
+#if !defined(BASIC_PBR)
+    if(s.scatterWeight>0.0) {
+        // Local wrapped-light approximation; no spatial diffusion or volume ray marching.
+
+        vec3 original=kd*(s.base*(1.0-s.dt)*nl+s.diffuseColor*s.dt*max(-dot(s.N,L),0.0))/M_PI;
+        vec3 scattered=ScatterLight(s,V,L);
+        result+=(scattered-original)*s.scatterWeight;
+    }
+#endif
     float sheenMax=max(max(s.sheen.r,s.sheen.g),s.sheen.b);
     if(sheenMax>0.0){float energy=max(texture(environmentCharlieLut,vec2(nv,s.sheenR)).r,texture(environmentCharlieLut,vec2(nl,s.sheenR)).r);result*=max(1.0-sheenMax*energy,0.0);result+=s.sheen*CharlieDistribution(max(dot(s.N,H),0.0),s.sheenR)*SheenVisibility(nl,nv,s.sheenR)*nl;}
     if(s.coat>0.0){float cnv=max(dot(s.C,V),0.0),cnl=max(dot(s.C,L),0.0),cnh=max(dot(s.C,H),0.0);float a2=pow(s.coatR,4.0),denom=cnh*cnh*(a2-1.0)+1.0;float Fc=F_Schlick(0.04,cnv);float spec=a2/max(M_PI*denom*denom,0.000000000001)*GeometryGGX(cnv,a2)*GeometryGGX(cnl,a2)/max(4.0*cnv*cnl,0.000001);result=result*(1.0-s.coat*Fc)+vec3(s.coat*Fc*spec*cnl);}
@@ -512,7 +559,6 @@ void GetPunctualLight(int index,out vec3 L,out vec3 radiance)
     vec3 toLight=position.xyz-i.worldPosition;
     float distance2=max(dot(toLight,toLight),0.000001);
     L=kind.y<0.5?-direction.xyz:SafeNormalize(toLight);
-    if(kind.y>=0.5&&position.w<=0.0){radiance=vec3(0);return;}
     float attenuation=kind.y<0.5?1.0:1.0/distance2;
     if(position.w>0.0&&kind.y>=0.5)
         attenuation*=pow(clamp(1.0-pow(sqrt(distance2)/position.w,4.0),0.0,1.0),2.0);
@@ -571,6 +617,13 @@ vec3 EnvironmentSurface(Surface s,vec3 V,float ao)
     vec3 diffuseRadiance=hasEnvironmentMap?texture(environmentIrradiance,s.N).rgb:EnvironmentColor(s.N.y);
     vec3 backRadiance=hasEnvironmentMap?texture(environmentIrradiance,-s.N).rgb:EnvironmentColor(-s.N.y);
     vec3 diffuse=(1.0-F)*(1.0-s.metal)*(1.0-s.trans)*(s.base*diffuseRadiance*(1.0-s.dt)+s.diffuseColor*backRadiance*s.dt)*max(ambientStrength,0.0);
+#if !defined(BASIC_PBR)
+    if(s.scatterWeight>0.0) {
+        vec3 scattered=(1.0-F)*(1.0-s.metal)*multiscatterColor*
+            (diffuseRadiance*0.65+backRadiance*0.35)*max(ambientStrength,0.0);
+        diffuse=mix(diffuse,scattered,s.scatterWeight);
+    }
+#endif
     vec3 reflectionNormal=s.N;
     if(s.aniso>0.0){vec3 bent=SafeNormalize(cross(cross(s.B,V),s.B));float blend=pow(1.0-s.aniso*(1.0-s.r),4.0);reflectionNormal=SafeNormalize(mix(bent,s.N,blend));}
     vec3 R=reflect(-V,reflectionNormal);if(s.retro>0.0)R=SafeNormalize(mix(R,V,s.retro));vec3 reflected=hasEnvironmentMap?textureLod(environmentSpecular,R,s.r*environmentMaxLod).rgb:mix(EnvironmentColor(R.y),EnvironmentColor(0.0),s.r*s.r);
@@ -587,6 +640,9 @@ void main()
     vec3 geometric=SafeNormalize(i.worldNormal);if(!gl_FrontFacing)geometric=-geometric;
     vec4 baseSample=hasBaseTexture?texture(baseTexture,MapUV(0)):vec4(1);
     float alpha=clamp(opacity*baseSample.a*i.vertexColor.a,0.0,1.0);if(alphaMode==1&&alpha<alphaCutoff)discard;
+#if defined(PASS_SCATTERDEPTH)
+    outputColor=vec4(0);return;
+#endif
     vec3 albedo=SrgbToLinear(clamp(materialColor*i.tint,0.0,1.0))*SrgbToLinear(baseSample.rgb)*i.vertexColor.rgb;
     vec3 emission=SrgbToLinear(clamp(emissiveColor,0.0,1.0))*max(emissiveStrength,0.0);if(hasEmissiveTexture)emission*=SrgbToLinear(texture(emissiveTexture,MapUV(5)).rgb);
     if(unlit){outputColor=vec4(DisplayColor(albedo+emission),alphaMode==2?alpha:1.0);return;}
@@ -616,7 +672,7 @@ void main()
     vec3 f0=mix(vec3(0.04),albedo,metal);
     vec3 color=EnvironmentLight(N,V,albedo,f0,metal,r)*ao;
     Surface s;s.base=albedo;s.N=N;s.C=N;s.T=vec3(1,0,0);s.B=vec3(0,1,0);s.f0=f0;s.sheen=vec3(0);s.diffuseColor=vec3(1);
-    s.metal=metal;s.r=r;s.coat=0.0;s.coatR=0.1;s.sheenR=0.5;s.aniso=0.0;s.film=0.0;s.filmThickness=0.0;s.trans=0.0;s.dt=0.0;s.retro=0.0;s.specWeight=1.0;
+    s.metal=metal;s.r=r;s.coat=0.0;s.coatR=0.1;s.sheenR=0.5;s.aniso=0.0;s.film=0.0;s.filmThickness=0.0;s.trans=0.0;s.dt=0.0;s.retro=0.0;s.specWeight=1.0;s.scatterWeight=0.0;s.scatterOpticalDepth=0.0;
     color+=(1.0-shadow)*EvaluatePunctual(s,V,L)*max(lightColor,vec3(0));
 #if defined(PASS_LITBASICPUNCTUAL)
     color+=PunctualLighting(s,V);
@@ -632,9 +688,41 @@ void main()
     vec3 anisoMap=hasMap[13]?texture(anisotropyTexture,MapUV(13)).rgb:vec3(1,0.5,1);s.aniso=clamp(anisotropy*anisoMap.b,0.0,1.0);vec2 anisoDirection=anisoMap.rg*2.0-1.0;anisoDirection=dot(anisoDirection,anisoDirection)>0.000001?normalize(anisoDirection):vec2(1,0);float c=cos(anisotropyRotation),sn=sin(anisotropyRotation);anisoDirection=mat2(c,sn,-sn,c)*anisoDirection;mat3 frame=TangentFrame(N,hasMap[13]?MapUV(13):i.uv);s.T=SafeNormalize(frame[0]*anisoDirection.x+frame[1]*anisoDirection.y);s.B=SafeNormalize(cross(N,s.T));
     s.film=clamp(iridescence*(hasMap[14]?texture(iridescenceTexture,MapUV(14)).r:1.0),0.0,1.0);s.filmThickness=hasMap[15]?mix(iridescenceThicknessMin,iridescenceThicknessMax,texture(iridescenceThicknessTexture,MapUV(15)).g):iridescenceThicknessMax;
     s.trans=clamp(transmission*(hasMap[16]?texture(transmissionTexture,MapUV(16)).r:1.0),0.0,1.0);s.dt=clamp(diffuseTransmission*(hasMap[18]?texture(diffuseTransmissionTexture,MapUV(18)).a:1.0),0.0,1.0);s.diffuseColor=diffuseTransmissionColor*(hasMap[19]?SrgbToLinear(texture(diffuseTransmissionColorTexture,MapUV(19)).rgb):vec3(1));s.retro=clamp(retroreflection*(hasMap[20]?texture(retroreflectionTexture,MapUV(20)).r:1.0),0.0,1.0);
+    s.scatterWeight=0.0;s.scatterOpticalDepth=0.0;
+    float backVisibility=1.0-shadow;
+    if(volumeScatter>0.0) {
+        float distance=thickness*(hasMap[17]?texture(thicknessTexture,MapUV(17)).g:1.0)*max(thicknessScale,0.0);
+        if(hasScatterDepth) {
+            vec2 pixel=gl_FragCoord.xy/scatterViewport;float backDepth=texture(scatterBackDepth,pixel).r;
+            if(backDepth>gl_FragCoord.z+0.000001&&backDepth<0.999999) {
+                vec4 backWorld=scatterInverseVP*vec4(pixel*2.0-1.0,backDepth*2.0-1.0,1.0);
+                if(abs(backWorld.w)>0.000001) {
+                    vec3 backPosition=backWorld.xyz/backWorld.w;
+                    float geometricThickness=length(backPosition-i.worldPosition);
+                    distance*=clamp(geometricThickness/max(scatterExtent,0.001),0.001,1.0);
+                    backVisibility=1.0-BackShadow(backPosition);
+                }
+            }
+        }
+        float opticalDepth=distance/(attenuationDistance>0.0?attenuationDistance:1.0);
+        s.scatterOpticalDepth=clamp(opticalDepth,0.0,80.0);
+        s.scatterWeight=distance>0.0?clamp(volumeScatter,0.0,1.0):0.0;
+    }
+#if defined(PASS_SCATTER)
+    if(s.scatterWeight<=0.0||s.metal>=1.0)discard;
+    float nv=max(dot(N,V),0.0);vec3 F=s.f0+(max(vec3(1.0-s.r),s.f0)-s.f0)*pow(1.0-nv,5.0);
+    vec3 frontRadiance=hasEnvironmentMap?texture(environmentIrradiance,N).rgb:EnvironmentColor(N.y);
+    vec3 backRadiance=hasEnvironmentMap?texture(environmentIrradiance,-N).rgb:EnvironmentColor(-N.y);
+    vec3 scattered=(1.0-F)*(1.0-s.metal)*multiscatterColor*(frontRadiance*0.65+backRadiance*0.35)*max(ambientStrength,0.0)*max(environmentStrength,0.0)*ao;
+    scattered+=((1.0-shadow)*ScatterLight(s,V,L)+(backVisibility-(1.0-shadow))*ScatterBackLight(s,V,L))*max(lightColor,vec3(0));
+    for(int index=0;index<min(punctualCount,16);++index){vec3 l,radiance;GetPunctualLight(index,l,radiance);scattered+=ScatterLight(s,V,l)*radiance;}
+    scattered*=s.scatterWeight*(1.0-s.coat*F_Schlick(0.04,nv));
+    outputColor=vec4(max(scattered,vec3(0)),max(attenuationDistance>0?attenuationDistance:0.1,0.001)*max(thicknessScale,0.001));return;
+#endif
     vec3 color=EnvironmentSurface(s,V,ao)+(1.0-shadow)*EvaluatePunctual(s,V,L)*max(lightColor,vec3(0));
     color+=PunctualLighting(s,V);
-    if(s.trans>0.0){float volumeThickness=thickness*(hasMap[17]?texture(thicknessTexture,MapUV(17)).g:1.0)*thicknessScale;vec3 refracted=refract(-V,N,1.0/max(ior,1.0));float path=volumeThickness/max(abs(dot(refracted,N)),0.1);vec3 transmitted;if(dispersion>0.0){float spread=(max(ior,1.0)-1.0)*dispersion*0.025;vec3 r=TransmissionSample(N,V,s.r,max(ior-spread,1.0),path);vec3 g=TransmissionSample(N,V,s.r,ior,path);vec3 b=TransmissionSample(N,V,s.r,ior+spread,path);transmitted=vec3(r.r,g.g,b.b);}else transmitted=TransmissionSample(N,V,s.r,ior,path);vec3 weight=(1.0-Fresnel(s,max(dot(N,V),0.0)))*(1.0-s.metal)*s.trans;float coatF=F_Schlick(0.04,max(dot(s.C,V),0.0));color+=Absorption(transmitted,path)*albedo*weight*(1.0-s.coat*coatF);}
+    if(s.scatterWeight>0.0)color+=(backVisibility-(1.0-shadow))*ScatterBackLight(s,V,L)*max(lightColor,vec3(0))*s.scatterWeight*(1.0-s.coat*F_Schlick(0.04,max(dot(s.C,V),0.0)));
+    if(s.trans>0.0){float volumeThickness=thickness*(hasMap[17]?texture(thicknessTexture,MapUV(17)).g:1.0)*thicknessScale;vec3 refracted=refract(-V,N,1.0/max(ior,1.0));float path=volumeThickness/max(abs(dot(refracted,N)),0.1);vec3 transmitted;if(dispersion>0.0){float spread=(max(ior,1.0)-1.0)*dispersion*0.025;vec3 r=TransmissionSample(N,V,s.r,max(ior-spread,1.0),path);vec3 g=TransmissionSample(N,V,s.r,ior,path);vec3 b=TransmissionSample(N,V,s.r,ior+spread,path);transmitted=vec3(r.r,g.g,b.b);}else transmitted=TransmissionSample(N,V,s.r,ior,path);vec3 weight=(1.0-Fresnel(s,max(dot(N,V),0.0)))*(1.0-s.metal)*s.trans*(1.0-s.scatterWeight);float coatF=F_Schlick(0.04,max(dot(s.C,V),0.0));color+=Absorption(transmitted,path)*albedo*weight*(1.0-s.coat*coatF);}
     color+=emission*(1.0-s.coat*F_Schlick(0.04,max(dot(s.C,V),0.0)));
     // The clearcoat contribution to IBL is layered over the base and transmission.
     if(s.coat>0.0){float F=F_Schlick(0.04,max(dot(s.C,V),0.0));vec3 baseEnvironment=EnvironmentSurface(s,V,ao);color-=baseEnvironment*s.coat*F;color+=ClearcoatEnvironment(s.C,V,s.coatR)*s.coat*ao;}

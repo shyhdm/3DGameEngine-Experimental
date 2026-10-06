@@ -4,13 +4,11 @@ Materials: metallic-roughness, clearcoat, sheen, specular, anisotropy, iridescen
 Alpha MASK/BLEND, double-sided materials, vertex color, three UV sets, per-map transforms and sampler settings are rendered.
 Default material variants are used initially; alternate variants can be selected in the material editor.
 PotOfCoalsAnimationPointer texture-transform rotation tracks are evaluated. Other glTF node animation remains in the initial pose.
-GLB punctual-light metadata is ignored. Point and spot lights are created as scene objects (up to 16 enabled lights; no separate shadows for these lights).
+GLB point and spot lights are instantiated as editable scene child objects. Imported directional lights are ignored; the scene owns the main directional light. Imported point/spot lights preserve unbounded range when omitted by the source. Up to 16 additional enabled lights are rendered; no separate shadows for these lights.
 Transmission is a screen-space approximation with environment fallback outside the viewport. Intersecting transparent parts and multiple internal refractions are not path traced.
-BasicPBR contains the previous compatibility copies; current prefabs do not reference them.
 ImportManifest.json records the active files and conversion hashes. Licenses retains original asset attribution.
 
 Additional complete objects and scenes are selected by actual model content, including assets also tagged testing.
 AdditionalModels.json lists 24 newly added prefabs. Original GLBs remain in this directory and in the download directory.
-Static/*.glb contains compatibility copies: default skeletal poses are baked and missing normals are generated when necessary. Fox, BrainStem, CesiumMan, RiggedFigure and RiggedSimple use original GLBs with skeletal animation playback; previous Static copies are retained but are no longer referenced by these prefabs. Materials and texture maps are preserved.
 
 Skeletal animation supports up to four joint influences per vertex and LINEAR/STEP/CUBICSPLINE node tracks. GPU skinning is shared by lit, shadow, selection mask and wireframe passes. Bone-following collision and morph animation are not implemented.

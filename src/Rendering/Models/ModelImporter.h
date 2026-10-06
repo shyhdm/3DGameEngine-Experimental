@@ -31,12 +31,20 @@ struct ImportedNode {
     glm::mat4 transform{1};
     nlohmann::json extras=nlohmann::json::object(); // Uninterpreted resource metadata.
 };
+struct ImportedLight {
+    std::string name,type;
+    glm::mat4 transform{1};
+    glm::vec3 color{1};
+    float intensity=1,range=0,innerDegrees=0,outerDegrees=45;
+    bool unlimitedRange=true;
+};
 struct ModelData {
     std::shared_ptr<const AnimationData> animation;
     glm::mat4 animationTransform{1};
     std::vector<glm::mat4> jointPalette;std::uint64_t poseRevision=0;
     std::vector<ImportedPart> parts;
     std::vector<ImportedNode> nodes;
+    std::vector<ImportedLight> lights;
     std::vector<Vertex> vertices;
     std::vector<std::uint32_t> indices;
 };

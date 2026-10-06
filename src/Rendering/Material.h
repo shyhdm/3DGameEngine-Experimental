@@ -41,7 +41,9 @@ struct MaterialSettings {
     float sheenRoughness=.5f,specularFactor=1,anisotropy=0,anisotropyRotation=0;
     float iridescence=0,iridescenceIor=1.3f,iridescenceThicknessMin=100,iridescenceThicknessMax=400;
     float transmission=0,ior=1.5f,thickness=0,attenuationDistance=0,dispersion=0,diffuseTransmission=0,retroreflection=0;
-    bool advanced()const{for(std::size_t slot=6;slot<materialMapCount;++slot)if(images[slot]||!extraTextures[slot-6].empty())return true;return clearcoat>0||glm::any(glm::greaterThan(sheenColor,glm::vec3(0)))||specularFactor!=1||specularColor!=glm::vec3(1)||anisotropy>0||iridescence>0||transmission>0||ior!=1.5f||diffuseTransmission>0||retroreflection>0;}
+    float volumeScatter=0,scatterAnisotropy=0;
+    glm::vec3 multiscatterColor{0};
+    bool advanced()const{for(std::size_t slot=6;slot<materialMapCount;++slot)if(images[slot]||!extraTextures[slot-6].empty())return true;return clearcoat>0||glm::any(glm::greaterThan(sheenColor,glm::vec3(0)))||specularFactor!=1||specularColor!=glm::vec3(1)||anisotropy>0||iridescence>0||transmission>0||ior!=1.5f||diffuseTransmission>0||retroreflection>0||volumeScatter>0;}
     bool transparent(bool pbr=true)const{return alphaMode==2||(pbr&&!unlit&&transmission>0);}
 };
 // Non-owning shader/texture references must outlive the material.

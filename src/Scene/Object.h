@@ -12,6 +12,8 @@ namespace engine {
 // Scene-owned identity and components. IDs survive vector moves and are never reused.
 class Object final {
     friend class EditorState;
+    friend class Scene;
+    friend struct Prefab;
 public:
     using Id=std::uint64_t;
     explicit Object(std::string label="Object"):name(std::move(label)) {}
@@ -23,7 +25,15 @@ public:
     }
     // 通过统一入口读取当前姿态；物理和相机继续负责各自的运行时姿态，
     // 避免维护第二份可能过时的位置数据。
+    static Transform fromMatrix(const glm::mat4& matrix) {
+        Transform result;result.position=glm::vec3(matrix[3]);glm::mat3 basis(matrix);
+        for(int i=0;i<3;++i){result.scale[i]=glm::length(basis[i]);if(result.scale[i]<1e-8f)throw std::runtime_error("Invalid child transform.");basis[i]/=result.scale[i];}
+        if(glm::determinant(basis)<0){basis[0]=-basis[0];result.scale.x=-result.scale.x;}
+        result.rotationDegrees=glm::degrees(glm::eulerAngles(glm::normalize(glm::quat_cast(basis))));return result;
+    }
+    [[nodiscard]] Id parentId() const noexcept {return parentId_;}
     [[nodiscard]] Transform transform() const {
+        if(parent_)return fromMatrix(matrix());
         auto value=transform_;
         if(body) {
             const auto p=body->GetProperties();
@@ -37,6 +47,10 @@ public:
         const auto finite=[](glm::vec3 v){return std::isfinite(v.x)&&std::isfinite(v.y)&&std::isfinite(v.z);};
         if(!finite(value.position)||!finite(value.rotationDegrees)||!finite(value.scale))
             throw std::invalid_argument("Invalid object transform.");
+        if(parent_) {
+            transform_=fromMatrix(glm::inverse(parent_->matrix())*value.matrix());
+            return;
+        }
         if(body) {
             if(value.scale!=body->GetProperties().scale) {
                 if(assembly)assembly->setScale(value.scale);else body->SetScale(value.scale);
@@ -50,7 +64,10 @@ public:
         if(light) {light->elevation=-value.rotationDegrees.x;light->azimuth=value.rotationDegrees.y;}
         transform_=value;
     }
-    [[nodiscard]] glm::mat4 matrix() const { return body?body->GetMatrix():transform().matrix(); }
+    [[nodiscard]] glm::mat4 matrix() const {
+        if(parent_)return parent_->matrix()*transform_.matrix();
+        return body?body->GetMatrix():transform().matrix();
+    }
     Object(const Object&)=delete;
     Object& operator=(const Object&)=delete;
     Object(Object&&)=default;
@@ -73,6 +90,9 @@ private:
     inline static Id nextId_=0;
     Id id_=++nextId_;
     Transform transform_;
+    Id parentId_=0;
+    Object* parent_=nullptr;
+    std::vector<std::unique_ptr<Object>> pendingChildren_;
 public:
     std::string name;
     std::unique_ptr<MeshRenderer> meshRenderer;

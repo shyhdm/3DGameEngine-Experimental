@@ -4,7 +4,7 @@ namespace engine {
 struct PointLight {
     glm::vec3 color{1};
     float intensity=10,range=10;
-    bool enabled=true,debugGrid=false;
+    bool enabled=true,debugGrid=false,unlimitedRange=false;
 };
 struct SpotLight : PointLight {
     float innerDegrees=20,outerDegrees=30;

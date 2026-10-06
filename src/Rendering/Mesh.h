@@ -46,7 +46,7 @@ public:
         // Retain source geometry for CPU dynamic batching; no GPU readback is needed.
         replacement.vertices_.assign(vertices.begin(),vertices.end());
         glm::vec3 low{std::numeric_limits<float>::max()},high{-std::numeric_limits<float>::max()};
-        for(const auto& v:vertices){low=glm::min(low,v.position);high=glm::max(high,v.position);}replacement.center_=(low+high)*.5f;
+        for(const auto& v:vertices){low=glm::min(low,v.position);high=glm::max(high,v.position);}replacement.center_=(low+high)*.5f;replacement.extent_=std::max({high.x-low.x,high.y-low.y,high.z-low.z});
         replacement.indices_.assign(indices.begin(),indices.end());
         replacement.vertexCount_=static_cast<GLsizei>(vertices.size());
         replacement.indexCount_=static_cast<GLsizei>(indices.size());
@@ -102,6 +102,7 @@ public:
     [[nodiscard]] GLsizei indexCount() const noexcept { return indexCount_; }
     std::span<const Vertex> vertices() const noexcept { return vertices_; }
     glm::vec3 center()const noexcept{return center_;}
+    float extent()const noexcept{return extent_;}
     bool raycast(const glm::mat4& model,glm::vec3 origin,glm::vec3 ray,float& distance,glm::vec3& normal) const {
         if(palette_.empty())return raycastTriangles(vertices_,indices_,model,origin,ray,distance,normal);
         auto posed=vertices_;for(auto& v:posed){glm::mat4 skin{0};for(int j=0;j<4;++j)if(v.weights[j]>0)skin+=palette_.at(static_cast<std::size_t>(v.joints[j]))*v.weights[j];v.position=glm::vec3(skin*glm::vec4(v.position,1));}
@@ -161,7 +162,7 @@ private:
     friend class detail::InstancedRenderer;
     friend class detail::IndirectRenderer;
     friend class detail::DynamicBatchRenderer;
-    GLuint vao_=0,vbo_=0,ebo_=0,jointBuffer_=0,jointTexture_=0;glm::vec3 center_{0};
+    GLuint vao_=0,vbo_=0,ebo_=0,jointBuffer_=0,jointTexture_=0;glm::vec3 center_{0};float extent_=0;
     std::vector<glm::mat4> palette_;std::uint64_t poseRevision_=std::numeric_limits<std::uint64_t>::max();
     GLsizei vertexCount_=0,indexCount_=0;
     std::vector<Vertex> vertices_;
@@ -175,7 +176,7 @@ private:
         vertices_.clear(); indices_.clear();
     }
     void swap(Mesh& other) noexcept {
-        std::swap(vao_,other.vao_); std::swap(vbo_,other.vbo_); std::swap(ebo_,other.ebo_);std::swap(center_,other.center_);
+        std::swap(vao_,other.vao_); std::swap(vbo_,other.vbo_); std::swap(ebo_,other.ebo_);std::swap(center_,other.center_);std::swap(extent_,other.extent_);
         std::swap(vertexCount_,other.vertexCount_); std::swap(indexCount_,other.indexCount_);
         vertices_.swap(other.vertices_); indices_.swap(other.indices_);palette_.swap(other.palette_);std::swap(poseRevision_,other.poseRevision_);std::swap(jointBuffer_,other.jointBuffer_);std::swap(jointTexture_,other.jointTexture_);
     }

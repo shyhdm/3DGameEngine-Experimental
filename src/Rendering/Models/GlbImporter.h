@@ -127,7 +127,7 @@ private:
             if(type==0x4e4f534a)document_=Json::parse(bytes_.begin()+offset,bytes_.begin()+offset+length);
             else if(type==0x004e4942)binary_={bytes_.data()+offset,length};offset+=length;}
         if(binary_.empty()||document_.at("asset").at("version")!="2.0")throw std::runtime_error("Unsupported GLB version, extension or skin.");
-        const std::array<std::string_view,17> supported={"KHR_materials_clearcoat","KHR_materials_sheen","KHR_materials_specular","KHR_materials_anisotropy","KHR_materials_iridescence","KHR_materials_transmission","KHR_materials_volume","KHR_materials_ior","KHR_materials_dispersion","KHR_materials_diffuse_transmission","KHR_materials_emissive_strength","KHR_materials_retroreflection","KHR_materials_unlit","KHR_texture_transform","KHR_materials_variants","KHR_animation_pointer","KHR_lights_punctual"};
+        const std::array<std::string_view,18> supported={"KHR_materials_volume_scatter","KHR_materials_clearcoat","KHR_materials_sheen","KHR_materials_specular","KHR_materials_anisotropy","KHR_materials_iridescence","KHR_materials_transmission","KHR_materials_volume","KHR_materials_ior","KHR_materials_dispersion","KHR_materials_diffuse_transmission","KHR_materials_emissive_strength","KHR_materials_retroreflection","KHR_materials_unlit","KHR_texture_transform","KHR_materials_variants","KHR_animation_pointer","KHR_lights_punctual"};
         for(const auto& required:document_.value("extensionsRequired",Json::array()))if(std::find(supported.begin(),supported.end(),required.get<std::string>())==supported.end())throw std::runtime_error("GLB: unsupported required extension: "+required.get<std::string>());
         for(const auto& image:document_.value("images",Json::array())) {
             if(!image.contains("bufferView")||(image.value("mimeType","")!="image/png"&&image.value("mimeType","")!="image/jpeg"))throw std::runtime_error("GLB requires embedded PNG/JPEG images.");
@@ -160,6 +160,14 @@ private:
             e=extensions.value("KHR_materials_iridescence",Json::object());m.iridescence=scalar(e,"iridescenceFactor",0);m.iridescenceIor=scalar(e,"iridescenceIor",1.3f);m.iridescenceThicknessMin=scalar(e,"iridescenceThicknessMinimum",100);m.iridescenceThicknessMax=scalar(e,"iridescenceThicknessMaximum",400);texture(e.value("iridescenceTexture",Json::object()),m,14);texture(e.value("iridescenceThicknessTexture",Json::object()),m,15);
             e=extensions.value("KHR_materials_transmission",Json::object());m.transmission=scalar(e,"transmissionFactor",0);texture(e.value("transmissionTexture",Json::object()),m,16);
             e=extensions.value("KHR_materials_volume",Json::object());m.thickness=scalar(e,"thicknessFactor",0);m.attenuationDistance=scalar(e,"attenuationDistance",0);m.attenuationColor=colorValue(e,"attenuationColor",glm::vec3(1));texture(e.value("thicknessTexture",Json::object()),m,17);
+            if(extensions.contains("KHR_materials_volume_scatter")) {
+                e=extensions.at("KHR_materials_volume_scatter");m.volumeScatter=1;
+                m.multiscatterColor=colorValue(e,e.contains("multiscatterColor")?"multiscatterColor":"multiscatterColorFactor",glm::vec3(0));
+                m.multiscatterColor=glm::clamp(m.multiscatterColor,glm::vec3(0),glm::vec3(1));
+                m.scatterAnisotropy=e.value("scatterAnisotropy",0.f);
+                if(!std::isfinite(m.scatterAnisotropy)||std::abs(m.scatterAnisotropy)>1)throw std::runtime_error("GLB: invalid scatter anisotropy.");
+                m.scatterAnisotropy=std::clamp(m.scatterAnisotropy,-.9f,.9f);
+            }
             m.ior=scalar(extensions.value("KHR_materials_ior",Json::object()),"ior",1.5f);m.dispersion=scalar(extensions.value("KHR_materials_dispersion",Json::object()),"dispersion",0);
             e=extensions.value("KHR_materials_diffuse_transmission",Json::object());m.diffuseTransmission=scalar(e,"diffuseTransmissionFactor",0);m.diffuseTransmissionColor=colorValue(e,"diffuseTransmissionColorFactor",glm::vec3(1));texture(e.value("diffuseTransmissionTexture",Json::object()),m,18);texture(e.value("diffuseTransmissionColorTexture",Json::object()),m,19);
             e=extensions.value("KHR_materials_retroreflection",Json::object());m.retroreflection=scalar(e,"retroreflectionFactor",0);texture(e.value("retroreflectionTexture",Json::object()),m,20);
@@ -189,6 +197,22 @@ private:
                 basis[axis]/=length;
             }
             if(std::abs(glm::determinant(basis))<1e-8)throw std::runtime_error("Singular GLB node transform.");
+            const auto lightExtension=node.value("extensions",Json::object()).value("KHR_lights_punctual",Json::object());
+            if(lightExtension.contains("light")) {
+                const auto& source=document_.at("extensions").at("KHR_lights_punctual").at("lights").at(lightExtension.at("light").get<std::size_t>());
+                ImportedLight light;light.type=source.at("type").get<std::string>();
+                if(light.type!="point"&&light.type!="spot"&&light.type!="directional")throw std::runtime_error("GLB: invalid light type.");
+                light.name=node.value("name",source.value("name",light.type=="point"?std::string("PointLight"):light.type=="spot"?std::string("SpotLight"):std::string("DirectionalLight")));
+                light.transform=world;light.intensity=source.value("intensity",1.f);
+                const auto color=source.value("color",std::vector<float>{1,1,1});
+                if(color.size()!=3)throw std::runtime_error("GLB: invalid light color.");
+                light.color={color[0],color[1],color[2]};light.unlimitedRange=!source.contains("range");light.range=source.value("range",10.f);
+                const auto spot=source.value("spot",Json::object());light.innerDegrees=glm::degrees(spot.value("innerConeAngle",0.f));light.outerDegrees=glm::degrees(spot.value("outerConeAngle",glm::pi<float>()/4.f));
+                if(!std::isfinite(light.intensity)||light.intensity<0||!std::isfinite(light.range)||light.range<=0||
+                   !std::isfinite(light.innerDegrees)||!std::isfinite(light.outerDegrees)||light.innerDegrees<0||light.innerDegrees>=light.outerDegrees||light.outerDegrees>90||
+                   !std::isfinite(light.color.x)||!std::isfinite(light.color.y)||!std::isfinite(light.color.z)||glm::any(glm::lessThan(light.color,glm::vec3(0))))throw std::runtime_error("GLB: invalid light parameters.");
+                if(light.type!="directional")result.lights.push_back(std::move(light));
+            }
             const bool proxy=collisionParent||node.value("name",std::string{}).starts_with("COL_");
             if(proxy&&node.contains("mesh")) {
                 if(owner<0)throw std::runtime_error("GLB: COL_ proxy must be parented under its visible mesh node.");

@@ -44,9 +44,9 @@ public:
         if(pbr) {
             EditWidgets::SliderFloat("金属度",&material.metallic,0,1,"%.3f");
             EditWidgets::SliderFloat("粗糙度",&material.roughness,0,1,"%.3f");
-            EditWidgets::SliderFloat("清漆强度",&material.clearcoat,0,1,"%.3f");
-            EditWidgets::SliderFloat("清漆粗糙度",&material.clearcoatRoughness,0,1,"%.3f");
             if(ImGui::TreeNode("高级材质")) {
+                EditWidgets::SliderFloat("清漆强度",&material.clearcoat,0,1,"%.3f");
+                EditWidgets::SliderFloat("清漆粗糙度",&material.clearcoatRoughness,0,1,"%.3f");
                 EditWidgets::SliderFloat("清漆法线强度",&material.clearcoatNormalScale,0,4);
                 EditWidgets::ColorEdit3("绒光颜色",&material.sheenColor.x,ImGuiColorEditFlags_Float);
                 EditWidgets::SliderFloat("绒光粗糙度",&material.sheenRoughness,0,1);
@@ -67,6 +67,9 @@ public:
                 EditWidgets::SliderFloat("漫透射",&material.diffuseTransmission,0,1);
                 EditWidgets::ColorEdit3("漫透射颜色",&material.diffuseTransmissionColor.x,ImGuiColorEditFlags_Float);
                 EditWidgets::SliderFloat("回归反射",&material.retroreflection,0,1);
+                EditWidgets::SliderFloat("体积散射",&material.volumeScatter,0,1);
+                EditWidgets::ColorEdit3("散射颜色",&material.multiscatterColor.x,ImGuiColorEditFlags_Float);
+                EditWidgets::SliderFloat("散射方向性",&material.scatterAnisotropy,-.9f,.9f);
                 ImGui::TreePop();
             }
         } else {

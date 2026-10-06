@@ -201,7 +201,9 @@ private:
             PointLight value=item->spotLight?static_cast<const PointLight&>(*item->spotLight):*item->pointLight;
             value.color=vectorField(L,"color",value.color,0,1);
             value.intensity=numberField(L,"intensity",value.intensity,0,1000);
-            value.range=numberField(L,"range",value.range,0,100000);
+            lua_getfield(L,2,"range");const bool hasRange=!lua_isnil(L,-1);lua_pop(L,1);
+            value.range=numberField(L,"range",value.range,0,100000);if(hasRange)value.unlimitedRange=false;
+            lua_getfield(L,2,"unlimited_range");if(!lua_isnil(L,-1)){if(!lua_isboolean(L,-1))throw std::runtime_error("Expected boolean: unlimited_range");value.unlimitedRange=lua_toboolean(L,-1)!=0;}lua_pop(L,1);
             lua_getfield(L,2,"enabled");if(!lua_isnil(L,-1)){if(!lua_isboolean(L,-1))throw std::runtime_error("Expected boolean: enabled");value.enabled=lua_toboolean(L,-1)!=0;}lua_pop(L,1);
             if(item->spotLight){auto spot=*item->spotLight;static_cast<PointLight&>(spot)=value;spot.innerDegrees=numberField(L,"inner_angle",spot.innerDegrees,0,89.9f);spot.outerDegrees=numberField(L,"outer_angle",spot.outerDegrees,.01f,89.9f);if(spot.innerDegrees>spot.outerDegrees)throw std::runtime_error("inner_angle must not exceed outer_angle.");*item->spotLight=spot;}
             else *item->pointLight=value;

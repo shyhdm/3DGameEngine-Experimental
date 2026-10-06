@@ -57,6 +57,9 @@ public:
         value.dispersion=number(L,"dispersion",value.dispersion,0,10);
         value.diffuseTransmission=number(L,"diffuseTransmission",value.diffuseTransmission,0,1);
         value.retroreflection=number(L,"retroreflection",value.retroreflection,0,1);
+        value.volumeScatter=number(L,"volumeScatter",value.volumeScatter,0,1);
+        value.scatterAnisotropy=number(L,"scatterAnisotropy",value.scatterAnisotropy,-.9,.9);
+        vector(L,"multiscatterColor",&value.multiscatterColor.x,3,0,1);
         vector(L,"sheenColor",&value.sheenColor.x,3,0,1);
         vector(L,"specularColor",&value.specularColor.x,3,0,1000);
         vector(L,"attenuationColor",&value.attenuationColor.x,3,0,1);
@@ -161,13 +164,14 @@ public:
     ~MaterialTextures(){for(const auto& [key,id]:samplers_)gl::DeleteSamplers(1,&id);}
     void apply(Material& material,const MaterialSettings& settings,const glm::vec3& color,bool pbr=true) {
         if(!pbr&&material.usesPbr()) {
-            for(const char* name:{"metallic","roughness","clearcoat","clearcoatRoughness","clearcoatNormalScale","sheenRoughness","specularFactor","anisotropy","anisotropyRotation","iridescence","iridescenceIor","iridescenceThicknessMin","iridescenceThicknessMax","transmission","ior","thickness","attenuationDistance","dispersion","diffuseTransmission","retroreflection","sheenColor","specularColor","attenuationColor","diffuseTransmissionColor","metallicChannel","roughnessChannel"})material.clearUniform(name);
+            for(const char* name:{"metallic","roughness","clearcoat","clearcoatRoughness","clearcoatNormalScale","sheenRoughness","specularFactor","anisotropy","anisotropyRotation","iridescence","iridescenceIor","iridescenceThicknessMin","iridescenceThicknessMax","transmission","ior","thickness","attenuationDistance","dispersion","diffuseTransmission","retroreflection","volumeScatter","scatterAnisotropy","multiscatterColor","sheenColor","specularColor","attenuationColor","diffuseTransmissionColor","metallicChannel","roughnessChannel"})material.clearUniform(name);
             for(std::size_t slot=2;slot<materialMapCount;++slot)if(slot!=4&&slot!=5) {
                 material.clearTexture(materialMapNames[slot]);
                 const auto index="["+std::to_string(slot)+"]";
                 for(const char* prefix:{"hasMap","mapCoord","mapTransform","mapRotation"})material.clearUniform(std::string(prefix)+index);
             }
         }
+        material.set("hasScatterDepth",false);
         material.setLitPass(pbr&&settings.advanced(),pbr);
         const std::array<const std::filesystem::path*,6> paths={&settings.texture,&settings.normalTexture,&settings.metallicTexture,&settings.roughnessTexture,&settings.aoTexture,&settings.emissiveTexture};
         for(std::size_t slot=0;slot<(pbr?materialMapCount:6);++slot) {
@@ -224,6 +228,9 @@ public:
         material.set("dispersion",settings.dispersion);
         material.set("diffuseTransmission",settings.diffuseTransmission);
         material.set("retroreflection",settings.retroreflection);
+        material.set("volumeScatter",settings.volumeScatter);
+        material.set("scatterAnisotropy",settings.scatterAnisotropy);
+        material.set("multiscatterColor",settings.multiscatterColor);
         material.set("sheenColor",settings.sheenColor);
         material.set("specularColor",settings.specularColor);
         material.set("attenuationColor",settings.attenuationColor);

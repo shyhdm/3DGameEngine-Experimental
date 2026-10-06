@@ -1,4 +1,6 @@
 #pragma once
+#include "Rendering/Effects/SubsurfaceEffect.h"
+#include "Rendering/Effects/ScatterThickness.h"
 #include "Scene/Prefab.h"
 #include "Rendering/Graphics/Graphics.h"
 #include "Rendering/ShadowMap.h"
@@ -13,8 +15,8 @@ namespace engine {
 class PrefabPreviewRenderer final {
 public:
     explicit PrefabPreviewRenderer(const std::filesystem::path& assets)
-        :shader_(assets/"Shaders"/"StandardLighting.glsl",{"Lit","LitBasic","LitBasicPunctual","LitClassic","LitClassicPunctual","Shadow","Wireframe"}),environment_(assets/"Environments"/"kiara_1_dawn.ibl"),
-         floor_(Mesh::plane(.5f)),shadow_(1024),material_(shader_),floorMaterial_(shader_) {
+        :shader_(assets/"Shaders"/"StandardLighting.glsl",{"Lit","LitBasic","LitBasicPunctual","LitClassic","LitClassicPunctual","Shadow","Wireframe","Scatter","ScatterDepth"}),environment_(assets/"Environments"/"kiara_1_dawn.ibl"),
+         subsurface_(assets/"Shaders/Subsurface.glsl"),floor_(Mesh::plane(.5f)),shadow_(1024),material_(shader_),floorMaterial_(shader_) {
         for(auto* material:{&material_,&floorMaterial_}) {
             environment_.configure(*material);
             for(const auto* flag:{"hasNormalTexture","hasMetallicTexture","hasRoughnessTexture","hasAoTexture","hasEmissiveTexture"}) material->set(flag,false);
@@ -86,7 +88,8 @@ public:
             glm::lookAtRH(center_+light*radius_*10.f,center_,glm::vec3{0,1,0});
         for(auto* material:{&material_,&floorMaterial_}) {material->set("exposureEV",exposureEV);material->set("environmentStrength",environmentStrength);material->set("lightingModel",static_cast<int>(lighting));material->set("lightSpaceMatrix",lightSpace);material->set("cameraPosition",camera.position);}
         material_.set("hasSceneColor",false);floorMaterial_.set("hasSceneColor",false);
-        setPunctualLights(material_,{});setPunctualLights(floorMaterial_,{});
+        const auto lights=prefab.imported?importedPunctualLights(*prefab.imported,glm::scale(glm::translate(glm::mat4(1),previewOffset()),prefab.initialScale)):std::vector<PunctualLightData>{};
+        setPunctualLights(material_,lights);setPunctualLights(floorMaterial_,lights);
         materialTextures_.apply(material_,prefab.material,prefab.color,pbr_);
         const auto floorSize=groundSize();
         const auto floorModel=glm::scale(glm::translate(glm::mat4{1},glm::vec3{center_.x,referenceBottom_,center_.z}),glm::vec3{floorSize.x,1,floorSize.y});
@@ -107,6 +110,12 @@ public:
             glDisable(GL_CULL_FACE);glFrontFace(GL_CCW);
          if(showGround) {DrawCalls::Scope groundScope(std::nullopt,pass,"PreviewGround","Plane");graphics_.DrawMesh(floor_,floorMaterial_,floorModel,vp,pass,groundStyle);}
             drawModel(prefab,vp,pass,objectStyle);
+            if(!wireframe&&pbr_) {
+                const auto active=[](const MaterialSettings& m){return m.volumeScatter>0&&m.thickness>0&&!m.unlit&&m.metallic<1&&!m.transparent();};
+                bool scatter=parts_.empty()?active(prefab.material):false;
+                for(std::size_t i=0;i<parts_.size();++i)scatter|=active(i<prefab.materialSlots.size()?prefab.materialSlots[i].material:parts_[i].material);
+                if(scatter)subsurface_.apply(width_,height_,camera.projection(aspect),exposureEV,[&]{drawModel(prefab,vp,"Scatter",objectStyle);});
+            }
             if(!wireframe)drawTransparent(prefab,vp,glm::lookAtRH(camera.position,referenceCenter_,orbitUp),objectStyle);
         }
         collisionPreview_.update(prefab,allowCollisionChanges);
@@ -117,19 +126,24 @@ private:
     PrefabCollisionPreview collisionPreview_;
     std::shared_ptr<AnimationPose> animationPose_;AnimatorSettings animationSettings_;
     TransmissionBuffer transmissionBuffer_;
+    SubsurfaceEffect subsurface_;
+    ScatterThickness scatterThickness_;
     std::vector<ImportedPart> parts_;
     ModelLibrary models_;
     void drawModel(const Prefab& prefab,const glm::mat4& vp,const std::string& pass,const DrawStyle& style) {
         DrawCalls::Scope passScope(std::nullopt,pass);
         const auto model=glm::scale(glm::translate(glm::mat4{1},previewOffset()),prefab.initialScale);
-        if(parts_.empty()){if(prefab.material.transparent(pbr_)&&(pass=="Lit"||pass=="Shadow"))return;materialTextures_.apply(material_,prefab.material,prefab.color,pbr_);graphics_.DrawMesh(*mesh_,material_,model,vp,pass,style);return;}
+        if(parts_.empty()){if(pass=="Scatter"&&(prefab.material.volumeScatter<=0||prefab.material.thickness<=0||prefab.material.unlit||prefab.material.metallic>=1||prefab.material.transparent(pbr_)))return;material_.set("thicknessScale",std::max({prefab.initialScale.x,prefab.initialScale.y,prefab.initialScale.z}));if(prefab.material.transparent(pbr_)&&(pass=="Lit"||pass=="Shadow"))return;materialTextures_.apply(material_,prefab.material,prefab.color,pbr_);if(pbr_&&(pass=="Lit"||pass=="Scatter")&&prefab.material.volumeScatter>0&&prefab.material.thickness>0&&!prefab.material.unlit&&prefab.material.metallic<1)captureScatterThickness(*mesh_,model,vp,style);graphics_.DrawMesh(*mesh_,material_,model,vp,pass,style);return;}
         for(std::size_t i=0;i<parts_.size();++i){const auto& part=parts_[i];const auto* slot=i<prefab.materialSlots.size()?&prefab.materialSlots[i]:nullptr;
             const auto& settings=slot?slot->material:part.material;auto drawStyle=style;drawStyle.textureTiling=settings.tiling;
             if(slot){drawStyle.specularStrength=slot->surface.x;drawStyle.shininess=slot->surface.y;}
+            if(pass=="Scatter"&&(settings.volumeScatter<=0||settings.thickness<=0||settings.unlit||settings.metallic>=1||settings.transparent(pbr_)))continue;
+            material_.set("thicknessScale",std::max({glm::length(glm::vec3((model*part.transform)[0])),glm::length(glm::vec3((model*part.transform)[1])),glm::length(glm::vec3((model*part.transform)[2]))}));
             if(settings.transparent(pbr_)&&(pass=="Lit"||pass=="Shadow"))continue;materialTextures_.apply(material_,settings,(slot?slot->color:part.color)*prefab.color,pbr_);if(settings.doubleSided)glDisable(GL_CULL_FACE);else glEnable(GL_CULL_FACE);glFrontFace(glm::determinant(glm::mat3(model*part.transform))<0?GL_CW:GL_CCW);
             const std::string_view nodeName=prefab.imported&&part.node<prefab.imported->nodes.size()?std::string_view(prefab.imported->nodes[part.node].name):std::string_view(prefab.modelName);
             DrawCalls::Scope meshScope(std::nullopt,{},{},nodeName);
-            graphics_.DrawMesh(models_.Get(part.mesh),material_,model*part.transform,vp,pass,drawStyle);}
+            const auto& mesh=models_.Get(part.mesh);if(pbr_&&(pass=="Lit"||pass=="Scatter")&&settings.volumeScatter>0&&settings.thickness>0&&!settings.unlit&&settings.metallic<1)captureScatterThickness(mesh,model*part.transform,vp,drawStyle);
+            graphics_.DrawMesh(mesh,material_,model*part.transform,vp,pass,drawStyle);}
     }
     void drawTransparent(const Prefab& prefab,const glm::mat4& vp,const glm::mat4& view,const DrawStyle& style) {
         struct Draw {std::size_t index;float distance;};std::vector<Draw> draws;
@@ -142,13 +156,18 @@ private:
             const auto name=prefab.imported&&part.node<prefab.imported->nodes.size()?std::string_view(prefab.imported->nodes[part.node].name):std::string_view(prefab.modelName);DrawCalls::Scope scope(std::nullopt,settings.alphaMode==2?"Transparent":"Transmission",{},name);graphics_.DrawMesh(models_.Get(part.mesh),material_,matrix,vp,"Lit",drawStyle);
         }glDisable(GL_CULL_FACE);glFrontFace(GL_CCW);
     }
+    void captureScatterThickness(const Mesh& mesh,const glm::mat4& model,const glm::mat4& vp,const DrawStyle& style) {
+        glFrontFace(glm::determinant(glm::mat3(model))<0?GL_CW:GL_CCW);
+        const float scale=std::max({glm::length(glm::vec3(model[0])),glm::length(glm::vec3(model[1])),glm::length(glm::vec3(model[2]))});
+        scatterThickness_.capture(material_,width_,height_,vp,mesh.extent()*scale,[&]{graphics_.DrawMesh(mesh,material_,model,vp,"ScatterDepth",style);});
+    }
     struct State {
-        GLint draw=0,read=0,viewport[4]{},program=0,active=0,textures[29]{},cubes[29]{},samplers[29]{},depthFunc=0,cullMode=GL_BACK,frontFace=GL_CCW,polygon[2]{};
+        GLint draw=0,read=0,viewport[4]{},program=0,active=0,textures[31]{},cubes[31]{},samplers[31]{},depthFunc=0,cullMode=GL_BACK,frontFace=GL_CCW,polygon[2]{};
         GLboolean seamless,depth,blend,cull,scissor,srgb,depthWrite,colorWrite[4];GLfloat clear[4];GLdouble clearDepth;
         State():seamless(glIsEnabled(0x884F)),depth(glIsEnabled(GL_DEPTH_TEST)),blend(glIsEnabled(GL_BLEND)),cull(glIsEnabled(GL_CULL_FACE)),scissor(glIsEnabled(GL_SCISSOR_TEST)),srgb(glIsEnabled(0x8DB9)) {
             glGetIntegerv(gl::FramebufferBinding,&draw);glGetIntegerv(0x8CAA,&read);glGetIntegerv(GL_VIEWPORT,viewport);
             glGetIntegerv(gl::CurrentProgram,&program);glGetIntegerv(0x84E0,&active);
-            for(int i=0;i<29;++i){gl::ActiveTexture(gl::Texture0+i);glGetIntegerv(GL_TEXTURE_BINDING_2D,&textures[i]);glGetIntegerv(0x8514,&cubes[i]);glGetIntegerv(0x8919,&samplers[i]);}
+            for(int i=0;i<31;++i){gl::ActiveTexture(gl::Texture0+i);glGetIntegerv(GL_TEXTURE_BINDING_2D,&textures[i]);glGetIntegerv(0x8514,&cubes[i]);glGetIntegerv(0x8919,&samplers[i]);}
             gl::ActiveTexture(active);glGetIntegerv(GL_DEPTH_FUNC,&depthFunc);glGetIntegerv(GL_POLYGON_MODE,polygon);
             glGetIntegerv(GL_CULL_FACE_MODE,&cullMode);glGetIntegerv(GL_FRONT_FACE,&frontFace);
             glGetBooleanv(GL_DEPTH_WRITEMASK,&depthWrite);glGetBooleanv(GL_COLOR_WRITEMASK,colorWrite);
@@ -156,7 +175,7 @@ private:
         }
         ~State(){
             gl::BindFramebuffer(0x8CA9,draw);gl::BindFramebuffer(0x8CA8,read);glViewport(viewport[0],viewport[1],viewport[2],viewport[3]);
-            gl::UseProgram(program);for(int i=0;i<29;++i){gl::ActiveTexture(gl::Texture0+i);glBindTexture(GL_TEXTURE_2D,textures[i]);glBindTexture(0x8513,cubes[i]);gl::BindSampler(i,samplers[i]);}gl::ActiveTexture(active);
+            gl::UseProgram(program);for(int i=0;i<31;++i){gl::ActiveTexture(gl::Texture0+i);glBindTexture(GL_TEXTURE_2D,textures[i]);glBindTexture(0x8513,cubes[i]);gl::BindSampler(i,samplers[i]);}gl::ActiveTexture(active);
             restore(0x884F,seamless);restore(GL_DEPTH_TEST,depth);restore(GL_BLEND,blend);restore(GL_CULL_FACE,cull);restore(GL_SCISSOR_TEST,scissor);restore(0x8DB9,srgb);
             glCullFace(cullMode);glFrontFace(frontFace);glDepthFunc(depthFunc);glDepthMask(depthWrite);glColorMask(colorWrite[0],colorWrite[1],colorWrite[2],colorWrite[3]);
             glPolygonMode(GL_FRONT_AND_BACK,polygon[0]);glClearColor(clear[0],clear[1],clear[2],clear[3]);glClearDepth(clearDepth);
