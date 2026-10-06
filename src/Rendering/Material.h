@@ -64,8 +64,10 @@ public:
     void use(const std::string& pass="Default") {
         const std::string& selected=punctualLighting_?(litPass_=="LitBasic"?basicPunctualPass_:litPass_=="LitClassic"?classicPunctualPass_:litPass_):litPass_;
         shader_.usePass(pass=="Lit"&&shader_.passes().contains(Shader::normalizePassName(selected))?selected:pass);
+        auto batch=shader_.uniformBatch();
         for (const auto& [name,value] : uniforms_) std::visit([&](const auto& v) { apply(name,v); },value);
         for (const auto& [name,binding] : textures_) {
+            if(!shader_.hasUniform(name))continue;
             binding.texture->bind(binding.unit);gl::BindSampler(binding.unit,binding.sampler); shader_.setInt(name,static_cast<int>(binding.unit));
         }
     }

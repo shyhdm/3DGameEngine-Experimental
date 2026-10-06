@@ -171,6 +171,7 @@ protected:
     }
     static void setDrawUniforms(Shader& shader,bool instanced,const glm::mat4& model,
                                 const glm::mat4& viewProjection,const DrawStyle& style) {
+        auto batch=shader.uniformBatch();
         shader.setBool("instanced",instanced);shader.setBool("skinned",false);
         shader.setBool("dynamicBatch",false);
         shader.setBool("indexedTransforms",false);

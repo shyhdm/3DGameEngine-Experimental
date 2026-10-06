@@ -3,6 +3,8 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/type_ptr.hpp>
 #include <algorithm>
+#include <array>
+#include <cstring>
 #include <cctype>
 #include <filesystem>
 #include <fstream>
@@ -132,12 +134,22 @@ public:
     [[nodiscard]] GLuint id() const noexcept { return current_; }
     [[nodiscard]] const std::string& currentPass() const noexcept { return currentName_; }
     void setBool(const std::string& name, bool value) { setInt(name, value ? 1 : 0); }
-    void setInt(const std::string& name, int value) { gl::Uniform1i(location(name), value); }
-    void setFloat(const std::string& name, float value) { gl::Uniform1f(location(name), value); }
-    void setVector2(const std::string& name, const glm::vec2& value) { gl::Uniform2fv(location(name), 1, glm::value_ptr(value)); }
-    void setVector3(const std::string& name, const glm::vec3& value) { gl::Uniform3fv(location(name), 1, glm::value_ptr(value)); }
-    void setVector4(const std::string& name, const glm::vec4& value) { gl::Uniform4fv(location(name), 1, glm::value_ptr(value)); }
-    void setMatrix4(const std::string& name, const glm::mat4& value) { gl::UniformMatrix4fv(location(name), 1, GL_FALSE, glm::value_ptr(value)); }
+    void setInt(const std::string& name, int value) { const auto loc=changed(name,&value,sizeof(value),true);if(loc>=0)gl::Uniform1i(loc,value); }
+    void setFloat(const std::string& name, float value) { const auto loc=changed(name,&value,sizeof(value));if(loc>=0)gl::Uniform1f(loc,value); }
+    void setVector2(const std::string& name, const glm::vec2& value) { const auto loc=changed(name,glm::value_ptr(value),2*sizeof(float));if(loc>=0)gl::Uniform2fv(loc,1,glm::value_ptr(value)); }
+    void setVector3(const std::string& name, const glm::vec3& value) { const auto loc=changed(name,glm::value_ptr(value),3*sizeof(float));if(loc>=0)gl::Uniform3fv(loc,1,glm::value_ptr(value)); }
+    void setVector4(const std::string& name, const glm::vec4& value) { const auto loc=changed(name,glm::value_ptr(value),4*sizeof(float));if(loc>=0)gl::Uniform4fv(loc,1,glm::value_ptr(value)); }
+    void setMatrix4(const std::string& name, const glm::mat4& value) { const auto loc=changed(name,glm::value_ptr(value),16*sizeof(float));if(loc>=0)gl::UniformMatrix4fv(loc,1,GL_FALSE,glm::value_ptr(value)); }
+    bool hasUniform(const std::string& name){return location(name)>=0;}
+    class UniformBatch final {
+    public:
+        explicit UniformBatch(Shader& shader):shader_(shader) {shader_.validateBound();if(!shader_.batchDepth_)shader_.batchProgram_=shader_.current_;++shader_.batchDepth_;}
+        ~UniformBatch(){--shader_.batchDepth_;}
+        UniformBatch(const UniformBatch&)=delete;
+        UniformBatch& operator=(const UniformBatch&)=delete;
+    private:Shader& shader_;
+    };
+    [[nodiscard]] UniformBatch uniformBatch(){return UniformBatch(*this);}
 
 private:
     PassMap passes_;
@@ -145,15 +157,25 @@ private:
     std::string currentName_;
     std::vector<std::string> samplers_;
     std::map<GLuint, std::map<std::string, GLint>> locations_;
-    GLint location(const std::string& name) {
+    struct UniformValue {std::array<unsigned char,16*sizeof(float)> data{};std::size_t size=0;bool integer=false;};
+    std::map<GLuint,std::map<GLint,UniformValue>> values_;
+    unsigned batchDepth_=0;GLuint batchProgram_=0;
+    void validateBound() const {
         gl::requireContext();
-        GLint bound=0; glGetIntegerv(gl::CurrentProgram,&bound);
-        if (!current_ || static_cast<GLuint>(bound) != current_)
-            throw std::logic_error("Call Shader::use/usePass before setting uniforms.");
-        auto& cache=locations_[current_];
-        if (const auto it=cache.find(name); it!=cache.end()) return it->second;
-        const GLint loc=gl::GetUniformLocation(current_,name.c_str());
-        cache.emplace(name,loc); return loc; // -1 is legal for optimized-out uniforms.
+        if(batchDepth_&&batchProgram_==current_)return;
+        GLint bound=0;glGetIntegerv(gl::CurrentProgram,&bound);
+        if(!current_||static_cast<GLuint>(bound)!=current_)throw std::logic_error("Call Shader::use/usePass before setting uniforms.");
+    }
+    GLint location(const std::string& name) {
+        validateBound();auto& cache=locations_[current_];
+        if(const auto it=cache.find(name);it!=cache.end())return it->second;
+        const GLint loc=gl::GetUniformLocation(current_,name.c_str());cache.emplace(name,loc);return loc;
+    }
+    GLint changed(const std::string& name,const void* data,std::size_t size,bool integer=false) {
+        const auto loc=location(name);if(loc<0)return -1;
+        auto& cached=values_[current_][loc];
+        if(cached.size==size&&cached.integer==integer&&std::memcmp(cached.data.data(),data,size)==0)return -1;
+        std::memcpy(cached.data.data(),data,size);cached.size=size;cached.integer=integer;return loc;
     }
     static GLuint compile(GLenum type, const std::string& source, const std::string& label) {
         if (source.size() > static_cast<std::size_t>(std::numeric_limits<GLint>::max()))
@@ -217,11 +239,11 @@ private:
     }
     void release() noexcept {
         for (const auto& [name,program] : passes_) { (void)name; gl::DeleteProgram(program); }
-        passes_.clear(); locations_.clear(); samplers_.clear(); current_=0; currentName_.clear();
+        passes_.clear(); locations_.clear(); values_.clear(); samplers_.clear(); current_=0; currentName_.clear();
     }
     void swap(Shader& other) noexcept {
         passes_.swap(other.passes_); std::swap(current_,other.current_); currentName_.swap(other.currentName_);
-        samplers_.swap(other.samplers_); locations_.swap(other.locations_);
+        samplers_.swap(other.samplers_); locations_.swap(other.locations_); values_.swap(other.values_);
     }
 };
 } // namespace engine
