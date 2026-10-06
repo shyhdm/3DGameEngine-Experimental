@@ -195,7 +195,7 @@
     "name": "SheenWoodLeatherSofa",
     "source_sha256": "5349e042ad41e695e89f1110230c4ee0c75b2bc62ef830c7016be6ecf665bfb6",
     "source_triangles": 46492,
-    "render_file": "PNG/SheenWoodLeatherSofa.glb",
+    "render_file": "SheenWoodLeatherSofa.glb",
     "render_sha256": "179b5c4cd6779db5a27bef78ece6193ab2d5ffc99b2640c5492370794058b920",
     "conversions": [
       "WebP decoded pixels re-encoded losslessly as PNG; all material extensions, UVs, mesh and animation data preserved"

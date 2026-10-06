@@ -1,5 +1,5 @@
 Original GLBs are preserved in this directory and are now used by the prefabs.
-SheenWoodLeatherSofa uses PNG/SheenWoodLeatherSofa.glb: only WebP encodings are converted, decoded pixels and all glTF material/geometry data are retained.
+SheenWoodLeatherSofa uses SheenWoodLeatherSofa.glb: only WebP encodings are converted, decoded pixels and all glTF material/geometry data are retained.
 Materials: metallic-roughness, clearcoat, sheen, specular, anisotropy, iridescence, transmission, volume attenuation, IOR, dispersion, diffuse transmission, retroreflection, emissive strength and unlit.
 Alpha MASK/BLEND, double-sided materials, vertex color, three UV sets, per-map transforms and sampler settings are rendered.
 Default material variants are used initially; alternate variants can be selected in the material editor.

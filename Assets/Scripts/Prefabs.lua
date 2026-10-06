@@ -220,7 +220,7 @@ return {
 
     {
         name = "SheenWoodLeatherSofa",
-        model = "Models/SampleAssets/PNG/SheenWoodLeatherSofa.glb", collision = "ConvexMesh",
+        model = "Models/SampleAssets/SheenWoodLeatherSofa.glb", collision = "ConvexMesh",
         static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
     },
 
