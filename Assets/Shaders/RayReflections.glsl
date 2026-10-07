@@ -81,8 +81,8 @@ int layerIndex(int layer){int bank=surfaceBank();if(layer<3)return layer+bank*6;
 struct Hit{float t;int instanceIndex,triangleIndex;vec2 bary;};
 mat4 instanceInverse(int index){int p=index*10;return mat4(instanceAt(p),instanceAt(p+1),instanceAt(p+2),instanceAt(p+3));}
 #if defined(HARDWARE_RAY_QUERY)
-bool rawTrace(vec3 o,vec3 d,out Hit h){
-    rayQueryEXT query;rayQueryInitializeEXT(query,sceneAcceleration,gl_RayFlagsOpaqueEXT,255,o,0.0001,d,10000.0);
+bool rawTrace(vec3 o,vec3 d,float limit,out Hit h){
+    rayQueryEXT query;rayQueryInitializeEXT(query,sceneAcceleration,gl_RayFlagsOpaqueEXT,255,o,0.0001,d,limit);
     RAY_LOOP while(rayQueryProceedEXT(query)){}
     if(rayQueryGetIntersectionTypeEXT(query,true)==gl_RayQueryCommittedIntersectionNoneEXT)return false;
     h.t=rayQueryGetIntersectionTEXT(query,true);h.instanceIndex=int(rayQueryGetIntersectionInstanceCustomIndexEXT(query,true));
@@ -109,8 +109,8 @@ void meshTrace(int index,vec3 o,vec3 d,inout Hit h){
         }
     }
 }
-bool rawTrace(vec3 o,vec3 d,out Hit h){
-    h.t=10000;h.instanceIndex=-1;int stack[64];int count=1;stack[0]=0;
+bool rawTrace(vec3 o,vec3 d,float limit,out Hit h){
+    h.t=limit;h.instanceIndex=-1;int stack[64];int count=1;stack[0]=0;
     RAY_LOOP while(count>0){int node=stack[--count];vec4 low=texelFetch(topNodes,node*2),high=texelFetch(topNodes,node*2+1);
         if(!boxHit(o,d,low.xyz,high.xyz,h.t))continue;
         if(high.w<0){if(count<62){stack[count++]=int(low.w);stack[count++]=int(-high.w-1.0);}}
@@ -378,8 +378,9 @@ RaySurface loadSurface(Hit hit,vec3 origin,vec3 ray,float footprint){int p=hit.t
     result.alpha=clamp(alpha.x*baseMap.a*vertexAlpha(hit),0.0,1.0);result.alphaCutoff=alpha.y;result.alphaMode=alpha.z;result.doubleSided=alpha.w>.5;result.unlit=scatterColor.w>.5;vec3 emission=dataFloat(m+11).rgb;result.emission=any(greaterThan(emission,vec3(0)))?emission*linearColor(mapSample(hit,5,footprint,ray).rgb):vec3(0);result.attenuation=atten.rgb;result.attenuationDistance=atten.w;result.ior=max(trans.w,1.0);result.thickness=volume.x>0.0&&(s.trans>0.0||s.scatterWeight>0.0)?volume.x*mapSample(hit,17,footprint,ray).g:volume.x;result.dispersion=volume.y;result.ao=mix(1.0,mapSample(hit,4,footprint,ray).r,diffuse.w);return result;
 }
 #endif
-bool trace(vec3 origin,vec3 ray,out Hit hit){float traveled=0.0;RAY_LOOP for(int skip=0;skip<32;++skip){Hit candidate;if(!rawTrace(origin+ray*traveled,ray,candidate))return false;int m=materialIndex(candidate);vec4 alpha=dataFloat(m+8);if(alpha.z<.5){hit=candidate;hit.t+=traveled;return true;}float coverage=alpha.x*mapSample(candidate,0,0.0001,ray).a*vertexAlpha(candidate);bool accept=!(alpha.z>0.5&&alpha.z<1.5&&coverage<alpha.y)&&!(alpha.z>1.5&&coverage<=.001);if(accept){hit=candidate;hit.t+=traveled;return true;}traveled+=candidate.t+.0002;}return false;}
-float rayVisibility(vec3 position,vec3 normal,vec3 direction,float distance){vec3 origin=position+normal*max(.0002,length(position)*.000004);float traveled=0.0,visibility=1.0;RAY_LOOP for(int skip=0;skip<12;++skip){Hit hit;if(!trace(origin+direction*traveled,direction,hit)||hit.t+traveled>=distance)return visibility;int m=materialIndex(hit);vec4 alpha=dataFloat(m+8);float transmission=classicMode()?0.0:dataFloat(m+4).z*mapSample(hit,16,.0002,direction).r;if(transmission<=.001&&alpha.z<1.5)return 0.0;float opacity=alpha.x*mapSample(hit,0,.0002,direction).a*vertexAlpha(hit);visibility*=max(transmission,1.0-opacity);if(visibility<.001)return 0.0;traveled+=hit.t+.0002;}return visibility;}
+bool trace(vec3 origin,vec3 ray,float limit,out Hit hit){float traveled=0.0;RAY_LOOP for(int skip=0;skip<32;++skip){Hit candidate;if(traveled>=limit||!rawTrace(origin+ray*traveled,ray,limit-traveled,candidate))return false;int m=materialIndex(candidate);vec4 alpha=dataFloat(m+8);if(alpha.z<.5){hit=candidate;hit.t+=traveled;return true;}float coverage=alpha.x*mapSample(candidate,0,0.0001,ray).a*vertexAlpha(candidate);bool accept=!(alpha.z>0.5&&alpha.z<1.5&&coverage<alpha.y)&&!(alpha.z>1.5&&coverage<=.001);if(accept){hit=candidate;hit.t+=traveled;return true;}traveled+=candidate.t+.0002;}return false;}
+bool trace(vec3 origin,vec3 ray,out Hit hit){return trace(origin,ray,10000.0,hit);}
+float rayVisibility(vec3 position,vec3 normal,vec3 direction,float distance){vec3 origin=position+normal*max(.0002,length(position)*.000004);float traveled=0.0,visibility=1.0;RAY_LOOP for(int skip=0;skip<12;++skip){Hit hit;if(!trace(origin+direction*traveled,direction,min(10000.0,distance-traveled),hit)||hit.t+traveled>=distance)return visibility;int m=materialIndex(hit);vec4 alpha=dataFloat(m+8);float transmission=classicMode()?0.0:dataFloat(m+4).z*mapSample(hit,16,.0002,direction).r;if(transmission<=.001&&alpha.z<1.5)return 0.0;float opacity=alpha.x*mapSample(hit,0,.0002,direction).a*vertexAlpha(hit);visibility*=max(transmission,1.0-opacity);if(visibility<.001)return 0.0;traveled+=hit.t+.0002;}return visibility;}
 vec3 surfaceEnvironment(RaySurface surface,vec3 V){Surface s=surface.s;if(classicMode())return s.base*cubeSample(int(textureAt(0).y),s.N,0.0)*s.classicAmbient*dataFloat(2).x+environmentRadiance(reflect(-V,s.N),s.r)*s.classicSpec;float nv=max(dot(s.N,V),0.0);vec3 F=Fresnel(s,nv),diffuse=(1.0-F)*(1.0-s.metal)*(1.0-s.trans)*s.base*(1.0-s.dt)*cubeSample(int(textureAt(0).y),s.N,0.0)*dataFloat(2).x;
     vec3 direction=reflect(-V,s.N);if(s.aniso>0.0){vec3 bent=SafeNormalize(cross(cross(s.B,V),s.B));direction=reflect(-V,SafeNormalize(mix(bent,s.N,pow(1.0-s.aniso*(1.0-s.r),4.0))));}if(s.retro>0.0)direction=SafeNormalize(mix(direction,V,s.retro));vec2 brdf=brdfSample(int(textureAt(0).w),vec2(nv,s.r));vec3 result=(diffuse+environmentRadiance(direction,s.r)*(s.f0*brdf.x+vec3(s.specWeight)*brdf.y))*surface.ao;
     if(s.coat>0.0){vec2 coatBrdf=brdfSample(int(textureAt(0).w),vec2(max(dot(s.C,V),0.0),s.coatR));float f=F_Schlick(.04,max(dot(s.C,V),0.0));result=result*(1.0-s.coat*f)+environmentRadiance(reflect(-V,s.C),s.coatR)*s.coat*(.04*coatBrdf.x+coatBrdf.y);}

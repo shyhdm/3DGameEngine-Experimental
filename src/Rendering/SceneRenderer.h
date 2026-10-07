@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 #include "Scene/Scene.h"
 #include "Rendering/RayTracing/RayReflections.h"
 #include "Rendering/ShadowMap.h"
@@ -68,7 +68,28 @@ public:
         }
         return matrix;
     }
+    bool rayTracingHardwareSupported() {
+        if(!reflections_&&!rayCapabilityChecked_) {
+            rayCapabilityChecked_=true;
+            try{reflections_=std::make_unique<RayReflections>(rayShaderPath_);}
+            catch(const std::exception& e){rayError_=e.what();}
+        }
+        return reflections_&&reflections_->hardwareSupported();
+    }
     bool rayTracingHardwareActive()const noexcept{return !scene_.renderSettings().wireframe&&scene_.renderSettings().rayTracing&&reflections_&&reflections_->hardwareActive();}
+    void setRayTracingDiagnostics(bool value){rayDiagnostics_=value;if(reflections_)reflections_->setDiagnosticsEnabled(value);}
+    std::vector<double> rayTracingDebugSamples()const {
+        return scene_.renderSettings().rayTracing&&rayTracingStatus().empty()&&reflections_?reflections_->debugCpuSamples():std::vector<double>{};
+    }
+    std::string rayTracingDebugText()const {
+        const auto& settings=scene_.renderSettings();const auto& p=settings.rayParameters;
+        if(!settings.rayTracing)return "RayTracing OFF\n";
+        const auto status=rayTracingStatus();
+        const char* backend=rayTracingHardwareActive()?"Hardware":reflections_&&reflections_->preparing()?"Hardware preparing":"Software BVH";
+        char line[256];std::snprintf(line,sizeof(line),"RayTracing ON | %s | Scale %.2fx\nSamples %d | Bounces %d | Denoise %s | Reuse %s\n",backend,p.resolution,p.samples,p.bounces,p.denoise?"ON":"OFF",p.reuse?"ON":"OFF");std::string text=line;
+        if(!status.empty())text+="Status: "+status+'\n';
+        if(reflections_&&reflections_->active()&&status.empty())text+=reflections_->debugText();return text;
+    }
     std::string rayTracingStatus()const {
         const auto& settings=scene_.renderSettings();
         if(!settings.rayTracing)return {};
@@ -186,6 +207,7 @@ public:
         if(settings.rayTracing&&!rayFailed_&&settings.depthTest&&settings.depthWrite) {
           try {
             if(!reflections_)reflections_=std::make_unique<RayReflections>(rayShaderPath_);
+            reflections_->setDiagnosticsEnabled(rayDiagnostics_);
             std::vector<RayReflections::Entry> entries;
             const auto collectRay=[&](const Object& object){if(!object.meshRenderer)return;
                 visitDrawMeshes(object,[&](const Mesh& mesh,const glm::mat4& matrix,const ImportedPart* part,bool){
@@ -232,7 +254,7 @@ private:
     EnvironmentLighting environment_;
     SkyboxRenderer skybox_;
     bool usesPbr()const{return scene_.renderSettings().lightingModel==LightingModel::CookTorranceGGX;}
-    bool rayFailed_=false;std::string rayError_;std::filesystem::path rayShaderPath_;std::unique_ptr<RayReflections> reflections_;
+    bool rayFailed_=false;std::string rayError_;std::filesystem::path rayShaderPath_;bool rayDiagnostics_=false;bool rayCapabilityChecked_=false;std::unique_ptr<RayReflections> reflections_;
     MaterialTextures materialTextures_;
     TransmissionBuffer transmissionBuffer_;
     struct TransparentDraw {const Object* object;const Mesh* mesh;glm::mat4 matrix;const MaterialSettings* settings;glm::vec3 color;DrawStyle style;std::string_view meshName;float depth;};

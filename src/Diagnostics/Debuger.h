@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 #include <imgui.h>
 #include <algorithm>
 #include <array>
@@ -32,16 +32,9 @@ public:
     }
     [[nodiscard]] double fps() const noexcept { return fps_; }
     [[nodiscard]] const char* GetText() const noexcept { return copyText.c_str(); }
-    void Draw() const
-    {
-        const auto* viewport = ImGui::GetMainViewport();
-        float scale = ImGui::GetStyle().FontScaleDpi;
-        ImVec2 position(viewport->WorkPos.x + 8 * scale, viewport->WorkPos.y + 6 * scale);
-        auto* draw = ImGui::GetBackgroundDrawList();
-        // Color individual fields, leaving the clipboard text and layout unchanged.
-        const float textSize=15*scale;
+    static void DrawText(std::string_view text,ImVec2 position,float textSize) {
+        auto* draw=ImGui::GetBackgroundDrawList();
         ImVec2 cursor=position;
-        const std::string_view text=copyText;
         size_t begin=0;
         bool summaryLine=false;
         while(begin<text.size()) {
@@ -50,7 +43,7 @@ public:
             auto field=text.substr(begin,end-begin);
             while(!field.empty() && field.front()==' ') field.remove_prefix(1);
             if(begin==0 || text[begin-1]=='\n')
-                summaryLine=field.starts_with("PhysX N/A") ||
+                summaryLine=field.starts_with("RayTracing ") || field.starts_with("PhysX N/A") ||
                     (field.size()>6 && field.starts_with("PhysX ") && field[6]>='0' && field[6]<='9');
             ImU32 color=summaryLine?IM_COL32(255,180,60,255):IM_COL32(255,255,255,255);
             if(!summaryLine && field.starts_with("FPS ")) color=IM_COL32(90,225,120,255);
@@ -67,6 +60,14 @@ public:
             }
             begin=separator+1;
         }
+    }
+    void Draw() const
+    {
+        const auto* viewport = ImGui::GetMainViewport();
+        float scale = ImGui::GetStyle().FontScaleDpi;
+        ImVec2 position(viewport->WorkPos.x + 8 * scale, viewport->WorkPos.y + 6 * scale);
+        auto* draw = ImGui::GetBackgroundDrawList();
+        DrawText(copyText,position,15*scale);
         if (samples.empty()) return;
         position.y += 17 * scale * static_cast<float>(std::count(copyText.begin(), copyText.end(), '\n') + 1);
         const float w = 390 * scale, h = 52 * scale;

@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 #include "Scene/Scene.h"
 #include "Scene/Prefab.h"
 #include "Scripting/LuaScript.h"
@@ -103,7 +103,11 @@ public:
     }
     void stopScript() noexcept override { script_.stop(); }
     const std::string& scriptError() const noexcept override { return script_.error(); }
+    bool rayTracingHardwareSupported()override{return renderer_.rayTracingHardwareSupported();}
     bool rayTracingHardwareActive()const noexcept override{return renderer_.rayTracingHardwareActive();}
+    void setRayTracingDiagnostics(bool value)override{renderer_.setRayTracingDiagnostics(value);}
+    std::vector<double> rayTracingDebugSamples()const override{return renderer_.rayTracingDebugSamples();}
+    std::string rayTracingDebugText()const override{return renderer_.rayTracingDebugText();}
     std::string rayTracingStatus()const override{return renderer_.rayTracingStatus();}
     Shader& shader() noexcept { return renderer_.shader(); }
 private:

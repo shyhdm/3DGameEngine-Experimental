@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 #include "Rendering/Graphics/RenderCommon.h"
 #include "Physics/PhysicsWorld.h"
 #include "Scene/Object.h"
@@ -31,7 +31,11 @@ public:
     bool showIcons() const noexcept { return showIcons_; }
     // 查询可见模型的三角形表面，不使用物理碰撞代理。
     virtual bool raycastSurface(glm::vec3 origin,glm::vec3 direction,float& distance) { return false; }
+    virtual bool rayTracingHardwareSupported(){return false;}
     virtual bool rayTracingHardwareActive()const noexcept{return false;}
+    virtual void setRayTracingDiagnostics(bool){}
+    virtual std::vector<double> rayTracingDebugSamples()const{return {};}
+    virtual std::string rayTracingDebugText()const{return "光追调试信息不可用";}
     virtual std::string rayTracingStatus()const{return {};}
     virtual bool manipulatingObject() const noexcept { return false; }
     void setRenderSettings(const RenderSettings& settings) noexcept { renderSettings_=settings; }

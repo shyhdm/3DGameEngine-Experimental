@@ -117,19 +117,23 @@ public:
         pipelineBuild_=std::async(std::launch::async,[this,basic,transmission,classic,soft]{EnsurePipelines(basic,transmission,classic,soft);});return false;
     }
     bool preparing()const noexcept{return pipelineBuild_.valid();}
-    GLuint Draw(std::vector<glm::vec4> data, const Parameters& parameters) {
+    GLuint Draw(const std::vector<glm::vec4>& source, const Parameters& parameters) {
         Wait();
         if(!Prepare(parameters.dimensions.w!=0,parameters.dimensions.z!=0,parameters.timing.w!=0,parameters.eye.w>0))throw std::logic_error("Ray pipelines are not ready.");
         Resize(parameters.dimensions.x, parameters.dimensions.y,parameters.eye.w>0);
-        const uint32_t count = static_cast<uint32_t>(data.size() / 10);
+        const uint32_t count = static_cast<uint32_t>(source.size() / 10);
         const bool update = count == instanceCount_ && top_.handle;
         if (count != instanceCount_) {
             Release(instances_); Release(instanceData_);
             instances_ = Allocate(count * sizeof(VkAccelerationStructureInstanceKHR), VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, true);
-            instanceData_ = Allocate(data.size() * sizeof(glm::vec4), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
+            instanceData_ = Allocate(source.size() * sizeof(glm::vec4), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
             instanceCount_ = count;
         }
         auto* descriptions = static_cast<VkAccelerationStructureInstanceKHR*>(instances_.mapped);
+        const bool instanceDataChanged=topGeometryChanged_||previousSource_.size()!=source.size()||
+            std::memcmp(previousSource_.data(),source.data(),source.size()*sizeof(glm::vec4))!=0;
+        if(instanceDataChanged){
+        auto data=source;
         for (uint32_t i = 0; i < count; ++i) {
             auto& mesh = meshes_.at(static_cast<int>(data[i * 10 + 4].w));
             glm::mat4 inverse(data[i * 10], data[i * 10 + 1], data[i * 10 + 2], data[i * 10 + 3]);
@@ -140,9 +144,11 @@ public:
             d.accelerationStructureReference = mesh.structure.address; descriptions[i] = d;
             data[i * 10 + 9].z = static_cast<float>(mesh.first);
         }
+        std::memcpy(instanceData_.mapped, data.data(), static_cast<size_t>(instanceData_.size));
+        previousSource_=source;
+        }
         const bool rebuildTop=!top_.handle||topGeometryChanged_||previousInstances_.size()!=count||
             std::memcmp(previousInstances_.data(),descriptions,count*sizeof(VkAccelerationStructureInstanceKHR))!=0;
-        std::memcpy(instanceData_.mapped, data.data(), static_cast<size_t>(instanceData_.size));
         std::memcpy(parameters_.mapped, &parameters, sizeof(parameters));
         VkAccelerationStructureGeometryKHR geometry{ VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR };
         geometry.geometryType = VK_GEOMETRY_TYPE_INSTANCES_KHR;
@@ -641,6 +647,7 @@ private:
     std::string deviceName_;
     std::filesystem::path shaderPath_;
     bool dedicated_=false;
+    std::vector<glm::vec4> previousSource_;
     std::vector<VkAccelerationStructureInstanceKHR> previousInstances_;bool topGeometryChanged_=false;
     std::map<int,std::vector<glm::vec4>> geometryCache_;
     std::vector<HANDLE> sharedHandles_;

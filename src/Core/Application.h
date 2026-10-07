@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #include "Core/Window.h"
 #include "Scene/SceneManager.h"
@@ -79,7 +79,10 @@ public:
                 if(showDebug_) {
                     debugPanel_.draw(debuger_.fps(),debuger_.GetText(),imgui_,scenes_.current(),scenes_.currentName(),scenes_.activationRevision());
                     scenePanel_.draw(scenes_);
-                    if(debugPanel_.showDebugInfo()) debuger_.Draw();
+                    if(debugPanel_.showDebugInfo()) {
+                        if(debugPanel_.showRayTracingDebug())debugPanel_.drawRayTracingDebug(scenes_.current(),debuger_.fps());
+                        else debuger_.Draw();
+                    }
                 }
                 if(showDebug_ && profilerOpen_) profilerPanel_.draw(profilerOpen_,profiler_,debuger_.fps());
                 if(showDebug_&&drawCallsOpen_)drawCallsPanel_.draw(drawCallsOpen_,drawCalls_);
@@ -93,6 +96,7 @@ public:
                         scene.setDebugOptions(debugPanel_.wireframe(),debugPanel_.paused());
                         scene.setShowIcons(debugPanel_.showIcons());
                         scene.setRenderSettings(debugPanel_.renderSettings());
+                        scene.setRayTracingDiagnostics(showDebug_&&debugPanel_.showRayTracingDebug()&&debugPanel_.renderSettings().rayTracing);
                         scene.configurePhysics(debugPanel_.physicsSettings());
                         updateSceneCamera(scene,dt);
                         scene.handleInput(input_,imgui_.capturesMouse());

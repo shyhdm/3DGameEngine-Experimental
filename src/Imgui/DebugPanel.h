@@ -1,5 +1,6 @@
-#pragma once
+﻿#pragma once
 #include "Diagnostics/SystemResourceMonitor.h"
+#include "Diagnostics/Debuger.h"
 #include "Editor/EditorHistory.h"
 #include "Imgui/SettingsPanel.h"
 #include "Imgui/ObjectPanels.h"
@@ -28,10 +29,20 @@ public:
         history_.beginFrame(scene);
         history_.shortcuts(scene&&scene->manipulatingObject(),imgui.historyShortcut());
         ObjectPanels::deleteSelectedShortcut(scene);
+        const bool hardwareSupported=scene?scene->rayTracingHardwareSupported():hardwareCapability_.value_or(false);
+        if(scene) {
+            // No active scene means not detected yet, rather than unsupported.
+            if(!hardwareCapability_.has_value()||*hardwareCapability_!=hardwareSupported) {
+                hardwareCapability_=hardwareSupported;
+                renderSettings_.rayParameters.hardware=hardwareSupported;
+            }
+            if(!hardwareSupported)renderSettings_.rayParameters.hardware=false;
+        }
         const auto before=captureSettings(imgui);
         EditorState::SceneData sceneBefore;
+        debugSceneName_=sceneName;
         drawPanel(fps,debugText,imgui,scene,sceneName);
-        settingsPanel_.draw(imgui,renderSettings_,physicsSettings_,scene&&scene->rayTracingHardwareActive(),scene?scene->rayTracingStatus():std::string{});
+        settingsPanel_.draw(imgui,renderSettings_,physicsSettings_,hardwareSupported,scene?scene->rayTracingStatus():std::string{});
         mouseTools_.draw(panelPosition_);
         if(showDebugInfo_) drawResources();
         prefabs_.drawPreview(renderSettings_);
@@ -62,6 +73,31 @@ public:
     [[nodiscard]] Scene::MouseTool mouseTool() const noexcept { return mouseTools_.selected(); }
     [[nodiscard]] bool paused() const noexcept { return paused_; }
     [[nodiscard]] bool showDebugInfo() const noexcept { return showDebugInfo_; }
+    [[nodiscard]] bool showRayTracingDebug()const noexcept{return showDebugInfo_&&debugInformation_==1;}
+    std::string rayTracingDebugText(const Scene* scene,double fps)const {
+        char line[160];std::snprintf(line,sizeof(line),"Scene %s | FPS %.1f\n",debugSceneName_.c_str(),fps);
+        return std::string(line)+(scene?scene->rayTracingDebugText():"没有活动场景");
+    }
+    void drawRayTracingDebug(const Scene* scene,double fps)const {
+        const auto* viewport=ImGui::GetMainViewport();const float scale=ImGui::GetStyle().FontScaleDpi;
+        const auto text=rayTracingDebugText(scene,fps);
+        ImVec2 position{viewport->WorkPos.x+8*scale,viewport->WorkPos.y+6*scale};
+        if(const auto* setting=ImGui::FindWindowByName("Setting###Settings");setting&&setting->Active&&setting->Collapsed&&
+            setting->Pos.x<=position.x&&setting->Pos.x+setting->Size.x>position.x&&
+            setting->Pos.y<=position.y&&setting->Pos.y+setting->Size.y>position.y)position.y=setting->Pos.y+setting->Size.y+6*scale;
+        Debuger::DrawText(text,position,15*scale);
+        const auto samples=scene?scene->rayTracingDebugSamples():std::vector<double>{};
+        if(samples.empty())return;
+        position.y+=17*scale*static_cast<float>(std::count(text.begin(),text.end(),'\n')+1);
+        const float width=390*scale,height=52*scale;
+        auto* draw=ImGui::GetBackgroundDrawList();draw->AddRectFilled(position,{position.x+width,position.y+height},IM_COL32(0,0,0,160));
+        const float budgetY=position.y+height*(1-16.667f/50.f);
+        draw->AddLine({position.x,budgetY},{position.x+width,budgetY},IM_COL32(100,160,100,180));
+        for(std::size_t i=1;i<samples.size();++i)draw->AddLine(
+            {position.x+width*float(i-1)/float(samples.size()-1),position.y+height*(1-float(std::min(samples[i-1],50.0))/50)},
+            {position.x+width*float(i)/float(samples.size()-1),position.y+height*(1-float(std::min(samples[i],50.0))/50)},IM_COL32(255,180,60,255));
+        draw->AddText(ImGui::GetFont(),14*scale,{position.x,position.y+height},IM_COL32(255,255,255,255),"Last 240 RT frames | 0-50 ms | green: 16.67 ms | orange: RT CPU");
+    }
     [[nodiscard]] bool showIcons() const noexcept { return showIcons_; }
     [[nodiscard]] PhysicsSettings& physicsSettings() noexcept { return physicsSettings_; }
     [[nodiscard]] const RenderSettings& renderSettings() const noexcept { return renderSettings_; }
@@ -78,7 +114,7 @@ private:
         const auto values=[](const Settings& s) {
             const auto& r=s.render;const auto& p=s.physics;const auto& m=s.mouse;const auto& t=s.style;
             return std::tuple{s.paused,s.debug,s.icons,int(r.lightingModel),r.blinnPhong.exposureEV,r.blinnPhong.environmentStrength,r.cookTorranceGGX.exposureEV,r.cookTorranceGGX.environmentStrength,
-                r.skybox,r.rayTracing,r.rayParameters.resolution,r.rayParameters.samples,r.rayParameters.bounces,r.rayParameters.denoise,r.rayParameters.reuse,r.wireframe,r.depthTest,r.depthWrite,r.cullBackFaces,r.lineWidth,r.background,p.collisionGrid,p.useGpu,p.middleLaunch,p.softIterations,p.softResolution,p.softSelfCollision,p.projectile,p.launchSpeed,p.launchSize,p.launchMass,
+                r.skybox,r.rayTracing,r.rayParameters.resolution,r.rayParameters.samples,r.rayParameters.bounces,r.rayParameters.denoise,r.rayParameters.reuse,r.rayParameters.hardware,r.wireframe,r.depthTest,r.depthWrite,r.cullBackFaces,r.lineWidth,r.background,p.collisionGrid,p.useGpu,p.middleLaunch,p.softIterations,p.softResolution,p.softSelfCollision,p.projectile,p.launchSpeed,p.launchSize,p.launchMass,
                 m.localSpace,m.dragStrength,m.dragDamping,m.dragForceLimit,int(s.tool),s.theme,t.FontSizeBase,t.WindowRounding,t.ChildRounding,t.PopupRounding,t.FrameRounding,t.ScrollbarRounding,t.GrabRounding,
                 t.WindowBorderSize,t.ChildBorderSize,t.PopupBorderSize,t.FrameBorderSize,t.WindowPadding.x,t.WindowPadding.y,t.FramePadding.x,t.FramePadding.y,t.ItemSpacing.x,t.ItemSpacing.y,t.ItemInnerSpacing.x,t.ItemInnerSpacing.y,t.IndentSpacing,t.ScrollbarSize,t.GrabMinSize};
         };
@@ -91,7 +127,10 @@ private:
     MouseTools mouseTools_;
     ImVec2 panelPosition_{0,0};
     bool paused_=false;
+    std::optional<bool> hardwareCapability_;
     bool showDebugInfo_=true;
+    int debugInformation_=0;
+    std::string debugSceneName_;
     bool showIcons_=true;
     bool dockInitialized_=false;
     PhysicsSettings physicsSettings_;
@@ -128,8 +167,8 @@ private:
         if(ImGui::Begin("Debug",nullptr,flags)) {
             ImGui::Text("FPS: %.1f",fps);
             ImGui::SameLine();
-            if (ImGui::Button("复制调试信息") && debugText) {
-                std::string text=debugText;
+            if (ImGui::Button("复制调试信息")) {
+                std::string text=debugInformation_==1?rayTracingDebugText(scene,fps):debugText?debugText:"";
                 text+="\nSystem resources (whole system / adapter, not this process):\n";
                 const auto snapshot=resources_.Read();
                 for(size_t i=0;i<snapshot.size();++i) {
@@ -142,6 +181,10 @@ private:
             ImGui::SameLine();
             ImGui::Checkbox("调试信息",&showDebugInfo_);
             ImGui::SameLine();ImGui::Checkbox("显示图标",&showIcons_);
+            if(showDebugInfo_) {
+                ImGui::SetNextItemWidth(130*scale);
+                ImGui::Combo("调试类型",&debugInformation_,"物理\0光线追踪\0");
+            }
 
         }
         // Anchor beside the docking panel itself, including its top tab bar.

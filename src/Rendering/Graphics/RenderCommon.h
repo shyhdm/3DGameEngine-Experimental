@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 #include "Rendering/Mesh.h"
 #include "Rendering/Material.h"
 #include "Rendering/Graphics/GpuBuffer.h"
@@ -15,6 +15,7 @@ struct RayTracingSettings {
     float resolution=1.f;
     int samples=10,bounces=2;
     bool denoise=true,reuse=true;
+    bool hardware=true;
     bool operator==(const RayTracingSettings&)const=default;
 };
 struct RenderSettings {

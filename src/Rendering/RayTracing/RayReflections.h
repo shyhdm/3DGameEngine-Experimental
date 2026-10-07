@@ -1,5 +1,6 @@
-#pragma once
+﻿#pragma once
 #include "Rendering/Mesh.h"
+#include "Diagnostics/RayTracingDiagnostics.h"
 #include "Rendering/Graphics/RenderCommon.h"
 #include "Rendering/MaterialLibrary.h"
 #include "Rendering/Lights/PunctualLight.h"
@@ -25,15 +26,25 @@ public:
 #endif
     }
     ~RayReflections(){gl::DeleteBuffers(5,buffers_.data());glDeleteTextures(5,bufferTextures_.data());glDeleteTextures(1,&softwareImage_);glDeleteTextures(1,&depth_);glDeleteTextures(5,reflectionTargets_.data());glDeleteTextures(2,historyImages_.data());glDeleteTextures(2,filterImages_.data());glDeleteTextures(2,shadowHistory_.data());glDeleteTextures(2,shadowFilter_.data());gl::DeleteFramebuffers(1,&framebuffer_);gl::DeleteVertexArrays(1,&vao_);}
+    void setDiagnosticsEnabled(bool value){diagnostics_.setEnabled(value);}
+    std::vector<double> debugCpuSamples()const{return diagnostics_.cpuSamples();}
+    std::string debugText()const{return diagnostics_.text(hardwareSelected_,transmissionActive_,softShadows_,rayParameters_.denoise,width_,height_,instances_.size()/10,triangles_.size()/16);}
     void resetHistory(){historyValid_=false;historyFrames_=0;}
     bool accumulating()const{return (ready_&&historyFrames_<48)
 #if defined(ENGINE_VULKAN_RT)
-        ||(hardware_&&hardware_->preparing())
+        ||(hardwareSelected_&&hardware_&&hardware_->preparing())
 #endif
         ;}
     bool preparing()const noexcept{
 #if defined(ENGINE_VULKAN_RT)
-        return hardware_&&hardware_->preparing();
+        return hardwareSelected_&&hardware_&&hardware_->preparing();
+#else
+        return false;
+#endif
+    }
+    bool hardwareSupported()const noexcept{
+#if defined(ENGINE_VULKAN_RT)
+        return hardware_&&hardware_->Dedicated();
 #else
         return false;
 #endif
@@ -41,47 +52,54 @@ public:
     bool active()const noexcept{return ready_;}
     bool hardwareActive()const noexcept{return ready_
 #if defined(ENGINE_VULKAN_RT)
-        &&hardware_&&hardware_->Dedicated()
+        &&hardwareSelected_&&hardware_&&hardware_->Dedicated()
 #else
         &&false
 #endif
         ;}
     bool render(const std::vector<Entry>& entries,int width,int height,const glm::mat4& vp,glm::vec3 eye,glm::vec3 sun,glm::vec3 radiance,const std::function<void()>& drawInputs,DrawCalls::Stage stage=DrawCalls::Stage::Scene,const std::vector<PunctualLightData>& lights={},float environmentStrength=.6f,bool classic=false,float angularDiameter=0.f,const RayTracingSettings& parameters={}){
+        RayTracingDiagnostics::CpuScope cpu{&diagnostics_};
+        const auto prepareBegin=diagnostics_.enabled?std::chrono::steady_clock::now():std::chrono::steady_clock::time_point{};
         auto next=parameters;next.resolution=std::isfinite(next.resolution)?std::clamp(next.resolution,.25f,1.f):1.f;next.samples=std::clamp(next.samples,1,32);next.bounces=std::clamp(next.bounces,1,4);if(next!=rayParameters_)resetHistory();rayParameters_=next;displaySize_=glm::vec2(width,height);width=std::max(1,int(std::round(width*next.resolution)));height=std::max(1,int(std::round(height*next.resolution)));texels_[68]=glm::floatBitsToUint(glm::vec4(next.samples,next.bounces,float(next.reuse),float(next.denoise)));
+        const bool selected=next.hardware&&hardwareSupported();
+        if(selected!=hardwareSelected_){resetHistory();reflectionAllocated_=false;diagnostics_.reset();}
+        hardwareSelected_=selected;
         ready_=false;if(entries.empty())return false;State restore;currentBank_=frameIndex_&1;const bool traceTransmission=!classic&&std::any_of(entries.begin(),entries.end(),[](const Entry& e){return e.settings&&e.settings->transmission>0.0f&&!e.settings->unlit;});
-        if(classicActive_!=classic){classicActive_=classic;resetHistory();}
+        if(classicActive_!=classic){classicActive_=classic;resetHistory();diagnostics_.reset();}
         if(transmissionActive_!=traceTransmission){transmissionActive_=traceTransmission;resetHistory();}
         const bool basicScene=classic||std::none_of(entries.begin(),entries.end(),[](const Entry& e){return e.settings&&e.settings->advanced();});
 #if defined(ENGINE_VULKAN_RT)
-        if(hardware_){
+        if(hardwareSelected_&&hardware_){
             const bool soft=angularDiameter>0||std::any_of(lights.begin(),lights.end(),[](const auto& light){return light.radius>0;});
             try{if(!hardware_->Prepare(basicScene,traceTransmission,classic,soft)){resetHistory();return false;}}
-            catch(const std::exception& e){std::cerr<<"Ray shader fallback: "<<e.what()<<'\n';hardware_.reset();reflectionAllocated_=false;}
+            catch(const std::exception& e){std::cerr<<"Ray shader fallback: "<<e.what()<<'\n';hardware_.reset();hardwareSelected_=false;reflectionAllocated_=false;}
         }
 #endif
         const auto oldMaterials=materials_.size();
         updateEnvironment();updateLights(lights,environmentStrength,angularDiameter);
+
         std::size_t pose=0;bool animatedMaterial=false;for(const auto& entry:entries){const auto combine=[&](std::size_t value){pose^=value+0x9e3779b9+(pose<<6)+(pose>>2);};if(classic){combine(std::hash<float>{}(entry.classicSurface.x));combine(std::hash<float>{}(entry.classicSurface.y));}combine(entry.mesh->geometryRevision());combine(entry.mesh->poseRevision());combine(reinterpret_cast<std::size_t>(entry.mesh));for(int column=0;column<4;++column)for(int row=0;row<4;++row)combine(std::hash<float>{}(entry.matrix[column][row]));if(entry.settings)for(const auto& mapping:entry.settings->mappings)animatedMaterial|=bool(mapping.animation);}sceneChanged_=pose!=previousPose_||animatedMaterial;previousPose_=pose;
         update(entries);
         if(oldMaterials!=materials_.size()||previousSun_!=sun||previousRadiance_!=radiance||previousEnvironmentStrength_!=environmentStrength)resetHistory();
         previousSun_=sun;previousRadiance_=radiance;previousEnvironmentStrength_=environmentStrength;
-        if(texturesDirty_){uploadTextures();
 #if defined(ENGINE_VULKAN_RT)
-            if(hardware_)try{hardware_->SetTextures(texels_);}catch(const std::exception& e){std::cerr<<"Ray texture fallback: "<<e.what()<<char(10);hardware_.reset();reflectionAllocated_=false;}
+        hardwareTexturesDirty_|=texturesDirty_;
+        if(geometryDirty_)for(int root:changedRoots_)if(std::find(hardwareChangedRoots_.begin(),hardwareChangedRoots_.end(),root)==hardwareChangedRoots_.end())hardwareChangedRoots_.push_back(root);
+        hardwareGeometryDirty_|=geometryDirty_;
 #endif
-            texturesDirty_=false;
-        }else {gl::BindBuffer(0x8C2A,buffers_[4]);gl::BufferSubData(0x8C2A,0,96*sizeof(glm::uvec4),texels_.data());
-#if defined(ENGINE_VULKAN_RT)
-            if(hardware_)hardware_->SetTextureHeader(texels_.data(),96);
-#endif
-        }
+        if(texturesDirty_){uploadTextures();texturesDirty_=false;}
+        else {gl::BindBuffer(0x8C2A,buffers_[4]);gl::BufferSubData(0x8C2A,0,96*sizeof(glm::uvec4),texels_.data());}
         GLuint image=0;
 #if defined(ENGINE_VULKAN_RT)
-        if(hardware_)try{if(geometryDirty_)hardware_->SetGeometry(triangles_,ranges_,changedRoots_);image=hardware_->Inputs(width,height,softShadows_);}
-        catch(const std::exception& e){std::cerr<<"Ray query fallback: "<<e.what()<<'\n';hardware_.reset();reflectionAllocated_=false;}
+        if(hardwareSelected_&&hardware_)try{
+            if(hardwareTexturesDirty_){hardware_->SetTextures(texels_);hardwareTexturesDirty_=false;}
+            else hardware_->SetTextureHeader(texels_.data(),96);
+            if(hardwareGeometryDirty_){hardware_->SetGeometry(triangles_,ranges_,hardwareChangedRoots_);hardwareGeometryDirty_=false;hardwareChangedRoots_.clear();}
+            image=hardware_->Inputs(width,height,softShadows_);
+        }catch(const std::exception& e){std::cerr<<"Ray query fallback: "<<e.what()<<'\n';hardware_.reset();hardwareSelected_=false;reflectionAllocated_=false;}
 #endif
-        geometryDirty_=false;
-        if(!image){if(!softwareImage_)glGenTextures(1,&softwareImage_);image=softwareImage_;gl::ActiveTexture(gl::Texture0+31);glBindTexture(0x8C1A,image);
+        geometryDirty_=false;diagnostics_.prepared(prepareBegin);
+        if(!image){updateSoftwareInstances();if(!softwareImage_)glGenTextures(1,&softwareImage_);image=softwareImage_;gl::ActiveTexture(gl::Texture0+31);glBindTexture(0x8C1A,image);
             if(width!=width_||height!=height_||!softwareAllocated_||softwareLayers_!=(softShadows_?15:13)){softwareLayers_=softShadows_?15:13;gl::TexImage3D(0x8C1A,0,0x8814,width,height,softwareLayers_,0,GL_RGBA,GL_FLOAT,nullptr);softwareAllocated_=true;}
             glTexParameteri(0x8C1A,GL_TEXTURE_MIN_FILTER,GL_NEAREST);glTexParameteri(0x8C1A,GL_TEXTURE_MAG_FILTER,GL_NEAREST);}
         image_=image;gl::BindFramebuffer(gl::Framebuffer,framebuffer_);
@@ -93,7 +111,7 @@ public:
         if(width!=width_||height!=height_||!reflectionAllocated_){
             bool allocateSoftwareTargets=true;
 #if defined(ENGINE_VULKAN_RT)
-            allocateSoftwareTargets=!hardware_;
+            allocateSoftwareTargets=!hardwareSelected_;
 #endif
             if(allocateSoftwareTargets)for(auto target:reflectionTargets_){glBindTexture(GL_TEXTURE_2D,target);glTexImage2D(GL_TEXTURE_2D,0,0x8814,width,height,0,GL_RGBA,GL_FLOAT,nullptr);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);}
             for(auto target:historyImages_){glBindTexture(0x8C1A,target);gl::TexImage3D(0x8C1A,0,0x8814,width,height,6,0,GL_RGBA,GL_FLOAT,nullptr);glTexParameteri(0x8C1A,GL_TEXTURE_MIN_FILTER,GL_NEAREST);glTexParameteri(0x8C1A,GL_TEXTURE_MAG_FILTER,GL_NEAREST);}resetHistory();reflectionAllocated_=true;
@@ -106,13 +124,14 @@ public:
         gl::FramebufferTextureLayer(gl::Framebuffer,outputs[0],image,0,currentBank_*6+2);gl::FramebufferTextureLayer(gl::Framebuffer,outputs[1],image,0,currentBank_*6);gl::FramebufferTextureLayer(gl::Framebuffer,outputs[2],image,0,currentBank_*6+1);gl::DrawBuffers(3,outputs);
         if(gl::CheckFramebufferStatus(gl::Framebuffer)!=gl::FramebufferComplete)throw std::runtime_error("Ray reflection input framebuffer is incomplete");
         glViewport(0,0,width,height);glDisable(GL_BLEND);glDisable(GL_SCISSOR_TEST);glEnable(GL_DEPTH_TEST);glDepthMask(GL_TRUE);glClearColor(0,0,0,0);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
-        drawInputs();
+        {RayGpuTimer::Scope timing(diagnostics_.timer(RayTracingDiagnostics::Inputs));drawInputs();}
         gl::BindFramebuffer(gl::Framebuffer,restore.drawFramebuffer);
 #if defined(ENGINE_VULKAN_RT)
-        if(hardware_)try{
+        if(hardwareSelected_&&hardware_)try{
             HardwareRayTracing::Parameters params{};params.previousVP=previousVP_;params.viewProjection=vp;params.eye=glm::vec4(eye,float(softShadows_));params.sun=glm::vec4(sun,0);params.previousEye=glm::vec4(radiance,0);params.dimensions={width,height,traceTransmission?1:0,basicScene?1:0};params.timing.x=frameIndex_++;params.timing.y=historyValid_;params.timing.z=currentBank_;params.timing.w=classic;
-            hardware_->ReleaseToVulkan();hardware_->Draw(instances_,params);resolve(vp,stage);ready_=true;return true;
-        }catch(const std::exception& e){std::cerr<<"Ray query frame failed: "<<e.what()<<'\n';hardware_.reset();reflectionAllocated_=false;image_=0;return false;}
+            {RayGpuTimer::Scope timing(diagnostics_.timer(RayTracingDiagnostics::Hardware));hardware_->ReleaseToVulkan();hardware_->Draw(instances_,params);}
+            resolve(vp,stage);ready_=true;return true;
+        }catch(const std::exception& e){std::cerr<<"Ray query frame failed: "<<e.what()<<'\n';hardware_.reset();hardwareSelected_=false;reflectionAllocated_=false;image_=0;return false;}
 #endif
         gl::BindFramebuffer(gl::Framebuffer,framebuffer_);
         for(int i=0;i<5;++i)gl::FramebufferTexture2D(gl::Framebuffer,outputs[i],GL_TEXTURE_2D,reflectionTargets_[i],0);gl::DrawBuffers(5,outputs);glDisable(GL_DEPTH_TEST);glDisable(GL_CULL_FACE);
@@ -120,6 +139,7 @@ public:
         if(!activeShader){if(classic)activeShader=std::make_unique<Shader>(path_/"RayReflections.glsl",std::initializer_list<std::string>{"ReflectionClassic","IndirectClassic"});else if(basicScene)activeShader=std::make_unique<Shader>(path_/"RayReflections.glsl",std::initializer_list<std::string>{"ReflectionBasic","IndirectBasic"});else activeShader=std::make_unique<Shader>(path_/"RayReflections.glsl",std::initializer_list<std::string>{"Reflection","Indirect","Transmission"});}
         const std::array<const char*,3> passes=classic?std::array<const char*,3>{"ReflectionClassic","IndirectClassic",""}:basicScene?std::array<const char*,3>{"ReflectionBasic","IndirectBasic",""}:std::array<const char*,3>{"Reflection","Indirect","Transmission"};const int frame=frameIndex_++;
         for(int pass=0;pass<(traceTransmission?3:2);++pass){
+        RayGpuTimer::Scope timing(diagnostics_.timer(pass==0?RayTracingDiagnostics::Reflection:pass==1?RayTracingDiagnostics::Indirect:RayTracingDiagnostics::Transmission));
         activeShader->usePass(passes[pass]);activeShader->setInt("nodes",0);activeShader->setInt("triangles",1);activeShader->setInt("instances",2);activeShader->setInt("topNodes",3);activeShader->setInt("surfaceTexels",4);activeShader->setInt("surfaces",5);
         activeShader->setMatrix4("previousVP",previousVP_);activeShader->setBool("reuseValid",historyValid_);activeShader->setMatrix4("viewProjection",vp);activeShader->setVector4("eye",glm::vec4(eye,0));activeShader->setVector4("sun",glm::vec4(sun,0));activeShader->setVector4("previousEye",glm::vec4(radiance,0));activeShader->setVector2("viewport",glm::vec2(width,height));activeShader->setInt("frameIndex",frame);activeShader->setInt("guideBank",currentBank_);activeShader->setBool("classicLighting",classic);
         for(int i=0;i<5;++i){gl::ActiveTexture(gl::Texture0+i);glBindTexture(0x8C2A,bufferTextures_[i]);gl::BindSampler(i,0);}
@@ -130,6 +150,7 @@ public:
             if(pass==0){copy(0,3);copy(1,4);copy(2,5);}else if(pass==1){copy(1,4);copy(3,9+currentBank_*2);copy(4,10+currentBank_*2);}else copy(2,5);
         }
         if(softShadows_){
+            RayGpuTimer::Scope timing(diagnostics_.timer(RayTracingDiagnostics::Shadows));
             if(!shadowTrace_)shadowTrace_=std::make_unique<Shader>(path_/"RayReflections.glsl",std::initializer_list<std::string>{"SoftShadows"});
             auto& s=*shadowTrace_;s.usePass("SoftShadows");s.setInt("nodes",0);s.setInt("triangles",1);s.setInt("instances",2);s.setInt("topNodes",3);s.setInt("surfaceTexels",4);s.setInt("surfaces",5);s.setVector2("viewport",glm::vec2(width,height));s.setVector4("sun",glm::vec4(sun,0));s.setInt("frameIndex",frame);s.setInt("guideBank",currentBank_);s.setBool("classicLighting",classic);
             gl::DrawBuffers(2,outputs);gl::BindVertexArray(vao_);{DrawCalls::Scope scope(stage,"RaySoftShadows","World","Fullscreen");glDrawArrays(GL_TRIANGLES,0,3);}
@@ -141,6 +162,7 @@ public:
 private:
     void resolve(const glm::mat4& vp,DrawCalls::Stage stage){
         if(!rayParameters_.denoise){if(vp!=previousVP_||sceneChanged_)historyFrames_=0;previousVP_=vp;historyValid_=true;historyFrames_=std::min(historyFrames_+1,48);return;}
+        RayGpuTimer::Scope timing(diagnostics_.timer(RayTracingDiagnostics::Denoise));
         const GLuint currentHistory=historyImages_[currentBank_],previousHistory=historyImages_[1-currentBank_];
         const GLenum outputs[]={0x8CE0,0x8CE1,0x8CE2,0x8CE3,0x8CE4,0x8CE5};
         gl::BindFramebuffer(gl::Framebuffer,framebuffer_);
@@ -189,6 +211,7 @@ private:
     }
 
     struct Bounds{glm::vec3 low{FLT_MAX},high{-FLT_MAX};void add(glm::vec3 p){low=glm::min(low,p);high=glm::max(high,p);}void add(const Bounds& b){add(b.low);add(b.high);}};
+    struct InstanceCache {glm::mat4 matrix{1};glm::vec2 classic{0};int root=-1;Bounds local,world;};
     using Triangle=std::array<glm::vec4,16>;
     struct Geometry{std::uint64_t revision=0,pose=0;glm::vec3 color{0};float metal=-1,rough=-1;MaterialSettings material;std::vector<Triangle> triangles;std::vector<glm::vec4> nodes,packed;Bounds bounds;int root=0;};
     struct State{
@@ -211,10 +234,20 @@ private:
     void upload(int slot,const std::vector<glm::vec4>& data){GLint maximum=0;glGetIntegerv(0x8C2B,&maximum);if(data.size()>static_cast<std::size_t>(maximum))throw std::runtime_error("Ray geometry exceeds OpenGL texture buffer limits");gl::BindBuffer(0x8C2A,buffers_[slot]);gl::BufferData(0x8C2A,static_cast<std::ptrdiff_t>(data.size()*sizeof(glm::vec4)),data.data(),0x88E8);gl::ActiveTexture(gl::Texture0+slot);glBindTexture(0x8C2A,bufferTextures_[slot]);gl::TexBuffer(0x8C2A,0x8814,buffers_[slot]);}
     void update(const std::vector<Entry>& entries){
         bool dirty=false,layoutDirty=triangles_.empty();changedRoots_.clear();std::vector<std::tuple<std::uint64_t,float,float,float,float,float,GLuint,std::array<float,17>>> keys;
+        // Repeated instances can reference the same material and geometry.
+        // These caches live only for this update, so edits and animation always
+        // get checked again on the next frame.
+        std::map<std::pair<const MaterialSettings*,std::array<const Texture*,materialMapCount>>,int> frameMaterials;
+        std::map<decltype(keys)::value_type,std::pair<const Mesh*,const MaterialSettings*>,KeyLess> verifiedGeometry;
         for(const auto& e:entries){const auto& m=*e.settings;const auto& mapping=m.mappings[0];
-            auto maps=e.maps;if(!maps[0])maps[0]=e.baseTexture;const int materialOffset=material(m,maps);
+            auto maps=e.maps;if(!maps[0])maps[0]=e.baseTexture;
+            const auto materialKey=std::pair{e.settings,maps};auto cachedMaterial=frameMaterials.find(materialKey);
+            const int materialOffset=cachedMaterial!=frameMaterials.end()?cachedMaterial->second:frameMaterials.emplace(materialKey,material(m,maps)).first->second;
             const std::array<float,17> properties{float(mapping.uv),float(mapping.wrapS),float(mapping.wrapT),mapping.offset.x,mapping.offset.y,mapping.scale.x,mapping.scale.y,mapping.rotation,m.tiling.x,m.tiling.y,float(m.unlit),m.emissiveColor.x,m.emissiveColor.y,m.emissiveColor.z,m.emissiveStrength,float(mapping.magFilter),float(materialOffset)};
-            auto key=std::tuple{e.mesh->geometryRevision(),e.color.x,e.color.y,e.color.z,e.metallic,e.roughness,e.baseTexture?e.baseTexture->id():0u,properties};keys.push_back(key);auto& g=geometry_[key];
+            auto key=std::tuple{e.mesh->geometryRevision(),e.color.x,e.color.y,e.color.z,e.metallic,e.roughness,e.baseTexture?e.baseTexture->id():0u,properties};keys.push_back(key);
+            const auto identity=std::pair{e.mesh,e.settings};
+            if(auto checked=verifiedGeometry.find(key);checked!=verifiedGeometry.end()&&checked->second==identity)continue;
+            verifiedGeometry.insert_or_assign(key,identity);auto& g=geometry_[key];
             if(g.revision==e.mesh->geometryRevision()&&g.pose==e.mesh->poseRevision()&&g.metal==e.metallic&&g.rough==e.roughness&&g.material.renderEquivalent(m))continue;
             dirty=true;layoutDirty|=g.revision==0;changedRoots_.push_back(g.root);g.revision=e.mesh->geometryRevision();g.pose=e.mesh->poseRevision();g.color=e.color;g.metal=e.metallic;g.rough=e.roughness;g.material=m;g.bounds={};g.triangles.clear();
             auto vertices=e.mesh->vertices();auto indices=e.mesh->indices();auto palette=e.mesh->jointPalette();std::vector<Vertex> posed(vertices.begin(),vertices.end());
@@ -247,9 +280,29 @@ private:
             }
             geometryDirty_=true;
         }
-        instances_.clear();std::vector<Bounds> world;
-        for(std::size_t i=0;i<entries.size();++i){const auto& e=entries[i];auto& g=geometry_.at(keys[i]);auto inv=glm::inverse(e.matrix);for(int j=0;j<4;++j)instances_.push_back(inv[j]);instances_.push_back(glm::vec4(1,1,1,float(g.root)));for(int j=0;j<4;++j)instances_.push_back(e.matrix[j]);instances_.push_back(glm::vec4(e.classicSurface,0,0));Bounds b;for(int c=0;c<8;++c)b.add(glm::vec3(e.matrix*glm::vec4(c&1?g.bounds.high.x:g.bounds.low.x,c&2?g.bounds.high.y:g.bounds.low.y,c&4?g.bounds.high.z:g.bounds.low.z,1)));world.push_back(b);}
-        top_.clear();std::vector<int> order(world.size());std::iota(order.begin(),order.end(),0);build(top_,order,world,0,int(order.size()),true);upload(2,instances_);upload(3,top_);
+        softwareInstancesDirty_|=dirty||layoutDirty||instanceCache_.size()!=entries.size();
+        instanceCache_.resize(entries.size());instances_.resize(entries.size()*10);
+        for(std::size_t i=0;i<entries.size();++i){
+            const auto& e=entries[i];const auto& g=geometry_.at(keys[i]);auto& cached=instanceCache_[i];
+            const bool transformChanged=cached.root<0||cached.matrix!=e.matrix;
+            const bool boundsChanged=transformChanged||cached.local.low!=g.bounds.low||cached.local.high!=g.bounds.high;
+            if(transformChanged||cached.root!=g.root||cached.classic!=e.classicSurface){
+                auto inv=transformChanged?glm::inverse(e.matrix):glm::mat4(instances_[i*10],instances_[i*10+1],instances_[i*10+2],instances_[i*10+3]);
+                for(int j=0;j<4;++j){instances_[i*10+j]=inv[j];instances_[i*10+5+j]=e.matrix[j];}
+                instances_[i*10+4]=glm::vec4(1,1,1,float(g.root));instances_[i*10+9]=glm::vec4(e.classicSurface,0,0);
+                softwareInstancesDirty_=true;
+            }
+            if(boundsChanged){cached.world={};for(int c=0;c<8;++c)cached.world.add(glm::vec3(e.matrix*glm::vec4(c&1?g.bounds.high.x:g.bounds.low.x,c&2?g.bounds.high.y:g.bounds.low.y,c&4?g.bounds.high.z:g.bounds.low.z,1)));softwareInstancesDirty_=true;}
+            cached.matrix=e.matrix;cached.classic=e.classicSurface;cached.root=g.root;cached.local=g.bounds;
+        }
+    }
+    // Vulkan consumes instance data directly. Build the software top-level BVH
+    // only when that backend is actually used, including a mid-frame fallback.
+    void updateSoftwareInstances(){
+        if(!softwareInstancesDirty_)return;
+        std::vector<Bounds> world;world.reserve(instanceCache_.size());for(const auto& cached:instanceCache_)world.push_back(cached.world);
+        top_.clear();std::vector<int> order(world.size());std::iota(order.begin(),order.end(),0);build(top_,order,world,0,int(order.size()),true);
+        upload(2,instances_);upload(3,top_);softwareInstancesDirty_=false;
     }
     int texture(const Texture* source,const MaterialMapping& mapping){
         if(!source)return -1;auto key=std::tuple{source->id(),mapping.wrapS,mapping.wrapT};if(auto it=textureOffsets_.find(key);it!=textureOffsets_.end())return it->second;
@@ -326,12 +379,17 @@ private:
     std::vector<glm::uvec4> texels_=std::vector<glm::uvec4>(96,glm::uvec4(0));std::map<std::tuple<GLuint,int,int>,int> textureOffsets_;bool texturesDirty_=true;
     struct KeyLess{bool operator()(const std::tuple<std::uint64_t,float,float,float,float,float,GLuint,std::array<float,17>>& a,const std::tuple<std::uint64_t,float,float,float,float,float,GLuint,std::array<float,17>>& b)const{return a<b;}};
     std::filesystem::path path_;    bool transmissionActive_=false,classicActive_=false;
+    RayTracingDiagnostics diagnostics_;
+    bool hardwareSelected_=false;
     RayTracingSettings rayParameters_{};glm::vec2 displaySize_{1};
     bool softShadows_=false,shadowValid_=false;float previousAngularDiameter_=-1;int shadowWidth_=0,shadowHeight_=0;std::array<GLuint,2> shadowHistory_{},shadowFilter_{};std::unique_ptr<Shader> shadowTrace_,shadowDenoise_;
     std::unique_ptr<Shader> shader_,basicShader_,classicShader_;Shader denoise_;std::array<GLuint,5> buffers_{},bufferTextures_{};GLuint framebuffer_=0,depth_=0,vao_=0,softwareImage_=0,image_=0;int width_=0,height_=0,softwareLayers_=0;bool ready_=false,geometryDirty_=true,softwareAllocated_=false,reflectionAllocated_=false;
     std::array<GLuint,5> reflectionTargets_{};std::array<GLuint,2> filterImages_{},historyImages_{};int currentBank_=0;glm::mat4 previousVP_{1};glm::vec3 previousSun_{0},previousRadiance_{0};float previousEnvironmentStrength_=-1;int frameIndex_=0,historyFrames_=0;bool historyValid_=false,sceneChanged_=false;std::size_t previousPose_=0;
+    std::vector<InstanceCache> instanceCache_;bool softwareInstancesDirty_=true;
     std::map<std::tuple<std::uint64_t,float,float,float,float,float,GLuint,std::array<float,17>>,Geometry,KeyLess> geometry_;std::vector<glm::vec4> nodes_,triangles_,instances_,top_;std::map<int,std::pair<uint32_t,uint32_t>> ranges_;std::vector<int> changedRoots_;
 #if defined(ENGINE_VULKAN_RT)
+    bool hardwareTexturesDirty_=true,hardwareGeometryDirty_=true;
+    std::vector<int> hardwareChangedRoots_;
     std::unique_ptr<HardwareRayTracing> hardware_;
 #endif
 };
