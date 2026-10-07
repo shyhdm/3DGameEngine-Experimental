@@ -28,12 +28,12 @@ public:
         ImGui::EndDisabled();
         if(ImGui::Button("恢复默认")) {
             const auto previous=settings;settings=RenderSettings{};
-            settings.skybox=previous.skybox;settings.lightingModel=previous.lightingModel;settings.blinnPhong=previous.blinnPhong;settings.cookTorranceGGX=previous.cookTorranceGGX;
+            settings.rayTracing=previous.rayTracing;settings.skybox=previous.skybox;settings.lightingModel=previous.lightingModel;settings.blinnPhong=previous.blinnPhong;settings.cookTorranceGGX=previous.cookTorranceGGX;
         }
         ImGui::PopItemWidth();
         ImGui::PopID();
     }
-    static void drawLighting(RenderSettings& settings) {
+    static void drawLighting(RenderSettings& settings,bool hardware=false) {
         if(!ImGui::CollapsingHeader("光照配置")) return;
         ImGui::PushID("LightingConfig");
         ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x*0.60f);
@@ -41,12 +41,13 @@ public:
         if(ImGui::Combo("光照模型",&model,"Lambert + Blinn-Phong\0Cook-Torrance GGX\0"))
             settings.lightingModel=static_cast<LightingModel>(model);
         ImGui::Checkbox("天空盒",&settings.skybox);
+        ImGui::Checkbox(hardware&&settings.rayTracing?"光线追踪(硬件)###RayTracing":"光线追踪###RayTracing",&settings.rayTracing);
         auto& lighting=settings.lighting();
         ImGui::SliderFloat("曝光（EV）",&lighting.exposureEV,-6,6,"%.2f",ImGuiSliderFlags_AlwaysClamp);
         ImGui::SliderFloat("环境光强度",&lighting.environmentStrength,0,4,"%.2f",ImGuiSliderFlags_AlwaysClamp);
         if(ImGui::Button("恢复默认")) {
             RenderSettings defaults;defaults.lightingModel=settings.lightingModel;
-            lighting=defaults.lighting();settings.skybox=defaults.skybox;
+            lighting=defaults.lighting();settings.skybox=defaults.skybox;settings.rayTracing=defaults.rayTracing;
         }
         ImGui::PopItemWidth();ImGui::PopID();
     }

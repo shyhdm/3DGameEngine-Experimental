@@ -42,7 +42,12 @@ ENGINE_GL_FUNCTION(void, BindVertexArray, GLuint);
 ENGINE_GL_FUNCTION(void, GenBuffers, GLsizei, GLuint*);
 ENGINE_GL_FUNCTION(void, DeleteBuffers, GLsizei, const GLuint*);
 ENGINE_GL_FUNCTION(void, BindBuffer, GLenum, GLuint);
+ENGINE_GL_FUNCTION(void, BufferSubData, GLenum, std::ptrdiff_t, std::ptrdiff_t, const void*);
 ENGINE_GL_FUNCTION(void, BufferData, GLenum, std::ptrdiff_t, const void*, GLenum);
+ENGINE_GL_FUNCTION(void, CopyTexSubImage3D, GLenum, GLint, GLint, GLint, GLint, GLint, GLint, GLsizei, GLsizei);
+ENGINE_GL_FUNCTION(void, TexImage3D, GLenum, GLint, GLint, GLsizei, GLsizei, GLsizei, GLint, GLenum, GLenum, const void*);
+ENGINE_GL_FUNCTION(void, FramebufferTextureLayer, GLenum, GLenum, GLuint, GLint, GLint);
+ENGINE_GL_FUNCTION(void, DrawBuffers, GLsizei, const GLenum*);
 ENGINE_GL_FUNCTION(void, EnableVertexAttribArray, GLuint);
 ENGINE_GL_FUNCTION(void, VertexAttribPointer, GLuint, GLint, GLenum, GLboolean, GLsizei, const void*);
 ENGINE_GL_FUNCTION(void, VertexAttribDivisor, GLuint, GLuint);
@@ -113,7 +118,7 @@ inline void initialize() {
     name = reinterpret_cast<name##Function>(glfwGetProcAddress("gl" #name)); \
     if (!name) throw std::runtime_error("OpenGL entry point unavailable: gl" #name)
     ENGINE_LOAD(GenVertexArrays); ENGINE_LOAD(DeleteVertexArrays); ENGINE_LOAD(BindVertexArray);
-    ENGINE_LOAD(GenBuffers); ENGINE_LOAD(DeleteBuffers); ENGINE_LOAD(BindBuffer); ENGINE_LOAD(BufferData);
+    ENGINE_LOAD(GenBuffers); ENGINE_LOAD(DeleteBuffers); ENGINE_LOAD(BindBuffer); ENGINE_LOAD(BufferData); ENGINE_LOAD(BufferSubData);
     ENGINE_LOAD(EnableVertexAttribArray); ENGINE_LOAD(VertexAttribPointer);
     ENGINE_LOAD(VertexAttribDivisor); ENGINE_LOAD(DrawArraysInstanced); ENGINE_LOAD(DrawElementsInstanced);
     ENGINE_LOAD(CreateShader); ENGINE_LOAD(ShaderSource); ENGINE_LOAD(CompileShader);
@@ -126,6 +131,7 @@ inline void initialize() {
     ENGINE_LOAD(UniformMatrix4fv); ENGINE_LOAD(ActiveTexture); ENGINE_LOAD(GenerateMipmap);ENGINE_LOAD(TexBuffer);
     ENGINE_LOAD(BlendFuncSeparate);ENGINE_LOAD(GenSamplers);ENGINE_LOAD(DeleteSamplers);ENGINE_LOAD(BindSampler);ENGINE_LOAD(SamplerParameteri);
     ENGINE_LOAD(GenFramebuffers); ENGINE_LOAD(DeleteFramebuffers); ENGINE_LOAD(BindFramebuffer);
+    ENGINE_LOAD(CopyTexSubImage3D); ENGINE_LOAD(TexImage3D); ENGINE_LOAD(FramebufferTextureLayer); ENGINE_LOAD(DrawBuffers);
     ENGINE_LOAD(FramebufferTexture2D); ENGINE_LOAD(CheckFramebufferStatus); ENGINE_LOAD(BlitFramebuffer);
 #undef ENGINE_LOAD
     realDrawArraysInstanced=DrawArraysInstanced;DrawArraysInstanced=trackedArraysInstanced;

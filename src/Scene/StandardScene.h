@@ -102,6 +102,7 @@ public:
     }
     void stopScript() noexcept override { script_.stop(); }
     const std::string& scriptError() const noexcept override { return script_.error(); }
+    bool rayTracingHardwareActive()const noexcept override{return renderer_.rayTracingHardwareActive();}
     Shader& shader() noexcept { return renderer_.shader(); }
 private:
     SceneRenderer renderer_;

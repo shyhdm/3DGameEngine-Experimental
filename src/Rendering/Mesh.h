@@ -108,6 +108,7 @@ public:
         const auto half=glm::abs(glm::vec3(matrix[0]))*halfSize_.x+glm::abs(glm::vec3(matrix[1]))*halfSize_.y+glm::abs(glm::vec3(matrix[2]))*halfSize_.z;
         return {center-half,center+half};
     }
+    std::span<const glm::mat4> jointPalette()const noexcept{return palette_;}
     bool skinned()const noexcept{return !palette_.empty();}
     float extent()const noexcept{return extent_;}
     std::uint64_t geometryRevision()const noexcept{return geometryRevision_;}

@@ -7,6 +7,7 @@
 #include "Rendering/EnvironmentLighting.h"
 #include "Rendering/TransmissionBuffer.h"
 #include "Rendering/PbrLighting.h"
+#include "Rendering/RayTracing/RayReflections.h"
 #include "Tools/Camera.h"
 #include "Rendering/Preview/PrefabCollisionPreview.h"
 
@@ -15,8 +16,8 @@ namespace engine {
 class PrefabPreviewRenderer final {
 public:
     explicit PrefabPreviewRenderer(const std::filesystem::path& assets)
-        :shader_(assets/"Shaders"/"StandardLighting.glsl",{"Lit","LitBasic","LitBasicPunctual","LitClassic","LitClassicPunctual","Shadow","Wireframe","Scatter","ScatterDepth"}),environment_(assets/"Environments"/"kiara_1_dawn.ibl"),
-         subsurface_(assets/"Shaders/Subsurface.glsl"),floor_(Mesh::plane(.5f)),shadow_(1024),material_(shader_),floorMaterial_(shader_) {
+        :shader_(assets/"Shaders"/"StandardLighting.glsl",{"Lit","LitBasic","LitBasicPunctual","LitClassic","LitClassicPunctual","Shadow","Wireframe","Scatter","ScatterDepth","RayInputs"}),environment_(assets/"Environments"/"kiara_1_dawn.ibl"),
+         subsurface_(assets/"Shaders/Subsurface.glsl"),floor_(Mesh::plane(.5f)),shadow_(1024),material_(shader_),floorMaterial_(shader_),rayShaderPath_(assets/"Shaders") {
         for(auto* material:{&material_,&floorMaterial_}) {
             environment_.configure(*material);
             for(const auto* flag:{"hasNormalTexture","hasMetallicTexture","hasRoughnessTexture","hasAoTexture","hasEmissiveTexture"}) material->set(flag,false);
@@ -37,6 +38,7 @@ public:
     PrefabPreviewRenderer(const PrefabPreviewRenderer&)=delete;
     PrefabPreviewRenderer& operator=(const PrefabPreviewRenderer&)=delete;
     void setModel(const Prefab& prefab) {
+        reflections_.reset();rayFailed_=false;
         auto data=prefab.imported?*prefab.imported:ModelBuilder::Create(prefab.model);
         parts_=data.parts;animationPose_=data.animation?std::make_shared<AnimationPose>(prefab.imported):nullptr;animationSettings_={};collisionPreview_.reset();
         tickAnimation(0);
@@ -53,6 +55,7 @@ public:
     std::optional<std::size_t> collisionTriangles() const{return collisionPreview_.triangles();}
     const std::string& collisionError() const{return collisionPreview_.error();}
     GLuint texture() const{return color_;}
+    bool rayTracingPending()const{return reflections_&&reflections_->accumulating();}
     bool collisionPending() const{return collisionPreview_.pending();}
     bool tickAnimation(float dt) {
         if(!animationPose_)return false;
@@ -62,7 +65,7 @@ public:
     }
     AnimationPose* animationPose(){return animationPose_.get();}
     AnimatorSettings& animationSettings(){return animationSettings_;}
-    GLuint render(const Prefab& prefab,int width,int height,float yaw,float pitch,float zoom,LightingModel lighting=LightingModel::CookTorranceGGX,float exposureEV=0.76f,float environmentStrength=0.60f,bool showGround=true,bool wireframe=false,bool showCollision=false,bool allowCollisionChanges=true,bool collisionOnly=false) {
+    GLuint render(const Prefab& prefab,int width,int height,float yaw,float pitch,float zoom,LightingModel lighting=LightingModel::CookTorranceGGX,float exposureEV=0.76f,float environmentStrength=0.60f,bool showGround=true,bool wireframe=false,bool showCollision=false,bool allowCollisionChanges=true,bool collisionOnly=false,bool rayTracing=false) {
         if(!mesh_) setModel(prefab);
         const bool pbr=lighting==LightingModel::CookTorranceGGX;
         if(pbr_!=pbr)materialTextures_.apply(floorMaterial_,floorSettings_,glm::vec3(1),pbr);
@@ -86,6 +89,8 @@ public:
         const auto lightSpace=glm::orthoRH_NO(-extent,extent,-extent,extent,radius_*.01f,radius_*30)*
             glm::lookAtRH(center_+light*radius_*10.f,center_,glm::vec3{0,1,0});
         for(auto* material:{&material_,&floorMaterial_}) {material->set("exposureEV",exposureEV);material->set("environmentStrength",environmentStrength);material->set("lightingModel",static_cast<int>(lighting));material->set("lightSpaceMatrix",lightSpace);material->set("cameraPosition",camera.position);}
+        material_.set("hasRayReflections",false);floorMaterial_.set("hasRayReflections",false);
+        if(!rayTracing){rayFailed_=false;if(reflections_)reflections_->resetHistory();}
         material_.set("hasSceneColor",false);floorMaterial_.set("hasSceneColor",false);
         const auto lights=prefab.imported?importedPunctualLights(*prefab.imported,glm::scale(glm::translate(glm::mat4(1),previewOffset()),prefab.initialScale)):std::vector<PunctualLightData>{};
         setPunctualLights(material_,lights);setPunctualLights(floorMaterial_,lights);
@@ -103,6 +108,30 @@ public:
         glClearColor(.16f,.18f,.21f,1);glClearDepth(1);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
         glDisable(GL_CULL_FACE);glFrontFace(GL_CCW);shadow_.bindTexture(1);if(pbr_)environment_.bind();
         const auto vp=camera.projection(aspect)*glm::lookAtRH(camera.position,referenceCenter_,orbitUp);
+        if(rayTracing&&!wireframe&&!onlyCollision&&!rayFailed_) {
+            try {
+                if(!reflections_)reflections_=std::make_unique<RayReflections>(rayShaderPath_);
+                std::vector<RayReflections::Entry> entries;
+                const auto add=[&](const Mesh& mesh,const glm::mat4& matrix,const MaterialSettings& settings,glm::vec3 color,glm::vec2 surface){
+                    if(std::abs(glm::determinant(matrix))<0.0000001f)return;
+                    const Texture* base=settings.images[0]?&materialTextures_.get(settings.images[0]):settings.texture.empty()?nullptr:&materialTextures_.get(settings.texture);
+                    entries.push_back({&mesh,matrix,color,settings.metallic,settings.roughness,&settings,base,RayReflections::materialMaps(settings,materialTextures_),surface});
+                };
+                const auto model=glm::scale(glm::translate(glm::mat4{1},previewOffset()),prefab.initialScale);
+                if(parts_.empty())add(*mesh_,model,prefab.material,prefab.color,prefab.surface);
+                else for(std::size_t i=0;i<parts_.size();++i){
+                    const auto& part=parts_[i];const auto* slot=i<prefab.materialSlots.size()?&prefab.materialSlots[i]:nullptr;
+                    add(models_.Get(part.mesh),model*part.transform,slot?slot->material:part.material,(slot?slot->color:part.color)*prefab.color,slot?slot->surface:prefab.surface);
+                }
+                // Ray geometry needs the same floor UV tiling as the rasterized preview.
+                auto floorSettings=floorSettings_;floorSettings.tiling=groundStyle.textureTiling;
+                if(showGround)add(floor_,floorModel,floorSettings,glm::vec3(1),{groundStyle.specularStrength.value_or(.03f),groundStyle.shininess.value_or(8.f)});
+                if(reflections_->render(entries,width_,height_,vp,camera.position,light,glm::vec3(1),[&]{
+                    if(showGround)graphics_.DrawMesh(floor_,floorMaterial_,floorModel,vp,"RayInputs",groundStyle);
+                    drawModel(prefab,vp,"RayInputs",objectStyle);
+                },DrawCalls::Stage::Preview,lights,environmentStrength,!pbr_)){reflections_->bind(material_);reflections_->bind(floorMaterial_);}
+            }catch(const std::exception& e){rayFailed_=true;material_.set("hasRayReflections",false);floorMaterial_.set("hasRayReflections",false);std::cerr<<"Preview ray reflections unavailable: "<<e.what()<<'\n';}
+        }
         glPolygonMode(GL_FRONT_AND_BACK,wireframe?GL_LINE:GL_FILL);
         const std::string pass=wireframe?"Wireframe":"Lit";
         if(!onlyCollision) {
@@ -116,6 +145,7 @@ public:
                 if(scatter)subsurface_.apply(width_,height_,camera.projection(aspect),exposureEV,[&]{drawModel(prefab,vp,"Scatter",objectStyle);});
             }
             if(!wireframe)drawTransparent(prefab,vp,glm::lookAtRH(camera.position,referenceCenter_,orbitUp),objectStyle);
+            material_.set("hasRayReflections",false);floorMaterial_.set("hasRayReflections",false);
         }
         collisionPreview_.update(prefab,allowCollisionChanges);
         if(showCollision)collisionPreview_.draw(vp*glm::translate(glm::mat4{1},previewOffset()));
@@ -161,12 +191,13 @@ private:
         scatterThickness_.capture(material_,width_,height_,vp,mesh.extent()*scale,[&]{graphics_.DrawMesh(mesh,material_,model,vp,"ScatterDepth",style);});
     }
     struct State {
-        GLint draw=0,read=0,viewport[4]{},program=0,active=0,textures[31]{},cubes[31]{},samplers[31]{},depthFunc=0,cullMode=GL_BACK,frontFace=GL_CCW,polygon[2]{};
+        GLint draw=0,read=0,viewport[4]{},program=0,active=0,textures[32]{},cubes[32]{},samplers[32]{},array31=0,depthFunc=0,cullMode=GL_BACK,frontFace=GL_CCW,polygon[2]{};
         GLboolean seamless,depth,blend,cull,scissor,srgb,depthWrite,colorWrite[4];GLfloat clear[4];GLdouble clearDepth;
         State():seamless(glIsEnabled(0x884F)),depth(glIsEnabled(GL_DEPTH_TEST)),blend(glIsEnabled(GL_BLEND)),cull(glIsEnabled(GL_CULL_FACE)),scissor(glIsEnabled(GL_SCISSOR_TEST)),srgb(glIsEnabled(0x8DB9)) {
             glGetIntegerv(gl::FramebufferBinding,&draw);glGetIntegerv(0x8CAA,&read);glGetIntegerv(GL_VIEWPORT,viewport);
             glGetIntegerv(gl::CurrentProgram,&program);glGetIntegerv(0x84E0,&active);
-            for(int i=0;i<31;++i){gl::ActiveTexture(gl::Texture0+i);glGetIntegerv(GL_TEXTURE_BINDING_2D,&textures[i]);glGetIntegerv(0x8514,&cubes[i]);glGetIntegerv(0x8919,&samplers[i]);}
+            for(int i=0;i<32;++i){gl::ActiveTexture(gl::Texture0+i);glGetIntegerv(GL_TEXTURE_BINDING_2D,&textures[i]);glGetIntegerv(0x8514,&cubes[i]);glGetIntegerv(0x8919,&samplers[i]);}
+            gl::ActiveTexture(gl::Texture0+31);glGetIntegerv(0x8C1D,&array31);
             gl::ActiveTexture(active);glGetIntegerv(GL_DEPTH_FUNC,&depthFunc);glGetIntegerv(GL_POLYGON_MODE,polygon);
             glGetIntegerv(GL_CULL_FACE_MODE,&cullMode);glGetIntegerv(GL_FRONT_FACE,&frontFace);
             glGetBooleanv(GL_DEPTH_WRITEMASK,&depthWrite);glGetBooleanv(GL_COLOR_WRITEMASK,colorWrite);
@@ -174,14 +205,15 @@ private:
         }
         ~State(){
             gl::BindFramebuffer(0x8CA9,draw);gl::BindFramebuffer(0x8CA8,read);glViewport(viewport[0],viewport[1],viewport[2],viewport[3]);
-            gl::UseProgram(program);for(int i=0;i<31;++i){gl::ActiveTexture(gl::Texture0+i);glBindTexture(GL_TEXTURE_2D,textures[i]);glBindTexture(0x8513,cubes[i]);gl::BindSampler(i,samplers[i]);}gl::ActiveTexture(active);
+            gl::UseProgram(program);for(int i=0;i<32;++i){gl::ActiveTexture(gl::Texture0+i);glBindTexture(GL_TEXTURE_2D,textures[i]);glBindTexture(0x8513,cubes[i]);gl::BindSampler(i,samplers[i]);}gl::ActiveTexture(gl::Texture0+31);glBindTexture(0x8C1A,array31);gl::ActiveTexture(active);
             restore(0x884F,seamless);restore(GL_DEPTH_TEST,depth);restore(GL_BLEND,blend);restore(GL_CULL_FACE,cull);restore(GL_SCISSOR_TEST,scissor);restore(0x8DB9,srgb);
             glCullFace(cullMode);glFrontFace(frontFace);glDepthFunc(depthFunc);glDepthMask(depthWrite);glColorMask(colorWrite[0],colorWrite[1],colorWrite[2],colorWrite[3]);
             glPolygonMode(GL_FRONT_AND_BACK,polygon[0]);glClearColor(clear[0],clear[1],clear[2],clear[3]);glClearDepth(clearDepth);
         }
         static void restore(GLenum flag,GLboolean on){if(on)glEnable(flag);else glDisable(flag);}
     };
-    bool pbr_=true;MaterialSettings floorSettings_;
+    bool pbr_=true,rayFailed_=false;MaterialSettings floorSettings_;
+    std::filesystem::path rayShaderPath_;std::unique_ptr<RayReflections> reflections_;
     MaterialTextures materialTextures_;
     Shader shader_;EnvironmentLighting environment_;Mesh floor_;ShadowMap shadow_;Material material_,floorMaterial_;Graphics graphics_;
     glm::vec3 previewOffset() const {return {0,referenceBottom_-bottom_,0};}

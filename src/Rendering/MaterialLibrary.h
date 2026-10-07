@@ -161,6 +161,7 @@ private:
 // GPU 资源由渲染器拥有和释放，同一贴图在同一渲染器中只加载一次。
 class MaterialTextures final {
 public:
+    static float animationSeconds(){return std::chrono::duration<float>(std::chrono::steady_clock::now()-animationStart_).count();}
     ~MaterialTextures(){for(const auto& [key,id]:samplers_)gl::DeleteSamplers(1,&id);}
     void apply(Material& material,const MaterialSettings& settings,const glm::vec3& color,bool pbr=true) {
         if(!pbr&&material.usesPbr()) {
@@ -247,7 +248,7 @@ public:
         auto* result=texture.get();textures_.emplace(path,std::move(texture));return *result;
     }
 private:
-    std::chrono::steady_clock::time_point animationStart_=std::chrono::steady_clock::now();
+    inline static const std::chrono::steady_clock::time_point animationStart_=std::chrono::steady_clock::now();
     std::map<std::array<int,4>,GLuint> samplers_;
     GLuint sampler(const MaterialMapping& mapping) {
         const std::array<int,4> key={mapping.wrapS,mapping.wrapT,mapping.minFilter,mapping.magFilter};

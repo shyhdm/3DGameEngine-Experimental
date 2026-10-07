@@ -30,7 +30,7 @@ public:
         const auto before=captureSettings(imgui);
         EditorState::SceneData sceneBefore;
         drawPanel(fps,debugText,imgui,scene,sceneName);
-        settingsPanel_.draw(imgui,renderSettings_,physicsSettings_);
+        settingsPanel_.draw(imgui,renderSettings_,physicsSettings_,scene&&scene->rayTracingHardwareActive());
         mouseTools_.draw(panelPosition_);
         if(showDebugInfo_) drawResources();
         prefabs_.drawPreview(renderSettings_);
@@ -77,7 +77,7 @@ private:
         const auto values=[](const Settings& s) {
             const auto& r=s.render;const auto& p=s.physics;const auto& m=s.mouse;const auto& t=s.style;
             return std::tuple{s.paused,s.debug,s.icons,int(r.lightingModel),r.blinnPhong.exposureEV,r.blinnPhong.environmentStrength,r.cookTorranceGGX.exposureEV,r.cookTorranceGGX.environmentStrength,
-                r.skybox,r.wireframe,r.depthTest,r.depthWrite,r.cullBackFaces,r.lineWidth,r.background,p.collisionGrid,p.useGpu,p.middleLaunch,p.softIterations,p.softResolution,p.softSelfCollision,p.projectile,p.launchSpeed,p.launchSize,p.launchMass,
+                r.skybox,r.rayTracing,r.wireframe,r.depthTest,r.depthWrite,r.cullBackFaces,r.lineWidth,r.background,p.collisionGrid,p.useGpu,p.middleLaunch,p.softIterations,p.softResolution,p.softSelfCollision,p.projectile,p.launchSpeed,p.launchSize,p.launchMass,
                 m.localSpace,m.dragStrength,m.dragDamping,m.dragForceLimit,int(s.tool),s.theme,t.FontSizeBase,t.WindowRounding,t.ChildRounding,t.PopupRounding,t.FrameRounding,t.ScrollbarRounding,t.GrabRounding,
                 t.WindowBorderSize,t.ChildBorderSize,t.PopupBorderSize,t.FrameBorderSize,t.WindowPadding.x,t.WindowPadding.y,t.FramePadding.x,t.FramePadding.y,t.ItemSpacing.x,t.ItemSpacing.y,t.ItemInnerSpacing.x,t.ItemInnerSpacing.y,t.IndentSpacing,t.ScrollbarSize,t.GrabMinSize};
         };

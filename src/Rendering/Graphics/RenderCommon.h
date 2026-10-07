@@ -22,6 +22,7 @@ struct RenderSettings {
         return lightingModel==LightingModel::BlinnPhong?blinnPhong:cookTorranceGGX;
     }
     bool skybox=true;
+    bool rayTracing=false;
     bool wireframe=false;
     bool depthTest=true,depthWrite=true,cullBackFaces=true;
     float lineWidth=1.0f;

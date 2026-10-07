@@ -1,0 +1,650 @@
+#pragma once
+#ifndef VK_USE_PLATFORM_WIN32_KHR
+#define VK_USE_PLATFORM_WIN32_KHR
+#endif
+#include "Rendering/OpenGL.h"
+
+#ifndef VK_NO_PROTOTYPES
+#define VK_NO_PROTOTYPES
+#endif
+#include <vulkan/vulkan.h>
+#include <glm/glm.hpp>
+#include <vector>
+#include <array>
+#include <map>
+#include <fstream>
+#include <filesystem>
+#include <iostream>
+#include <memory>
+#include <cstring>
+#include <stdexcept>
+
+namespace engine {
+class HardwareRayTracing {
+    struct Buffer {
+        VkBuffer handle = VK_NULL_HANDLE;
+        VkDeviceMemory memory = VK_NULL_HANDLE;
+        VkDeviceSize size = 0, allocation = 0;
+        void* mapped = nullptr;
+    };
+    struct Structure {
+        VkAccelerationStructureKHR handle = VK_NULL_HANDLE;
+        Buffer storage;
+        VkDeviceAddress address = 0;
+    };
+    struct Mesh { Structure structure; uint32_t first = 0; };
+public:
+    struct Parameters {
+        glm::mat4 inverseVP, viewProjection, previousVP, previousInverseVP;
+        glm::vec4 eye, sun, previousEye;
+        glm::ivec4 dimensions;
+        glm::vec4 material;
+        glm::ivec4 timing;
+    };
+    static std::unique_ptr<HardwareRayTracing> Create(const std::filesystem::path& path) {
+        auto result = std::unique_ptr<HardwareRayTracing>(new HardwareRayTracing);
+        result->shaderPath_=path;
+        try { result->Initialize(); return result; }
+        catch (const std::exception& e) { std::cerr << "Hardware ray tracing unavailable: " << e.what() << '\n'; return {}; }
+    }
+    ~HardwareRayTracing() {
+        if (device_) {
+            glFinish(); vkDeviceWaitIdle(device_);
+            ReleaseOutput();
+            for (auto& [key, mesh] : meshes_)Release(mesh.structure);
+            Release(top_); Release(scratch_); Release(instances_); Release(instanceData_); Release(triangles_); Release(parameters_); Release(textureData_);
+            for (auto& b : history_)Release(b);
+            for (auto p : pipelines_)if (p)vkDestroyPipeline(device_, p, nullptr);
+            if (pipelineCache_)vkDestroyPipelineCache(device_, pipelineCache_, nullptr);
+            if (pipelineLayout_)vkDestroyPipelineLayout(device_, pipelineLayout_, nullptr);
+            if (descriptorPool_)vkDestroyDescriptorPool(device_, descriptorPool_, nullptr);
+            if (descriptorLayout_)vkDestroyDescriptorSetLayout(device_, descriptorLayout_, nullptr);
+            if (fence_)vkDestroyFence(device_, fence_, nullptr);
+            if (commandPool_)vkDestroyCommandPool(device_, commandPool_, nullptr);
+            vkDestroyDevice(device_, nullptr);
+        }
+        if (instance_)vkDestroyInstance(instance_, nullptr);
+        if(loader_)FreeLibrary(loader_);
+    }
+    HardwareRayTracing(const HardwareRayTracing&) = delete;
+    HardwareRayTracing& operator=(const HardwareRayTracing&) = delete;
+    void SetGeometry(const std::vector<glm::vec4>& triangles, const std::map<int, std::pair<uint32_t, uint32_t>>& ranges,const std::vector<int>& changed) {
+        Wait();
+        if(triangles.size()*sizeof(glm::vec4)>storageLimit_)throw std::runtime_error("Ray geometry exceeds Vulkan storage limits");
+        bool full=triangles_.size!=triangles.size()*sizeof(glm::vec4);
+        if(full){Release(triangles_);triangles_=Allocate(triangles.size()*sizeof(glm::vec4),VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,true);std::memcpy(triangles_.mapped,triangles.data(),static_cast<size_t>(triangles_.size));}
+        for(auto it=meshes_.begin();it!=meshes_.end();)if(!ranges.contains(it->first)){Release(it->second.structure);geometryCache_.erase(it->first);it=meshes_.erase(it);}else ++it;
+        for (const auto& [key, range] : ranges) {
+            if(!full && std::find(changed.begin(),changed.end(),key)==changed.end())continue;
+            if(!full)std::memcpy(static_cast<glm::vec4*>(triangles_.mapped)+range.first*16,triangles.data()+range.first*16,range.second*16*sizeof(glm::vec4));
+            std::vector<glm::vec4> packed(triangles.begin()+range.first*16,triangles.begin()+(range.first+range.second)*16);
+            auto& cached=geometryCache_[key];
+            auto& existing=meshes_[key];existing.first=range.first;
+            if(cached==packed)continue;
+            const bool refit=existing.structure.handle && cached.size()==packed.size();
+            cached=std::move(packed);
+            std::vector<glm::vec4> vertices;
+            vertices.reserve(size_t(range.second) * 3);
+            for (uint32_t i = 0; i < range.second; ++i)for (int c = 0; c < 3; ++c)vertices.push_back(triangles[(range.first + i) * 16 + c]);
+            Buffer vertex = Allocate(vertices.size() * sizeof(glm::vec4), VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, true);
+            std::memcpy(vertex.mapped, vertices.data(), static_cast<size_t>(vertex.size));
+            VkAccelerationStructureGeometryKHR geometry{ VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR };
+            geometry.geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR; geometry.flags = VK_GEOMETRY_OPAQUE_BIT_KHR;
+            auto& t = geometry.geometry.triangles; t.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR;
+            t.vertexFormat = VK_FORMAT_R32G32B32_SFLOAT; t.vertexData.deviceAddress = Address(vertex); t.vertexStride = sizeof(glm::vec4);
+            t.maxVertex = static_cast<uint32_t>(vertices.size() - 1); t.indexType = VK_INDEX_TYPE_NONE_KHR;
+            auto& mesh = meshes_[key]; mesh.first = range.first;
+            try { Build(mesh.structure, geometry, range.second, false, refit);topGeometryChanged_=true; }
+            catch (...) { Release(vertex); throw; }
+            Release(vertex);
+        }
+
+    }
+    void SetTextures(const std::vector<glm::uvec4>& texels){Wait();if(texels.size()*sizeof(glm::uvec4)>storageLimit_)throw std::runtime_error("Ray textures exceed Vulkan storage limits");Release(textureData_);textureData_=Allocate(texels.size()*sizeof(glm::uvec4),VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,true);std::memcpy(textureData_.mapped,texels.data(),static_cast<size_t>(textureData_.size));}
+    void SetTextureHeader(const glm::uvec4* data,std::size_t count){Wait();if(textureData_.mapped&&count*sizeof(glm::uvec4)<=textureData_.size)std::memcpy(textureData_.mapped,data,count*sizeof(glm::uvec4));}
+    GLuint Draw(std::vector<glm::vec4> data, const Parameters& parameters) {
+        Wait();
+        Resize(parameters.dimensions.x, parameters.dimensions.y);EnsurePipelines(parameters.dimensions.w!=0,parameters.dimensions.z!=0,parameters.timing.w!=0);
+        const uint32_t count = static_cast<uint32_t>(data.size() / 10);
+        const bool update = count == instanceCount_ && top_.handle;
+        if (count != instanceCount_) {
+            Release(instances_); Release(instanceData_);
+            instances_ = Allocate(count * sizeof(VkAccelerationStructureInstanceKHR), VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, true);
+            instanceData_ = Allocate(data.size() * sizeof(glm::vec4), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
+            instanceCount_ = count;
+        }
+        auto* descriptions = static_cast<VkAccelerationStructureInstanceKHR*>(instances_.mapped);
+        for (uint32_t i = 0; i < count; ++i) {
+            auto& mesh = meshes_.at(static_cast<int>(data[i * 10 + 4].w));
+            glm::mat4 inverse(data[i * 10], data[i * 10 + 1], data[i * 10 + 2], data[i * 10 + 3]);
+            glm::mat4 model = glm::inverse(inverse);
+            VkAccelerationStructureInstanceKHR d{};
+            for (int r = 0; r < 3; ++r)for (int c = 0; c < 4; ++c)d.transform.matrix[r][c] = model[c][r];
+            d.instanceCustomIndex = i; d.mask = 255; d.flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR;
+            d.accelerationStructureReference = mesh.structure.address; descriptions[i] = d;
+            data[i * 10 + 9].z = static_cast<float>(mesh.first);
+        }
+        const bool rebuildTop=!top_.handle||topGeometryChanged_||previousInstances_.size()!=count||
+            std::memcmp(previousInstances_.data(),descriptions,count*sizeof(VkAccelerationStructureInstanceKHR))!=0;
+        std::memcpy(instanceData_.mapped, data.data(), static_cast<size_t>(instanceData_.size));
+        std::memcpy(parameters_.mapped, &parameters, sizeof(parameters));
+        VkAccelerationStructureGeometryKHR geometry{ VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR };
+        geometry.geometryType = VK_GEOMETRY_TYPE_INSTANCES_KHR;
+        geometry.geometry.instances.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_INSTANCES_DATA_KHR;
+        geometry.geometry.instances.data.deviceAddress = Address(instances_);
+        Begin();
+        if(rebuildTop){Build(top_, geometry, count, true, update, true);
+            previousInstances_.assign(descriptions,descriptions+count);topGeometryChanged_=false;}
+        VkImageMemoryBarrier acquire{ VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER };
+        acquire.srcQueueFamilyIndex = handedOff_ ? VK_QUEUE_FAMILY_EXTERNAL : VK_QUEUE_FAMILY_IGNORED;
+        acquire.dstQueueFamilyIndex = handedOff_ ? family_ : VK_QUEUE_FAMILY_IGNORED;
+        acquire.dstAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT;
+        acquire.oldLayout = handedOff_ ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_UNDEFINED; acquire.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+        acquire.image = outputImage_; acquire.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,13 };
+        vkCmdPipelineBarrier(command_, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &acquire);
+        UpdateDescriptors();
+        vkCmdBindDescriptorSets(command_, VK_PIPELINE_BIND_POINT_COMPUTE, pipelineLayout_, 0, 1, &descriptorSet_, 0, nullptr);
+        const int passCount=parameters.dimensions.z!=0?3:2;
+        for(int pass=0;pass<passCount;++pass){
+            if(pass){VkMemoryBarrier order{VK_STRUCTURE_TYPE_MEMORY_BARRIER};order.srcAccessMask=VK_ACCESS_SHADER_WRITE_BIT;order.dstAccessMask=VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT;
+                vkCmdPipelineBarrier(command_,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,1,&order,0,nullptr,0,nullptr);}
+            vkCmdBindPipeline(command_,VK_PIPELINE_BIND_POINT_COMPUTE,pipelines_[(parameters.timing.w!=0?5:parameters.dimensions.w!=0?3:0)+pass]);
+            vkCmdDispatch(command_,(width_+7)/8,(height_+7)/8,1);
+        }
+        VkImageMemoryBarrier release{ VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER };
+        release.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT; release.srcQueueFamilyIndex = family_; release.dstQueueFamilyIndex = VK_QUEUE_FAMILY_EXTERNAL;
+        release.oldLayout = release.newLayout = VK_IMAGE_LAYOUT_GENERAL; release.image = outputImage_; release.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,13 };
+        vkCmdPipelineBarrier(command_, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr, 1, &release);
+        Check(vkEndCommandBuffer(command_), "end hardware frame");
+        VkPipelineStageFlags stage = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+        VkSubmitInfo submit{ VK_STRUCTURE_TYPE_SUBMIT_INFO };
+        submit.commandBufferCount = 1; submit.pCommandBuffers = &command_;
+        if (handedOff_) { submit.waitSemaphoreCount = 1; submit.pWaitSemaphores = &glReady_; submit.pWaitDstStageMask = &stage; }
+        submit.signalSemaphoreCount = 1; submit.pSignalSemaphores = &vkReady_;
+        Check(vkQueueSubmit(queue_, 1, &submit, fence_), "submit hardware frame"); pending_ = true;
+        const GLenum layout = 0x958D;
+        glWaitSemaphore_(glVkReady_, 0, nullptr, 1, &sharedTexture_, &layout);
+        historyIndex_ = 1 - historyIndex_;
+        return sharedTexture_;
+    }
+    void ReleaseToVulkan() {
+        const GLenum layout = 0x958D;
+        glSignalSemaphore_(glGlReady_, 0, nullptr, 1, &sharedTexture_, &layout); glFlush(); handedOff_ = true;
+    }
+    bool Dedicated()const noexcept{return dedicated_;}
+    GLuint Inputs(int width,int height) {
+        Wait();bool changed=width!=width_||height!=height_;Resize(width,height);
+        if(changed) {
+            Begin();VkImageMemoryBarrier release{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+            release.oldLayout=VK_IMAGE_LAYOUT_UNDEFINED;release.newLayout=VK_IMAGE_LAYOUT_GENERAL;
+            release.srcQueueFamilyIndex=family_;release.dstQueueFamilyIndex=VK_QUEUE_FAMILY_EXTERNAL;
+            release.image=outputImage_;release.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,13};
+            vkCmdPipelineBarrier(command_,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,0,0,nullptr,0,nullptr,1,&release);
+            Check(vkEndCommandBuffer(command_),"initialize shared image");
+            VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};submit.commandBufferCount=1;submit.pCommandBuffers=&command_;
+            submit.signalSemaphoreCount=1;submit.pSignalSemaphores=&vkReady_;
+            Check(vkQueueSubmit(queue_,1,&submit,fence_),"share initial image");pending_=true;
+            const GLenum layout=0x958D;glWaitSemaphore_(glVkReady_,0,nullptr,1,&sharedTexture_,&layout);
+        }
+        return sharedTexture_;
+    }
+    const std::string& DeviceName() const { return deviceName_; }
+private:
+    HardwareRayTracing() = default;
+    HMODULE loader_=nullptr;
+    PFN_vkAllocateCommandBuffers vkAllocateCommandBuffers=nullptr;
+    PFN_vkAllocateDescriptorSets vkAllocateDescriptorSets=nullptr;
+    PFN_vkAllocateMemory vkAllocateMemory=nullptr;
+    PFN_vkBeginCommandBuffer vkBeginCommandBuffer=nullptr;
+    PFN_vkBindBufferMemory vkBindBufferMemory=nullptr;
+    PFN_vkBindImageMemory vkBindImageMemory=nullptr;
+    PFN_vkCmdBindDescriptorSets vkCmdBindDescriptorSets=nullptr;
+    PFN_vkCmdBindPipeline vkCmdBindPipeline=nullptr;
+    PFN_vkCmdDispatch vkCmdDispatch=nullptr;
+    PFN_vkCmdPipelineBarrier vkCmdPipelineBarrier=nullptr;
+    PFN_vkCreateBuffer vkCreateBuffer=nullptr;
+    PFN_vkCreateCommandPool vkCreateCommandPool=nullptr;
+    PFN_vkCreateComputePipelines vkCreateComputePipelines=nullptr;
+    PFN_vkCreateDescriptorPool vkCreateDescriptorPool=nullptr;
+    PFN_vkCreateDescriptorSetLayout vkCreateDescriptorSetLayout=nullptr;
+    PFN_vkCreateDevice vkCreateDevice=nullptr;
+    PFN_vkCreateFence vkCreateFence=nullptr;
+    PFN_vkCreateImage vkCreateImage=nullptr;
+    PFN_vkCreateImageView vkCreateImageView=nullptr;
+    PFN_vkCreateInstance vkCreateInstance=nullptr;
+    PFN_vkCreatePipelineCache vkCreatePipelineCache=nullptr;
+    PFN_vkCreatePipelineLayout vkCreatePipelineLayout=nullptr;
+    PFN_vkCreateSemaphore vkCreateSemaphore=nullptr;
+    PFN_vkCreateShaderModule vkCreateShaderModule=nullptr;
+    PFN_vkDestroyBuffer vkDestroyBuffer=nullptr;
+    PFN_vkDestroyCommandPool vkDestroyCommandPool=nullptr;
+    PFN_vkDestroyDescriptorPool vkDestroyDescriptorPool=nullptr;
+    PFN_vkDestroyDescriptorSetLayout vkDestroyDescriptorSetLayout=nullptr;
+    PFN_vkDestroyDevice vkDestroyDevice=nullptr;
+    PFN_vkDestroyFence vkDestroyFence=nullptr;
+    PFN_vkDestroyImage vkDestroyImage=nullptr;
+    PFN_vkDestroyImageView vkDestroyImageView=nullptr;
+    PFN_vkDestroyInstance vkDestroyInstance=nullptr;
+    PFN_vkDestroyPipeline vkDestroyPipeline=nullptr;
+    PFN_vkDestroyPipelineCache vkDestroyPipelineCache=nullptr;
+    PFN_vkDestroyPipelineLayout vkDestroyPipelineLayout=nullptr;
+    PFN_vkDestroySemaphore vkDestroySemaphore=nullptr;
+    PFN_vkDestroyShaderModule vkDestroyShaderModule=nullptr;
+    PFN_vkDeviceWaitIdle vkDeviceWaitIdle=nullptr;
+    PFN_vkEndCommandBuffer vkEndCommandBuffer=nullptr;
+    PFN_vkEnumeratePhysicalDevices vkEnumeratePhysicalDevices=nullptr;
+    PFN_vkFreeMemory vkFreeMemory=nullptr;
+    PFN_vkGetBufferDeviceAddress vkGetBufferDeviceAddress=nullptr;
+    PFN_vkGetBufferMemoryRequirements vkGetBufferMemoryRequirements=nullptr;
+    PFN_vkGetDeviceProcAddr vkGetDeviceProcAddr=nullptr;
+    PFN_vkGetDeviceQueue vkGetDeviceQueue=nullptr;
+    PFN_vkGetImageMemoryRequirements vkGetImageMemoryRequirements=nullptr;
+    PFN_vkGetPhysicalDeviceExternalSemaphoreProperties vkGetPhysicalDeviceExternalSemaphoreProperties=nullptr;
+    PFN_vkGetPhysicalDeviceFeatures2 vkGetPhysicalDeviceFeatures2=nullptr;
+    PFN_vkGetPhysicalDeviceImageFormatProperties2 vkGetPhysicalDeviceImageFormatProperties2=nullptr;
+    PFN_vkGetPhysicalDeviceMemoryProperties vkGetPhysicalDeviceMemoryProperties=nullptr;
+    PFN_vkGetPhysicalDeviceProperties2 vkGetPhysicalDeviceProperties2=nullptr;
+    PFN_vkGetPhysicalDeviceQueueFamilyProperties vkGetPhysicalDeviceQueueFamilyProperties=nullptr;
+    PFN_vkGetPipelineCacheData vkGetPipelineCacheData=nullptr;
+    PFN_vkMapMemory vkMapMemory=nullptr;
+    PFN_vkQueueSubmit vkQueueSubmit=nullptr;
+    PFN_vkResetCommandBuffer vkResetCommandBuffer=nullptr;
+    PFN_vkResetFences vkResetFences=nullptr;
+    PFN_vkUnmapMemory vkUnmapMemory=nullptr;
+    PFN_vkUpdateDescriptorSets vkUpdateDescriptorSets=nullptr;
+    PFN_vkWaitForFences vkWaitForFences=nullptr;
+    static void Check(VkResult r, const char* operation) {
+        if (r != VK_SUCCESS)throw std::runtime_error(std::string(operation) + ": Vulkan " + std::to_string(r));
+    }
+    template<class T> T Load(const char* name) {
+        auto p = reinterpret_cast<T>(vkGetDeviceProcAddr(device_, name));
+        if (!p)throw std::runtime_error(std::string("Missing Vulkan function ") + name); return p;
+    }
+    template<class T> static T LoadGL(const char* name) {
+        auto p = reinterpret_cast<T>(glfwGetProcAddress(name));
+        if (!p)throw std::runtime_error(std::string("Missing OpenGL interop ") + name); return p;
+    }
+    void Initialize() {
+        loader_=LoadLibraryW(L"vulkan-1.dll");if(!loader_)throw std::runtime_error("Vulkan loader is unavailable");
+        vkAllocateCommandBuffers=reinterpret_cast<PFN_vkAllocateCommandBuffers>(GetProcAddress(loader_,"vkAllocateCommandBuffers"));if(!vkAllocateCommandBuffers)throw std::runtime_error("Vulkan loader lacks vkAllocateCommandBuffers");
+        vkAllocateDescriptorSets=reinterpret_cast<PFN_vkAllocateDescriptorSets>(GetProcAddress(loader_,"vkAllocateDescriptorSets"));if(!vkAllocateDescriptorSets)throw std::runtime_error("Vulkan loader lacks vkAllocateDescriptorSets");
+        vkAllocateMemory=reinterpret_cast<PFN_vkAllocateMemory>(GetProcAddress(loader_,"vkAllocateMemory"));if(!vkAllocateMemory)throw std::runtime_error("Vulkan loader lacks vkAllocateMemory");
+        vkBeginCommandBuffer=reinterpret_cast<PFN_vkBeginCommandBuffer>(GetProcAddress(loader_,"vkBeginCommandBuffer"));if(!vkBeginCommandBuffer)throw std::runtime_error("Vulkan loader lacks vkBeginCommandBuffer");
+        vkBindBufferMemory=reinterpret_cast<PFN_vkBindBufferMemory>(GetProcAddress(loader_,"vkBindBufferMemory"));if(!vkBindBufferMemory)throw std::runtime_error("Vulkan loader lacks vkBindBufferMemory");
+        vkBindImageMemory=reinterpret_cast<PFN_vkBindImageMemory>(GetProcAddress(loader_,"vkBindImageMemory"));if(!vkBindImageMemory)throw std::runtime_error("Vulkan loader lacks vkBindImageMemory");
+        vkCmdBindDescriptorSets=reinterpret_cast<PFN_vkCmdBindDescriptorSets>(GetProcAddress(loader_,"vkCmdBindDescriptorSets"));if(!vkCmdBindDescriptorSets)throw std::runtime_error("Vulkan loader lacks vkCmdBindDescriptorSets");
+        vkCmdBindPipeline=reinterpret_cast<PFN_vkCmdBindPipeline>(GetProcAddress(loader_,"vkCmdBindPipeline"));if(!vkCmdBindPipeline)throw std::runtime_error("Vulkan loader lacks vkCmdBindPipeline");
+        vkCmdDispatch=reinterpret_cast<PFN_vkCmdDispatch>(GetProcAddress(loader_,"vkCmdDispatch"));if(!vkCmdDispatch)throw std::runtime_error("Vulkan loader lacks vkCmdDispatch");
+        vkCmdPipelineBarrier=reinterpret_cast<PFN_vkCmdPipelineBarrier>(GetProcAddress(loader_,"vkCmdPipelineBarrier"));if(!vkCmdPipelineBarrier)throw std::runtime_error("Vulkan loader lacks vkCmdPipelineBarrier");
+        vkCreateBuffer=reinterpret_cast<PFN_vkCreateBuffer>(GetProcAddress(loader_,"vkCreateBuffer"));if(!vkCreateBuffer)throw std::runtime_error("Vulkan loader lacks vkCreateBuffer");
+        vkCreateCommandPool=reinterpret_cast<PFN_vkCreateCommandPool>(GetProcAddress(loader_,"vkCreateCommandPool"));if(!vkCreateCommandPool)throw std::runtime_error("Vulkan loader lacks vkCreateCommandPool");
+        vkCreateComputePipelines=reinterpret_cast<PFN_vkCreateComputePipelines>(GetProcAddress(loader_,"vkCreateComputePipelines"));if(!vkCreateComputePipelines)throw std::runtime_error("Vulkan loader lacks vkCreateComputePipelines");
+        vkCreateDescriptorPool=reinterpret_cast<PFN_vkCreateDescriptorPool>(GetProcAddress(loader_,"vkCreateDescriptorPool"));if(!vkCreateDescriptorPool)throw std::runtime_error("Vulkan loader lacks vkCreateDescriptorPool");
+        vkCreateDescriptorSetLayout=reinterpret_cast<PFN_vkCreateDescriptorSetLayout>(GetProcAddress(loader_,"vkCreateDescriptorSetLayout"));if(!vkCreateDescriptorSetLayout)throw std::runtime_error("Vulkan loader lacks vkCreateDescriptorSetLayout");
+        vkCreateDevice=reinterpret_cast<PFN_vkCreateDevice>(GetProcAddress(loader_,"vkCreateDevice"));if(!vkCreateDevice)throw std::runtime_error("Vulkan loader lacks vkCreateDevice");
+        vkCreateFence=reinterpret_cast<PFN_vkCreateFence>(GetProcAddress(loader_,"vkCreateFence"));if(!vkCreateFence)throw std::runtime_error("Vulkan loader lacks vkCreateFence");
+        vkCreateImage=reinterpret_cast<PFN_vkCreateImage>(GetProcAddress(loader_,"vkCreateImage"));if(!vkCreateImage)throw std::runtime_error("Vulkan loader lacks vkCreateImage");
+        vkCreateImageView=reinterpret_cast<PFN_vkCreateImageView>(GetProcAddress(loader_,"vkCreateImageView"));if(!vkCreateImageView)throw std::runtime_error("Vulkan loader lacks vkCreateImageView");
+        vkCreateInstance=reinterpret_cast<PFN_vkCreateInstance>(GetProcAddress(loader_,"vkCreateInstance"));if(!vkCreateInstance)throw std::runtime_error("Vulkan loader lacks vkCreateInstance");
+        vkCreatePipelineCache=reinterpret_cast<PFN_vkCreatePipelineCache>(GetProcAddress(loader_,"vkCreatePipelineCache"));if(!vkCreatePipelineCache)throw std::runtime_error("Vulkan loader lacks vkCreatePipelineCache");
+        vkCreatePipelineLayout=reinterpret_cast<PFN_vkCreatePipelineLayout>(GetProcAddress(loader_,"vkCreatePipelineLayout"));if(!vkCreatePipelineLayout)throw std::runtime_error("Vulkan loader lacks vkCreatePipelineLayout");
+        vkCreateSemaphore=reinterpret_cast<PFN_vkCreateSemaphore>(GetProcAddress(loader_,"vkCreateSemaphore"));if(!vkCreateSemaphore)throw std::runtime_error("Vulkan loader lacks vkCreateSemaphore");
+        vkCreateShaderModule=reinterpret_cast<PFN_vkCreateShaderModule>(GetProcAddress(loader_,"vkCreateShaderModule"));if(!vkCreateShaderModule)throw std::runtime_error("Vulkan loader lacks vkCreateShaderModule");
+        vkDestroyBuffer=reinterpret_cast<PFN_vkDestroyBuffer>(GetProcAddress(loader_,"vkDestroyBuffer"));if(!vkDestroyBuffer)throw std::runtime_error("Vulkan loader lacks vkDestroyBuffer");
+        vkDestroyCommandPool=reinterpret_cast<PFN_vkDestroyCommandPool>(GetProcAddress(loader_,"vkDestroyCommandPool"));if(!vkDestroyCommandPool)throw std::runtime_error("Vulkan loader lacks vkDestroyCommandPool");
+        vkDestroyDescriptorPool=reinterpret_cast<PFN_vkDestroyDescriptorPool>(GetProcAddress(loader_,"vkDestroyDescriptorPool"));if(!vkDestroyDescriptorPool)throw std::runtime_error("Vulkan loader lacks vkDestroyDescriptorPool");
+        vkDestroyDescriptorSetLayout=reinterpret_cast<PFN_vkDestroyDescriptorSetLayout>(GetProcAddress(loader_,"vkDestroyDescriptorSetLayout"));if(!vkDestroyDescriptorSetLayout)throw std::runtime_error("Vulkan loader lacks vkDestroyDescriptorSetLayout");
+        vkDestroyDevice=reinterpret_cast<PFN_vkDestroyDevice>(GetProcAddress(loader_,"vkDestroyDevice"));if(!vkDestroyDevice)throw std::runtime_error("Vulkan loader lacks vkDestroyDevice");
+        vkDestroyFence=reinterpret_cast<PFN_vkDestroyFence>(GetProcAddress(loader_,"vkDestroyFence"));if(!vkDestroyFence)throw std::runtime_error("Vulkan loader lacks vkDestroyFence");
+        vkDestroyImage=reinterpret_cast<PFN_vkDestroyImage>(GetProcAddress(loader_,"vkDestroyImage"));if(!vkDestroyImage)throw std::runtime_error("Vulkan loader lacks vkDestroyImage");
+        vkDestroyImageView=reinterpret_cast<PFN_vkDestroyImageView>(GetProcAddress(loader_,"vkDestroyImageView"));if(!vkDestroyImageView)throw std::runtime_error("Vulkan loader lacks vkDestroyImageView");
+        vkDestroyInstance=reinterpret_cast<PFN_vkDestroyInstance>(GetProcAddress(loader_,"vkDestroyInstance"));if(!vkDestroyInstance)throw std::runtime_error("Vulkan loader lacks vkDestroyInstance");
+        vkDestroyPipeline=reinterpret_cast<PFN_vkDestroyPipeline>(GetProcAddress(loader_,"vkDestroyPipeline"));if(!vkDestroyPipeline)throw std::runtime_error("Vulkan loader lacks vkDestroyPipeline");
+        vkDestroyPipelineCache=reinterpret_cast<PFN_vkDestroyPipelineCache>(GetProcAddress(loader_,"vkDestroyPipelineCache"));if(!vkDestroyPipelineCache)throw std::runtime_error("Vulkan loader lacks vkDestroyPipelineCache");
+        vkDestroyPipelineLayout=reinterpret_cast<PFN_vkDestroyPipelineLayout>(GetProcAddress(loader_,"vkDestroyPipelineLayout"));if(!vkDestroyPipelineLayout)throw std::runtime_error("Vulkan loader lacks vkDestroyPipelineLayout");
+        vkDestroySemaphore=reinterpret_cast<PFN_vkDestroySemaphore>(GetProcAddress(loader_,"vkDestroySemaphore"));if(!vkDestroySemaphore)throw std::runtime_error("Vulkan loader lacks vkDestroySemaphore");
+        vkDestroyShaderModule=reinterpret_cast<PFN_vkDestroyShaderModule>(GetProcAddress(loader_,"vkDestroyShaderModule"));if(!vkDestroyShaderModule)throw std::runtime_error("Vulkan loader lacks vkDestroyShaderModule");
+        vkDeviceWaitIdle=reinterpret_cast<PFN_vkDeviceWaitIdle>(GetProcAddress(loader_,"vkDeviceWaitIdle"));if(!vkDeviceWaitIdle)throw std::runtime_error("Vulkan loader lacks vkDeviceWaitIdle");
+        vkEndCommandBuffer=reinterpret_cast<PFN_vkEndCommandBuffer>(GetProcAddress(loader_,"vkEndCommandBuffer"));if(!vkEndCommandBuffer)throw std::runtime_error("Vulkan loader lacks vkEndCommandBuffer");
+        vkEnumeratePhysicalDevices=reinterpret_cast<PFN_vkEnumeratePhysicalDevices>(GetProcAddress(loader_,"vkEnumeratePhysicalDevices"));if(!vkEnumeratePhysicalDevices)throw std::runtime_error("Vulkan loader lacks vkEnumeratePhysicalDevices");
+        vkFreeMemory=reinterpret_cast<PFN_vkFreeMemory>(GetProcAddress(loader_,"vkFreeMemory"));if(!vkFreeMemory)throw std::runtime_error("Vulkan loader lacks vkFreeMemory");
+        vkGetBufferDeviceAddress=reinterpret_cast<PFN_vkGetBufferDeviceAddress>(GetProcAddress(loader_,"vkGetBufferDeviceAddress"));if(!vkGetBufferDeviceAddress)throw std::runtime_error("Vulkan loader lacks vkGetBufferDeviceAddress");
+        vkGetBufferMemoryRequirements=reinterpret_cast<PFN_vkGetBufferMemoryRequirements>(GetProcAddress(loader_,"vkGetBufferMemoryRequirements"));if(!vkGetBufferMemoryRequirements)throw std::runtime_error("Vulkan loader lacks vkGetBufferMemoryRequirements");
+        vkGetDeviceProcAddr=reinterpret_cast<PFN_vkGetDeviceProcAddr>(GetProcAddress(loader_,"vkGetDeviceProcAddr"));if(!vkGetDeviceProcAddr)throw std::runtime_error("Vulkan loader lacks vkGetDeviceProcAddr");
+        vkGetDeviceQueue=reinterpret_cast<PFN_vkGetDeviceQueue>(GetProcAddress(loader_,"vkGetDeviceQueue"));if(!vkGetDeviceQueue)throw std::runtime_error("Vulkan loader lacks vkGetDeviceQueue");
+        vkGetImageMemoryRequirements=reinterpret_cast<PFN_vkGetImageMemoryRequirements>(GetProcAddress(loader_,"vkGetImageMemoryRequirements"));if(!vkGetImageMemoryRequirements)throw std::runtime_error("Vulkan loader lacks vkGetImageMemoryRequirements");
+        vkGetPhysicalDeviceExternalSemaphoreProperties=reinterpret_cast<PFN_vkGetPhysicalDeviceExternalSemaphoreProperties>(GetProcAddress(loader_,"vkGetPhysicalDeviceExternalSemaphoreProperties"));if(!vkGetPhysicalDeviceExternalSemaphoreProperties)throw std::runtime_error("Vulkan loader lacks vkGetPhysicalDeviceExternalSemaphoreProperties");
+        vkGetPhysicalDeviceFeatures2=reinterpret_cast<PFN_vkGetPhysicalDeviceFeatures2>(GetProcAddress(loader_,"vkGetPhysicalDeviceFeatures2"));if(!vkGetPhysicalDeviceFeatures2)throw std::runtime_error("Vulkan loader lacks vkGetPhysicalDeviceFeatures2");
+        vkGetPhysicalDeviceImageFormatProperties2=reinterpret_cast<PFN_vkGetPhysicalDeviceImageFormatProperties2>(GetProcAddress(loader_,"vkGetPhysicalDeviceImageFormatProperties2"));if(!vkGetPhysicalDeviceImageFormatProperties2)throw std::runtime_error("Vulkan loader lacks vkGetPhysicalDeviceImageFormatProperties2");
+        vkGetPhysicalDeviceMemoryProperties=reinterpret_cast<PFN_vkGetPhysicalDeviceMemoryProperties>(GetProcAddress(loader_,"vkGetPhysicalDeviceMemoryProperties"));if(!vkGetPhysicalDeviceMemoryProperties)throw std::runtime_error("Vulkan loader lacks vkGetPhysicalDeviceMemoryProperties");
+        vkGetPhysicalDeviceProperties2=reinterpret_cast<PFN_vkGetPhysicalDeviceProperties2>(GetProcAddress(loader_,"vkGetPhysicalDeviceProperties2"));if(!vkGetPhysicalDeviceProperties2)throw std::runtime_error("Vulkan loader lacks vkGetPhysicalDeviceProperties2");
+        vkGetPhysicalDeviceQueueFamilyProperties=reinterpret_cast<PFN_vkGetPhysicalDeviceQueueFamilyProperties>(GetProcAddress(loader_,"vkGetPhysicalDeviceQueueFamilyProperties"));if(!vkGetPhysicalDeviceQueueFamilyProperties)throw std::runtime_error("Vulkan loader lacks vkGetPhysicalDeviceQueueFamilyProperties");
+        vkGetPipelineCacheData=reinterpret_cast<PFN_vkGetPipelineCacheData>(GetProcAddress(loader_,"vkGetPipelineCacheData"));if(!vkGetPipelineCacheData)throw std::runtime_error("Vulkan loader lacks vkGetPipelineCacheData");
+        vkMapMemory=reinterpret_cast<PFN_vkMapMemory>(GetProcAddress(loader_,"vkMapMemory"));if(!vkMapMemory)throw std::runtime_error("Vulkan loader lacks vkMapMemory");
+        vkQueueSubmit=reinterpret_cast<PFN_vkQueueSubmit>(GetProcAddress(loader_,"vkQueueSubmit"));if(!vkQueueSubmit)throw std::runtime_error("Vulkan loader lacks vkQueueSubmit");
+        vkResetCommandBuffer=reinterpret_cast<PFN_vkResetCommandBuffer>(GetProcAddress(loader_,"vkResetCommandBuffer"));if(!vkResetCommandBuffer)throw std::runtime_error("Vulkan loader lacks vkResetCommandBuffer");
+        vkResetFences=reinterpret_cast<PFN_vkResetFences>(GetProcAddress(loader_,"vkResetFences"));if(!vkResetFences)throw std::runtime_error("Vulkan loader lacks vkResetFences");
+        vkUnmapMemory=reinterpret_cast<PFN_vkUnmapMemory>(GetProcAddress(loader_,"vkUnmapMemory"));if(!vkUnmapMemory)throw std::runtime_error("Vulkan loader lacks vkUnmapMemory");
+        vkUpdateDescriptorSets=reinterpret_cast<PFN_vkUpdateDescriptorSets>(GetProcAddress(loader_,"vkUpdateDescriptorSets"));if(!vkUpdateDescriptorSets)throw std::runtime_error("Vulkan loader lacks vkUpdateDescriptorSets");
+        vkWaitForFences=reinterpret_cast<PFN_vkWaitForFences>(GetProcAddress(loader_,"vkWaitForFences"));if(!vkWaitForFences)throw std::runtime_error("Vulkan loader lacks vkWaitForFences");
+        if (!glfwExtensionSupported("GL_EXT_memory_object_win32") || !glfwExtensionSupported("GL_EXT_semaphore_win32"))throw std::runtime_error("OpenGL external memory/semaphore extensions missing");
+        glCreateMemory_ = LoadGL<decltype(glCreateMemory_)>("glCreateMemoryObjectsEXT");
+        glDeleteMemory_ = LoadGL<decltype(glDeleteMemory_)>("glDeleteMemoryObjectsEXT");
+        glImportMemory_ = LoadGL<decltype(glImportMemory_)>("glImportMemoryWin32HandleEXT");
+        glMemoryParameter_ = LoadGL<decltype(glMemoryParameter_)>("glMemoryObjectParameterivEXT");
+        glStorageMemory_ = LoadGL<decltype(glStorageMemory_)>("glTexStorageMem3DEXT");
+        glGenSemaphores_ = LoadGL<decltype(glGenSemaphores_)>("glGenSemaphoresEXT");
+        glDeleteSemaphores_ = LoadGL<decltype(glDeleteSemaphores_)>("glDeleteSemaphoresEXT");
+        glImportSemaphore_ = LoadGL<decltype(glImportSemaphore_)>("glImportSemaphoreWin32HandleEXT");
+        glWaitSemaphore_ = LoadGL<decltype(glWaitSemaphore_)>("glWaitSemaphoreEXT");
+        glSignalSemaphore_ = LoadGL<decltype(glSignalSemaphore_)>("glSignalSemaphoreEXT");
+        auto getLuid = LoadGL<void(APIENTRY*)(GLenum, GLubyte*)>("glGetUnsignedBytevEXT");
+        std::array<GLubyte, VK_LUID_SIZE> luid{}; getLuid(0x9599, luid.data());
+        VkApplicationInfo app{ VK_STRUCTURE_TYPE_APPLICATION_INFO }; app.pApplicationName = "3DGameEngine Reflections"; app.apiVersion = VK_API_VERSION_1_2;
+        VkInstanceCreateInfo info{ VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO }; info.pApplicationInfo = &app;
+        Check(vkCreateInstance(&info, nullptr, &instance_), "create Vulkan instance");
+        uint32_t count = 0; Check(vkEnumeratePhysicalDevices(instance_, &count, nullptr), "enumerate adapters");
+        std::vector<VkPhysicalDevice> devices(count); Check(vkEnumeratePhysicalDevices(instance_, &count, devices.data()), "enumerate adapters");
+        for (auto d : devices) {
+            VkPhysicalDeviceIDProperties id{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES };
+            VkPhysicalDeviceProperties2 props{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2 }; props.pNext = &id; vkGetPhysicalDeviceProperties2(d, &props);
+            if (id.deviceLUIDValid && std::memcmp(id.deviceLUID, luid.data(), luid.size()) == 0) { physical_ = d; deviceName_ = props.properties.deviceName;
+                const auto vendor=props.properties.vendorID;
+                dedicated_=(vendor==0x10de && (deviceName_.find("RTX")!=std::string::npos)) ||
+                    (vendor==0x1002 && (deviceName_.find("RX 6")!=std::string::npos || deviceName_.find("RX 7")!=std::string::npos || deviceName_.find("RX 9")!=std::string::npos)) ||
+                    (vendor==0x8086 && deviceName_.find("Arc")!=std::string::npos);
+                break; }
+        }
+        if (!physical_)throw std::runtime_error("No Vulkan adapter matching the OpenGL device");
+        VkPhysicalDeviceExternalImageFormatInfo externalImage{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_IMAGE_FORMAT_INFO };
+        externalImage.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT;
+        VkPhysicalDeviceImageFormatInfo2 imageQuery{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_FORMAT_INFO_2 };
+        imageQuery.pNext = &externalImage; imageQuery.format = VK_FORMAT_R32G32B32A32_SFLOAT; imageQuery.type = VK_IMAGE_TYPE_2D;
+        imageQuery.tiling = VK_IMAGE_TILING_OPTIMAL; imageQuery.usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+        VkExternalImageFormatProperties externalProperties{ VK_STRUCTURE_TYPE_EXTERNAL_IMAGE_FORMAT_PROPERTIES };
+        VkImageFormatProperties2 imageProperties{ VK_STRUCTURE_TYPE_IMAGE_FORMAT_PROPERTIES_2 }; imageProperties.pNext = &externalProperties;
+        Check(vkGetPhysicalDeviceImageFormatProperties2(physical_, &imageQuery, &imageProperties), "query shared image support");
+        if (!(externalProperties.externalMemoryProperties.externalMemoryFeatures & VK_EXTERNAL_MEMORY_FEATURE_EXPORTABLE_BIT) || imageProperties.imageFormatProperties.maxArrayLayers < 6)
+            throw std::runtime_error("Shared HDR image format is unsupported");
+        VkPhysicalDeviceExternalSemaphoreInfo semaphoreQuery{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_SEMAPHORE_INFO };
+        semaphoreQuery.handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_WIN32_BIT;
+        VkExternalSemaphoreProperties semaphoreProperties{ VK_STRUCTURE_TYPE_EXTERNAL_SEMAPHORE_PROPERTIES };
+        vkGetPhysicalDeviceExternalSemaphoreProperties(physical_, &semaphoreQuery, &semaphoreProperties);
+        if (!(semaphoreProperties.externalSemaphoreFeatures & VK_EXTERNAL_SEMAPHORE_FEATURE_EXPORTABLE_BIT))throw std::runtime_error("Shared GPU synchronization is unsupported");
+        VkPhysicalDeviceRayQueryFeaturesKHR ray{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR };
+        VkPhysicalDeviceAccelerationStructureFeaturesKHR acceleration{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR }; acceleration.pNext = &ray;
+        VkPhysicalDeviceBufferDeviceAddressFeatures address{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES }; address.pNext = &acceleration;
+        VkPhysicalDeviceFeatures2 features{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 }; features.pNext = &address; vkGetPhysicalDeviceFeatures2(physical_, &features);
+        if (!ray.rayQuery || !acceleration.accelerationStructure || !address.bufferDeviceAddress)throw std::runtime_error("Vulkan ray queries are unsupported");
+        ray = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR }; ray.rayQuery = true;
+        acceleration = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR }; acceleration.pNext = &ray; acceleration.accelerationStructure = true;
+        address = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES }; address.pNext = &acceleration; address.bufferDeviceAddress = true;
+        uint32_t queues = 0; vkGetPhysicalDeviceQueueFamilyProperties(physical_, &queues, nullptr);
+        std::vector<VkQueueFamilyProperties> families(queues); vkGetPhysicalDeviceQueueFamilyProperties(physical_, &queues, families.data());
+        family_ = UINT32_MAX;
+        for (uint32_t i = 0; i < queues; ++i)if (families[i].queueFlags & VK_QUEUE_COMPUTE_BIT) { family_ = i; break; }
+        if (family_ == UINT32_MAX)throw std::runtime_error("No Vulkan compute queue");
+        float priority = 1;
+        VkDeviceQueueCreateInfo queue{ VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO }; queue.queueFamilyIndex = family_; queue.queueCount = 1; queue.pQueuePriorities = &priority;
+        const char* extensions[] = { VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME,VK_KHR_RAY_QUERY_EXTENSION_NAME,VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME,VK_KHR_EXTERNAL_MEMORY_WIN32_EXTENSION_NAME,VK_KHR_EXTERNAL_SEMAPHORE_WIN32_EXTENSION_NAME };
+        VkDeviceCreateInfo create{ VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO }; create.pNext = &address; create.queueCreateInfoCount = 1; create.pQueueCreateInfos = &queue;
+        create.enabledExtensionCount = static_cast<uint32_t>(std::size(extensions)); create.ppEnabledExtensionNames = extensions;
+        Check(vkCreateDevice(physical_, &create, nullptr, &device_), "create hardware RT device"); vkGetDeviceQueue(device_, family_, 0, &queue_);
+        createAS_ = Load<PFN_vkCreateAccelerationStructureKHR>("vkCreateAccelerationStructureKHR"); destroyAS_ = Load<PFN_vkDestroyAccelerationStructureKHR>("vkDestroyAccelerationStructureKHR");
+        getSizes_ = Load<PFN_vkGetAccelerationStructureBuildSizesKHR>("vkGetAccelerationStructureBuildSizesKHR"); buildAS_ = Load<PFN_vkCmdBuildAccelerationStructuresKHR>("vkCmdBuildAccelerationStructuresKHR");
+        getASAddress_ = Load<PFN_vkGetAccelerationStructureDeviceAddressKHR>("vkGetAccelerationStructureDeviceAddressKHR");
+        getMemoryHandle_ = Load<PFN_vkGetMemoryWin32HandleKHR>("vkGetMemoryWin32HandleKHR"); getSemaphoreHandle_ = Load<PFN_vkGetSemaphoreWin32HandleKHR>("vkGetSemaphoreWin32HandleKHR");
+        VkPhysicalDeviceAccelerationStructurePropertiesKHR asProps{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR };
+        VkPhysicalDeviceProperties2 props{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2 }; props.pNext = &asProps; vkGetPhysicalDeviceProperties2(physical_, &props);
+        scratchAlignment_ = asProps.minAccelerationStructureScratchOffsetAlignment; storageLimit_ = props.properties.limits.maxStorageBufferRange;
+        VkCommandPoolCreateInfo pool{ VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO }; pool.queueFamilyIndex = family_; pool.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
+        Check(vkCreateCommandPool(device_, &pool, nullptr, &commandPool_), "create command pool");
+        VkCommandBufferAllocateInfo command{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO }; command.commandPool = commandPool_; command.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY; command.commandBufferCount = 1;
+        Check(vkAllocateCommandBuffers(device_, &command, &command_), "allocate commands");
+        VkFenceCreateInfo fence{ VK_STRUCTURE_TYPE_FENCE_CREATE_INFO }; Check(vkCreateFence(device_, &fence, nullptr, &fence_), "create fence");
+        parameters_ = Allocate(sizeof(Parameters), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, true);
+        CreatePipelines();
+        std::cout << "Hardware ray tracing active: " << deviceName_ << " (Vulkan Ray Query)\n";
+    }
+    Buffer Allocate(VkDeviceSize size, VkBufferUsageFlags usage, bool host = false) {
+        Buffer b; b.size = size;
+        VkBufferCreateInfo create{ VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO }; create.size = size; create.usage = usage;
+        Check(vkCreateBuffer(device_, &create, nullptr, &b.handle), "create buffer");
+        try {
+            VkMemoryRequirements requirements; vkGetBufferMemoryRequirements(device_, b.handle, &requirements); b.allocation = requirements.size;
+            VkPhysicalDeviceMemoryProperties memory; vkGetPhysicalDeviceMemoryProperties(physical_, &memory);
+            VkMemoryPropertyFlags required = host ? VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT : VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+            uint32_t type = UINT32_MAX;
+            for (uint32_t i = 0; i < memory.memoryTypeCount; ++i)if ((requirements.memoryTypeBits & (1u << i)) && (memory.memoryTypes[i].propertyFlags & required) == required) {
+                if (type == UINT32_MAX)type = i;
+                if (memory.memoryTypes[i].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) { type = i; break; }
+            }
+            if (type == UINT32_MAX)throw std::runtime_error("No suitable Vulkan memory type");
+            VkMemoryAllocateFlagsInfo flags{ VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO }; flags.flags = (usage & VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT) ? VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT : 0;
+            VkMemoryAllocateInfo allocation{ VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO }; allocation.pNext = &flags; allocation.allocationSize = requirements.size; allocation.memoryTypeIndex = type;
+            Check(vkAllocateMemory(device_, &allocation, nullptr, &b.memory), "allocate GPU memory"); Check(vkBindBufferMemory(device_, b.handle, b.memory, 0), "bind GPU memory");
+            if (host)Check(vkMapMemory(device_, b.memory, 0, size, 0, &b.mapped), "map upload buffer");
+        }
+        catch (...) { Release(b); throw; }
+        return b;
+    }
+    void Release(Buffer& b) {
+        if (b.mapped)vkUnmapMemory(device_, b.memory);
+        if (b.handle)vkDestroyBuffer(device_, b.handle, nullptr);
+        if (b.memory)vkFreeMemory(device_, b.memory, nullptr); b = {};
+    }
+    void Release(Structure& s) { if (s.handle)destroyAS_(device_, s.handle, nullptr); Release(s.storage); s = {}; }
+    VkDeviceAddress Address(const Buffer& b) const {
+        VkBufferDeviceAddressInfo info{ VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO }; info.buffer = b.handle; return vkGetBufferDeviceAddress(device_, &info);
+    }
+    void Wait() { if (pending_) { Check(vkWaitForFences(device_, 1, &fence_, VK_TRUE, UINT64_MAX), "wait GPU"); pending_ = false; } }
+    void Begin() {
+        Wait(); Check(vkResetFences(device_, 1, &fence_), "reset fence"); Check(vkResetCommandBuffer(command_, 0), "reset commands");
+        VkCommandBufferBeginInfo begin{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO }; begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT; Check(vkBeginCommandBuffer(command_, &begin), "begin commands");
+    }
+    void Finish() {
+        Check(vkEndCommandBuffer(command_), "end commands"); VkSubmitInfo submit{ VK_STRUCTURE_TYPE_SUBMIT_INFO }; submit.commandBufferCount = 1; submit.pCommandBuffers = &command_;
+        Check(vkQueueSubmit(queue_, 1, &submit, fence_), "submit commands"); pending_ = true; Wait();
+    }
+    void Barrier(VkPipelineStageFlags from, VkAccessFlags source, VkPipelineStageFlags to, VkAccessFlags destination) {
+        VkMemoryBarrier barrier{ VK_STRUCTURE_TYPE_MEMORY_BARRIER }; barrier.srcAccessMask = source; barrier.dstAccessMask = destination;
+        vkCmdPipelineBarrier(command_, from, to, 0, 1, &barrier, 0, nullptr, 0, nullptr);
+    }
+    void Build(Structure& structure, const VkAccelerationStructureGeometryKHR& geometry, uint32_t count, bool top, bool update, bool recording = false) {
+        VkAccelerationStructureBuildGeometryInfoKHR build{ VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR };
+        build.type = top ? VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR : VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
+        build.flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR | VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR;
+        build.mode = update ? VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR : VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
+        build.geometryCount = 1; build.pGeometries = &geometry;
+        VkAccelerationStructureBuildSizesInfoKHR sizes{ VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR };
+        getSizes_(device_, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &build, &count, &sizes);
+        if (!update) {
+            Release(structure); structure.storage = Allocate(sizes.accelerationStructureSize, VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT);
+            VkAccelerationStructureCreateInfoKHR create{ VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR }; create.type = build.type; create.buffer = structure.storage.handle; create.size = sizes.accelerationStructureSize;
+            Check(createAS_(device_, &create, nullptr, &structure.handle), "create acceleration structure");
+            VkAccelerationStructureDeviceAddressInfoKHR info{ VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR }; info.accelerationStructure = structure.handle; structure.address = getASAddress_(device_, &info);
+        }
+        VkDeviceSize needed = std::max(sizes.buildScratchSize, sizes.updateScratchSize) + scratchAlignment_;
+        if (scratch_.size < needed) { Release(scratch_); scratch_ = Allocate(needed, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT); }
+        build.srcAccelerationStructure = update ? structure.handle : VK_NULL_HANDLE; build.dstAccelerationStructure = structure.handle;
+        build.scratchData.deviceAddress = (Address(scratch_) + scratchAlignment_ - 1) & ~(VkDeviceAddress(scratchAlignment_) - 1);
+        VkAccelerationStructureBuildRangeInfoKHR range{}; range.primitiveCount = count; const auto* rangePointer = &range;
+        if (!recording)Begin();
+        Barrier(VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR | VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR | VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR);
+        buildAS_(command_, 1, &build, &rangePointer);
+        Barrier(VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR);
+        if (!recording)Finish();
+    }
+    void CreatePipelines() {
+        std::array<VkDescriptorSetLayoutBinding, 7> bindings{};
+        for (uint32_t i = 0; i < bindings.size(); ++i)bindings[i] = { i,i == 0 ? VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR : i == 6 ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : i == 3 ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr };
+        VkDescriptorSetLayoutCreateInfo layout{ VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO }; layout.bindingCount = static_cast<uint32_t>(bindings.size()); layout.pBindings = bindings.data();
+        Check(vkCreateDescriptorSetLayout(device_, &layout, nullptr, &descriptorLayout_), "create descriptor layout");
+        VkPipelineLayoutCreateInfo pipelineLayout{ VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO }; pipelineLayout.setLayoutCount = 1; pipelineLayout.pSetLayouts = &descriptorLayout_;
+        Check(vkCreatePipelineLayout(device_, &pipelineLayout, nullptr, &pipelineLayout_), "create pipeline layout");
+        VkDescriptorPoolSize sizes[] = { {VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR,1},{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,4},{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,1},{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,1} };
+        VkDescriptorPoolCreateInfo pool{ VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO }; pool.maxSets = 1; pool.poolSizeCount = 4; pool.pPoolSizes = sizes;
+        Check(vkCreateDescriptorPool(device_, &pool, nullptr, &descriptorPool_), "create descriptors");
+        VkDescriptorSetAllocateInfo allocate{ VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO }; allocate.descriptorPool = descriptorPool_; allocate.descriptorSetCount = 1; allocate.pSetLayouts = &descriptorLayout_;
+        Check(vkAllocateDescriptorSets(device_, &allocate, &descriptorSet_), "allocate descriptors");
+
+        std::error_code cacheError;
+        const auto cachePath = std::filesystem::temp_directory_path(cacheError) / "3DGameEngine-Reflections.pipelinecache";
+        std::vector<char> cached;
+        if (!cacheError) {
+            std::ifstream cache(cachePath, std::ios::binary | std::ios::ate);
+            if (cache) { auto size = cache.tellg(); if (size > 0 && size < 64 * 1024 * 1024) { cached.resize(static_cast<size_t>(size)); cache.seekg(0); if (!cache.read(cached.data(), cached.size()))cached.clear(); } }
+        }
+        VkPipelineCacheCreateInfo cacheInfo{ VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO }; cacheInfo.initialDataSize = cached.size(); cacheInfo.pInitialData = cached.data();
+        auto cacheResult = vkCreatePipelineCache(device_, &cacheInfo, nullptr, &pipelineCache_);
+        if (cacheResult != VK_SUCCESS) { cacheInfo.initialDataSize = 0; cacheInfo.pInitialData = nullptr; Check(vkCreatePipelineCache(device_, &cacheInfo, nullptr, &pipelineCache_), "create pipeline cache"); }
+        if(!cacheError)pipelineCachePath_=cachePath;
+    }
+    void EnsurePipelines(bool basic,bool transmission,bool classic){
+        const std::array<const char*,7> shaderNames{"RayReflection.spv","RayIndirect.spv","RayTransmission.spv","RayReflectionBasic.spv","RayIndirectBasic.spv","RayReflectionClassic.spv","RayIndirectClassic.spv"};bool created=false;
+        for(int pass=0;pass<(transmission&&!basic?3:2);++pass){int i=(classic?5:basic?3:0)+pass;if(pipelines_[i])continue;created=true;
+            auto shaderFile=shaderPath_/shaderNames[i];
+            if(!std::filesystem::exists(shaderFile)){std::array<wchar_t,32768> module{};auto length=GetModuleFileNameW(nullptr,module.data(),static_cast<DWORD>(module.size()));if(length&&length<module.size())shaderFile=std::filesystem::path(std::wstring(module.data(),length)).parent_path()/"Assets"/"Shaders"/shaderNames[i];}
+            const auto path=shaderFile.string();
+            std::ifstream file(path, std::ios::binary | std::ios::ate); if (!file)throw std::runtime_error("Missing hardware shader: " + path);
+            auto size = static_cast<size_t>(file.tellg()); if (!size || size % 4 || size > 16 * 1024 * 1024)throw std::runtime_error("Invalid SPIR-V: " + path);
+            std::vector<uint32_t> code(size / 4); file.seekg(0); file.read(reinterpret_cast<char*>(code.data()), size); if (!file)throw std::runtime_error("Cannot read " + path);
+            VkShaderModuleCreateInfo moduleInfo{ VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO }; moduleInfo.codeSize = size; moduleInfo.pCode = code.data();
+            VkShaderModule module; Check(vkCreateShaderModule(device_, &moduleInfo, nullptr, &module), "create ray query shader");
+            VkComputePipelineCreateInfo pipeline{ VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO }; pipeline.layout = pipelineLayout_; pipeline.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+            pipeline.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT; pipeline.stage.module = module; pipeline.stage.pName = "main";
+            auto result = vkCreateComputePipelines(device_, pipelineCache_, 1, &pipeline, nullptr, &pipelines_[i]); vkDestroyShaderModule(device_, module, nullptr); Check(result, "create ray query pipeline");
+        }
+        size_t cacheSize = 0;
+        if (created&&!pipelineCachePath_.empty() && vkGetPipelineCacheData(device_, pipelineCache_, &cacheSize, nullptr) == VK_SUCCESS && cacheSize < 64 * 1024 * 1024) {
+            std::vector<char> bytes(cacheSize);
+            if (vkGetPipelineCacheData(device_, pipelineCache_, &cacheSize, bytes.data()) == VK_SUCCESS) { std::ofstream file(pipelineCachePath_, std::ios::binary); file.write(bytes.data(), cacheSize); }
+        }
+    }
+    void UpdateDescriptors() {
+        VkWriteDescriptorSetAccelerationStructureKHR acceleration{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR }; acceleration.accelerationStructureCount = 1; acceleration.pAccelerationStructures = &top_.handle;
+        std::array<VkWriteDescriptorSet, 7> writes{};
+        const Buffer* buffers[] = { &triangles_,&instanceData_,nullptr,&textureData_,&history_[0],&parameters_ };
+        std::array<VkDescriptorBufferInfo, 6> infos{};
+        VkDescriptorImageInfo image{ VK_NULL_HANDLE,outputView_,VK_IMAGE_LAYOUT_GENERAL };
+        for (uint32_t i = 0; i < writes.size(); ++i) {
+            auto& w = writes[i]; w.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET; w.dstSet = descriptorSet_; w.dstBinding = i; w.descriptorCount = 1;
+            w.descriptorType = i == 0 ? VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR : i == 6 ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : i == 3 ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+            if (!i)w.pNext = &acceleration;
+            else if (i == 3)w.pImageInfo = &image;
+            else { infos[i - 1] = { buffers[i - 1]->handle,0,buffers[i - 1]->size }; w.pBufferInfo = &infos[i - 1]; }
+        }
+        vkUpdateDescriptorSets(device_, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
+    }
+    void Semaphore(VkSemaphore& vkSemaphore, GLuint& glSemaphore) {
+        VkExportSemaphoreCreateInfo exportInfo{ VK_STRUCTURE_TYPE_EXPORT_SEMAPHORE_CREATE_INFO }; exportInfo.handleTypes = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_WIN32_BIT;
+        VkSemaphoreCreateInfo create{ VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO }; create.pNext = &exportInfo; Check(vkCreateSemaphore(device_, &create, nullptr, &vkSemaphore), "create shared semaphore");
+        VkSemaphoreGetWin32HandleInfoKHR info{ VK_STRUCTURE_TYPE_SEMAPHORE_GET_WIN32_HANDLE_INFO_KHR }; info.semaphore = vkSemaphore; info.handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_WIN32_BIT;
+        HANDLE handle = nullptr; Check(getSemaphoreHandle_(device_, &info, &handle), "export semaphore");
+        sharedHandles_.push_back(handle);
+        glGenSemaphores_(1, &glSemaphore); glImportSemaphore_(glSemaphore, 0x9587, handle);
+    }
+    void ReleaseOutput() {
+        if (sharedTexture_)glDeleteTextures(1, &sharedTexture_);
+
+        if (sharedMemory_)glDeleteMemory_(1, &sharedMemory_);
+        if (glVkReady_)glDeleteSemaphores_(1, &glVkReady_);
+        if (glGlReady_)glDeleteSemaphores_(1, &glGlReady_);
+        if (vkReady_)vkDestroySemaphore(device_, vkReady_, nullptr);
+        if (glReady_)vkDestroySemaphore(device_, glReady_, nullptr);
+        sharedTexture_ = sharedMemory_ = glVkReady_ = glGlReady_ = 0; vkReady_ = glReady_ = VK_NULL_HANDLE;
+        if (outputView_)vkDestroyImageView(device_, outputView_, nullptr);
+        if (outputImage_)vkDestroyImage(device_, outputImage_, nullptr);
+        if (outputMemory_)vkFreeMemory(device_, outputMemory_, nullptr);
+        for (auto handle : sharedHandles_)CloseHandle(handle);
+        sharedHandles_.clear();
+        outputView_ = VK_NULL_HANDLE; outputImage_ = VK_NULL_HANDLE; outputMemory_ = VK_NULL_HANDLE; handedOff_ = false;
+    }
+    void Resize(int width, int height) {
+        if (width == width_ && height == height_)return;
+        
+        glFinish(); Check(vkDeviceWaitIdle(device_), "resize hardware targets"); ReleaseOutput();
+        for (auto& b : history_) { Release(b); b = Allocate(16, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT); }
+        VkExternalMemoryImageCreateInfo external{ VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO }; external.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT;
+        VkImageCreateInfo create{ VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO }; create.pNext = &external; create.imageType = VK_IMAGE_TYPE_2D;
+        create.format = VK_FORMAT_R32G32B32A32_SFLOAT; create.extent = { static_cast<uint32_t>(width),static_cast<uint32_t>(height),1 };
+        create.mipLevels = 1; create.arrayLayers = 13; create.samples = VK_SAMPLE_COUNT_1_BIT; create.tiling = VK_IMAGE_TILING_OPTIMAL;
+        create.usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+        Check(vkCreateImage(device_, &create, nullptr, &outputImage_), "create shared image");
+        VkMemoryRequirements requirements; vkGetImageMemoryRequirements(device_, outputImage_, &requirements);
+        VkPhysicalDeviceMemoryProperties properties; vkGetPhysicalDeviceMemoryProperties(physical_, &properties);
+        uint32_t memoryType = UINT32_MAX;
+        for (uint32_t i = 0; i < properties.memoryTypeCount; ++i)if ((requirements.memoryTypeBits & (1u << i)) && (properties.memoryTypes[i].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)) { memoryType = i; break; }
+        if (memoryType == UINT32_MAX)throw std::runtime_error("No shared image memory type");
+        VkMemoryDedicatedAllocateInfo dedicated{ VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO }; dedicated.image = outputImage_;
+        VkExportMemoryAllocateInfo exportInfo{ VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO }; exportInfo.handleTypes = external.handleTypes; exportInfo.pNext = &dedicated;
+        VkMemoryAllocateInfo allocate{ VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO }; allocate.pNext = &exportInfo; allocate.allocationSize = requirements.size; allocate.memoryTypeIndex = memoryType;
+        Check(vkAllocateMemory(device_, &allocate, nullptr, &outputMemory_), "allocate shared image");
+        Check(vkBindImageMemory(device_, outputImage_, outputMemory_, 0), "bind shared image");
+        VkImageViewCreateInfo view{ VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO }; view.image = outputImage_; view.viewType = VK_IMAGE_VIEW_TYPE_2D_ARRAY; view.format = create.format; view.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,13 };
+        Check(vkCreateImageView(device_, &view, nullptr, &outputView_), "create shared image view");
+        VkMemoryGetWin32HandleInfoKHR info{ VK_STRUCTURE_TYPE_MEMORY_GET_WIN32_HANDLE_INFO_KHR }; info.memory = outputMemory_; info.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT;
+        HANDLE handle = nullptr; Check(getMemoryHandle_(device_, &info, &handle), "export frame memory");
+        glCreateMemory_(1, &sharedMemory_); GLint isDedicated = GL_TRUE; glMemoryParameter_(sharedMemory_, 0x9581, &isDedicated);
+        sharedHandles_.push_back(handle);
+        glImportMemory_(sharedMemory_, requirements.size, 0x9587, handle);
+        glGenTextures(1, &sharedTexture_); glBindTexture(0x8C1A, sharedTexture_);
+        glTexParameteri(0x8C1A, 0x9580, 0x9584);
+        glStorageMemory_(0x8C1A, 1, 0x8814, width, height, 13, sharedMemory_, 0);
+        glTexParameteri(0x8C1A, GL_TEXTURE_MIN_FILTER, GL_NEAREST); glTexParameteri(0x8C1A, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        Semaphore(vkReady_, glVkReady_); Semaphore(glReady_, glGlReady_);
+        if (glGetError() != GL_NO_ERROR)throw std::runtime_error("OpenGL/Vulkan image import failed");
+        glFinish();
+        width_ = width; height_ = height; historyIndex_ = 0;
+    }
+    VkInstance instance_ = VK_NULL_HANDLE;
+    VkPhysicalDevice physical_ = VK_NULL_HANDLE;
+    VkDevice device_ = VK_NULL_HANDLE;
+    VkQueue queue_ = VK_NULL_HANDLE;
+    uint32_t family_ = 0, scratchAlignment_ = 256, instanceCount_ = 0;
+    VkDeviceSize storageLimit_ = 0;
+    VkCommandPool commandPool_ = VK_NULL_HANDLE;
+    VkCommandBuffer command_ = VK_NULL_HANDLE;
+    VkFence fence_ = VK_NULL_HANDLE;
+    VkDescriptorSetLayout descriptorLayout_ = VK_NULL_HANDLE;
+    VkPipelineLayout pipelineLayout_ = VK_NULL_HANDLE;
+    VkPipelineCache pipelineCache_ = VK_NULL_HANDLE;
+    VkDescriptorPool descriptorPool_ = VK_NULL_HANDLE;
+    VkDescriptorSet descriptorSet_ = VK_NULL_HANDLE;
+    std::filesystem::path pipelineCachePath_;std::array<VkPipeline, 7> pipelines_{};
+    std::map<int, Mesh> meshes_;
+    Structure top_;
+    Buffer textureData_,triangles_, instances_, instanceData_, scratch_, parameters_, history_[2];
+    VkImage outputImage_ = VK_NULL_HANDLE;
+    VkImageView outputView_ = VK_NULL_HANDLE;
+    VkDeviceMemory outputMemory_ = VK_NULL_HANDLE;
+    int width_ = 0, height_ = 0, historyIndex_ = 0;
+    bool pending_ = false, handedOff_ = false;
+    std::string deviceName_;
+    std::filesystem::path shaderPath_;
+    bool dedicated_=false;
+    std::vector<VkAccelerationStructureInstanceKHR> previousInstances_;bool topGeometryChanged_=false;
+    std::map<int,std::vector<glm::vec4>> geometryCache_;
+    std::vector<HANDLE> sharedHandles_;
+    GLuint sharedTexture_ = 0, sharedMemory_ = 0, glVkReady_ = 0, glGlReady_ = 0;
+    VkSemaphore vkReady_ = VK_NULL_HANDLE, glReady_ = VK_NULL_HANDLE;
+    PFN_vkCreateAccelerationStructureKHR createAS_ = nullptr;
+    PFN_vkDestroyAccelerationStructureKHR destroyAS_ = nullptr;
+    PFN_vkGetAccelerationStructureBuildSizesKHR getSizes_ = nullptr;
+    PFN_vkCmdBuildAccelerationStructuresKHR buildAS_ = nullptr;
+    PFN_vkGetAccelerationStructureDeviceAddressKHR getASAddress_ = nullptr;
+    PFN_vkGetMemoryWin32HandleKHR getMemoryHandle_ = nullptr;
+    PFN_vkGetSemaphoreWin32HandleKHR getSemaphoreHandle_ = nullptr;
+    void(APIENTRY* glCreateMemory_)(GLsizei, GLuint*) = nullptr;
+    void(APIENTRY* glDeleteMemory_)(GLsizei, const GLuint*) = nullptr;
+    void(APIENTRY* glImportMemory_)(GLuint, uint64_t, GLenum, void*) = nullptr;
+    void(APIENTRY* glMemoryParameter_)(GLuint, GLenum, const GLint*) = nullptr;
+    void(APIENTRY* glStorageMemory_)(GLenum, GLsizei, GLenum, GLsizei, GLsizei, GLsizei, GLuint, uint64_t) = nullptr;
+    void(APIENTRY* glGenSemaphores_)(GLsizei, GLuint*) = nullptr;
+    void(APIENTRY* glDeleteSemaphores_)(GLsizei, const GLuint*) = nullptr;
+    void(APIENTRY* glImportSemaphore_)(GLuint, GLenum, void*) = nullptr;
+    void(APIENTRY* glWaitSemaphore_)(GLuint, GLuint, const GLuint*, GLuint, const GLuint*, const GLenum*) = nullptr;
+    void(APIENTRY* glSignalSemaphore_)(GLuint, GLuint, const GLuint*, GLuint, const GLuint*, const GLenum*) = nullptr;
+};
+
+}

@@ -79,6 +79,7 @@ if(WIN32)
     target_link_libraries(3DGameEngineDemo PRIVATE user32)
 endif()
 target_link_libraries(3DGameEngineDemo PRIVATE 3DGameEngine::Engine)
+include(cmake/RayTracing.cmake)
 engine_copy_physx_runtime(3DGameEngineDemo)
 add_custom_command(TARGET 3DGameEngineDemo POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:3DGameEngineDemo>/Licenses"

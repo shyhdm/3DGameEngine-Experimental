@@ -1,5 +1,6 @@
 #pragma once
 #include "Scene/Scene.h"
+#include "Rendering/RayTracing/RayReflections.h"
 #include "Rendering/ShadowMap.h"
 #include "Rendering/EnvironmentLighting.h"
 #include "Rendering/SkyboxRenderer.h"
@@ -19,7 +20,8 @@ namespace engine {
 class SceneRenderer final {
 public:
     SceneRenderer(Scene& scene,const std::filesystem::path& shaderPath)
-        :scene_(scene),shader_(shaderPath,{"Lit","LitBasic","LitBasicPunctual","LitClassic","LitClassicPunctual","Shadow","Wireframe","Scatter","ScatterDepth"}),cube_(Mesh::cube()),plane_(ground()),environment_(shaderPath.parent_path().parent_path()/"Environments"/"kiara_1_dawn.ibl"),skybox_(shaderPath.parent_path()/"Skybox.glsl"),material_(shader_),outline_(shaderPath),subsurface_(shaderPath.parent_path()/"Subsurface.glsl") {
+        :scene_(scene),shader_(shaderPath,{"Lit","LitBasic","LitBasicPunctual","LitClassic","LitClassicPunctual","Shadow","Wireframe","Scatter","ScatterDepth","RayInputs"}),cube_(Mesh::cube()),plane_(ground()),environment_(shaderPath.parent_path().parent_path()/"Environments"/"kiara_1_dawn.ibl"),skybox_(shaderPath.parent_path()/"Skybox.glsl"),material_(shader_),outline_(shaderPath),subsurface_(shaderPath.parent_path()/"Subsurface.glsl") {
+        rayShaderPath_=shaderPath.parent_path();
         environment_.configure(material_);
         material_.set("hasShadowMap",true);material_.set("shadowMap",1);
         material_.set("shadowBias",.0002f);material_.set("shadowStrength",.85f);
@@ -66,11 +68,12 @@ public:
         }
         return matrix;
     }
+    bool rayTracingHardwareActive()const noexcept{return !scene_.renderSettings().wireframe&&scene_.renderSettings().rayTracing&&reflections_&&reflections_->hardwareActive();}
     void render(PhysicsWorld& physics,int width,int height,const Object* preview=nullptr) {
         if (width<=0 || height<=0) return;
         renderWidth_=width;renderHeight_=height;staticBatches_.beginFrame();
         DrawCalls::Scope sceneScope(DrawCalls::Stage::Scene,"Lit");
-        transparentDraws_.clear();scatterDraws_.clear();TransparentState restoreTransparency;glDisable(GL_BLEND);material_.set("hasSceneColor",false);
+        transparentDraws_.clear();scatterDraws_.clear();TransparentState restoreTransparency;glDisable(GL_BLEND);material_.set("hasSceneColor",false);material_.set("hasRayReflections",false);
         if(!scene_.camera()) {
             const auto& background=scene_.renderSettings().background;
             glClearColor(background.x,background.y,background.z,1);
@@ -169,6 +172,27 @@ public:
         }
         shadow_.bindTexture(1);
         if(usesPbr())environment_.bind();
+        if(!settings.rayTracing){rayFailed_=false;if(reflections_)reflections_->resetHistory();}
+        if(settings.rayTracing&&!rayFailed_&&settings.depthTest&&settings.depthWrite) {
+          try {
+            if(!reflections_)reflections_=std::make_unique<RayReflections>(rayShaderPath_);
+            std::vector<RayReflections::Entry> entries;
+            const auto collectRay=[&](const Object& object){if(!object.meshRenderer)return;
+                visitDrawMeshes(object,[&](const Mesh& mesh,const glm::mat4& matrix,const ImportedPart* part,bool){
+                    if(std::abs(glm::determinant(matrix))<0.0000001f)return;
+                    const auto& renderer=*object.meshRenderer;const auto index=part?static_cast<std::size_t>(part-renderer.importedModel->parts.data()):0;
+                    const auto* slot=part&&index<renderer.materialSlots.size()?&renderer.materialSlots[index]:nullptr;
+                    const auto& m=slot?slot->material:part?part->material:renderer.material;
+                    
+                    const auto color=part?(slot?slot->color:part->color)*renderer.color:renderer.color;
+                    const Texture* base=m.images[0]?&materialTextures_.get(m.images[0]):m.texture.empty()?nullptr:&materialTextures_.get(m.texture);
+                    entries.push_back({&mesh,matrix,color,m.metallic,m.roughness,&m,base,RayReflections::materialMaps(m,materialTextures_),slot?slot->surface:renderer.surface});
+                });
+            };
+            for(const auto& object:scene_.objects())collectRay(*object);if(preview)collectRay(*preview);
+            if(reflections_->render(entries,width,height,viewProjection,cameraPosition,direction,radiance,[&]{drawBodies(viewProjection,"RayInputs",cubeStyle,preview);},DrawCalls::Stage::Scene,scenePunctualLights(scene_),settings.lighting().environmentStrength,!usesPbr()))reflections_->bind(material_);
+          }catch(const std::exception& e){rayFailed_=true;std::cerr<<"Ray reflections unavailable: "<<e.what()<<char(10);material_.set("hasRayReflections",false);}
+        }
         drawBodies(viewProjection,"Lit",cubeStyle,preview);
         if(!scatterDraws_.empty()&&settings.depthTest&&settings.depthWrite) {
             subsurface_.apply(width,height,scene_.camera()->projection(float(width)/height),settings.lighting().exposureEV,[&]{
@@ -176,6 +200,7 @@ public:
             });
         }
         drawTransparent(viewProjection,width,height);
+        material_.set("hasRayReflections",false);
         if(scene_.wireframe()) {DrawCalls::Scope debugScope(DrawCalls::Stage::Physics,"Collision","World","CollisionLines");physicsDebug_.Draw(physics,viewProjection);}
         drawSelectionOutline(width,height,preview);staticBatches_.endFrame();
     }
@@ -197,6 +222,7 @@ private:
     EnvironmentLighting environment_;
     SkyboxRenderer skybox_;
     bool usesPbr()const{return scene_.renderSettings().lightingModel==LightingModel::CookTorranceGGX;}
+    bool rayFailed_=false;std::filesystem::path rayShaderPath_;std::unique_ptr<RayReflections> reflections_;
     MaterialTextures materialTextures_;
     TransmissionBuffer transmissionBuffer_;
     struct TransparentDraw {const Object* object;const Mesh* mesh;glm::mat4 matrix;const MaterialSettings* settings;glm::vec3 color;DrawStyle style;std::string_view meshName;float depth;};
@@ -230,7 +256,7 @@ private:
     void drawBodies(const glm::mat4& viewProjection,const std::string& pass,const DrawStyle& style,const Object* preview,ShadowSubset subset=ShadowSubset::All) {
         DrawCalls::Scope passScope(DrawCalls::Stage::Scene,pass);
         bodyDraws_.clear();
-        const bool shadow=pass=="Shadow";
+        const bool shadow=pass=="Shadow",rayInputs=pass=="RayInputs";
         const bool canReorder=shadow||(scene_.renderSettings().depthTest&&scene_.renderSettings().depthWrite);
         const auto collect=[&](const Object& item) {
             if(!item.meshRenderer)return;
@@ -251,11 +277,12 @@ private:
                 if(shadow&&settings.transparent(usesPbr()))return;
                 const bool moving=dynamicShadow(item,mesh,part)||&item==preview||(settings.alphaMode==1&&settings.mappings[0].animation);
                 if(shadow&&subset!=ShadowSubset::All&&(moving!=(subset==ShadowSubset::Dynamic)))return;
-                if(!shadow&&settings.transparent(usesPbr())) {
+                
+                if(!shadow&&!rayInputs&&settings.transparent(usesPbr())) {
                     const auto center=matrix*glm::vec4(mesh.center(),1);const auto camera=scene_.camera()->view()*center;
                     transparentDraws_.push_back({&item,&mesh,matrix,&settings,color,drawStyle,meshName,-camera.z});return;
                 }
-                const bool scatter=!shadow&&usesPbr()&&settings.volumeScatter>0&&settings.thickness>0&&!settings.unlit&&settings.metallic<1;
+                const bool scatter=!shadow&&!rayInputs&&usesPbr()&&settings.volumeScatter>0&&settings.thickness>0&&!settings.unlit&&settings.metallic<1;
                 const bool animated=part&&data&&data->animation&&renderer.pose()->animatedParts[slotIndex];
                 bodyDraws_.push_back({&item,&mesh,matrix,&settings,color,drawStyle,meshName,canReorder&&!scatter&&!animated&&!mesh.skinned()});
             },shadow);
@@ -266,7 +293,7 @@ private:
             const auto& settings=*draw.settings;
             DrawCalls::Scope scope(std::nullopt,{},batch?sources:std::string_view(draw.object->name),draw.meshName,draw.object->id());
             if(!shadow||settings.alphaMode==1)materialTextures_.apply(material_,settings,draw.color,usesPbr());else material_.set("alphaMode",0);
-            if(!shadow&&usesPbr()&&settings.volumeScatter>0&&settings.thickness>0&&!settings.unlit&&settings.metallic<1) {
+            if(!shadow&&!rayInputs&&usesPbr()&&settings.volumeScatter>0&&settings.thickness>0&&!settings.unlit&&settings.metallic<1) {
                 material_.set("thicknessScale",std::max({glm::length(glm::vec3(draw.matrix[0])),glm::length(glm::vec3(draw.matrix[1])),glm::length(glm::vec3(draw.matrix[2]))}));
                 captureScatterThickness(*draw.mesh,draw.matrix,viewProjection,draw.style);
                 scatterDraws_.push_back({draw.object,draw.mesh,draw.matrix,draw.settings,draw.color,draw.style,draw.meshName,0});

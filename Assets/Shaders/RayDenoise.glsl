@@ -1,0 +1,124 @@
+#if defined(PASS_TEMPORALOPAQUE)
+#define PASS_TEMPORAL 1
+#define NO_TRANSMISSION 1
+#elif defined(PASS_FILTEROPAQUE)
+#define PASS_FILTER 1
+#define NO_TRANSMISSION 1
+#endif
+#if defined(VERTEX_SHADER)
+void main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(p*2.0-1.0,0,1);}
+#endif
+#if defined(FRAGMENT_SHADER)
+// Temporal moments and a-trous filtering adapted from RobotTraining_Physx.
+uniform sampler2DArray surfaces,history,momentsImage,colorImage;
+uniform mat4 previousVP;
+uniform vec2 viewport;
+uniform bool historyValid,cameraMoving,geometryMoving;
+uniform int stepWidth,guideBank,momentOffset;
+uniform bool firstPass;
+layout(location=0) out vec4 reflected;
+layout(location=1) out vec4 lighting;
+layout(location=2) out vec4 transmitted;
+float luminance(vec3 c){return dot(c,vec3(.2126,.7152,.0722));}
+vec4 guide(ivec2 p,int layer){int actual=layer<3?layer+guideBank*6:layer==10||layer==11?(1-guideBank)*6+layer-10:layer;return texelFetch(surfaces,ivec3(p,actual),0);}
+bool compatible(ivec2 p,ivec2 q){vec4 a=guide(p,0),b=guide(q,0);vec4 n=guide(p,1),m=guide(q,1);return b.a>0.0&&dot(guide(p,2).xyz,guide(q,2).xyz)>.95&&dot(n.xyz,m.xyz)>.85&&abs(n.w-m.w)<.1;}
+float toleranceAt(vec3 position){return max(length(dFdx(position))+length(dFdy(position)),.0001);}
+#if defined(PASS_TEMPORAL)
+layout(location=3) out vec4 reflectedMoments;
+layout(location=4) out vec4 lightingMoments;
+layout(location=5) out vec4 transmittedMoments;
+vec4 accumulate(ivec2 p,int layer,out vec4 moments){
+    vec4 current=guide(p,layer+3),position=guide(p,0),normal=guide(p,1);float l=luminance(current.rgb);vec2 m=vec2(l,l*l);float age=1.0;
+    moments=vec4(m,0,age);if(position.a<=0.0||((layer==0||layer==2)&&current.a<=0.0))return current;
+    vec4 projected=previousVP*vec4(position.xyz,1);vec2 uv=projected.xy/max(projected.w,1e-20)*.5+.5;
+    vec3 oldColor=vec3(0);vec2 oldMoments=vec2(0);float count=0.0,total=0.0;
+    float tolerance=toleranceAt(position.xyz);
+    if(historyValid&&projected.w>0.0&&all(greaterThanEqual(uv,vec2(0)))&&all(lessThan(uv,vec2(1)))){
+        vec2 qf=uv*viewport-.5,blend=fract(qf);ivec2 base=ivec2(floor(qf));
+        for(int y=0;y<2;++y)for(int x=0;x<2;++x){ivec2 q=base+ivec2(x,y);if(any(lessThan(q,ivec2(0)))||any(greaterThanEqual(q,ivec2(viewport))))continue;
+            vec4 oldPosition=guide(q,10),oldNormal=guide(q,11),old=texelFetch(history,ivec3(q,layer),0);
+            if(oldPosition.a<=0.0||distance(oldPosition.xyz,position.xyz)>tolerance*2.5||dot(oldNormal.xyz,normal.xyz)<.9||abs(oldNormal.w-normal.w)>.1||((layer==0||layer==2)&&old.a<=0.0))continue;
+            float w=(x==0?1.0-blend.x:blend.x)*(y==0?1.0-blend.y:blend.y);vec4 hm=texelFetch(history,ivec3(q,layer+3),0);
+            oldColor+=old.rgb*w;oldMoments+=hm.xy*w;count+=hm.w*w;total+=w;
+        }
+    }
+    if(total>.05){
+        oldColor/=total;oldMoments/=total;count/=total;
+        if(cameraMoving||geometryMoving){
+        vec3 mean=vec3(0),square=vec3(0);float samples=0.0;
+        for(int y=-1;y<=1;++y)for(int x=-1;x<=1;++x){ivec2 q=clamp(p+ivec2(x,y),ivec2(0),ivec2(viewport)-1);if(!compatible(p,q))continue;vec3 c=guide(q,layer+3).rgb;mean+=c;square+=c*c;samples+=1.0;}
+        mean/=max(samples,1.0);vec3 deviation=sqrt(max(square/max(samples,1.0)-mean*mean,vec3(0)));vec3 extent=max(deviation*2.5,abs(mean)*.15+vec3(.02));
+        oldColor=clamp(oldColor,mean-extent,mean+extent);
+        }
+        float motion=length(uv*viewport-(vec2(p)+.5));float limit=mix(geometryMoving?16.0:48.0,8.0,clamp(motion*.1,0.0,1.0));age=min(count+1.0,limit);
+        current.rgb=mix(oldColor,current.rgb,1.0/age);m=mix(oldMoments,m,max(1.0/age,.1));
+    }
+    moments=vec4(m,max(m.y-m.x*m.x,0.0)/age,age);return current;
+}
+void main(){ivec2 p=ivec2(gl_FragCoord.xy);reflected=accumulate(p,0,reflectedMoments);lighting=accumulate(p,1,lightingMoments);
+#if !defined(NO_TRANSMISSION)
+transmitted=accumulate(p,2,transmittedMoments);
+#endif
+}
+#elif defined(PASS_FILTER)
+void main(){
+    ivec2 p=ivec2(gl_FragCoord.xy);
+    reflected=texelFetch(colorImage,ivec3(p,0),0);
+    lighting=texelFetch(colorImage,ivec3(p,1),0);
+#if defined(NO_TRANSMISSION)
+    transmitted=vec4(0);
+#else
+    transmitted=texelFetch(colorImage,ivec3(p,2),0);
+#endif
+    vec4 position=guide(p,0),normal=guide(p,1);float tolerance=toleranceAt(position.xyz);
+    if(position.a<=0.0)return;
+    bool filterReflection=reflected.a>0.0&&normal.w>.045&&!(normal.w<.12&&stepWidth>1);
+#if defined(NO_TRANSMISSION)
+    const bool filterTransmission=false;
+#else
+    bool filterTransmission=transmitted.a>0.0&&!(normal.w<.12&&stepWidth>1);
+#endif
+    // All three signals use the same position/normal/roughness tests. Share
+    // neighborhood traversal and guide reads while retaining separate variance.
+    vec3 mean=vec3(0),square=vec3(0);float count=0.0;
+    for(int y=-1;y<=1;++y)for(int x=-1;x<=1;++x){
+        ivec2 q=clamp(p+ivec2(x,y),ivec2(0),ivec2(viewport)-1);
+        if(!compatible(p,q))continue;
+        vec3 value=vec3(filterReflection?luminance(texelFetch(colorImage,ivec3(q,0),0).rgb):0.0,
+                        luminance(texelFetch(colorImage,ivec3(q,1),0).rgb),
+                        filterTransmission?luminance(texelFetch(colorImage,ivec3(q,2),0).rgb):0.0);
+        mean+=value;square+=value*value;count+=1.0;
+    }
+    mean/=max(count,1.0);vec3 spatial=max(square/max(count,1.0)-mean*mean,vec3(0));
+    vec4 mr=texelFetch(momentsImage,ivec3(p,momentOffset),0),ml=texelFetch(momentsImage,ivec3(p,momentOffset+1),0);
+#if defined(NO_TRANSMISSION)
+    vec4 mt=vec4(0);
+#else
+    vec4 mt=texelFetch(momentsImage,ivec3(p,momentOffset+2),0);
+#endif
+    vec3 variance=max(vec3(mr.z,ml.z,mt.z),spatial*(firstPass?min(vec3(1),4.0/max(vec3(mr.w,ml.w,mt.w),vec3(1))):vec3(.25)));
+    vec3 sigma=4.0*sqrt(variance+vec3(1e-6))+vec3(.01);
+    vec3 centerLuminance=vec3(luminance(reflected.rgb),luminance(lighting.rgb),luminance(transmitted.rgb));
+    vec3 sumReflection=vec3(0),sumLighting=vec3(0),sumTransmission=vec3(0),total=vec3(0);
+    float kernel[5]=float[5](1,4,6,4,1);vec3 face=guide(p,2).xyz;
+    for(int y=-2;y<=2;++y)for(int x=-2;x<=2;++x){
+        ivec2 q=clamp(p+ivec2(x,y)*stepWidth,ivec2(0),ivec2(viewport)-1);
+        if(!compatible(p,q))continue;
+        vec3 delta=guide(q,0).xyz-position.xyz;
+        float spatialWeight=kernel[x+2]*kernel[y+2]*pow(max(dot(normal.xyz,guide(q,1).xyz),0.0),64.0);
+        spatialWeight*=exp(-abs(dot(face,delta))/max(tolerance*.5,.0001));
+        vec4 r=filterReflection?texelFetch(colorImage,ivec3(q,0),0):vec4(0);
+        vec4 l=texelFetch(colorImage,ivec3(q,1),0);
+        vec4 t=filterTransmission?texelFetch(colorImage,ivec3(q,2),0):vec4(0);
+        vec3 weight=spatialWeight*exp(-abs(centerLuminance-vec3(luminance(r.rgb),luminance(l.rgb),luminance(t.rgb)))/sigma);
+        if(!filterReflection||r.a<=0.0)weight.x=0.0;
+        if(!filterTransmission||t.a<=0.0)weight.z=0.0;
+        sumReflection+=r.rgb*weight.x;sumLighting+=l.rgb*weight.y;sumTransmission+=t.rgb*weight.z;total+=weight;
+    }
+    if(filterReflection&&total.x>0.0)reflected.rgb=sumReflection/total.x;
+    if(total.y>0.0)lighting.rgb=sumLighting/total.y;
+    if(filterTransmission&&total.z>0.0)transmitted.rgb=sumTransmission/total.z;
+    // Validity and the current shadow bitmask remain unchanged.
+}
+#endif
+#endif
