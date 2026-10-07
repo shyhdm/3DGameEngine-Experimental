@@ -38,7 +38,7 @@ public:
     PrefabPreviewRenderer(const PrefabPreviewRenderer&)=delete;
     PrefabPreviewRenderer& operator=(const PrefabPreviewRenderer&)=delete;
     void setModel(const Prefab& prefab) {
-        reflections_.reset();rayFailed_=false;
+        if(reflections_)reflections_->resetHistory();rayFailed_=false;
         auto data=prefab.imported?*prefab.imported:ModelBuilder::Create(prefab.model);
         parts_=data.parts;animationPose_=data.animation?std::make_shared<AnimationPose>(prefab.imported):nullptr;animationSettings_={};collisionPreview_.reset();
         tickAnimation(0);
@@ -65,7 +65,7 @@ public:
     }
     AnimationPose* animationPose(){return animationPose_.get();}
     AnimatorSettings& animationSettings(){return animationSettings_;}
-    GLuint render(const Prefab& prefab,int width,int height,float yaw,float pitch,float zoom,LightingModel lighting=LightingModel::CookTorranceGGX,float exposureEV=0.76f,float environmentStrength=0.60f,bool showGround=true,bool wireframe=false,bool showCollision=false,bool allowCollisionChanges=true,bool collisionOnly=false,bool rayTracing=false) {
+    GLuint render(const Prefab& prefab,int width,int height,float yaw,float pitch,float zoom,LightingModel lighting=LightingModel::CookTorranceGGX,float exposureEV=0.76f,float environmentStrength=0.60f,bool showGround=true,bool wireframe=false,bool showCollision=false,bool allowCollisionChanges=true,bool collisionOnly=false,bool rayTracing=false,const RayTracingSettings& rayParameters={}) {
         if(!mesh_) setModel(prefab);
         const bool pbr=lighting==LightingModel::CookTorranceGGX;
         if(pbr_!=pbr)materialTextures_.apply(floorMaterial_,floorSettings_,glm::vec3(1),pbr);
@@ -129,7 +129,7 @@ public:
                 if(reflections_->render(entries,width_,height_,vp,camera.position,light,glm::vec3(1),[&]{
                     if(showGround)graphics_.DrawMesh(floor_,floorMaterial_,floorModel,vp,"RayInputs",groundStyle);
                     drawModel(prefab,vp,"RayInputs",objectStyle);
-                },DrawCalls::Stage::Preview,lights,environmentStrength,!pbr_)){reflections_->bind(material_);reflections_->bind(floorMaterial_);}
+                },DrawCalls::Stage::Preview,lights,environmentStrength,!pbr_,0.f,rayParameters)){reflections_->bind(material_);reflections_->bind(floorMaterial_);}
             }catch(const std::exception& e){rayFailed_=true;material_.set("hasRayReflections",false);floorMaterial_.set("hasRayReflections",false);std::cerr<<"Preview ray reflections unavailable: "<<e.what()<<'\n';}
         }
         glPolygonMode(GL_FRONT_AND_BACK,wireframe?GL_LINE:GL_FILL);

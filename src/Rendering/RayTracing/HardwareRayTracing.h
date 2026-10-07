@@ -18,6 +18,8 @@
 #include <memory>
 #include <cstring>
 #include <stdexcept>
+#include <future>
+#include <chrono>
 
 namespace engine {
 class HardwareRayTracing {
@@ -48,6 +50,7 @@ public:
         catch (const std::exception& e) { std::cerr << "Hardware ray tracing unavailable: " << e.what() << '\n'; return {}; }
     }
     ~HardwareRayTracing() {
+        if(pipelineBuild_.valid())try{pipelineBuild_.get();}catch(const std::exception& e){std::cerr<<"Ray shader preparation failed: "<<e.what()<<'\n';}
         if (device_) {
             glFinish(); vkDeviceWaitIdle(device_);
             ReleaseOutput();
@@ -102,9 +105,22 @@ public:
     }
     void SetTextures(const std::vector<glm::uvec4>& texels){Wait();if(texels.size()*sizeof(glm::uvec4)>storageLimit_)throw std::runtime_error("Ray textures exceed Vulkan storage limits");Release(textureData_);textureData_=Allocate(texels.size()*sizeof(glm::uvec4),VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,true);std::memcpy(textureData_.mapped,texels.data(),static_cast<size_t>(textureData_.size));}
     void SetTextureHeader(const glm::uvec4* data,std::size_t count){Wait();if(textureData_.mapped&&count*sizeof(glm::uvec4)<=textureData_.size)std::memcpy(textureData_.mapped,data,count*sizeof(glm::uvec4));}
+    // Vulkan pipeline compilation does not need the OpenGL context. Keep the
+    // editor responsive while the driver prepares a newly used material path.
+    bool Prepare(bool basic,bool transmission,bool classic,bool soft){
+        if(pipelineBuild_.valid()){
+            if(pipelineBuild_.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return false;
+            pipelineBuild_.get();
+        }
+        bool ready=true;for(int pass=0;pass<(transmission&&!basic?3:2);++pass)ready&=bool(pipelines_[(classic?5:basic?3:0)+pass]);if(soft)ready&=bool(pipelines_[7]);
+        if(ready)return true;
+        pipelineBuild_=std::async(std::launch::async,[this,basic,transmission,classic,soft]{EnsurePipelines(basic,transmission,classic,soft);});return false;
+    }
+    bool preparing()const noexcept{return pipelineBuild_.valid();}
     GLuint Draw(std::vector<glm::vec4> data, const Parameters& parameters) {
         Wait();
-        Resize(parameters.dimensions.x, parameters.dimensions.y);EnsurePipelines(parameters.dimensions.w!=0,parameters.dimensions.z!=0,parameters.timing.w!=0);
+        if(!Prepare(parameters.dimensions.w!=0,parameters.dimensions.z!=0,parameters.timing.w!=0,parameters.eye.w>0))throw std::logic_error("Ray pipelines are not ready.");
+        Resize(parameters.dimensions.x, parameters.dimensions.y,parameters.eye.w>0);
         const uint32_t count = static_cast<uint32_t>(data.size() / 10);
         const bool update = count == instanceCount_ && top_.handle;
         if (count != instanceCount_) {
@@ -140,20 +156,20 @@ public:
         acquire.dstQueueFamilyIndex = handedOff_ ? family_ : VK_QUEUE_FAMILY_IGNORED;
         acquire.dstAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT;
         acquire.oldLayout = handedOff_ ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_UNDEFINED; acquire.newLayout = VK_IMAGE_LAYOUT_GENERAL;
-        acquire.image = outputImage_; acquire.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,13 };
+        acquire.image = outputImage_; acquire.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,outputLayers_ };
         vkCmdPipelineBarrier(command_, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &acquire);
         UpdateDescriptors();
         vkCmdBindDescriptorSets(command_, VK_PIPELINE_BIND_POINT_COMPUTE, pipelineLayout_, 0, 1, &descriptorSet_, 0, nullptr);
         const int passCount=parameters.dimensions.z!=0?3:2;
-        for(int pass=0;pass<passCount;++pass){
+        for(int pass=0;pass<passCount+(parameters.eye.w>0?1:0);++pass){
             if(pass){VkMemoryBarrier order{VK_STRUCTURE_TYPE_MEMORY_BARRIER};order.srcAccessMask=VK_ACCESS_SHADER_WRITE_BIT;order.dstAccessMask=VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT;
                 vkCmdPipelineBarrier(command_,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,1,&order,0,nullptr,0,nullptr);}
-            vkCmdBindPipeline(command_,VK_PIPELINE_BIND_POINT_COMPUTE,pipelines_[(parameters.timing.w!=0?5:parameters.dimensions.w!=0?3:0)+pass]);
+            vkCmdBindPipeline(command_,VK_PIPELINE_BIND_POINT_COMPUTE,pipelines_[pass==passCount?7:(parameters.timing.w!=0?5:parameters.dimensions.w!=0?3:0)+pass]);
             vkCmdDispatch(command_,(width_+7)/8,(height_+7)/8,1);
         }
         VkImageMemoryBarrier release{ VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER };
         release.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT; release.srcQueueFamilyIndex = family_; release.dstQueueFamilyIndex = VK_QUEUE_FAMILY_EXTERNAL;
-        release.oldLayout = release.newLayout = VK_IMAGE_LAYOUT_GENERAL; release.image = outputImage_; release.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,13 };
+        release.oldLayout = release.newLayout = VK_IMAGE_LAYOUT_GENERAL; release.image = outputImage_; release.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,outputLayers_ };
         vkCmdPipelineBarrier(command_, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr, 1, &release);
         Check(vkEndCommandBuffer(command_), "end hardware frame");
         VkPipelineStageFlags stage = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
@@ -172,13 +188,13 @@ public:
         glSignalSemaphore_(glGlReady_, 0, nullptr, 1, &sharedTexture_, &layout); glFlush(); handedOff_ = true;
     }
     bool Dedicated()const noexcept{return dedicated_;}
-    GLuint Inputs(int width,int height) {
-        Wait();bool changed=width!=width_||height!=height_;Resize(width,height);
+    GLuint Inputs(int width,int height,bool soft=false) {
+        Wait();bool changed=width!=width_||height!=height_||outputLayers_!=(soft?15u:13u);Resize(width,height,soft);
         if(changed) {
             Begin();VkImageMemoryBarrier release{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
             release.oldLayout=VK_IMAGE_LAYOUT_UNDEFINED;release.newLayout=VK_IMAGE_LAYOUT_GENERAL;
             release.srcQueueFamilyIndex=family_;release.dstQueueFamilyIndex=VK_QUEUE_FAMILY_EXTERNAL;
-            release.image=outputImage_;release.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,13};
+            release.image=outputImage_;release.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,outputLayers_};
             vkCmdPipelineBarrier(command_,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,0,0,nullptr,0,nullptr,1,&release);
             Check(vkEndCommandBuffer(command_),"initialize shared image");
             VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};submit.commandBufferCount=1;submit.pCommandBuffers=&command_;
@@ -500,9 +516,10 @@ private:
         if (cacheResult != VK_SUCCESS) { cacheInfo.initialDataSize = 0; cacheInfo.pInitialData = nullptr; Check(vkCreatePipelineCache(device_, &cacheInfo, nullptr, &pipelineCache_), "create pipeline cache"); }
         if(!cacheError)pipelineCachePath_=cachePath;
     }
-    void EnsurePipelines(bool basic,bool transmission,bool classic){
-        const std::array<const char*,7> shaderNames{"RayReflection.spv","RayIndirect.spv","RayTransmission.spv","RayReflectionBasic.spv","RayIndirectBasic.spv","RayReflectionClassic.spv","RayIndirectClassic.spv"};bool created=false;
-        for(int pass=0;pass<(transmission&&!basic?3:2);++pass){int i=(classic?5:basic?3:0)+pass;if(pipelines_[i])continue;created=true;
+    void EnsurePipelines(bool basic,bool transmission,bool classic,bool soft){
+        const std::array<const char*,8> shaderNames{"RayReflection.spv","RayIndirect.spv","RayTransmission.spv","RayReflectionBasic.spv","RayIndirectBasic.spv","RayReflectionClassic.spv","RayIndirectClassic.spv","RaySoftShadows.spv"};bool created=false;
+        const int basePasses=transmission&&!basic?3:2;
+        for(int pass=0;pass<basePasses+(soft?1:0);++pass){int i=pass==basePasses?7:(classic?5:basic?3:0)+pass;if(pipelines_[i])continue;created=true;
             auto shaderFile=shaderPath_/shaderNames[i];
             if(!std::filesystem::exists(shaderFile)){std::array<wchar_t,32768> module{};auto length=GetModuleFileNameW(nullptr,module.data(),static_cast<DWORD>(module.size()));if(length&&length<module.size())shaderFile=std::filesystem::path(std::wstring(module.data(),length)).parent_path()/"Assets"/"Shaders"/shaderNames[i];}
             const auto path=shaderFile.string();
@@ -560,15 +577,16 @@ private:
         sharedHandles_.clear();
         outputView_ = VK_NULL_HANDLE; outputImage_ = VK_NULL_HANDLE; outputMemory_ = VK_NULL_HANDLE; handedOff_ = false;
     }
-    void Resize(int width, int height) {
-        if (width == width_ && height == height_)return;
+    void Resize(int width, int height,bool soft) {
+        const uint32_t layers=soft?15u:13u;
+        if (width == width_ && height == height_ && outputLayers_==layers)return;
         
         glFinish(); Check(vkDeviceWaitIdle(device_), "resize hardware targets"); ReleaseOutput();
         for (auto& b : history_) { Release(b); b = Allocate(16, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT); }
         VkExternalMemoryImageCreateInfo external{ VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO }; external.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT;
         VkImageCreateInfo create{ VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO }; create.pNext = &external; create.imageType = VK_IMAGE_TYPE_2D;
         create.format = VK_FORMAT_R32G32B32A32_SFLOAT; create.extent = { static_cast<uint32_t>(width),static_cast<uint32_t>(height),1 };
-        create.mipLevels = 1; create.arrayLayers = 13; create.samples = VK_SAMPLE_COUNT_1_BIT; create.tiling = VK_IMAGE_TILING_OPTIMAL;
+        create.mipLevels = 1; create.arrayLayers = layers; create.samples = VK_SAMPLE_COUNT_1_BIT; create.tiling = VK_IMAGE_TILING_OPTIMAL;
         create.usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
         Check(vkCreateImage(device_, &create, nullptr, &outputImage_), "create shared image");
         VkMemoryRequirements requirements; vkGetImageMemoryRequirements(device_, outputImage_, &requirements);
@@ -581,7 +599,7 @@ private:
         VkMemoryAllocateInfo allocate{ VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO }; allocate.pNext = &exportInfo; allocate.allocationSize = requirements.size; allocate.memoryTypeIndex = memoryType;
         Check(vkAllocateMemory(device_, &allocate, nullptr, &outputMemory_), "allocate shared image");
         Check(vkBindImageMemory(device_, outputImage_, outputMemory_, 0), "bind shared image");
-        VkImageViewCreateInfo view{ VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO }; view.image = outputImage_; view.viewType = VK_IMAGE_VIEW_TYPE_2D_ARRAY; view.format = create.format; view.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,13 };
+        VkImageViewCreateInfo view{ VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO }; view.image = outputImage_; view.viewType = VK_IMAGE_VIEW_TYPE_2D_ARRAY; view.format = create.format; view.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,layers };
         Check(vkCreateImageView(device_, &view, nullptr, &outputView_), "create shared image view");
         VkMemoryGetWin32HandleInfoKHR info{ VK_STRUCTURE_TYPE_MEMORY_GET_WIN32_HANDLE_INFO_KHR }; info.memory = outputMemory_; info.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT;
         HANDLE handle = nullptr; Check(getMemoryHandle_(device_, &info, &handle), "export frame memory");
@@ -590,12 +608,12 @@ private:
         glImportMemory_(sharedMemory_, requirements.size, 0x9587, handle);
         glGenTextures(1, &sharedTexture_); glBindTexture(0x8C1A, sharedTexture_);
         glTexParameteri(0x8C1A, 0x9580, 0x9584);
-        glStorageMemory_(0x8C1A, 1, 0x8814, width, height, 13, sharedMemory_, 0);
+        glStorageMemory_(0x8C1A, 1, 0x8814, width, height, layers, sharedMemory_, 0);
         glTexParameteri(0x8C1A, GL_TEXTURE_MIN_FILTER, GL_NEAREST); glTexParameteri(0x8C1A, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
         Semaphore(vkReady_, glVkReady_); Semaphore(glReady_, glGlReady_);
         if (glGetError() != GL_NO_ERROR)throw std::runtime_error("OpenGL/Vulkan image import failed");
         glFinish();
-        width_ = width; height_ = height; historyIndex_ = 0;
+        width_ = width; height_ = height; outputLayers_=layers; historyIndex_ = 0;
     }
     VkInstance instance_ = VK_NULL_HANDLE;
     VkPhysicalDevice physical_ = VK_NULL_HANDLE;
@@ -611,14 +629,14 @@ private:
     VkPipelineCache pipelineCache_ = VK_NULL_HANDLE;
     VkDescriptorPool descriptorPool_ = VK_NULL_HANDLE;
     VkDescriptorSet descriptorSet_ = VK_NULL_HANDLE;
-    std::filesystem::path pipelineCachePath_;std::array<VkPipeline, 7> pipelines_{};
+    std::future<void> pipelineBuild_;std::filesystem::path pipelineCachePath_;std::array<VkPipeline, 8> pipelines_{};
     std::map<int, Mesh> meshes_;
     Structure top_;
     Buffer textureData_,triangles_, instances_, instanceData_, scratch_, parameters_, history_[2];
     VkImage outputImage_ = VK_NULL_HANDLE;
     VkImageView outputView_ = VK_NULL_HANDLE;
     VkDeviceMemory outputMemory_ = VK_NULL_HANDLE;
-    int width_ = 0, height_ = 0, historyIndex_ = 0;
+    uint32_t outputLayers_=0;int width_ = 0, height_ = 0, historyIndex_ = 0;
     bool pending_ = false, handedOff_ = false;
     std::string deviceName_;
     std::filesystem::path shaderPath_;

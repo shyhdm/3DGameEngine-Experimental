@@ -8,7 +8,7 @@ inline std::vector<PunctualLightData> scenePunctualLights(const Scene& scene) {
         const PointLight* light=object->spotLight?static_cast<const PointLight*>(object->spotLight.get()):object->pointLight.get();
         if(!light||!light->enabled||light->intensity<=0||(!light->unlimitedRange&&light->range<=0))continue;
         PunctualLightData value;const auto transform=object->matrix();
-        value.position=glm::vec3(transform[3]);value.color=light->color;value.intensity=light->intensity;value.range=light->unlimitedRange?0:light->range;
+        value.radius=light->radius;value.position=glm::vec3(transform[3]);value.color=light->color;value.intensity=light->intensity;value.range=light->unlimitedRange?0:light->range;
         if(object->spotLight){const auto& spot=*object->spotLight;value.type=2;value.direction=glm::normalize(glm::mat3(transform)*glm::vec3(0,0,-1));value.innerCos=std::cos(glm::radians(spot.innerDegrees));value.outerCos=std::cos(glm::radians(spot.outerDegrees));}
         result.push_back(value);if(result.size()==16)break;
     }

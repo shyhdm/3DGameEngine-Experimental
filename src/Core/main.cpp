@@ -21,13 +21,11 @@ int main() {
         }
 #endif
         // Development scripts take precedence over packaged scripts.
-        auto scripts=std::filesystem::path(ENGINE_ASSET_DIR)/"Scripts";
-        if(!std::filesystem::exists(scripts/"Default.lua"))scripts=assets/"Scripts";
+        auto scripts=std::filesystem::path(ENGINE_ASSET_DIR)/"Scripts"/"Scene";
+        if(!std::filesystem::exists(scripts/"Default.lua"))scripts=assets/"Scripts"/"Scene";
         const auto shader=assets/"shaders"/"StandardLighting.glsl";
         for(const auto& entry:std::filesystem::directory_iterator(scripts)) {
             if(!entry.is_regular_file()||entry.path().extension()!=".lua")continue;
-            const auto filename=entry.path().filename();
-            if(filename=="Materials.lua"||filename=="Prefabs.lua")continue;
             const auto utf8=entry.path().stem().u8string();const std::string name(utf8.begin(),utf8.end());
             app.scenes().registerScene(name,[shader,script=entry.path()] {
                 return std::make_unique<engine::StandardScene>(shader,script);

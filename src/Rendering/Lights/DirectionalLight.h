@@ -9,6 +9,7 @@ public:
     float azimuth=21.f,elevation=59.f;
     glm::vec3 color{1};
     float intensity=3.f;
+    float angularDiameter=0.f; // Degrees; zero keeps a point-like sun.
 
     [[nodiscard]] glm::vec3 direction() const noexcept {
         const float az=glm::radians(std::remainder(azimuth,360.f));

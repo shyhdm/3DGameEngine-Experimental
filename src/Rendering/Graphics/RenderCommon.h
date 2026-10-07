@@ -11,6 +11,12 @@ struct LightingSettings {
     float exposureEV=0.76f;
     float environmentStrength=0.60f;
 };
+struct RayTracingSettings {
+    float resolution=1.f;
+    int samples=10,bounces=2;
+    bool denoise=true,reuse=true;
+    bool operator==(const RayTracingSettings&)const=default;
+};
 struct RenderSettings {
     LightingModel lightingModel=LightingModel::CookTorranceGGX;
     LightingSettings blinnPhong{0.0f,1.0f};
@@ -23,6 +29,7 @@ struct RenderSettings {
     }
     bool skybox=true;
     bool rayTracing=false;
+    RayTracingSettings rayParameters{};
     bool wireframe=false;
     bool depthTest=true,depthWrite=true,cullBackFaces=true;
     float lineWidth=1.0f;

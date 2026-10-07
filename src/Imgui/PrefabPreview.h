@@ -17,7 +17,7 @@ public:
         draft_=prefab;draft_.initializeParameters();selectedNode_=-1;open_=true;center_=true;refresh_=true;error_.clear();
         yaw_=.6f;pitch_=.3f;zoom_=1;collisionJobs_.clear();
     }
-    void draw(LightingModel lighting=LightingModel::CookTorranceGGX,float exposureEV=0.76f,float environmentStrength=0.60f,bool rayTracing=false) {
+    void draw(LightingModel lighting=LightingModel::CookTorranceGGX,float exposureEV=0.76f,float environmentStrength=0.60f,bool rayTracing=false,const RayTracingSettings& rayParameters={}) {
         if(!open_)return;
         if(refresh_)refresh();
         std::optional<Prefab> before;
@@ -81,9 +81,9 @@ public:
                             }
                             try {
                                 const auto scale=ImGui::GetIO().DisplayFramebufferScale;
-                                const RenderState state{std::clamp(static_cast<int>(size.x*scale.x),64,2048),std::clamp(static_cast<int>(size.y*scale.y),64,2048),yaw_,pitch_,zoom_,lighting,exposureEV,environmentStrength,showGround_,wireframe_,showCollision_,!ImGui::IsAnyItemActive(),collisionOnly_,rayTracing};
+                                const RenderState state{std::clamp(static_cast<int>(size.x*scale.x),64,2048),std::clamp(static_cast<int>(size.y*scale.y),64,2048),yaw_,pitch_,zoom_,lighting,exposureEV,environmentStrength,showGround_,wireframe_,showCollision_,!ImGui::IsAnyItemActive(),collisionOnly_,rayTracing,rayParameters};
                                 if(renderDirty_||!rendered_||*rendered_!=state||renderer_->collisionPending()||(rayTracing&&!wireframe_&&!collisionOnly_&&renderer_->rayTracingPending())||animatedMaterial(lighting)) {
-                                    renderer_->render(draft_,std::get<0>(state),std::get<1>(state),yaw_,pitch_,zoom_,lighting,exposureEV,environmentStrength,showGround_,wireframe_,showCollision_,!ImGui::IsAnyItemActive(),collisionOnly_,rayTracing);
+                                    renderer_->render(draft_,std::get<0>(state),std::get<1>(state),yaw_,pitch_,zoom_,lighting,exposureEV,environmentStrength,showGround_,wireframe_,showCollision_,!ImGui::IsAnyItemActive(),collisionOnly_,rayTracing,rayParameters);
                                     rendered_=state;renderDirty_=false;
                                 }
                                 const auto texture=renderer_->texture();
@@ -209,7 +209,7 @@ private:
             else ImGui::TextUnformatted("正在生成碰撞网格…");
         }catch(const std::exception& e){error_=e.what();}
     }
-    using RenderState=std::tuple<int,int,float,float,float,LightingModel,float,float,bool,bool,bool,bool,bool,bool>;
+    using RenderState=std::tuple<int,int,float,float,float,LightingModel,float,float,bool,bool,bool,bool,bool,bool,RayTracingSettings>;
     std::optional<RenderState> rendered_;
     void previewAnimationControls() {
         if(!renderer_||!renderer_->animationPose())return;

@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 #include "Scene/Scene.h"
 #include "Scene/Prefab.h"
 #include "Tools/Input.h"
@@ -29,6 +29,9 @@ public:
         bind(L,"set_active_light",guarded<activeLight,true>);
         bind(L,"set_position",guarded<setPosition,true>);
         bind(L,"set_rotation",guarded<setRotation,true>);
+        bind(L,"set_scale",guarded<setScale,true>);
+        bind(L,"set_name",guarded<setName,true>);
+        bind(L,"set_static",guarded<setStatic,true>);
         bind(L,"forward",guarded<forward>);
         bind(L,"set_mass",guarded<mass,true>);
         bind(L,"set_material",guarded<material,true>);
@@ -168,6 +171,22 @@ private:
         auto* item=scene(L).findObject(value);if(!item)throw std::runtime_error("Object is unavailable.");
         auto transform=item->transform();transform.rotationDegrees=rotation;item->setTransform(transform);return success(L);
     }
+    static int setScale(lua_State* L){
+        const auto value=id(L);const auto scale=vector(L,2);
+        for(int i=0;i<3;++i)if(!std::isfinite(scale[i])||scale[i]<.001f||scale[i]>1000.f)throw std::runtime_error("Scale must be between 0.001 and 1000.");
+        auto* item=scene(L).findObject(value);if(!item)throw std::runtime_error("Object is unavailable.");
+        auto transform=item->transform();transform.scale=scale;item->setTransform(transform);return success(L);
+    }
+    static int setName(lua_State* L){
+        const char* name=luaL_checkstring(L,2);object(L).name=name;return success(L);
+    }
+    static int setStatic(lua_State* L){
+        luaL_checktype(L,2,LUA_TBOOLEAN);auto& item=object(L);
+        if(!item.body)throw std::runtime_error("Rigid body is unavailable.");
+        const bool value=lua_toboolean(L,2)!=0;
+        if(item.assembly)item.assembly->setStatic(value);else item.body->SetStatic(value);
+        return success(L);
+    }
     static int forward(lua_State* L){
         const auto& item=object(L);glm::vec3 direction;
         if(item.camera)direction=item.camera->forward();
@@ -184,19 +203,32 @@ private:
         const auto value=id(L);const char* name=luaL_checkstring(L,2);
         auto* item=scene(L).findObject(value);const auto* definition=MaterialLibrary::find(name);
         if(!item||!item->meshRenderer||!definition)throw std::runtime_error("Object mesh or material is unavailable.");
-        auto& mesh=*item->meshRenderer;mesh.material=definition->settings;mesh.color=definition->color;mesh.surface=definition->surface;
+        if(!lua_isnoneornil(L,3))luaL_checktype(L,3,LUA_TTABLE);
+        auto settings=definition->settings;auto color=definition->color;auto surface=definition->surface;
+        if(!lua_isnoneornil(L,3)) {
+            color=vectorField(L,"color",color,0,1,3);
+            settings.metallic=numberField(L,"metallic",settings.metallic,0,1,3);
+            settings.roughness=numberField(L,"roughness",settings.roughness,0,1,3);
+            settings.ambient=numberField(L,"ambient",settings.ambient,0,2,3);
+            settings.diffuse=numberField(L,"diffuse",settings.diffuse,0,2,3);
+            settings.emissiveColor=vectorField(L,"emissiveColor",settings.emissiveColor,0,1,3);
+            settings.emissiveStrength=numberField(L,"emissiveStrength",settings.emissiveStrength,0,1000,3);
+            surface.x=numberField(L,"specular",surface.x,0,1,3);
+            surface.y=numberField(L,"shininess",surface.y,1,1024,3);
+        }
+        auto& mesh=*item->meshRenderer;mesh.material=std::move(settings);mesh.color=color;mesh.surface=surface;
         return success(L);
     }
-    static float numberField(lua_State* L,const char* key,float old,float low,float high){
-        lua_getfield(L,2,key);
+    static float numberField(lua_State* L,const char* key,float old,float low,float high,int table=2){
+        lua_getfield(L,table,key);
         if(lua_isnil(L,-1)){lua_pop(L,1);return old;}
         if(lua_type(L,-1)!=LUA_TNUMBER)throw std::runtime_error(std::string("Expected number: ")+key);
         const auto value=lua_tonumber(L,-1);lua_pop(L,1);
         if(!std::isfinite(value)||value<low||value>high)throw std::runtime_error(std::string("Out of range: ")+key);
         return static_cast<float>(value);
     }
-    static glm::vec3 vectorField(lua_State* L,const char* key,glm::vec3 old,float low=-1e8f,float high=1e8f){
-        lua_getfield(L,2,key);if(lua_isnil(L,-1)){lua_pop(L,1);return old;}
+    static glm::vec3 vectorField(lua_State* L,const char* key,glm::vec3 old,float low=-1e8f,float high=1e8f,int table=2){
+        lua_getfield(L,table,key);if(lua_isnil(L,-1)){lua_pop(L,1);return old;}
         if(!lua_istable(L,-1)||lua_rawlen(L,-1)!=3)throw std::runtime_error(std::string("Expected three numbers: ")+key);
         for(int i=0;i<3;++i){
             lua_rawgeti(L,-1,i+1);
@@ -229,6 +261,7 @@ private:
             PointLight value=item->spotLight?static_cast<const PointLight&>(*item->spotLight):*item->pointLight;
             value.color=vectorField(L,"color",value.color,0,1);
             value.intensity=numberField(L,"intensity",value.intensity,0,1000);
+            value.radius=numberField(L,"radius",value.radius,0,100);
             lua_getfield(L,2,"range");const bool hasRange=!lua_isnil(L,-1);lua_pop(L,1);
             value.range=numberField(L,"range",value.range,0,100000);if(hasRange)value.unlimitedRange=false;
             lua_getfield(L,2,"unlimited_range");if(!lua_isnil(L,-1)){if(!lua_isboolean(L,-1))throw std::runtime_error("Expected boolean: unlimited_range");value.unlimitedRange=lua_toboolean(L,-1)!=0;}lua_pop(L,1);
@@ -242,7 +275,8 @@ private:
         value.azimuth=numberField(L,"azimuth",value.azimuth,-std::numeric_limits<float>::max(),std::numeric_limits<float>::max());
         value.elevation=numberField(L,"elevation",value.elevation,-std::numeric_limits<float>::max(),std::numeric_limits<float>::max());
         value.color=vectorField(L,"color",value.color,0,1);
-        value.intensity=numberField(L,"intensity",value.intensity,0,1000);*item->light=value;return success(L);
+        value.intensity=numberField(L,"intensity",value.intensity,0,1000);
+        value.angularDiameter=numberField(L,"angular_diameter",value.angularDiameter,0,20);*item->light=value;return success(L);
     }
     static int inputEnabled(lua_State* L){const auto& ctx=self(L);lua_pushboolean(L,ctx.input_&&ctx.input_->focused()&&!ctx.mouseBlocked_);return 1;}
     static int mouseDown(lua_State* L){

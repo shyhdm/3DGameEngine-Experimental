@@ -115,4 +115,16 @@ return {
         color = {1, 1, 1}, metallic = 0, roughness = 0.3,
         unlit = true,
     },
+    {
+        name = "镜面金属",
+        id = "material.metal.mirror", shader = "StandardLighting",
+        color = {0.9, 0.9, 0.9}, metallic = 1, roughness = 0.02,
+        ambient = 0, diffuse = 0, specular = 1, shininess = 1024,
+    },
+    {
+        name = "粗糙金属",
+        id = "material.metal.rough", shader = "StandardLighting",
+        color = {0.9, 0.9, 0.9}, metallic = 1, roughness = 0.35,
+        ambient = 0, diffuse = 0, specular = 1, shininess = 32,
+    },
 }

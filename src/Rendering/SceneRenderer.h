@@ -69,6 +69,16 @@ public:
         return matrix;
     }
     bool rayTracingHardwareActive()const noexcept{return !scene_.renderSettings().wireframe&&scene_.renderSettings().rayTracing&&reflections_&&reflections_->hardwareActive();}
+    std::string rayTracingStatus()const {
+        const auto& settings=scene_.renderSettings();
+        if(!settings.rayTracing)return {};
+        if(settings.wireframe)return "线框模式下不运行光追";
+        if(!settings.depthTest||!settings.depthWrite)return "光追需要开启深度测试和深度写入";
+        if(rayFailed_)return "光追未运行："+rayError_;
+        if(reflections_&&reflections_->preparing())return "正在准备光追…";
+        if(reflections_&&reflections_->active())return {};
+        return "光追尚未产生画面";
+    }
     void render(PhysicsWorld& physics,int width,int height,const Object* preview=nullptr) {
         if (width<=0 || height<=0) return;
         renderWidth_=width;renderHeight_=height;staticBatches_.beginFrame();
@@ -190,8 +200,8 @@ public:
                 });
             };
             for(const auto& object:scene_.objects())collectRay(*object);if(preview)collectRay(*preview);
-            if(reflections_->render(entries,width,height,viewProjection,cameraPosition,direction,radiance,[&]{drawBodies(viewProjection,"RayInputs",cubeStyle,preview);},DrawCalls::Stage::Scene,scenePunctualLights(scene_),settings.lighting().environmentStrength,!usesPbr()))reflections_->bind(material_);
-          }catch(const std::exception& e){rayFailed_=true;std::cerr<<"Ray reflections unavailable: "<<e.what()<<char(10);material_.set("hasRayReflections",false);}
+            if(reflections_->render(entries,width,height,viewProjection,cameraPosition,direction,radiance,[&]{drawBodies(viewProjection,"RayInputs",cubeStyle,preview);},DrawCalls::Stage::Scene,scenePunctualLights(scene_),settings.lighting().environmentStrength,!usesPbr(),source?source->angularDiameter:0.f,settings.rayParameters))reflections_->bind(material_);
+          }catch(const std::exception& e){rayFailed_=true;rayError_=e.what();std::cerr<<"Ray reflections unavailable: "<<e.what()<<char(10);material_.set("hasRayReflections",false);}
         }
         drawBodies(viewProjection,"Lit",cubeStyle,preview);
         if(!scatterDraws_.empty()&&settings.depthTest&&settings.depthWrite) {
@@ -222,7 +232,7 @@ private:
     EnvironmentLighting environment_;
     SkyboxRenderer skybox_;
     bool usesPbr()const{return scene_.renderSettings().lightingModel==LightingModel::CookTorranceGGX;}
-    bool rayFailed_=false;std::filesystem::path rayShaderPath_;std::unique_ptr<RayReflections> reflections_;
+    bool rayFailed_=false;std::string rayError_;std::filesystem::path rayShaderPath_;std::unique_ptr<RayReflections> reflections_;
     MaterialTextures materialTextures_;
     TransmissionBuffer transmissionBuffer_;
     struct TransparentDraw {const Object* object;const Mesh* mesh;glm::mat4 matrix;const MaterialSettings* settings;glm::vec3 color;DrawStyle style;std::string_view meshName;float depth;};

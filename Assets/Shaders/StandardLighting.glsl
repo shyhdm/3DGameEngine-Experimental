@@ -259,18 +259,21 @@ uniform bool hasRayReflections=false;
 uniform sampler2DArray rayReflectionImage;
 uniform int raySurfaceLayer;
 uniform vec2 rayViewport;
+uniform float rayPixelScale;
 bool RaySurfaceValid(){
 #if defined(PASS_RAYINPUTS)
     return false;
 #else
     if(!hasRayReflections)return false;vec2 uv=gl_FragCoord.xy/rayViewport;vec4 surface=texture(rayReflectionImage,vec3(uv,float(raySurfaceLayer)));
-    return surface.a>0.0&&distance(surface.xyz,i.worldPosition)<=max(length(i.worldPosition)*.0001,.003)&&texture(rayReflectionImage,vec3(uv,3)).a>.5;
+    return surface.a>0.0&&distance(surface.xyz,i.worldPosition)<=(rayPixelScale>1.001?max(length(dFdx(i.worldPosition))+length(dFdy(i.worldPosition)),.003)*rayPixelScale:max(length(i.worldPosition)*.0001,.003))&&texture(rayReflectionImage,vec3(uv,3)).a>.5;
 #endif
 }
+uniform bool hasRaySoftShadows;
+float SoftShadowVisibility(int index){int group=index/3;vec4 encoded=texelFetch(rayReflectionImage,ivec3(ivec2(gl_FragCoord.xy/rayViewport*vec2(textureSize(rayReflectionImage,0).xy)),13+group/3),0);uint bits=uint(encoded[group%3]);return float((bits>>uint((index%3)*8))&255u)/255.0;}
 vec4 RayLighting(){return texture(rayReflectionImage,vec3(gl_FragCoord.xy/rayViewport,4));}
 vec3 ReflectionRadiance(vec3 environment,float strength){if(!RaySurfaceValid())return environment*strength;return texture(rayReflectionImage,vec3(gl_FragCoord.xy/rayViewport,3)).rgb;}
 vec3 DiffuseRadiance(vec3 environment,float strength){return RaySurfaceValid()?RayLighting().rgb:environment*strength;}
-float PunctualVisibility(int index){return !RaySurfaceValid()?1.0:((uint(RayLighting().a)&(1u<<uint(index)))!=0u?1.0:0.0);}
+float PunctualVisibility(int index){return !RaySurfaceValid()?1.0:hasRaySoftShadows?SoftShadowVisibility(index+1):((uint(RayLighting().a)&(1u<<uint(index)))!=0u?1.0:0.0);}
 layout(location=0) out vec4 outputColor;
 #if defined(PASS_RAYINPUTS)
 layout(location=1) out vec4 rayPosition;
@@ -364,7 +367,7 @@ vec3 MapNormal(vec3 N,sampler2D image,int slot,float strength)
 
 float CalculateShadow(vec3 N, vec3 L)
 {
-    if(RaySurfaceValid())return (1.0-float(uint(RayLighting().a)>>16)/255.0)*clamp(shadowStrength,0.0,1.0);
+    if(RaySurfaceValid())return (1.0-(hasRaySoftShadows?SoftShadowVisibility(0):float(uint(RayLighting().a)>>16)/255.0))*clamp(shadowStrength,0.0,1.0);
     if (!hasShadowMap || i.lightPosition.w <= 0.0) return 0.0;
     vec3 projected = i.lightPosition.xyz / i.lightPosition.w * 0.5 + 0.5;
     float bias = max(max(shadowBias, 0.0) * (1.0 - max(dot(N,L),0.0)), max(shadowBias, 0.00005) * 0.5);

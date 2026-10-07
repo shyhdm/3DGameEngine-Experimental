@@ -6,7 +6,7 @@ if(WIN32 AND Vulkan_FOUND AND TARGET Vulkan::glslangValidator)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/RayReflections.glsl")
     file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/RayReflections.comp" "#version 460\n${_rt_source}")
     set(_rt_shaders)
-    foreach(_rt_pass Reflection Indirect Transmission ReflectionBasic IndirectBasic ReflectionClassic IndirectClassic)
+    foreach(_rt_pass Reflection Indirect Transmission ReflectionBasic IndirectBasic ReflectionClassic IndirectClassic SoftShadows)
         string(TOUPPER "${_rt_pass}" _rt_define)
         set(_rt_shader "${CMAKE_CURRENT_BINARY_DIR}/bin/Assets/Shaders/Ray${_rt_pass}.spv")
         add_custom_command(OUTPUT "${_rt_shader}"

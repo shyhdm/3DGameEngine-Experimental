@@ -32,6 +32,7 @@ public:
     // 查询可见模型的三角形表面，不使用物理碰撞代理。
     virtual bool raycastSurface(glm::vec3 origin,glm::vec3 direction,float& distance) { return false; }
     virtual bool rayTracingHardwareActive()const noexcept{return false;}
+    virtual std::string rayTracingStatus()const{return {};}
     virtual bool manipulatingObject() const noexcept { return false; }
     void setRenderSettings(const RenderSettings& settings) noexcept { renderSettings_=settings; }
     [[nodiscard]] const RenderSettings& renderSettings() const noexcept { return renderSettings_; }

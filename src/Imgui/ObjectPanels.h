@@ -14,6 +14,14 @@ namespace engine {
 // Content for the peer hierarchy/properties tabs; selection stays in the scene.
 class ObjectPanels final {
 public:
+    static void deleteSelectedShortcut(Scene* scene) {
+        if(!scene||scene->manipulatingObject())return;
+        const auto& io=ImGui::GetIO();
+        if(io.WantTextInput||ImGui::GetActiveID()!=0||io.KeyCtrl||io.KeyShift||io.KeyAlt||io.KeySuper||
+           ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopupId|ImGuiPopupFlags_AnyPopupLevel))return;
+        if(ImGui::IsKeyPressed(ImGuiKey_Delete,false))if(auto* selected=scene->selectedObject())
+            removeObject(*scene,selected->id(),scene->selectedNode());
+    }
     static bool drawHierarchy(Scene* scene,const std::string& sceneName) {
         bool openProperties=false;int createKind=0;
         Object::Id deleteId=0;
@@ -99,18 +107,7 @@ public:
         ImGui::EndChild();
         // Apply after traversal so neither the object list nor assembly parts are invalidated while drawing.
         if(scene&&deleteId) {
-            try {
-                if(auto* object=scene->findObject(deleteId)) {
-                    EditorHistory::touch(object);
-                    if(deleteNode==Scene::noNode)for(auto* child:scene->descendants(deleteId))EditorHistory::touch(child);
-                    if(deleteNode!=Scene::noNode) {
-                        // Reuse detachment to remove the child's meshes, materials and attached bodies together.
-                        auto& detached=scene->detachNode(*object,deleteNode);
-                        scene->destroyObject(detached.id());
-                    } else scene->destroyObject(deleteId);
-                }
-                deleteError_.clear();openProperties=false;
-            } catch(const std::exception& e){deleteError_=e.what();}
+            removeObject(*scene,deleteId,deleteNode);openProperties=false;
         }
         if(scene&&createKind) {
             auto* camera=scene->camera();const auto position=camera?camera->position+camera->forward()*3.f:glm::vec3(0,2,0);
@@ -156,6 +153,19 @@ public:
     }
 
 private:
+    static void removeObject(Scene& scene,Object::Id id,std::size_t node) {
+        try {
+            if(auto* object=scene.findObject(id)) {
+                EditorHistory::touch(object);
+                if(node==Scene::noNode)for(auto* child:scene.descendants(id))EditorHistory::touch(child);
+                if(node!=Scene::noNode) {
+                    auto& detached=scene.detachNode(*object,node);
+                    scene.destroyObject(detached.id());
+                } else scene.destroyObject(id);
+            }
+            deleteError_.clear();
+        } catch(const std::exception& e){deleteError_=e.what();}
+    }
     inline static std::uint64_t hierarchyScene_=0,hierarchySelectionRevision_=0;
     inline static Object::Id hierarchySelectedId_=0;
     inline static std::size_t hierarchySelectedNode_=Scene::noNode;
@@ -382,8 +392,7 @@ private:
             if(changed)object.setTransform(transform);
             EditWidgets::ColorEdit3("颜色 RGB",&light.color.x);
             editFloat("光照强度",light.intensity,0,1000,.1f);
-            EditWidgets::Checkbox("无限范围",&light.unlimitedRange);
-            ImGui::BeginDisabled(light.unlimitedRange);editFloat("范围",light.range,0,100000,.1f);ImGui::EndDisabled();
+            if(editFloat("范围",light.range,0,100000,.1f))light.unlimitedRange=false;
             if(object.spotLight){auto& spot=*object.spotLight;editFloat("内锥角（度）",spot.innerDegrees,0,spot.outerDegrees,.1f);editFloat("外锥角（度）",spot.outerDegrees,std::max(.01f,spot.innerDegrees),89.9f,.1f);}
             ImGui::PopID();
         }

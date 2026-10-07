@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 #include "Rendering/Graphics/RenderCommon.h"
 #include <imgui.h>
 #include <algorithm>
@@ -28,26 +28,38 @@ public:
         ImGui::EndDisabled();
         if(ImGui::Button("恢复默认")) {
             const auto previous=settings;settings=RenderSettings{};
-            settings.rayTracing=previous.rayTracing;settings.skybox=previous.skybox;settings.lightingModel=previous.lightingModel;settings.blinnPhong=previous.blinnPhong;settings.cookTorranceGGX=previous.cookTorranceGGX;
+            settings.rayTracing=previous.rayTracing;settings.skybox=previous.skybox;settings.lightingModel=previous.lightingModel;settings.blinnPhong=previous.blinnPhong;settings.cookTorranceGGX=previous.cookTorranceGGX;settings.rayParameters=previous.rayParameters;
         }
         ImGui::PopItemWidth();
         ImGui::PopID();
     }
-    static void drawLighting(RenderSettings& settings,bool hardware=false) {
+    static void drawLighting(RenderSettings& settings,bool hardware=false,const std::string& rayStatus={}) {
         if(!ImGui::CollapsingHeader("光照配置")) return;
         ImGui::PushID("LightingConfig");
         ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x*0.60f);
         int model=static_cast<int>(settings.lightingModel);
         if(ImGui::Combo("光照模型",&model,"Lambert + Blinn-Phong\0Cook-Torrance GGX\0"))
             settings.lightingModel=static_cast<LightingModel>(model);
-        ImGui::Checkbox("天空盒",&settings.skybox);
-        ImGui::Checkbox(hardware&&settings.rayTracing?"光线追踪(硬件)###RayTracing":"光线追踪###RayTracing",&settings.rayTracing);
         auto& lighting=settings.lighting();
         ImGui::SliderFloat("曝光（EV）",&lighting.exposureEV,-6,6,"%.2f",ImGuiSliderFlags_AlwaysClamp);
         ImGui::SliderFloat("环境光强度",&lighting.environmentStrength,0,4,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+        ImGui::Checkbox("天空盒",&settings.skybox);
+        ImGui::Checkbox(hardware&&settings.rayTracing?"光线追踪(硬件)###RayTracing":"光线追踪###RayTracing",&settings.rayTracing);
+        if(settings.rayTracing&&!rayStatus.empty())ImGui::TextWrapped("%s",rayStatus.c_str());
+        if(settings.rayTracing&&ImGui::TreeNode("光追参数")) {
+            auto& parameters=settings.rayParameters;
+            ImGui::SliderFloat("分辨率",&parameters.resolution,.25f,1.f,"%.2fx",ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderInt("采样",&parameters.samples,1,32,"%d",ImGuiSliderFlags_AlwaysClamp);
+            if(ImGui::IsItemHovered())ImGui::SetTooltip("间接光采样数量；增加可减少噪点，同时增加开销。");
+            ImGui::SliderInt("反弹",&parameters.bounces,1,4,"%d",ImGuiSliderFlags_AlwaysClamp);
+            if(ImGui::IsItemHovered())ImGui::SetTooltip("反射、玻璃透射和间接光的最大路径次数。");
+            ImGui::Checkbox("降噪",&parameters.denoise);
+            ImGui::Checkbox("光照复用",&parameters.reuse);
+            ImGui::TreePop();
+        }
         if(ImGui::Button("恢复默认")) {
             RenderSettings defaults;defaults.lightingModel=settings.lightingModel;
-            lighting=defaults.lighting();settings.skybox=defaults.skybox;settings.rayTracing=defaults.rayTracing;
+            lighting=defaults.lighting();settings.skybox=defaults.skybox;settings.rayTracing=defaults.rayTracing;settings.rayParameters=defaults.rayParameters;
         }
         ImGui::PopItemWidth();ImGui::PopID();
     }

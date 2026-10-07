@@ -20,9 +20,16 @@ layout(location=0) out vec4 reflected;
 layout(location=1) out vec4 lighting;
 layout(location=2) out vec4 transmitted;
 float luminance(vec3 c){return dot(c,vec3(.2126,.7152,.0722));}
-vec4 guide(ivec2 p,int layer){int actual=layer<3?layer+guideBank*6:layer==10||layer==11?(1-guideBank)*6+layer-10:layer;return texelFetch(surfaces,ivec3(p,actual),0);}
+vec4 guide(ivec2 p,int layer){int actual=layer<3?layer+guideBank*6:layer>=10&&layer<=12?(1-guideBank)*6+layer-10:layer;return texelFetch(surfaces,ivec3(p,actual),0);}
 bool compatible(ivec2 p,ivec2 q){vec4 a=guide(p,0),b=guide(q,0);vec4 n=guide(p,1),m=guide(q,1);return b.a>0.0&&dot(guide(p,2).xyz,guide(q,2).xyz)>.95&&dot(n.xyz,m.xyz)>.85&&abs(n.w-m.w)<.1;}
 float toleranceAt(vec3 position){return max(length(dFdx(position))+length(dFdy(position)),.0001);}
+vec3 clipHistory(vec3 color,vec3 center,vec3 extent){
+    // Clip along the color difference, preserving its direction instead of
+    // clamping each RGB component separately and shifting the hue.
+    vec3 delta=color-center;vec3 normalized=abs(delta)/max(extent,vec3(.00001));
+    float scale=max(max(normalized.x,normalized.y),normalized.z);
+    return center+delta/max(scale,1.0);
+}
 #if defined(PASS_TEMPORAL)
 layout(location=3) out vec4 reflectedMoments;
 layout(location=4) out vec4 lightingMoments;
@@ -37,7 +44,7 @@ vec4 accumulate(ivec2 p,int layer,out vec4 moments){
         vec2 qf=uv*viewport-.5,blend=fract(qf);ivec2 base=ivec2(floor(qf));
         for(int y=0;y<2;++y)for(int x=0;x<2;++x){ivec2 q=base+ivec2(x,y);if(any(lessThan(q,ivec2(0)))||any(greaterThanEqual(q,ivec2(viewport))))continue;
             vec4 oldPosition=guide(q,10),oldNormal=guide(q,11),old=texelFetch(history,ivec3(q,layer),0);
-            if(oldPosition.a<=0.0||distance(oldPosition.xyz,position.xyz)>tolerance*2.5||dot(oldNormal.xyz,normal.xyz)<.9||abs(oldNormal.w-normal.w)>.1||((layer==0||layer==2)&&old.a<=0.0))continue;
+            if(oldPosition.a<=0.0||distance(oldPosition.xyz,position.xyz)>tolerance*2.5||dot(oldNormal.xyz,normal.xyz)<.9||dot(guide(q,12).xyz,guide(p,2).xyz)<.95||abs(oldNormal.w-normal.w)>.1||((layer==0||layer==2)&&old.a<=0.0))continue;
             float w=(x==0?1.0-blend.x:blend.x)*(y==0?1.0-blend.y:blend.y);vec4 hm=texelFetch(history,ivec3(q,layer+3),0);
             oldColor+=old.rgb*w;oldMoments+=hm.xy*w;count+=hm.w*w;total+=w;
         }
@@ -48,9 +55,15 @@ vec4 accumulate(ivec2 p,int layer,out vec4 moments){
         vec3 mean=vec3(0),square=vec3(0);float samples=0.0;
         for(int y=-1;y<=1;++y)for(int x=-1;x<=1;++x){ivec2 q=clamp(p+ivec2(x,y),ivec2(0),ivec2(viewport)-1);if(!compatible(p,q))continue;vec3 c=guide(q,layer+3).rgb;mean+=c;square+=c*c;samples+=1.0;}
         mean/=max(samples,1.0);vec3 deviation=sqrt(max(square/max(samples,1.0)-mean*mean,vec3(0)));vec3 extent=max(deviation*2.5,abs(mean)*.15+vec3(.02));
-        oldColor=clamp(oldColor,mean-extent,mean+extent);
+        oldColor=clipHistory(oldColor,mean,extent);
         }
-        float motion=length(uv*viewport-(vec2(p)+.5));float limit=mix(geometryMoving?16.0:48.0,8.0,clamp(motion*.1,0.0,1.0));age=min(count+1.0,limit);
+        float motion=length(uv*viewport-(vec2(p)+.5));float limit=mix(geometryMoving?16.0:48.0,8.0,clamp(motion*.1,0.0,1.0));
+        // Reprojecting the same surface does not preserve a view-dependent
+        // reflection/refraction when the camera moves. Smooth surfaces reset;
+        // rough surfaces retain a short history to suppress stochastic noise.
+        if((layer==0||layer==2)&&(cameraMoving||geometryMoving))
+            limit=min(limit,mix(1.0,8.0,smoothstep(.04,.5,normal.w)));
+        age=min(count+1.0,limit);
         current.rgb=mix(oldColor,current.rgb,1.0/age);m=mix(oldMoments,m,max(1.0/age,.1));
     }
     moments=vec4(m,max(m.y-m.x*m.x,0.0)/age,age);return current;
