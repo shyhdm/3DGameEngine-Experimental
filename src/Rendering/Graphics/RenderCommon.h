@@ -17,6 +17,8 @@ struct RayTracingSettings {
     bool denoise=true,reuse=true;
     bool hardware=true;
     bool screenProbeGI=true;
+    bool worldSpaceGI=true;
+    bool roughReflectionReuse=true;
     bool operator==(const RayTracingSettings&)const=default;
 };
 // Probe banks are tiled into the existing shared image. Keep this layout in

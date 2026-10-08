@@ -42,6 +42,8 @@ layout(local_size_x=8,local_size_y=8) in;
 layout(set=0,binding=0) uniform accelerationStructureEXT sceneAcceleration;
 layout(std430,set=0,binding=1) readonly buffer Triangles {vec4 triangleData[];};
 layout(std430,set=0,binding=4) readonly buffer TextureData {uvec4 textureData[];};
+struct WorldEntry {vec4 position,normal,radiance;uvec4 metadata;};
+layout(std430,set=0,binding=5) readonly buffer WorldCache {WorldEntry worldEntries[];};
 layout(std430,set=0,binding=2) readonly buffer Instances {vec4 instanceData[];};
 layout(rgba32f,set=0,binding=3) uniform image2DArray surfaces;
 layout(std140,set=0,binding=6) uniform Parameters {
@@ -64,7 +66,7 @@ void main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(p*2.0
 int layerIndex(int layer);
 uniform int guideBank;
 uniform samplerBuffer triangles,instances,nodes,topNodes;
-uniform sampler2DArray surfaces;
+uniform sampler2DArray surfaces,worldCache;
 uniform usamplerBuffer surfaceTexels;
 uniform mat4 viewProjection,previousVP;
 uniform bool reuseValid,classicLighting;
@@ -564,9 +566,36 @@ float probeCompatibility(ivec2 p,ivec2 q,bool old,ivec2 size){
     if(abs(dot(face.xyz,delta))>max(.002,footprint*.4)||length(delta)>footprint*probeSpacing*2.0)return 0.0;
     return exp(-length(delta)/max(footprint*probeSpacing,.0001))*pow(max(dot(n.xyz,m.xyz),0.0),32.0);
 }
+bool probeDirty(vec3 position){
+    int count=clamp(int(dataFloat(70).x),0,12);
+    RAY_LOOP for(int i=0;i<count;++i){
+        vec3 low=dataFloat(71+i*2).xyz,high=dataFloat(72+i*2).xyz;
+        if(all(greaterThanEqual(position,low))&&all(lessThanEqual(position,high)))return true;
+    }
+    return false;
+}
+uint worldHash(vec3 position,vec3 normal){
+ uvec3 p=uvec3(ivec3(floor(position*8.0))),n=uvec3(ivec3(round(normal*8.0)));
+ return (p.x*73856093u^p.y*19349663u^p.z*83492791u^n.x*2654435761u^n.y*1597334677u^n.z*3812015801u)&65535u;
+}
+bool worldProbe(ivec2 p,out vec4 color,out vec4 statistics){
+ color=vec4(0);statistics=vec4(0);vec4 position=inputAt(p,0),normal=inputAt(p,1);
+ if(dataFloat(95).x<.5||dataFloat(69).w<.5||position.w<=0||probeDirty(position.xyz))return false;
+ uint surfaceKey=(uint(inputAt(p,2).w+.5)-1u)>>4u;if(surfaceKey==0u)return false;
+ uint slot=worldHash(position.xyz,normal.xyz);vec4 oldPosition,oldNormal,oldColor;uint oldKey;float oldAge;
+#if defined(HARDWARE_RAY_QUERY)
+ oldPosition=worldEntries[slot].position;oldNormal=worldEntries[slot].normal;oldColor=worldEntries[slot].radiance;oldKey=worldEntries[slot].metadata.y;oldAge=oldColor.w;
+#else
+ ivec2 address=ivec2(int(slot&255u),int(slot>>8u));
+ oldPosition=texelFetch(worldCache,ivec3(address,0),0);oldNormal=texelFetch(worldCache,ivec3(address,1),0);oldColor=texelFetch(worldCache,ivec3(address,2),0);oldKey=uint(oldColor.w+.5);oldAge=4;
+#endif
+ float elapsed=float(frameNumber())-oldPosition.w;
+ if(oldKey!=surfaceKey||oldPosition.w<=0||oldNormal.w!=dataFloat(95).y||elapsed<0||elapsed>(dataFloat(70).y>.5?4.0:64.0)||distance(oldPosition.xyz,position.xyz)>.06||dot(oldNormal.xyz,normal.xyz)<.995||abs(dot(normal.xyz,oldPosition.xyz-position.xyz))>.0025||oldColor.w<1)return false;
+ color=vec4(oldColor.rgb,max(oldAge,4.0));float l=dot(max(color.rgb,vec3(0)),vec3(.2126,.7152,.0722));statistics=vec4(l,0,oldPosition.w,4);return true;
+}
 bool reprojectProbe(ivec2 p,ivec2 size,out vec4 color,out vec4 candidate,out vec4 weights,out vec4 statistics){
     color=vec4(0);candidate=vec4(0);weights=vec4(0);statistics=vec4(0);
-    if(!canReuse()||dataFloat(69).y<.5||dataFloat(69).w<.5)return false;
+    if(!canReuse()||dataFloat(69).y<.5||dataFloat(69).w<.5||probeDirty(inputAt(p,0).xyz))return false;
     vec4 clip=previousVP*vec4(inputAt(p,0).xyz,1);if(clip.w<=0.0)return false;
     vec2 uv=clip.xy/clip.w*.5+.5;if(any(lessThan(uv,vec2(0)))||any(greaterThanEqual(uv,vec2(1))))return false;
     vec2 grid=(uv*vec2(size)-.5-vec2(probeSpacing/2))/float(probeSpacing);
@@ -599,7 +628,8 @@ bool resolveProbe(ivec2 p,ivec2 size,out vec4 color,out vec4 candidate,out vec4 
     color.a=1.0;return true;
 }
 // Stable probes can spend fewer rays, but periodic refresh bounds staleness.
-// New/disoccluded probes always trace immediately; scene edits reject all history.
+// New/disoccluded/dirty probes trace immediately. Remote receivers refresh
+// within four frames after a rigid edit, even when their surfaces are static.
 int probeUpdateInterval(vec4 statistics){
     if(statistics.w<4.0)return 4;
     float relativeNoise=sqrt(max(statistics.y,0.0))/max(statistics.x,.02);
@@ -623,12 +653,15 @@ void evaluateRays(ivec2 pixel,ivec2 size,out vec4 reflected,out vec4 lighting,ou
         if(!isProbe(pixel,size))return;
         vec4 cached,candidate,weights,statistics;
         bool valid=reprojectProbe(pixel,size,cached,candidate,weights,statistics);
+        bool worldValid=!valid&&worldProbe(pixel,cached,statistics);
+        if(worldValid){valid=true;candidate=vec4(0);weights=vec4(0,-1,0,0);}
         int interval=probeUpdateInterval(statistics);
+        if(dataFloat(70).y>.5)interval=4;
         ivec2 cell=pixel/probeSpacing;
         uint hash=uint(cell.x)*73856093u^uint(cell.y)*19349663u;
         int phase=int(hash&uint(interval-1));
         float elapsed=float(frameNumber())-statistics.z;
-        if(valid&&(frameNumber()&(interval-1))!=phase&&elapsed<float(interval*2)&&elapsed>=0.0){
+        if(valid&&(frameNumber()&(interval-1))!=phase&&elapsed<(worldValid?64.0:float(interval*2))&&elapsed>=0.0){
             lighting=cached;reservoir=candidate;reservoirWeight=weights;reservoirWeight.y=-abs(weights.y);reflected=statistics;return;
         }
     }

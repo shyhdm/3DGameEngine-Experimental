@@ -8,6 +8,7 @@
 #include "Rendering/Models/ModelLibrary.h"
 #include "Rendering/Models/StaticModelBatches.h"
 #include "Rendering/SceneInstanceBatches.h"
+#include "Rendering/RayTracing/RayMotionHistory.h"
 #include "Rendering/MaterialLibrary.h"
 #include "Rendering/TransmissionBuffer.h"
 #include "Rendering/PbrLighting.h"
@@ -69,7 +70,7 @@ public:
         return matrix;
     }
     void resetRayTracingScene() {
-        rayFailed_=false;rayError_.clear();
+        rayFailed_=false;rayError_.clear();rayMotion_.clear();
         if(reflections_)reflections_->resetScene();
         else rayCapabilityChecked_=false;
     }
@@ -230,7 +231,7 @@ public:
                 });
             };
             for(const auto& object:scene_.objects())collectRay(*object);if(preview)collectRay(*preview);
-            if(reflections_->render(entries,width,height,viewProjection,cameraPosition,direction,radiance,[&]{drawBodies(viewProjection,"RayInputs",cubeStyle,preview);},DrawCalls::Stage::Scene,scenePunctualLights(scene_),settings.lighting().environmentStrength,!usesPbr(),source?source->angularDiameter:0.f,settings.rayParameters))reflections_->bind(material_);
+            if(reflections_->render(entries,width,height,viewProjection,cameraPosition,direction,radiance,[&]{drawBodies(viewProjection,"RayInputs",cubeStyle,preview);},DrawCalls::Stage::Scene,scenePunctualLights(scene_),settings.lighting().environmentStrength,!usesPbr(),source?source->angularDiameter:0.f,settings.rayParameters)){rayMotion_.commit();reflections_->bind(material_);}
           }catch(const std::exception& e){rayFailed_=true;rayError_=e.what();std::cerr<<"Ray reflections unavailable: "<<e.what()<<char(10);material_.set("hasRayReflections",false);}
         }
         drawBodies(viewProjection,"Lit",cubeStyle,preview);
@@ -324,13 +325,15 @@ private:
                 }
                 const bool scatter=!shadow&&!rayInputs&&usesPbr()&&settings.volumeScatter>0&&settings.thickness>0&&!settings.unlit&&settings.metallic<1;
                 const bool animated=part&&data&&data->animation&&renderer.pose()->animatedParts[slotIndex];
-                bodyDraws_.push_back({&item,&mesh,matrix,&settings,color,drawStyle,meshName,canReorder&&!scatter&&!animated&&!mesh.skinned()});
+                bodyDraws_.push_back({&item,&mesh,matrix,&settings,color,drawStyle,meshName,canReorder&&!scatter&&!animated&&!mesh.skinned(),0,slotIndex});
             },shadow);
         };
         for(const auto& item:scene_.objects())collect(*item);
         if(preview)collect(*preview);
+        if(rayInputs){rayMotion_.prepare(bodyDraws_);reflections_->setMotionTransforms(rayMotion_.texture(),rayMotion_.count());material_.set("rayMotionLookup",9);gl::ActiveTexture(gl::Texture0+9);glBindTexture(0x8C2A,rayMotion_.texture());gl::BindSampler(9,0);}
         instanceBatches_.draw(graphics_,bodyDraws_,shadow,[&](const SceneMeshDraw& draw,GpuDrawBatch* batch,std::string_view sources) {
             const auto& settings=*draw.settings;
+            if(rayInputs)material_.set("raySurfaceId",float(draw.raySurfaceId));
             DrawCalls::Scope scope(std::nullopt,{},batch?sources:std::string_view(draw.object->name),draw.meshName,draw.object->id());
             if(!shadow||settings.alphaMode==1)materialTextures_.apply(material_,settings,draw.color,usesPbr());else material_.set("alphaMode",0);
             if(!shadow&&!rayInputs&&usesPbr()&&settings.volumeScatter>0&&settings.thickness>0&&!settings.unlit&&settings.metallic<1) {
@@ -343,8 +346,9 @@ private:
             if(batch)graphics_.DrawMeshInstanced(*draw.mesh,material_,*batch,viewProjection,pass,draw.style);
             else graphics_.DrawMesh(*draw.mesh,material_,draw.matrix,viewProjection,pass,draw.style);
             glFrontFace(GL_CCW);if(cull)glEnable(GL_CULL_FACE);
-        });
+        },rayInputs);
     }
+    RayMotionHistory rayMotion_;
     std::vector<SceneMeshDraw> bodyDraws_;
     SceneInstanceBatches instanceBatches_;
     template<class Visitor> void visitDrawMeshes(const Object& object,Visitor&& visitor,bool geometryOnly=false) {

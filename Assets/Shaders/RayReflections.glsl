@@ -545,8 +545,14 @@ void evaluateRays(ivec2 pixel,ivec2 size,out vec4 reflected,out vec4 lighting,ou
     }
     transmitted=vec4(transmission,1);
 #else
-    vec3 ray=roughDirection(s,V);if(s.retro>0.0)ray=SafeNormalize(mix(ray,V,s.retro));
-    vec3 reflection=dot(ray,geometric)>0.0?tracePath(origin+ray*epsilon,ray,footprint,1.0,vec3(1),0.0,-1,s.r<=.045&&s.aniso<=0.0,true):environmentRadiance(reflect(-V,s.N),s.r);
+    // High roughness uses current-frame, denoised GI in the PBR compositor.
+    // Keep primary material recovery and visibility queries for direct lighting.
+    bool sharedRoughReflection=dataFloat(95).z>.5&&(flags&4u)!=0u&&s.r>=.75;
+    vec3 reflection=vec3(0);
+    if(!sharedRoughReflection){
+        vec3 ray=roughDirection(s,V);if(s.retro>0.0)ray=SafeNormalize(mix(ray,V,s.retro));
+        reflection=dot(ray,geometric)>0.0?tracePath(origin+ray*epsilon,ray,footprint,1.0,vec3(1),0.0,-1,s.r<=.045&&s.aniso<=0.0,true):environmentRadiance(reflect(-V,s.N),s.r);
+    }
     reflected=vec4(reflection,1);
     float sunVisible=rayVisibility(position.xyz,geometric,SafeNormalize(sun.xyz),10000.0);uint visibility=uint(clamp(sunVisible,0.0,1.0)*255.0+.5)<<16;
     RAY_LOOP for(int i=0;i<min(int(textureAt(0).x),16);++i){vec3 delta=dataFloat(4+i*4).xyz-position.xyz;float distance=length(delta);if(rayVisibility(position.xyz,geometric,SafeNormalize(delta),distance)>.5)visibility|=1u<<uint(i);}

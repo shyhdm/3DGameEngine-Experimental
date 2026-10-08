@@ -30,6 +30,12 @@ layout(location = 3) in vec2 batchSurface;
 layout(location = 4) in mat4 instanceModel;
 layout(location = 9) in vec4 instanceColor;
 uniform bool instanceColors;
+#if defined(PASS_RAYINPUTS)
+uniform float raySurfaceId;
+uniform samplerBuffer rayMotionLookup;
+flat out float rayCacheToken;
+flat out float raySurfaceToken;
+#endif
 layout(location = 8) in float transformIndex;
 uniform mat4 model;
 uniform bool instanced;
@@ -111,6 +117,10 @@ out VS_OUT
 void main()
 {
     mat4 objectModel = GetObjectModel();
+#if defined(PASS_RAYINPUTS)
+    raySurfaceToken=instanced&&instanceColors?instanceColor.a:raySurfaceId;
+    rayCacheToken=texelFetch(rayMotionLookup,int(raySurfaceToken+.5)*5+4).z;
+#endif
     mat4 skin=SkinMatrix();vec3 posedPosition=vec3(skin*vec4(position,1));
     vec3 posedNormal=GetNormal();if(skinned)posedNormal=transpose(inverse(mat3(skin)))*posedNormal;
     vec4 worldPosition = objectModel * vec4(posedPosition,1.0);
@@ -256,6 +266,7 @@ uniform samplerCube environmentIrradiance,environmentSpecular;
 uniform sampler2D environmentBrdf;
 uniform float environmentMaxLod = 7.0;
 uniform bool hasRayReflections=false;
+uniform bool hasRayRoughReflectionReuse=false;
 uniform sampler2DArray rayReflectionImage;
 uniform int raySurfaceLayer;
 uniform vec2 rayViewport;
@@ -271,11 +282,25 @@ bool RaySurfaceValid(){
 uniform bool hasRaySoftShadows;
 float SoftShadowVisibility(int index){int group=index/3;vec4 encoded=texelFetch(rayReflectionImage,ivec3(ivec2(gl_FragCoord.xy/rayViewport*vec2(textureSize(rayReflectionImage,0).xy)),13+group/3),0);uint bits=uint(encoded[group%3]);return float((bits>>uint((index%3)*8))&255u)/255.0;}
 vec4 RayLighting(){return texture(rayReflectionImage,vec3(gl_FragCoord.xy/rayViewport,4));}
-vec3 ReflectionRadiance(vec3 environment,float strength){if(!RaySurfaceValid())return environment*strength;return texture(rayReflectionImage,vec3(gl_FragCoord.xy/rayViewport,3)).rgb;}
+vec3 ReflectionRadiance(vec3 environment,float strength){if(!RaySurfaceValid())return environment*strength;vec2 uv=gl_FragCoord.xy/rayViewport;
+    vec3 radiance=texture(rayReflectionImage,vec3(uv,3)).rgb;
+    if(hasRayRoughReflectionReuse){
+        uint flags=uint(texture(rayReflectionImage,vec3(uv,float(raySurfaceLayer+2))).a+.5)-1u;
+        if((flags&4u)!=0u){
+            float r=texture(rayReflectionImage,vec3(uv,float(raySurfaceLayer+1))).w;
+            // A broad dielectric specular lobe reuses incident diffuse radiance.
+            // Fresnel / split-sum BRDF factors are applied by the caller once.
+            radiance=mix(radiance,RayLighting().rgb,smoothstep(.55,.75,r));
+        }
+    }
+    return radiance;
+}
 vec3 DiffuseRadiance(vec3 environment,float strength){return RaySurfaceValid()?RayLighting().rgb:environment*strength;}
 float PunctualVisibility(int index){return !RaySurfaceValid()?1.0:hasRaySoftShadows?SoftShadowVisibility(index+1):((uint(RayLighting().a)&(1u<<uint(index)))!=0u?1.0:0.0);}
 layout(location=0) out vec4 outputColor;
 #if defined(PASS_RAYINPUTS)
+flat in float raySurfaceToken;
+flat in float rayCacheToken;
 layout(location=1) out vec4 rayPosition;
 layout(location=2) out vec4 rayNormal;
 #endif
@@ -671,7 +696,7 @@ vec3 EnvironmentSurface(Surface s,vec3 V,float ao)
 void main()
 {
 #if defined(PASS_RAYINPUTS)
-    rayPosition=vec4(i.worldPosition,1);rayNormal=vec4(SafeNormalize(i.worldNormal),roughness);
+    rayPosition=vec4(i.worldPosition,max(raySurfaceToken,1.0));rayNormal=vec4(SafeNormalize(i.worldNormal),roughness);
 #endif
     vec3 geometric=SafeNormalize(i.worldNormal);if(!gl_FrontFacing)geometric=-geometric;
     vec4 baseSample=hasBaseTexture?texture(baseTexture,MapUV(0)):vec4(1);
@@ -692,7 +717,8 @@ void main()
     if(lightingModel==0){float exponent=dynamicBatch?i.surface.y:shininess;rayNormal.w=clamp(pow(2.0/(max(exponent,1.0)+2.0),.25),.04,1.0);}
     vec3 faceCross=cross(dFdx(i.worldPosition),dFdy(i.worldPosition));
     vec3 faceNormal=dot(faceCross,faceCross)>1e-30?faceCross*inversesqrt(dot(faceCross,faceCross)):geometric;if(dot(faceNormal,geometric)<0.0)faceNormal=-faceNormal;
-    outputColor=vec4(faceNormal,1.0+(lightingModel!=0&&transmission>0.0?1.0:0.0)+(unlit?2.0:0.0));return;
+    bool roughReusable=lightingModel!=0&&!unlit&&metallic<=.05&&transmission<=0.0&&clearcoat<=0.0&&dot(sheenColor,sheenColor)<=0.0&&anisotropy<=0.0&&iridescence<=0.0&&diffuseTransmission<=0.0&&retroreflection<=0.0&&volumeScatter<=0.0;
+    outputColor=vec4(faceNormal,1.0+(roughReusable?4.0:0.0)+(lightingModel!=0&&transmission>0.0?1.0:0.0)+(unlit?2.0:0.0)+16.0*rayCacheToken);return;
 #endif
     vec3 L=SafeNormalize(-lightDirection),V=SafeNormalize(cameraPosition-i.worldPosition);float shadow=CalculateShadow(geometric,L);
     float ao=hasAoTexture?mix(1.0,texture(aoTexture,MapUV(4)).r,clamp(aoStrength,0.0,1.0)):1.0;

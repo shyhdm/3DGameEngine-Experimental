@@ -11,16 +11,21 @@ void main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(p*2.0
 #if defined(FRAGMENT_SHADER)
 // Temporal moments and a-trous filtering adapted from RobotTraining_Physx.
 uniform sampler2DArray surfaces,history,momentsImage,colorImage;
+uniform samplerBuffer motionTransforms;
+uniform bool objectMotionAvailable;
+uniform int motionTransformCount;
 uniform mat4 previousVP;
 uniform vec2 viewport;
 uniform bool historyValid,cameraMoving,geometryMoving,screenProbeGI,probeHistoryValid;
 uniform int stepWidth,guideBank,momentOffset;
 uniform bool firstPass;
+uniform bool roughReflectionReuse;
 layout(location=0) out vec4 reflected;
 layout(location=1) out vec4 lighting;
 layout(location=2) out vec4 transmitted;
 float luminance(vec3 c){return dot(c,vec3(.2126,.7152,.0722));}
 vec4 guide(ivec2 p,int layer){int actual=layer<3?layer+guideBank*6:layer>=10&&layer<=12?(1-guideBank)*6+layer-10:(layer==6||layer==7)?9+guideBank*2+layer-6:layer;return texelFetch(surfaces,ivec3(p,actual),0);}
+bool sharedReflection(ivec2 p){return roughReflectionReuse&&guide(p,1).w>=.75&&((uint(guide(p,2).a+.5)-1u)&4u)!=0u;}
 bool compatible(ivec2 p,ivec2 q){vec4 a=guide(p,0),b=guide(q,0);vec4 n=guide(p,1),m=guide(q,1);return b.a>0.0&&dot(guide(p,2).xyz,guide(q,2).xyz)>.95&&dot(n.xyz,m.xyz)>.85&&abs(n.w-m.w)<.1;}
 float toleranceAt(vec3 position){return max(length(dFdx(position))+length(dFdy(position)),.0001);}
 vec3 clipHistory(vec3 color,vec3 center,vec3 extent){
@@ -36,7 +41,8 @@ layout(location=4) out vec4 lightingMoments;
 layout(location=5) out vec4 transmittedMoments;
 vec4 accumulate(ivec2 p,int layer,out vec4 moments){
     vec4 current=guide(p,layer+3),position=guide(p,0),normal=guide(p,1);float l=luminance(current.rgb);vec2 m=vec2(l,l*l);float age=1.0;
-    moments=vec4(m,0,age);if(position.a<=0.0||((layer==0||layer==2)&&current.a<=0.0))return current;
+    moments=vec4(m,0,age);if(layer==0&&sharedReflection(p))return current;
+    if(position.a<=0.0||((layer==0||layer==2)&&current.a<=0.0))return current;
     if(screenProbeGI&&layer==1){
         // Sparse donors correlate neighboring pixels. Reject isolated path
         // fireflies using compatible surfaces one donor period apart, while
@@ -57,14 +63,30 @@ vec4 accumulate(ivec2 p,int layer,out vec4 moments){
         // light/material edits and explicit resets still reject history.
         if(!probeHistoryValid&&!geometryMoving)return current;
     }
-    vec4 projected=previousVP*vec4(position.xyz,1);vec2 uv=projected.xy/max(projected.w,1e-20)*.5+.5;
+    vec3 previousPosition=position.xyz,previousNormal=normal.xyz,previousFace=guide(p,2).xyz;
+    float previousId=position.a;
+    if(objectMotionAvailable){
+        int id=int(position.a+.5);if(id<=0||id>=motionTransformCount)return current;
+        int offset=id*5;vec4 metadata=texelFetch(motionTransforms,offset+4);
+        if(metadata.x<.5)return current;
+        mat4 transform=mat4(texelFetch(motionTransforms,offset),texelFetch(motionTransforms,offset+1),texelFetch(motionTransforms,offset+2),texelFetch(motionTransforms,offset+3));
+        previousPosition=(transform*vec4(position.xyz,1)).xyz;
+        mat3 normalTransform=transpose(inverse(mat3(transform)));
+        previousNormal=normalize(normalTransform*normal.xyz);previousFace=normalize(normalTransform*previousFace);previousId=metadata.y;
+    }
+    // Scene-wide geometry changes invalidate raw probes, but should not
+    // discard temporal convergence on an unchanged wall or floor.
+    bool surfaceMoving=objectMotionAvailable
+        ? distance(previousPosition,position.xyz)>1e-5||dot(previousNormal,normal.xyz)<.99999||dot(previousFace,guide(p,2).xyz)<.99999
+        : geometryMoving;
+    vec4 projected=previousVP*vec4(previousPosition,1);vec2 uv=projected.xy/max(projected.w,1e-20)*.5+.5;
     vec3 oldColor=vec3(0);vec2 oldMoments=vec2(0);float count=0.0,total=0.0;
-    float tolerance=toleranceAt(position.xyz);
+    float tolerance=max(toleranceAt(position.xyz),toleranceAt(previousPosition));
     if(historyValid&&projected.w>0.0&&all(greaterThanEqual(uv,vec2(0)))&&all(lessThan(uv,vec2(1)))){
         vec2 qf=uv*viewport-.5,blend=fract(qf);ivec2 base=ivec2(floor(qf));
         for(int y=0;y<2;++y)for(int x=0;x<2;++x){ivec2 q=base+ivec2(x,y);if(any(lessThan(q,ivec2(0)))||any(greaterThanEqual(q,ivec2(viewport))))continue;
             vec4 oldPosition=guide(q,10),oldNormal=guide(q,11),old=texelFetch(history,ivec3(q,layer),0);
-            if(oldPosition.a<=0.0||distance(oldPosition.xyz,position.xyz)>tolerance*2.5||dot(oldNormal.xyz,normal.xyz)<.9||dot(guide(q,12).xyz,guide(p,2).xyz)<.95||abs(oldNormal.w-normal.w)>.1||((layer==0||layer==2)&&old.a<=0.0))continue;
+            if(oldPosition.a<=0.0||(objectMotionAvailable&&oldPosition.a!=previousId)||distance(oldPosition.xyz,previousPosition)>tolerance*2.5||dot(oldNormal.xyz,previousNormal)<.9||dot(guide(q,12).xyz,previousFace)<.95||abs(oldNormal.w-normal.w)>.1||((layer==0||layer==2)&&old.a<=0.0))continue;
             float w=(x==0?1.0-blend.x:blend.x)*(y==0?1.0-blend.y:blend.y);vec4 hm=texelFetch(history,ivec3(q,layer+3),0);
             oldColor+=old.rgb*w;oldMoments+=hm.xy*w;count+=hm.w*w;total+=w;
         }
@@ -76,21 +98,26 @@ vec4 accumulate(ivec2 p,int layer,out vec4 moments){
             moments=vec4(oldMoments,max(oldMoments.y-oldMoments.x*oldMoments.x,0.0)/max(count,1.0),count);
             return current;
         }
+        bool signalChanged=false;
         if(geometryMoving||(cameraMoving&&!(screenProbeGI&&layer==1))){
         vec3 mean=vec3(0),square=vec3(0);float samples=0.0;
         for(int y=-1;y<=1;++y)for(int x=-1;x<=1;++x){ivec2 q=clamp(p+ivec2(x,y)*(screenProbeGI&&layer==1?4:1),ivec2(0),ivec2(viewport)-1);if(!compatible(p,q))continue;
         if(screenProbeGI&&layer==1&&abs(dot(guide(p,2).xyz,guide(q,0).xyz-position.xyz))>max(tolerance*.5,.002))continue;
         vec3 c=guide(q,layer+3).rgb;mean+=c;square+=c*c;samples+=1.0;}
         mean/=max(samples,1.0);vec3 deviation=sqrt(max(square/max(samples,1.0)-mean*mean,vec3(0)));vec3 extent=max(deviation*2.5,abs(mean)*.15+vec3(.02));
-        oldColor=clipHistory(oldColor,mean,extent);
+        // A moving object may change illumination/reflections on a static
+        // receiver. React only where the new signal disagrees significantly
+        // with history; noisy individual rays must not reset the whole room.
+        signalChanged=any(greaterThan(abs(oldColor-mean),extent));
+        if(surfaceMoving||cameraMoving||signalChanged)oldColor=clipHistory(oldColor,mean,extent);
         }
-        float motion=length(uv*viewport-(vec2(p)+.5));float limit=mix(geometryMoving?16.0:48.0,8.0,clamp(motion*.1,0.0,1.0));
+        float motion=length(uv*viewport-(vec2(p)+.5));float limit=mix(surfaceMoving||signalChanged?16.0:48.0,8.0,clamp(motion*.1,0.0,1.0));
         // Reprojecting the same surface does not preserve a view-dependent
         // reflection/refraction when the camera moves. Smooth surfaces reset;
         // rough surfaces retain a short history to suppress stochastic noise.
-        if((layer==0||layer==2)&&(cameraMoving||geometryMoving))
+        if((layer==0||layer==2)&&(cameraMoving||surfaceMoving||signalChanged))
             limit=min(limit,mix(1.0,8.0,smoothstep(.04,.5,normal.w)));
-        if(screenProbeGI&&layer==1&&geometryMoving)limit=min(limit,8.0);
+        if(layer==1&&(surfaceMoving||signalChanged))limit=min(limit,8.0);
         age=min(count+1.0,limit);
         current.rgb=mix(oldColor,current.rgb,1.0/age);m=mix(oldMoments,m,max(1.0/age,.1));
     }
@@ -113,7 +140,7 @@ void main(){
 #endif
     vec4 position=guide(p,0),normal=guide(p,1);float tolerance=toleranceAt(position.xyz);
     if(position.a<=0.0)return;
-    bool filterReflection=reflected.a>0.0&&normal.w>.045&&!(normal.w<.12&&stepWidth>1);
+    bool filterReflection=!sharedReflection(p)&&reflected.a>0.0&&normal.w>.045&&!(normal.w<.12&&stepWidth>1);
 #if defined(NO_TRANSMISSION)
     const bool filterTransmission=false;
 #else
@@ -166,7 +193,9 @@ void main(){
         sumReflection+=r.rgb*weight.x;sumLighting+=l.rgb*weight.y;sumTransmission+=t.rgb*weight.z;total+=weight;
     }
     if(filterReflection&&total.x>0.0)reflected.rgb=sumReflection/total.x;
-    if(total.y>0.0)lighting.rgb=sumLighting/total.y;
+    // Limit spatial feedback as temporal confidence grows. Repeatedly
+    // feeding a full spatial blur into converged history erodes room detail.
+    if(total.y>0.0)lighting.rgb=mix(lighting.rgb,sumLighting/total.y,firstPass?min(1.0,4.0/max(ml.w,1.0)):1.0);
     if(filterTransmission&&total.z>0.0)transmitted.rgb=sumTransmission/total.z;
     // Validity and the current shadow bitmask remain unchanged.
 }

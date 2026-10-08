@@ -61,7 +61,13 @@ public:
             if(ImGui::IsItemHovered())ImGui::SetTooltip("反射、玻璃透射和间接光的最大路径次数。");
             ImGui::Checkbox("降噪",&parameters.denoise);
             ImGui::Checkbox("光照复用",&parameters.reuse);
+            ImGui::Checkbox("粗糙反射复用",&parameters.roughReflectionReuse);
+            if(ImGui::IsItemHovered())ImGui::SetTooltip("普通粗糙非金属表面复用间接光，减少反射追踪；光滑、金属与特殊材质保留精确反射。宽泛反射是近似值，可关闭对比。");
             ImGui::Checkbox("屏幕探针间接光",&parameters.screenProbeGI);
+            ImGui::BeginDisabled(!parameters.screenProbeGI||!parameters.reuse);
+            ImGui::Checkbox("世界空间光照缓存",&parameters.worldSpaceGI);
+            if(ImGui::IsItemHovered())ImGui::SetTooltip("相机移动后复用有效的表面间接光；场景或光照变化时重新更新。");
+            ImGui::EndDisabled();
             if(ImGui::IsItemHovered())ImGui::SetTooltip("共享间接光探针，保留渲染分辨率；不可靠的几何边缘单独追踪。实验功能，可能损失细小光照变化。");
             ImGui::TreePop();
         }

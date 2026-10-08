@@ -4,6 +4,7 @@
 #endif
 #include "Rendering/OpenGL.h"
 #include "Rendering/Graphics/RenderCommon.h"
+#include "Diagnostics/RayTracingDiagnostics.h"
 
 #ifndef VK_NO_PROTOTYPES
 #define VK_NO_PROTOTYPES
@@ -57,13 +58,14 @@ public:
             glFinish(); vkDeviceWaitIdle(device_);
             ReleaseOutput();
             for (auto& [key, mesh] : meshes_)Release(mesh.structure);
-            Release(top_); Release(scratch_); Release(instances_); Release(instanceData_); Release(triangles_); Release(parameters_); Release(textureData_);
+            Release(top_); Release(scratch_); Release(instances_); Release(instanceData_); Release(triangles_); Release(parameters_); Release(textureData_);Release(worldCache_);
             for (auto& b : history_)Release(b);
             for (auto p : pipelines_)if (p)vkDestroyPipeline(device_, p, nullptr);
             if (pipelineCache_)vkDestroyPipelineCache(device_, pipelineCache_, nullptr);
             if (pipelineLayout_)vkDestroyPipelineLayout(device_, pipelineLayout_, nullptr);
             if (descriptorPool_)vkDestroyDescriptorPool(device_, descriptorPool_, nullptr);
             if (descriptorLayout_)vkDestroyDescriptorSetLayout(device_, descriptorLayout_, nullptr);
+            if(queryPool_)destroyQueryPool_(device_,queryPool_,nullptr);
             if (fence_)vkDestroyFence(device_, fence_, nullptr);
             if (commandPool_)vkDestroyCommandPool(device_, commandPool_, nullptr);
             vkDestroyDevice(device_, nullptr);
@@ -115,9 +117,22 @@ public:
             pipelineBuild_.get();
         }
         bool ready=true;for(int pass=0;pass<(transmission&&!basic?3:2);++pass)ready&=bool(pipelines_[pass==1&&probes?(classic?13:basic?12:11):(classic?5:basic?3:0)+pass]);if(soft)ready&=bool(pipelines_[7]);
-        if(probes)ready&=bool(pipelines_[classic?10:basic?9:8]);
+        if(probes)ready&=bool(pipelines_[classic?10:basic?9:8])&&bool(pipelines_[14]);
         if(ready)return true;
         pipelineBuild_=std::async(std::launch::async,[this,basic,transmission,classic,soft,probes]{EnsurePipelines(basic,transmission,classic,soft,probes);});return false;
+    }
+    void SetTimingEnabled(bool enabled) {
+        if(timingEnabled_==enabled)return;
+        Wait();timingEnabled_=enabled;ResetTimings();
+    }
+    void ResetTimings(){for(auto& window:timingWindows_)window.clear();timingPending_=false;}
+    std::string TimingText()const {
+        if(!timingEnabled_)return {};
+        if(!queryPool_)return "Vulkan phase timing N/A (device timestamps unavailable)\n";
+        static constexpr const char* names[]={"Vulkan GPU total","TLAS update","Image acquire","Reflection","GI gather/trace","GI resolve/fallback","World cache update","Transmission","SoftShadow","Image release"};
+        std::string text="Vulkan GPU phases: AVG / P95 / MAX (completed frames)\n";
+        for(int i=0;i<TimingCount;++i)text+=timingWindows_[i].format(names[i])+"\n";
+        return text+"Vulkan total includes phase barriers; excludes CPU waits and external semaphore wait.\n";
     }
     bool preparing()const noexcept{return pipelineBuild_.valid();}
     GLuint Draw(const std::vector<glm::vec4>& source, const Parameters& parameters) {
@@ -157,9 +172,20 @@ public:
         geometry.geometryType = VK_GEOMETRY_TYPE_INSTANCES_KHR;
         geometry.geometry.instances.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_INSTANCES_DATA_KHR;
         geometry.geometry.instances.data.deviceAddress = Address(instances_);
+        const glm::ivec4 timingConfig(parameters.dimensions.x,parameters.dimensions.y,
+            parameters.dimensions.z+int(parameters.eye.w>0)*2+int(parameters.material.x>0)*4+int(parameters.material.y>0)*8,
+            parameters.dimensions.w+parameters.timing.w*2);
+        if(timingConfig!=timingConfig_){ResetTimings();timingConfig_=timingConfig;}
         Begin();
+        timingUsed_.fill(false);
+        if(timingEnabled_&&queryPool_)resetQueries_(command_,queryPool_,0,TimingCount*2);
+        Barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_WRITE_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
+        Stamp(Total,false);
+        Stamp(Top,false);
         if(rebuildTop){Build(top_, geometry, count, true, update, true);
             previousInstances_.assign(descriptions,descriptions+count);topGeometryChanged_=false;}
+        Stamp(Top,true);
+        Stamp(Acquire,false);
         VkImageMemoryBarrier acquire{ VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER };
         acquire.srcQueueFamilyIndex = handedOff_ ? VK_QUEUE_FAMILY_EXTERNAL : VK_QUEUE_FAMILY_IGNORED;
         acquire.dstQueueFamilyIndex = handedOff_ ? family_ : VK_QUEUE_FAMILY_IGNORED;
@@ -167,33 +193,49 @@ public:
         acquire.oldLayout = handedOff_ ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_UNDEFINED; acquire.newLayout = VK_IMAGE_LAYOUT_GENERAL;
         acquire.image = outputImage_; acquire.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,outputLayers_ };
         vkCmdPipelineBarrier(command_, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &acquire);
+        Stamp(Acquire,true);
         UpdateDescriptors();
         vkCmdBindDescriptorSets(command_, VK_PIPELINE_BIND_POINT_COMPUTE, pipelineLayout_, 0, 1, &descriptorSet_, 0, nullptr);
         const int passCount=parameters.dimensions.z!=0?3:2;
         for(int pass=0;pass<passCount+(parameters.eye.w>0?1:0);++pass){
             if(pass){VkMemoryBarrier order{VK_STRUCTURE_TYPE_MEMORY_BARRIER};order.srcAccessMask=VK_ACCESS_SHADER_WRITE_BIT;order.dstAccessMask=VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT;
                 vkCmdPipelineBarrier(command_,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,1,&order,0,nullptr,0,nullptr);}
+            const int phase=pass==passCount?Shadows:pass==0?Reflection:pass==1?Indirect:Transmission;
+            Stamp(phase,false);
             vkCmdBindPipeline(command_,VK_PIPELINE_BIND_POINT_COMPUTE,pipelines_[pass==passCount?7:pass==1&&parameters.material.x>0?(parameters.timing.w!=0?13:parameters.dimensions.w!=0?12:11):(parameters.timing.w!=0?5:parameters.dimensions.w!=0?3:0)+pass]);
             const bool gather=pass==1&&parameters.material.x>0;
             const int dispatchWidth=gather?(width_+3)/4:width_,dispatchHeight=gather?(height_+3)/4:height_;
             vkCmdDispatch(command_,(dispatchWidth+7)/8,(dispatchHeight+7)/8,1);
+            Stamp(phase,true);
             if(pass==1&&parameters.material.x>0){
+                Stamp(Resolve,false);
                 Barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_WRITE_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
                 vkCmdBindPipeline(command_,VK_PIPELINE_BIND_POINT_COMPUTE,pipelines_[parameters.timing.w!=0?10:parameters.dimensions.w!=0?9:8]);
                 vkCmdDispatch(command_,(width_+7)/8,(height_+7)/8,1);
+                Stamp(Resolve,true);
+                if(parameters.material.y>0){
+                    Stamp(Cache,false);
+                    Barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_WRITE_BIT|VK_ACCESS_SHADER_READ_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
+                    vkCmdBindPipeline(command_,VK_PIPELINE_BIND_POINT_COMPUTE,pipelines_[14]);
+                    vkCmdDispatch(command_,(dispatchWidth+7)/8,(dispatchHeight+7)/8,1);
+                    Stamp(Cache,true);
+                }
             }
         }
+        Stamp(ReleasePhase,false);
         VkImageMemoryBarrier release{ VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER };
         release.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT; release.srcQueueFamilyIndex = family_; release.dstQueueFamilyIndex = VK_QUEUE_FAMILY_EXTERNAL;
         release.oldLayout = release.newLayout = VK_IMAGE_LAYOUT_GENERAL; release.image = outputImage_; release.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,outputLayers_ };
         vkCmdPipelineBarrier(command_, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr, 1, &release);
+        Stamp(ReleasePhase,true);
+        Stamp(Total,true);
         Check(vkEndCommandBuffer(command_), "end hardware frame");
         VkPipelineStageFlags stage = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
         VkSubmitInfo submit{ VK_STRUCTURE_TYPE_SUBMIT_INFO };
         submit.commandBufferCount = 1; submit.pCommandBuffers = &command_;
         if (handedOff_) { submit.waitSemaphoreCount = 1; submit.pWaitSemaphores = &glReady_; submit.pWaitDstStageMask = &stage; }
         submit.signalSemaphoreCount = 1; submit.pSignalSemaphores = &vkReady_;
-        Check(vkQueueSubmit(queue_, 1, &submit, fence_), "submit hardware frame"); pending_ = true;
+        Check(vkQueueSubmit(queue_, 1, &submit, fence_), "submit hardware frame"); pending_ = true;timingPending_=timingEnabled_&&queryPool_;
         const GLenum layout = 0x958D;
         glWaitSemaphore_(glVkReady_, 0, nullptr, 1, &sharedTexture_, &layout);
         historyIndex_ = 1 - historyIndex_;
@@ -222,6 +264,40 @@ public:
     }
     const std::string& DeviceName() const { return deviceName_; }
 private:
+    enum TimingPhase{Total,Top,Acquire,Reflection,Indirect,Resolve,Cache,Transmission,Shadows,ReleasePhase,TimingCount};
+    VkQueryPool queryPool_=VK_NULL_HANDLE;
+    PFN_vkCreateQueryPool createQueryPool_=nullptr;
+    PFN_vkDestroyQueryPool destroyQueryPool_=nullptr;
+    PFN_vkCmdResetQueryPool resetQueries_=nullptr;
+    PFN_vkCmdWriteTimestamp writeTimestamp_=nullptr;
+    PFN_vkGetQueryPoolResults queryResults_=nullptr;
+    bool timingEnabled_=false,timingPending_=false;
+    uint32_t timestampBits_=0;
+    double timestampPeriod_=0;
+    glm::ivec4 timingConfig_{-1};
+    std::array<bool,TimingCount> timingUsed_{};
+    std::array<RayTimingWindow,TimingCount> timingWindows_;
+    void Stamp(int phase,bool end){
+        if(!timingEnabled_||!queryPool_)return;
+        // Bottom-of-pipe timestamps delimit completed GPU work. The first
+        // timestamp follows the compute barrier gated by the GL semaphore.
+        writeTimestamp_(command_,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,queryPool_,phase*2+int(end));
+        if(end)timingUsed_[phase]=true;
+    }
+    void CollectTimings(){
+        if(!timingPending_)return;
+        timingPending_=false;
+        const uint64_t mask=timestampBits_>=64?UINT64_MAX:(uint64_t(1)<<timestampBits_)-1;
+        for(int i=0;i<TimingCount;++i)if(timingUsed_[i]){
+            std::array<uint64_t,4> values{};
+            // Availability flags and no WAIT flag: never add a measurement wait.
+            const auto result=queryResults_(device_,queryPool_,i*2,2,sizeof(values),values.data(),2*sizeof(uint64_t),VK_QUERY_RESULT_64_BIT|VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
+            if(result==VK_SUCCESS&&values[1]&&values[3]){
+                double ms=double((values[2]-values[0])&mask)*timestampPeriod_/1e6;
+                if(std::isfinite(ms))timingWindows_[i].record(ms);
+            }
+        }
+    }
     HardwareRayTracing() = default;
     HMODULE loader_=nullptr;
     PFN_vkAllocateCommandBuffers vkAllocateCommandBuffers=nullptr;
@@ -428,6 +504,17 @@ private:
         getMemoryHandle_ = Load<PFN_vkGetMemoryWin32HandleKHR>("vkGetMemoryWin32HandleKHR"); getSemaphoreHandle_ = Load<PFN_vkGetSemaphoreWin32HandleKHR>("vkGetSemaphoreWin32HandleKHR");
         VkPhysicalDeviceAccelerationStructurePropertiesKHR asProps{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR };
         VkPhysicalDeviceProperties2 props{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2 }; props.pNext = &asProps; vkGetPhysicalDeviceProperties2(physical_, &props);
+        timestampBits_=families[family_].timestampValidBits;timestampPeriod_=props.properties.limits.timestampPeriod;
+        if(timestampBits_&&timestampPeriod_>0){
+            createQueryPool_=Load<PFN_vkCreateQueryPool>("vkCreateQueryPool");
+            destroyQueryPool_=Load<PFN_vkDestroyQueryPool>("vkDestroyQueryPool");
+            resetQueries_=Load<PFN_vkCmdResetQueryPool>("vkCmdResetQueryPool");
+            writeTimestamp_=Load<PFN_vkCmdWriteTimestamp>("vkCmdWriteTimestamp");
+            queryResults_=Load<PFN_vkGetQueryPoolResults>("vkGetQueryPoolResults");
+            VkQueryPoolCreateInfo query{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};query.queryType=VK_QUERY_TYPE_TIMESTAMP;query.queryCount=TimingCount*2;
+            // Optional diagnostics must not disable hardware rendering.
+            if(createQueryPool_(device_,&query,nullptr,&queryPool_)!=VK_SUCCESS)queryPool_=VK_NULL_HANDLE;
+        }
         scratchAlignment_ = asProps.minAccelerationStructureScratchOffsetAlignment; storageLimit_ = props.properties.limits.maxStorageBufferRange;
         VkCommandPoolCreateInfo pool{ VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO }; pool.queueFamilyIndex = family_; pool.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
         Check(vkCreateCommandPool(device_, &pool, nullptr, &commandPool_), "create command pool");
@@ -435,6 +522,7 @@ private:
         Check(vkAllocateCommandBuffers(device_, &command, &command_), "allocate commands");
         VkFenceCreateInfo fence{ VK_STRUCTURE_TYPE_FENCE_CREATE_INFO }; Check(vkCreateFence(device_, &fence, nullptr, &fence_), "create fence");
         parameters_ = Allocate(sizeof(Parameters), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, true);
+        worldCache_=Allocate(65536*64,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,true);std::memset(worldCache_.mapped,0,size_t(worldCache_.size));
         CreatePipelines();
         std::cout << "Hardware ray tracing active: " << deviceName_ << " (Vulkan Ray Query)\n";
     }
@@ -469,7 +557,7 @@ private:
     VkDeviceAddress Address(const Buffer& b) const {
         VkBufferDeviceAddressInfo info{ VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO }; info.buffer = b.handle; return vkGetBufferDeviceAddress(device_, &info);
     }
-    void Wait() { if (pending_) { Check(vkWaitForFences(device_, 1, &fence_, VK_TRUE, UINT64_MAX), "wait GPU"); pending_ = false; } }
+    void Wait() { if (pending_) { Check(vkWaitForFences(device_, 1, &fence_, VK_TRUE, UINT64_MAX), "wait GPU"); pending_ = false; CollectTimings(); } }
     void Begin() {
         Wait(); Check(vkResetFences(device_, 1, &fence_), "reset fence"); Check(vkResetCommandBuffer(command_, 0), "reset commands");
         VkCommandBufferBeginInfo begin{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO }; begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT; Check(vkBeginCommandBuffer(command_, &begin), "begin commands");
@@ -533,9 +621,9 @@ private:
         if(!cacheError)pipelineCachePath_=cachePath;
     }
     void EnsurePipelines(bool basic,bool transmission,bool classic,bool soft,bool probes=false){
-        const std::array<const char*,14> shaderNames{"RayReflection.spv","RayIndirect.spv","RayTransmission.spv","RayReflectionBasic.spv","RayIndirectBasic.spv","RayReflectionClassic.spv","RayIndirectClassic.spv","RaySoftShadows.spv","RayProbeResolve.spv","RayProbeResolveBasic.spv","RayProbeResolveClassic.spv","RayProbeIndirect.spv","RayProbeIndirectBasic.spv","RayProbeIndirectClassic.spv"};bool created=false;
+        const std::array<const char*,15> shaderNames{"RayReflection.spv","RayIndirect.spv","RayTransmission.spv","RayReflectionBasic.spv","RayIndirectBasic.spv","RayReflectionClassic.spv","RayIndirectClassic.spv","RaySoftShadows.spv","RayProbeResolve.spv","RayProbeResolveBasic.spv","RayProbeResolveClassic.spv","RayProbeIndirect.spv","RayProbeIndirectBasic.spv","RayProbeIndirectClassic.spv","RayWorldUpdate.spv"};bool created=false;
         const int basePasses=transmission&&!basic?3:2;
-        for(int pass=0;pass<basePasses+(soft?1:0)+(probes?1:0);++pass){int i=pass==basePasses+(soft?1:0)?(classic?10:basic?9:8):pass==basePasses?7:pass==1&&probes?(classic?13:basic?12:11):(classic?5:basic?3:0)+pass;if(pipelines_[i])continue;created=true;
+        for(int pass=0;pass<basePasses+(soft?1:0)+(probes?2:0);++pass){int i=pass==basePasses+(soft?1:0)+1?14:pass==basePasses+(soft?1:0)?(classic?10:basic?9:8):pass==basePasses?7:pass==1&&probes?(classic?13:basic?12:11):(classic?5:basic?3:0)+pass;if(pipelines_[i])continue;created=true;
             auto shaderFile=shaderPath_/shaderNames[i];
             if(!std::filesystem::exists(shaderFile)){std::array<wchar_t,32768> module{};auto length=GetModuleFileNameW(nullptr,module.data(),static_cast<DWORD>(module.size()));if(length&&length<module.size())shaderFile=std::filesystem::path(std::wstring(module.data(),length)).parent_path()/"Assets"/"Shaders"/shaderNames[i];}
             const auto path=shaderFile.string();
@@ -557,7 +645,7 @@ private:
     void UpdateDescriptors() {
         VkWriteDescriptorSetAccelerationStructureKHR acceleration{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR }; acceleration.accelerationStructureCount = 1; acceleration.pAccelerationStructures = &top_.handle;
         std::array<VkWriteDescriptorSet, 7> writes{};
-        const Buffer* buffers[] = { &triangles_,&instanceData_,nullptr,&textureData_,&history_[0],&parameters_ };
+        const Buffer* buffers[] = { &triangles_,&instanceData_,nullptr,&textureData_,&worldCache_,&parameters_ };
         std::array<VkDescriptorBufferInfo, 6> infos{};
         VkDescriptorImageInfo image{ VK_NULL_HANDLE,outputView_,VK_IMAGE_LAYOUT_GENERAL };
         for (uint32_t i = 0; i < writes.size(); ++i) {
@@ -662,10 +750,10 @@ private:
     VkPipelineCache pipelineCache_ = VK_NULL_HANDLE;
     VkDescriptorPool descriptorPool_ = VK_NULL_HANDLE;
     VkDescriptorSet descriptorSet_ = VK_NULL_HANDLE;
-    std::future<void> pipelineBuild_;std::filesystem::path pipelineCachePath_;std::array<VkPipeline, 14> pipelines_{};
+    std::future<void> pipelineBuild_;std::filesystem::path pipelineCachePath_;std::array<VkPipeline, 15> pipelines_{};
     std::map<int, Mesh> meshes_;
     Structure top_;
-    Buffer textureData_,triangles_, instances_, instanceData_, scratch_, parameters_, history_[2];
+    Buffer worldCache_,textureData_,triangles_, instances_, instanceData_, scratch_, parameters_, history_[2];
     VkImage outputImage_ = VK_NULL_HANDLE;
     VkImageView outputView_ = VK_NULL_HANDLE;
     VkDeviceMemory outputMemory_ = VK_NULL_HANDLE;
