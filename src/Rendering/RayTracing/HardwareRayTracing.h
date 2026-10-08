@@ -3,6 +3,7 @@
 #define VK_USE_PLATFORM_WIN32_KHR
 #endif
 #include "Rendering/OpenGL.h"
+#include "Rendering/Graphics/RenderCommon.h"
 
 #ifndef VK_NO_PROTOTYPES
 #define VK_NO_PROTOTYPES
@@ -20,6 +21,7 @@
 #include <stdexcept>
 #include <future>
 #include <chrono>
+#include <sstream>
 
 namespace engine {
 class HardwareRayTracing {
@@ -107,20 +109,21 @@ public:
     void SetTextureHeader(const glm::uvec4* data,std::size_t count){Wait();if(textureData_.mapped&&count*sizeof(glm::uvec4)<=textureData_.size)std::memcpy(textureData_.mapped,data,count*sizeof(glm::uvec4));}
     // Vulkan pipeline compilation does not need the OpenGL context. Keep the
     // editor responsive while the driver prepares a newly used material path.
-    bool Prepare(bool basic,bool transmission,bool classic,bool soft){
+    bool Prepare(bool basic,bool transmission,bool classic,bool soft,bool probes=false){
         if(pipelineBuild_.valid()){
             if(pipelineBuild_.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return false;
             pipelineBuild_.get();
         }
-        bool ready=true;for(int pass=0;pass<(transmission&&!basic?3:2);++pass)ready&=bool(pipelines_[(classic?5:basic?3:0)+pass]);if(soft)ready&=bool(pipelines_[7]);
+        bool ready=true;for(int pass=0;pass<(transmission&&!basic?3:2);++pass)ready&=bool(pipelines_[pass==1&&probes?(classic?13:basic?12:11):(classic?5:basic?3:0)+pass]);if(soft)ready&=bool(pipelines_[7]);
+        if(probes)ready&=bool(pipelines_[classic?10:basic?9:8]);
         if(ready)return true;
-        pipelineBuild_=std::async(std::launch::async,[this,basic,transmission,classic,soft]{EnsurePipelines(basic,transmission,classic,soft);});return false;
+        pipelineBuild_=std::async(std::launch::async,[this,basic,transmission,classic,soft,probes]{EnsurePipelines(basic,transmission,classic,soft,probes);});return false;
     }
     bool preparing()const noexcept{return pipelineBuild_.valid();}
     GLuint Draw(const std::vector<glm::vec4>& source, const Parameters& parameters) {
         Wait();
-        if(!Prepare(parameters.dimensions.w!=0,parameters.dimensions.z!=0,parameters.timing.w!=0,parameters.eye.w>0))throw std::logic_error("Ray pipelines are not ready.");
-        Resize(parameters.dimensions.x, parameters.dimensions.y,parameters.eye.w>0);
+        if(!Prepare(parameters.dimensions.w!=0,parameters.dimensions.z!=0,parameters.timing.w!=0,parameters.eye.w>0,parameters.material.x>0))throw std::logic_error("Ray pipelines are not ready.");
+        Resize(parameters.dimensions.x, parameters.dimensions.y,parameters.eye.w>0,parameters.material.x>0);
         const uint32_t count = static_cast<uint32_t>(source.size() / 10);
         const bool update = count == instanceCount_ && top_.handle;
         if (count != instanceCount_) {
@@ -170,8 +173,15 @@ public:
         for(int pass=0;pass<passCount+(parameters.eye.w>0?1:0);++pass){
             if(pass){VkMemoryBarrier order{VK_STRUCTURE_TYPE_MEMORY_BARRIER};order.srcAccessMask=VK_ACCESS_SHADER_WRITE_BIT;order.dstAccessMask=VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT;
                 vkCmdPipelineBarrier(command_,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,1,&order,0,nullptr,0,nullptr);}
-            vkCmdBindPipeline(command_,VK_PIPELINE_BIND_POINT_COMPUTE,pipelines_[pass==passCount?7:(parameters.timing.w!=0?5:parameters.dimensions.w!=0?3:0)+pass]);
-            vkCmdDispatch(command_,(width_+7)/8,(height_+7)/8,1);
+            vkCmdBindPipeline(command_,VK_PIPELINE_BIND_POINT_COMPUTE,pipelines_[pass==passCount?7:pass==1&&parameters.material.x>0?(parameters.timing.w!=0?13:parameters.dimensions.w!=0?12:11):(parameters.timing.w!=0?5:parameters.dimensions.w!=0?3:0)+pass]);
+            const bool gather=pass==1&&parameters.material.x>0;
+            const int dispatchWidth=gather?(width_+3)/4:width_,dispatchHeight=gather?(height_+3)/4:height_;
+            vkCmdDispatch(command_,(dispatchWidth+7)/8,(dispatchHeight+7)/8,1);
+            if(pass==1&&parameters.material.x>0){
+                Barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_WRITE_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
+                vkCmdBindPipeline(command_,VK_PIPELINE_BIND_POINT_COMPUTE,pipelines_[parameters.timing.w!=0?10:parameters.dimensions.w!=0?9:8]);
+                vkCmdDispatch(command_,(width_+7)/8,(height_+7)/8,1);
+            }
         }
         VkImageMemoryBarrier release{ VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER };
         release.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT; release.srcQueueFamilyIndex = family_; release.dstQueueFamilyIndex = VK_QUEUE_FAMILY_EXTERNAL;
@@ -194,8 +204,8 @@ public:
         glSignalSemaphore_(glGlReady_, 0, nullptr, 1, &sharedTexture_, &layout); glFlush(); handedOff_ = true;
     }
     bool Dedicated()const noexcept{return dedicated_;}
-    GLuint Inputs(int width,int height,bool soft=false) {
-        Wait();bool changed=width!=width_||height!=height_||outputLayers_!=(soft?15u:13u);Resize(width,height,soft);
+    GLuint Inputs(int width,int height,bool soft=false,bool probes=false) {
+        Wait();bool changed=width!=width_||height!=height_||outputLayers_!=uint32_t(probes?ScreenProbeLayout(width,height,soft).layers():soft?15:13);Resize(width,height,soft,probes);
         if(changed) {
             Begin();VkImageMemoryBarrier release{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
             release.oldLayout=VK_IMAGE_LAYOUT_UNDEFINED;release.newLayout=VK_IMAGE_LAYOUT_GENERAL;
@@ -522,10 +532,10 @@ private:
         if (cacheResult != VK_SUCCESS) { cacheInfo.initialDataSize = 0; cacheInfo.pInitialData = nullptr; Check(vkCreatePipelineCache(device_, &cacheInfo, nullptr, &pipelineCache_), "create pipeline cache"); }
         if(!cacheError)pipelineCachePath_=cachePath;
     }
-    void EnsurePipelines(bool basic,bool transmission,bool classic,bool soft){
-        const std::array<const char*,8> shaderNames{"RayReflection.spv","RayIndirect.spv","RayTransmission.spv","RayReflectionBasic.spv","RayIndirectBasic.spv","RayReflectionClassic.spv","RayIndirectClassic.spv","RaySoftShadows.spv"};bool created=false;
+    void EnsurePipelines(bool basic,bool transmission,bool classic,bool soft,bool probes=false){
+        const std::array<const char*,14> shaderNames{"RayReflection.spv","RayIndirect.spv","RayTransmission.spv","RayReflectionBasic.spv","RayIndirectBasic.spv","RayReflectionClassic.spv","RayIndirectClassic.spv","RaySoftShadows.spv","RayProbeResolve.spv","RayProbeResolveBasic.spv","RayProbeResolveClassic.spv","RayProbeIndirect.spv","RayProbeIndirectBasic.spv","RayProbeIndirectClassic.spv"};bool created=false;
         const int basePasses=transmission&&!basic?3:2;
-        for(int pass=0;pass<basePasses+(soft?1:0);++pass){int i=pass==basePasses?7:(classic?5:basic?3:0)+pass;if(pipelines_[i])continue;created=true;
+        for(int pass=0;pass<basePasses+(soft?1:0)+(probes?1:0);++pass){int i=pass==basePasses+(soft?1:0)?(classic?10:basic?9:8):pass==basePasses?7:pass==1&&probes?(classic?13:basic?12:11):(classic?5:basic?3:0)+pass;if(pipelines_[i])continue;created=true;
             auto shaderFile=shaderPath_/shaderNames[i];
             if(!std::filesystem::exists(shaderFile)){std::array<wchar_t,32768> module{};auto length=GetModuleFileNameW(nullptr,module.data(),static_cast<DWORD>(module.size()));if(length&&length<module.size())shaderFile=std::filesystem::path(std::wstring(module.data(),length)).parent_path()/"Assets"/"Shaders"/shaderNames[i];}
             const auto path=shaderFile.string();
@@ -559,13 +569,24 @@ private:
         }
         vkUpdateDescriptorSets(device_, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
     }
+    static std::string GlErrorCode(GLenum error) {
+        std::ostringstream code;code<<"0x"<<std::hex<<error;return code.str();
+    }
+    static void CheckGlInterop(const char* operation) {
+        std::string errors;
+        for(GLenum error;(error=glGetError())!=GL_NO_ERROR;){
+            if(!errors.empty())errors+=", ";errors+=GlErrorCode(error);
+        }
+        if(!errors.empty())throw std::runtime_error(std::string("OpenGL/Vulkan ")+operation+" failed (GL "+errors+")");
+    }
     void Semaphore(VkSemaphore& vkSemaphore, GLuint& glSemaphore) {
         VkExportSemaphoreCreateInfo exportInfo{ VK_STRUCTURE_TYPE_EXPORT_SEMAPHORE_CREATE_INFO }; exportInfo.handleTypes = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_WIN32_BIT;
         VkSemaphoreCreateInfo create{ VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO }; create.pNext = &exportInfo; Check(vkCreateSemaphore(device_, &create, nullptr, &vkSemaphore), "create shared semaphore");
         VkSemaphoreGetWin32HandleInfoKHR info{ VK_STRUCTURE_TYPE_SEMAPHORE_GET_WIN32_HANDLE_INFO_KHR }; info.semaphore = vkSemaphore; info.handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_WIN32_BIT;
         HANDLE handle = nullptr; Check(getSemaphoreHandle_(device_, &info, &handle), "export semaphore");
         sharedHandles_.push_back(handle);
-        glGenSemaphores_(1, &glSemaphore); glImportSemaphore_(glSemaphore, 0x9587, handle);
+        glGenSemaphores_(1, &glSemaphore);CheckGlInterop("semaphore creation");
+        glImportSemaphore_(glSemaphore, 0x9587, handle);CheckGlInterop("semaphore import");
     }
     void ReleaseOutput() {
         if (sharedTexture_)glDeleteTextures(1, &sharedTexture_);
@@ -583,11 +604,16 @@ private:
         sharedHandles_.clear();
         outputView_ = VK_NULL_HANDLE; outputImage_ = VK_NULL_HANDLE; outputMemory_ = VK_NULL_HANDLE; handedOff_ = false;
     }
-    void Resize(int width, int height,bool soft) {
-        const uint32_t layers=soft?15u:13u;
+    void Resize(int width, int height,bool soft,bool probes=false) {
+        const uint32_t layers=probes?ScreenProbeLayout(width,height,soft).layers():soft?15:13;
         if (width == width_ && height == height_ && outputLayers_==layers)return;
         
+        // GL errors persist across unrelated renderer calls and scene switches.
+        // Record them before this boundary instead of attributing them to import.
+        for(GLenum error;(error=glGetError())!=GL_NO_ERROR;)
+            std::cerr<<"OpenGL error before shared image setup: "<<GlErrorCode(error)<<'\n';
         glFinish(); Check(vkDeviceWaitIdle(device_), "resize hardware targets"); ReleaseOutput();
+        CheckGlInterop("shared image cleanup");
         for (auto& b : history_) { Release(b); b = Allocate(16, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT); }
         VkExternalMemoryImageCreateInfo external{ VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO }; external.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT;
         VkImageCreateInfo create{ VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO }; create.pNext = &external; create.imageType = VK_IMAGE_TYPE_2D;
@@ -609,16 +635,17 @@ private:
         Check(vkCreateImageView(device_, &view, nullptr, &outputView_), "create shared image view");
         VkMemoryGetWin32HandleInfoKHR info{ VK_STRUCTURE_TYPE_MEMORY_GET_WIN32_HANDLE_INFO_KHR }; info.memory = outputMemory_; info.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT;
         HANDLE handle = nullptr; Check(getMemoryHandle_(device_, &info, &handle), "export frame memory");
-        glCreateMemory_(1, &sharedMemory_); GLint isDedicated = GL_TRUE; glMemoryParameter_(sharedMemory_, 0x9581, &isDedicated);
         sharedHandles_.push_back(handle);
-        glImportMemory_(sharedMemory_, requirements.size, 0x9587, handle);
+        glCreateMemory_(1, &sharedMemory_);CheckGlInterop("memory object creation");
+        GLint isDedicated = GL_TRUE; glMemoryParameter_(sharedMemory_, 0x9581, &isDedicated);CheckGlInterop("dedicated memory setup");
+        glImportMemory_(sharedMemory_, requirements.size, 0x9587, handle);CheckGlInterop("memory import");
         glGenTextures(1, &sharedTexture_); glBindTexture(0x8C1A, sharedTexture_);
-        glTexParameteri(0x8C1A, 0x9580, 0x9584);
-        glStorageMemory_(0x8C1A, 1, 0x8814, width, height, layers, sharedMemory_, 0);
+        glTexParameteri(0x8C1A, 0x9580, 0x9584);CheckGlInterop("shared texture setup");
+        glStorageMemory_(0x8C1A, 1, 0x8814, width, height, layers, sharedMemory_, 0);CheckGlInterop("texture storage import");
         glTexParameteri(0x8C1A, GL_TEXTURE_MIN_FILTER, GL_NEAREST); glTexParameteri(0x8C1A, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        CheckGlInterop("shared texture filtering");
         Semaphore(vkReady_, glVkReady_); Semaphore(glReady_, glGlReady_);
-        if (glGetError() != GL_NO_ERROR)throw std::runtime_error("OpenGL/Vulkan image import failed");
-        glFinish();
+        glFinish();CheckGlInterop("shared image completion");
         width_ = width; height_ = height; outputLayers_=layers; historyIndex_ = 0;
     }
     VkInstance instance_ = VK_NULL_HANDLE;
@@ -635,7 +662,7 @@ private:
     VkPipelineCache pipelineCache_ = VK_NULL_HANDLE;
     VkDescriptorPool descriptorPool_ = VK_NULL_HANDLE;
     VkDescriptorSet descriptorSet_ = VK_NULL_HANDLE;
-    std::future<void> pipelineBuild_;std::filesystem::path pipelineCachePath_;std::array<VkPipeline, 8> pipelines_{};
+    std::future<void> pipelineBuild_;std::filesystem::path pipelineCachePath_;std::array<VkPipeline, 14> pipelines_{};
     std::map<int, Mesh> meshes_;
     Structure top_;
     Buffer textureData_,triangles_, instances_, instanceData_, scratch_, parameters_, history_[2];

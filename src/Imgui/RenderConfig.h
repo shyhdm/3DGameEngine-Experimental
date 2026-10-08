@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 #include "Rendering/Graphics/RenderCommon.h"
 #include <imgui.h>
 #include <algorithm>
@@ -34,7 +34,6 @@ public:
         ImGui::PopID();
     }
     static void drawLighting(RenderSettings& settings,bool hardware=false,const std::string& rayStatus={}) {
-        if(!hardware)settings.rayParameters.hardware=false;
         if(!ImGui::CollapsingHeader("光照配置")) return;
         ImGui::PushID("LightingConfig");
         ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x*0.60f);
@@ -62,6 +61,8 @@ public:
             if(ImGui::IsItemHovered())ImGui::SetTooltip("反射、玻璃透射和间接光的最大路径次数。");
             ImGui::Checkbox("降噪",&parameters.denoise);
             ImGui::Checkbox("光照复用",&parameters.reuse);
+            ImGui::Checkbox("屏幕探针间接光",&parameters.screenProbeGI);
+            if(ImGui::IsItemHovered())ImGui::SetTooltip("共享间接光探针，保留渲染分辨率；不可靠的几何边缘单独追踪。实验功能，可能损失细小光照变化。");
             ImGui::TreePop();
         }
         if(ImGui::Button("恢复默认")) {

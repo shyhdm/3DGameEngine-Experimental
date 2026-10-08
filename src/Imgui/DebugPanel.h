@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 #include "Diagnostics/SystemResourceMonitor.h"
 #include "Diagnostics/Debuger.h"
 #include "Editor/EditorHistory.h"
@@ -31,12 +31,8 @@ public:
         ObjectPanels::deleteSelectedShortcut(scene);
         const bool hardwareSupported=scene?scene->rayTracingHardwareSupported():hardwareCapability_.value_or(false);
         if(scene) {
-            // No active scene means not detected yet, rather than unsupported.
-            if(!hardwareCapability_.has_value()||*hardwareCapability_!=hardwareSupported) {
-                hardwareCapability_=hardwareSupported;
-                renderSettings_.rayParameters.hardware=hardwareSupported;
-            }
-            if(!hardwareSupported)renderSettings_.rayParameters.hardware=false;
+            // Availability belongs to this scene; keep the user's global preference.
+            hardwareCapability_=hardwareSupported;
         }
         const auto before=captureSettings(imgui);
         EditorState::SceneData sceneBefore;
@@ -114,7 +110,7 @@ private:
         const auto values=[](const Settings& s) {
             const auto& r=s.render;const auto& p=s.physics;const auto& m=s.mouse;const auto& t=s.style;
             return std::tuple{s.paused,s.debug,s.icons,int(r.lightingModel),r.blinnPhong.exposureEV,r.blinnPhong.environmentStrength,r.cookTorranceGGX.exposureEV,r.cookTorranceGGX.environmentStrength,
-                r.skybox,r.rayTracing,r.rayParameters.resolution,r.rayParameters.samples,r.rayParameters.bounces,r.rayParameters.denoise,r.rayParameters.reuse,r.rayParameters.hardware,r.wireframe,r.depthTest,r.depthWrite,r.cullBackFaces,r.lineWidth,r.background,p.collisionGrid,p.useGpu,p.middleLaunch,p.softIterations,p.softResolution,p.softSelfCollision,p.projectile,p.launchSpeed,p.launchSize,p.launchMass,
+                r.skybox,r.rayTracing,r.rayParameters.resolution,r.rayParameters.samples,r.rayParameters.bounces,r.rayParameters.denoise,r.rayParameters.reuse,r.rayParameters.hardware,r.rayParameters.screenProbeGI,r.wireframe,r.depthTest,r.depthWrite,r.cullBackFaces,r.lineWidth,r.background,p.collisionGrid,p.useGpu,p.middleLaunch,p.softIterations,p.softResolution,p.softSelfCollision,p.projectile,p.launchSpeed,p.launchSize,p.launchMass,
                 m.localSpace,m.dragStrength,m.dragDamping,m.dragForceLimit,int(s.tool),s.theme,t.FontSizeBase,t.WindowRounding,t.ChildRounding,t.PopupRounding,t.FrameRounding,t.ScrollbarRounding,t.GrabRounding,
                 t.WindowBorderSize,t.ChildBorderSize,t.PopupBorderSize,t.FrameBorderSize,t.WindowPadding.x,t.WindowPadding.y,t.FramePadding.x,t.FramePadding.y,t.ItemSpacing.x,t.ItemSpacing.y,t.ItemInnerSpacing.x,t.ItemInnerSpacing.y,t.IndentSpacing,t.ScrollbarSize,t.GrabMinSize};
         };

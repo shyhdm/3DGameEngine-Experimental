@@ -68,6 +68,11 @@ public:
         }
         return matrix;
     }
+    void resetRayTracingScene() {
+        rayFailed_=false;rayError_.clear();
+        if(reflections_)reflections_->resetScene();
+        else rayCapabilityChecked_=false;
+    }
     bool rayTracingHardwareSupported() {
         if(!reflections_&&!rayCapabilityChecked_) {
             rayCapabilityChecked_=true;
@@ -96,6 +101,9 @@ public:
         if(settings.wireframe)return "线框模式下不运行光追";
         if(!settings.depthTest||!settings.depthWrite)return "光追需要开启深度测试和深度写入";
         if(rayFailed_)return "光追未运行："+rayError_;
+        if(settings.rayParameters.hardware&&reflections_&&!reflections_->hardwareError().empty())
+            return "硬件光追已回退："+reflections_->hardwareError()+"（切换或重载场景时重试）";
+        if(settings.rayParameters.hardware&&reflections_&&!reflections_->hardwareSupported())return "硬件光追不可用，使用软件光追";
         if(reflections_&&reflections_->preparing())return "正在准备光追…";
         if(reflections_&&reflections_->active())return {};
         return "光追尚未产生画面";

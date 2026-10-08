@@ -98,7 +98,7 @@ public:
     void restoreEditorDefaults(std::pair<Object::Id,Object::Id> ids) noexcept override {defaultCamera_=ids.first;defaultLight_=ids.second;}
     bool loadScript(const std::filesystem::path& path) override {
         if(!path.empty())scriptPath_=path;
-        clearContents();ensureDefaults();
+        clearContents();ensureDefaults();renderer_.resetRayTracingScene();
         return scriptPath_.empty()||script_.load(scriptPath_);
     }
     void stopScript() noexcept override { script_.stop(); }

@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 #include "Rendering/Mesh.h"
 #include "Rendering/Material.h"
 #include "Rendering/Graphics/GpuBuffer.h"
@@ -16,7 +16,23 @@ struct RayTracingSettings {
     int samples=10,bounces=2;
     bool denoise=true,reuse=true;
     bool hardware=true;
+    bool screenProbeGI=true;
     bool operator==(const RayTracingSettings&)const=default;
+};
+// Probe banks are tiled into the existing shared image. Keep this layout in
+// sync with probeAddress() in RayProbeGI.glsl, including tiny viewports.
+struct ScreenProbeLayout {
+    static constexpr int spacing=4,components=4,banks=2;
+    int columns,rows,tileColumns,tileRows,baseLayer;
+    ScreenProbeLayout(int width,int height,bool soft):
+        columns((width+spacing-1)/spacing),rows((height+spacing-1)/spacing),
+        tileColumns(width/columns),tileRows(height/rows),baseLayer(soft?15:13){}
+    int capacity()const{return tileColumns*tileRows;}
+    int layers()const{return baseLayer+(components*banks+capacity()-1)/capacity();}
+    glm::ivec3 address(int bank,int component)const{
+        int slot=bank*components+component,tile=slot%capacity();
+        return {tile%tileColumns*columns,tile/tileColumns*rows,baseLayer+slot/capacity()};
+    }
 };
 struct RenderSettings {
     LightingModel lightingModel=LightingModel::CookTorranceGGX;
