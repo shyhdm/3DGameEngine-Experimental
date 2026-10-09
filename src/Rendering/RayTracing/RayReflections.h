@@ -21,7 +21,7 @@ class RayReflections final {
 public:
     struct Entry {const Mesh* mesh;glm::mat4 matrix;glm::vec3 color;float metallic,roughness;const MaterialSettings* settings;const Texture* baseTexture;std::array<const Texture*,materialMapCount> maps{};glm::vec2 classicSurface{.25f,32};};
     static auto materialMaps(const MaterialSettings& m,MaterialTextures& cache){std::array<const Texture*,materialMapCount> result{};const std::array<const std::filesystem::path*,6> paths{&m.texture,&m.normalTexture,&m.metallicTexture,&m.roughnessTexture,&m.aoTexture,&m.emissiveTexture};for(std::size_t i=0;i<materialMapCount;++i){const auto& path=i<6?*paths[i]:m.extraTextures[i-6];if(m.images[i])result[i]=&cache.get(m.images[i]);else if(!path.empty())result[i]=&cache.get(path);}return result;}
-    explicit RayReflections(const std::filesystem::path& path):path_(path),denoise_(path/"RayDenoise.glsl",{"Temporal","Filter","TemporalOpaque","FilterOpaque"}){
+    explicit RayReflections(const std::filesystem::path& path):path_(path),denoise_(path/"RayTracing"/"Denoise"/"RayDenoise.glsl",{"Temporal","Filter","TemporalOpaque","FilterOpaque"}){
         gl::GenBuffers(5,buffers_.data());glGenTextures(5,bufferTextures_.data());gl::GenFramebuffers(1,&framebuffer_);glGenTextures(1,&depth_);gl::GenVertexArrays(1,&vao_);
 #if defined(ENGINE_VULKAN_RT)
         hardware_=HardwareRayTracing::Create(path);
@@ -47,7 +47,7 @@ public:
         return text+std::string("\nRough reflection GI reuse: ")+(rayParameters_.roughReflectionReuse?"ON":"OFF")+(rayParameters_.screenProbeGI?"\nGI: adaptive probes (4x4), compact atlas, full-size resolve":"\nGI: per-pixel");
     }
     void setMotionTransforms(GLuint texture,int count){motionTexture_=texture;motionCount_=count;}
-    void resetHistory(){historyValid_=false;historyFrames_=0;++worldEpoch_;}
+    void resetHistory(){historyValid_=false;denoiseHistoryValid_=false;lightingRefreshFrames_=0;historyFrames_=0;++worldEpoch_;}
     bool accumulating()const{return (ready_&&historyFrames_<48)
 #if defined(ENGINE_VULKAN_RT)
         ||(hardwareSelected_&&hardware_&&hardware_->preparing())
@@ -105,16 +105,18 @@ public:
 #if defined(ENGINE_VULKAN_RT)
         if(hardwareSelected_&&hardware_){
             const bool soft=angularDiameter>0||std::any_of(lights.begin(),lights.end(),[](const auto& light){return light.radius>0;});
-            try{if(!hardware_->Prepare(basicScene,traceTransmission,classic,soft,next.screenProbeGI)){resetHistory();return false;}}
+            try{if(!hardware_->Prepare(basicScene,traceTransmission,classic,soft,next.screenProbeGI,next.giFallbackQueue)){resetHistory();return false;}}
             catch(const std::exception& e){std::cerr<<"Ray shader fallback: "<<e.what()<<'\n';hardwareError_=e.what();hardware_.reset();hardwareSelected_=false;reflectionAllocated_=false;image_=0;}
         }
 #endif
         const auto oldMaterials=materials_.size();
+        denoiseHistoryValid_=false;if(lightingRefreshFrames_>0)--lightingRefreshFrames_;
         updateEnvironment();updateLights(lights,environmentStrength,angularDiameter);
 
         std::size_t pose=0;bool animatedMaterial=false;for(const auto& entry:entries){const auto combine=[&](std::size_t value){pose^=value+0x9e3779b9+(pose<<6)+(pose>>2);};if(classic){combine(std::hash<float>{}(entry.classicSurface.x));combine(std::hash<float>{}(entry.classicSurface.y));}combine(entry.mesh->geometryRevision());combine(entry.mesh->poseRevision());combine(reinterpret_cast<std::size_t>(entry.mesh));for(int column=0;column<4;++column)for(int row=0;row<4;++row)combine(std::hash<float>{}(entry.matrix[column][row]));if(entry.settings)for(const auto& mapping:entry.settings->mappings)animatedMaterial|=bool(mapping.animation);}sceneChanged_=pose!=previousPose_||animatedMaterial;previousPose_=pose;
         update(entries);
-        if(oldMaterials!=materials_.size()||previousSun_!=sun||previousRadiance_!=radiance||previousEnvironmentStrength_!=environmentStrength)resetHistory();
+        if(oldMaterials!=materials_.size()||previousRadiance_!=radiance||previousEnvironmentStrength_!=environmentStrength)resetHistory();
+        else if(previousSun_!=sun)resetLightingHistory(glm::distance(previousSun_,sun)<=.1f);
         previousSun_=sun;previousRadiance_=radiance;previousEnvironmentStrength_=environmentStrength;
         // Preserve compatible probes for bounded rigid edits; other edits reset.
         const bool localUpdate=probeUpdates_.update(entries,frameIndex_,sceneChanged_);
@@ -175,7 +177,7 @@ public:
         gl::BindFramebuffer(gl::Framebuffer,restore.drawFramebuffer);
 #if defined(ENGINE_VULKAN_RT)
         if(hardwareSelected_&&hardware_)try{
-            HardwareRayTracing::Parameters params{};params.previousVP=previousVP_;params.viewProjection=vp;params.eye=glm::vec4(eye,float(softShadows_));params.sun=glm::vec4(sun,0);params.previousEye=glm::vec4(radiance,0);params.dimensions={width,height,traceTransmission?1:0,basicScene?1:0};params.timing.x=frameIndex_++;params.timing.y=historyValid_;params.timing.z=currentBank_;params.timing.w=classic;params.material.x=float(next.screenProbeGI);params.material.y=float(next.worldSpaceGI&&next.reuse);
+            HardwareRayTracing::Parameters params{};params.previousVP=previousVP_;params.viewProjection=vp;params.eye=glm::vec4(eye,float(softShadows_));params.sun=glm::vec4(sun,0);params.previousEye=glm::vec4(radiance,0);params.dimensions={width,height,traceTransmission?1:0,basicScene?1:0};params.timing.x=frameIndex_++;params.timing.y=historyValid_;params.timing.z=currentBank_;params.timing.w=classic;params.material.x=float(next.screenProbeGI);params.material.y=float(next.worldSpaceGI&&next.reuse);params.material.z=float(next.giFallbackQueue&&next.screenProbeGI);params.material.w=float(diagnostics_.enabled);
             {RayGpuTimer::Scope timing(diagnostics_.timer(RayTracingDiagnostics::Hardware));hardware_->SetTimingEnabled(diagnostics_.enabled);hardware_->ReleaseToVulkan();hardware_->Draw(instances_,params);}
             resolve(vp,stage);ready_=true;return true;
         }catch(const std::exception& e){std::cerr<<"Ray query frame failed: "<<e.what()<<'\n';hardwareError_=e.what();hardware_.reset();hardwareSelected_=false;reflectionAllocated_=false;image_=0;return false;}
@@ -184,12 +186,12 @@ public:
         gl::BindFramebuffer(gl::Framebuffer,framebuffer_);
         for(int i=0;i<5;++i)gl::FramebufferTexture2D(gl::Framebuffer,outputs[i],GL_TEXTURE_2D,reflectionTargets_[i],0);gl::DrawBuffers(5,outputs);glDisable(GL_DEPTH_TEST);glDisable(GL_CULL_FACE);
         auto& activeShader=classic?classicShader_:basicScene?basicShader_:shader_;
-        if(!activeShader){if(classic)activeShader=std::make_unique<Shader>(path_/"RayReflections.glsl",std::initializer_list<std::string>{"ReflectionClassic","IndirectClassic"});else if(basicScene)activeShader=std::make_unique<Shader>(path_/"RayReflections.glsl",std::initializer_list<std::string>{"ReflectionBasic","IndirectBasic"});else activeShader=std::make_unique<Shader>(path_/"RayReflections.glsl",std::initializer_list<std::string>{"Reflection","Indirect","Transmission"});}
+        if(!activeShader){if(classic)activeShader=std::make_unique<Shader>(path_/"RayTracing"/"Tracing"/"RayReflections.glsl",std::initializer_list<std::string>{"ReflectionClassic","IndirectClassic"});else if(basicScene)activeShader=std::make_unique<Shader>(path_/"RayTracing"/"Tracing"/"RayReflections.glsl",std::initializer_list<std::string>{"ReflectionBasic","IndirectBasic"});else activeShader=std::make_unique<Shader>(path_/"RayTracing"/"Tracing"/"RayReflections.glsl",std::initializer_list<std::string>{"Reflection","Indirect","Transmission"});}
         auto& probeShader=classic?classicProbeShader_:basicScene?basicProbeShader_:probeShader_;
         if(next.screenProbeGI&&!probeShader){
-            if(classic)probeShader=std::make_unique<Shader>(path_/"RayProbeGI.glsl",std::initializer_list<std::string>{"IndirectClassic","ProbeResolveClassic"});
-            else if(basicScene)probeShader=std::make_unique<Shader>(path_/"RayProbeGI.glsl",std::initializer_list<std::string>{"IndirectBasic","ProbeResolveBasic"});
-            else probeShader=std::make_unique<Shader>(path_/"RayProbeGI.glsl",std::initializer_list<std::string>{"Indirect","ProbeResolve"});
+            if(classic)probeShader=std::make_unique<Shader>(path_/"RayTracing"/"GI"/"RayProbeGI.glsl",std::initializer_list<std::string>{"IndirectClassic","ProbeResolveClassic"});
+            else if(basicScene)probeShader=std::make_unique<Shader>(path_/"RayTracing"/"GI"/"RayProbeGI.glsl",std::initializer_list<std::string>{"IndirectBasic","ProbeResolveBasic"});
+            else probeShader=std::make_unique<Shader>(path_/"RayTracing"/"GI"/"RayProbeGI.glsl",std::initializer_list<std::string>{"Indirect","ProbeResolve"});
         }
         const std::array<const char*,3> passes=classic?std::array<const char*,3>{"ReflectionClassic","IndirectClassic",""}:basicScene?std::array<const char*,3>{"ReflectionBasic","IndirectBasic",""}:std::array<const char*,3>{"Reflection","Indirect","Transmission"};const int frame=frameIndex_++;
         const ScreenProbeLayout probeLayout(width,height,softShadows_);
@@ -227,7 +229,7 @@ public:
         if(softShadows_){
             glViewport(0,0,width,height);
             RayGpuTimer::Scope timing(diagnostics_.timer(RayTracingDiagnostics::Shadows));
-            if(!shadowTrace_)shadowTrace_=std::make_unique<Shader>(path_/"RayReflections.glsl",std::initializer_list<std::string>{"SoftShadows"});
+            if(!shadowTrace_)shadowTrace_=std::make_unique<Shader>(path_/"RayTracing"/"Tracing"/"RayReflections.glsl",std::initializer_list<std::string>{"SoftShadows"});
             auto& s=*shadowTrace_;s.usePass("SoftShadows");s.setInt("nodes",0);s.setInt("triangles",1);s.setInt("instances",2);s.setInt("topNodes",3);s.setInt("surfaceTexels",4);s.setInt("surfaces",5);s.setVector2("viewport",glm::vec2(width,height));s.setVector4("sun",glm::vec4(sun,0));s.setInt("frameIndex",frame);s.setInt("guideBank",currentBank_);s.setBool("classicLighting",classic);
             gl::DrawBuffers(2,outputs);gl::BindVertexArray(vao_);{DrawCalls::Scope scope(stage,"RaySoftShadows","World","Fullscreen");glDrawArrays(GL_TRIANGLES,0,3);}
             gl::ActiveTexture(gl::Texture0+31);glBindTexture(0x8C1A,image);glReadBuffer(outputs[0]);gl::CopyTexSubImage3D(0x8C1A,0,0,0,13,0,0,width,height);glReadBuffer(outputs[1]);gl::CopyTexSubImage3D(0x8C1A,0,0,0,14,0,0,width,height);
@@ -248,7 +250,7 @@ private:
         const GLenum temporalOutputs[]={outputs[0],outputs[1],GL_NONE,outputs[3],outputs[4]};
         gl::DrawBuffers(transmissionActive_?6:5,transmissionActive_?outputs:temporalOutputs);glViewport(0,0,width_,height_);glDisable(GL_DEPTH_TEST);glDisable(GL_CULL_FACE);glDisable(GL_BLEND);glDisable(GL_SCISSOR_TEST);
         if(gl::CheckFramebufferStatus(gl::Framebuffer)!=gl::FramebufferComplete)throw std::runtime_error("Ray denoise framebuffer is incomplete");
-        denoise_.usePass(transmissionActive_?"Temporal":"TemporalOpaque");denoise_.setBool("roughReflectionReuse",rayParameters_.roughReflectionReuse);denoise_.setInt("surfaces",5);denoise_.setInt("history",6);denoise_.setInt("guideBank",currentBank_);denoise_.setBool("historyValid",historyValid_);denoise_.setBool("screenProbeGI",rayParameters_.screenProbeGI);denoise_.setBool("probeHistoryValid",probeHistoryValid_);denoise_.setBool("cameraMoving",vp!=previousVP_);denoise_.setBool("geometryMoving",sceneChanged_);denoise_.setMatrix4("previousVP",previousVP_);denoise_.setVector2("viewport",glm::vec2(width_,height_));
+        denoise_.usePass(transmissionActive_?"Temporal":"TemporalOpaque");denoise_.setBool("roughReflectionReuse",rayParameters_.roughReflectionReuse);denoise_.setInt("surfaces",5);denoise_.setInt("history",6);denoise_.setInt("guideBank",currentBank_);denoise_.setBool("historyValid",historyValid_||denoiseHistoryValid_);denoise_.setBool("lightingMoving",lightingRefreshFrames_>0);denoise_.setBool("screenProbeGI",rayParameters_.screenProbeGI);denoise_.setBool("probeHistoryValid",probeHistoryValid_);denoise_.setBool("cameraMoving",vp!=previousVP_);denoise_.setBool("geometryMoving",sceneChanged_);denoise_.setMatrix4("previousVP",previousVP_);denoise_.setVector2("viewport",glm::vec2(width_,height_));
         denoise_.setBool("objectMotionAvailable",motionTexture_!=0);denoise_.setInt("motionTransforms",9);denoise_.setInt("motionTransformCount",motionCount_);
         if(motionTexture_){gl::ActiveTexture(gl::Texture0+9);glBindTexture(0x8C2A,motionTexture_);gl::BindSampler(9,0);}
         gl::ActiveTexture(gl::Texture0+5);glBindTexture(0x8C1A,image_);gl::BindSampler(5,0);gl::ActiveTexture(gl::Texture0+6);glBindTexture(0x8C1A,previousHistory);gl::BindSampler(6,0);gl::BindVertexArray(vao_);
@@ -257,6 +259,25 @@ private:
         // Spatial filtering reads that estimate without copying or blurring it.
         denoise_.usePass(transmissionActive_?"Filter":"FilterOpaque");denoise_.setInt("guideBank",currentBank_);denoise_.setBool("roughReflectionReuse",rayParameters_.roughReflectionReuse);denoise_.setInt("surfaces",5);denoise_.setInt("momentsImage",7);denoise_.setInt("momentOffset",3);denoise_.setInt("colorImage",8);denoise_.setVector2("viewport",glm::vec2(width_,height_));
         gl::ActiveTexture(gl::Texture0+7);glBindTexture(0x8C1A,currentHistory);gl::BindSampler(7,0);gl::BindSampler(8,0);gl::DrawBuffers(transmissionActive_?3:2,outputs);
+        // Only rasterized geometry can carry denoised lighting. Project a
+        // conservative union of world bounds; near-plane intersections use
+        // the full viewport. Clear every destination before the clipped draw
+        // so camera/object motion cannot leave old background pixels behind.
+        glm::ivec4 filterRect(0,0,width_,height_);
+        glm::vec2 low(width_,height_),high(0);bool bounded=true;
+        for(const auto& instance:instanceCache_)for(int corner=0;corner<8;++corner){
+            const auto& bounds=instance.world;
+            glm::vec4 clip=vp*glm::vec4(corner&1?bounds.high.x:bounds.low.x,corner&2?bounds.high.y:bounds.low.y,corner&4?bounds.high.z:bounds.low.z,1);
+            if(!std::isfinite(clip.x)||!std::isfinite(clip.y)||!std::isfinite(clip.z)||!std::isfinite(clip.w)||clip.w<=.00001f||clip.z<=-clip.w){bounded=false;break;}
+            glm::vec2 pixel=(glm::vec2(clip)/clip.w*.5f+.5f)*glm::vec2(width_,height_);
+            low=glm::min(low,pixel);high=glm::max(high,pixel);
+        }
+        if(bounded){
+            glm::ivec2 a=glm::ivec2(glm::floor(glm::clamp(low-glm::vec2(2),glm::vec2(0),glm::vec2(width_,height_))));
+            glm::ivec2 b=glm::ivec2(glm::ceil(glm::clamp(high+glm::vec2(2),glm::vec2(0),glm::vec2(width_,height_))));
+            filterRect={a.x,a.y,std::max(0,b.x-a.x),std::max(0,b.y-a.y)};
+        }
+        const bool clipped=filterRect.z<width_||filterRect.w<height_;
         GLuint input=currentHistory;
         std::unique_ptr<RayGpuTimer::Scope> indirectTiming;
         for(int iteration=0;iteration<3;++iteration){
@@ -264,6 +285,7 @@ private:
             for(int i=0;i<3;++i)gl::FramebufferTextureLayer(gl::Framebuffer,outputs[i],target,0,i);
             // Moments are sampled in this pass: detach their render targets.
             for(int i=3;i<6;++i)gl::FramebufferTextureLayer(gl::Framebuffer,outputs[i],0,0,0);
+            if(clipped){glDisable(GL_SCISSOR_TEST);glClearColor(0,0,0,0);glClear(GL_COLOR_BUFFER_BIT);glEnable(GL_SCISSOR_TEST);glScissor(filterRect.x,filterRect.y,filterRect.z,filterRect.w);}
             gl::ActiveTexture(gl::Texture0+8);glBindTexture(0x8C1A,input);denoise_.setInt("stepWidth",1<<iteration);denoise_.setBool("firstPass",iteration==0);
             {DrawCalls::Scope scope(stage,"RayDenoise","World","Fullscreen");glDrawArrays(GL_TRIANGLES,0,3);}input=target;
             // SVGF feedback: the first spatial estimate stabilizes next frame's
@@ -271,6 +293,7 @@ private:
             // later wide filters never feed back and accumulate blur.
             if(iteration==0){glReadBuffer(outputs[1]);gl::ActiveTexture(gl::Texture0+7);glBindTexture(0x8C1A,currentHistory);gl::CopyTexSubImage3D(0x8C1A,0,0,0,1,0,0,width_,height_);}
         }
+        glDisable(GL_SCISSOR_TEST);
         gl::ActiveTexture(gl::Texture0+31);glBindTexture(0x8C1A,image_);for(int i=0;i<(transmissionActive_?3:2);++i){glReadBuffer(outputs[i]);gl::CopyTexSubImage3D(0x8C1A,0,0,0,i+3,0,0,width_,height_);}
         if(softShadows_)resolveShadows(vp,stage);
         // Next frame reads this bank's guides/reservoirs and writes the other.
@@ -278,7 +301,7 @@ private:
     }
 
     void resolveShadows(const glm::mat4& vp,DrawCalls::Stage stage){
-        if(!shadowDenoise_)shadowDenoise_=std::make_unique<Shader>(path_/"RayShadowDenoise.glsl",std::initializer_list<std::string>{"Temporal","Filter"});
+        if(!shadowDenoise_)shadowDenoise_=std::make_unique<Shader>(path_/"RayTracing"/"Denoise"/"RayShadowDenoise.glsl",std::initializer_list<std::string>{"Temporal","Filter"});
         if(shadowWidth_!=width_||shadowHeight_!=height_){
             if(!shadowHistory_[0])glGenTextures(2,shadowHistory_.data());if(!shadowFilter_[0])glGenTextures(2,shadowFilter_.data());
             for(GLuint texture:{shadowHistory_[0],shadowHistory_[1],shadowFilter_[0],shadowFilter_[1]}){glBindTexture(0x8C1A,texture);gl::TexImage3D(0x8C1A,0,0x8814,width_,height_,2,0,GL_RGBA,GL_FLOAT,nullptr);glTexParameteri(0x8C1A,GL_TEXTURE_MIN_FILTER,GL_NEAREST);glTexParameteri(0x8C1A,GL_TEXTURE_MAG_FILTER,GL_NEAREST);}
@@ -286,7 +309,7 @@ private:
         }
         auto& shader=*shadowDenoise_;const GLenum outputs[]={0x8CE0,0x8CE1};
         for(int i=2;i<6;++i)gl::FramebufferTextureLayer(gl::Framebuffer,0x8CE0+i,0,0,0);
-        gl::DrawBuffers(2,outputs);shader.usePass("Temporal");shader.setInt("surfaces",5);shader.setInt("history",6);shader.setInt("guideBank",currentBank_);shader.setBool("historyValid",shadowValid_&&historyValid_&&!sceneChanged_);shader.setBool("cameraMoving",vp!=previousVP_);shader.setMatrix4("previousVP",previousVP_);shader.setVector2("viewport",glm::vec2(width_,height_));
+        gl::DrawBuffers(2,outputs);shader.usePass("Temporal");shader.setInt("surfaces",5);shader.setInt("history",6);shader.setInt("guideBank",currentBank_);shader.setBool("historyValid",shadowValid_&&(historyValid_||denoiseHistoryValid_)&&!sceneChanged_);shader.setBool("lightingMoving",lightingRefreshFrames_>0);shader.setBool("cameraMoving",vp!=previousVP_);shader.setMatrix4("previousVP",previousVP_);shader.setVector2("viewport",glm::vec2(width_,height_));
         gl::ActiveTexture(gl::Texture0+5);glBindTexture(0x8C1A,image_);gl::BindSampler(5,0);gl::ActiveTexture(gl::Texture0+6);glBindTexture(0x8C1A,shadowHistory_[1-currentBank_]);gl::BindSampler(6,0);
         for(int i=0;i<2;++i)gl::FramebufferTextureLayer(gl::Framebuffer,outputs[i],shadowHistory_[currentBank_],0,i);
         {DrawCalls::Scope scope(stage,"RayShadowTemporal","World","Fullscreen");glDrawArrays(GL_TRIANGLES,0,3);}
@@ -300,12 +323,12 @@ private:
     using Triangle=std::array<glm::vec4,16>;
     struct Geometry{std::uint64_t revision=0,pose=0;glm::vec3 color{0};float metal=-1,rough=-1;MaterialSettings material;std::vector<Triangle> triangles;std::vector<glm::vec4> nodes,packed;Bounds bounds;int root=0;};
     struct State{
-        GLint drawFramebuffer=0,readFramebuffer=0,viewport[4]{},program=0,vao=0,active=0,arrayBuffer=0,cullMode=0,front=0,depthFunc=0;
+        GLint drawFramebuffer=0,readFramebuffer=0,viewport[4]{},scissorBox[4]{},program=0,vao=0,active=0,arrayBuffer=0,cullMode=0,front=0,depthFunc=0;
         GLint textures[10][2]{},samplers[10]{},array31=0,texture31=0,sampler31=0;
         GLboolean depth=glIsEnabled(GL_DEPTH_TEST),cull=glIsEnabled(GL_CULL_FACE),blend=glIsEnabled(GL_BLEND),scissor=glIsEnabled(GL_SCISSOR_TEST),depthWrite=0;GLfloat clear[4]{};
-        State(){glGetIntegerv(0x8CA6,&drawFramebuffer);glGetIntegerv(0x8CAA,&readFramebuffer);glGetIntegerv(GL_VIEWPORT,viewport);glGetIntegerv(gl::CurrentProgram,&program);glGetIntegerv(gl::VertexArrayBinding,&vao);glGetIntegerv(0x84E0,&active);glGetIntegerv(0x8C2A,&arrayBuffer);glGetIntegerv(GL_CULL_FACE_MODE,&cullMode);glGetIntegerv(GL_FRONT_FACE,&front);glGetIntegerv(GL_DEPTH_FUNC,&depthFunc);glGetBooleanv(GL_DEPTH_WRITEMASK,&depthWrite);glGetFloatv(GL_COLOR_CLEAR_VALUE,clear);
+        State(){glGetIntegerv(0x8CA6,&drawFramebuffer);glGetIntegerv(0x8CAA,&readFramebuffer);glGetIntegerv(GL_VIEWPORT,viewport);glGetIntegerv(GL_SCISSOR_BOX,scissorBox);glGetIntegerv(gl::CurrentProgram,&program);glGetIntegerv(gl::VertexArrayBinding,&vao);glGetIntegerv(0x84E0,&active);glGetIntegerv(0x8C2A,&arrayBuffer);glGetIntegerv(GL_CULL_FACE_MODE,&cullMode);glGetIntegerv(GL_FRONT_FACE,&front);glGetIntegerv(GL_DEPTH_FUNC,&depthFunc);glGetBooleanv(GL_DEPTH_WRITEMASK,&depthWrite);glGetFloatv(GL_COLOR_CLEAR_VALUE,clear);
             for(int i=0;i<10;++i){gl::ActiveTexture(gl::Texture0+i);glGetIntegerv(0x8C2C,&textures[i][0]);glGetIntegerv(0x8C1D,&textures[i][1]);glGetIntegerv(0x8919,&samplers[i]);}gl::ActiveTexture(gl::Texture0+31);glGetIntegerv(0x8C1D,&array31);glGetIntegerv(GL_TEXTURE_BINDING_2D,&texture31);glGetIntegerv(0x8919,&sampler31);}
-        ~State(){gl::BindFramebuffer(0x8CA9,drawFramebuffer);gl::BindFramebuffer(0x8CA8,readFramebuffer);glViewport(viewport[0],viewport[1],viewport[2],viewport[3]);gl::UseProgram(program);gl::BindVertexArray(vao);gl::BindBuffer(0x8C2A,arrayBuffer);glCullFace(cullMode);glFrontFace(front);glDepthFunc(depthFunc);glDepthMask(depthWrite);glClearColor(clear[0],clear[1],clear[2],clear[3]);for(auto [cap,on]:{std::pair{GL_DEPTH_TEST,depth},std::pair{GL_CULL_FACE,cull},std::pair{GL_BLEND,blend},std::pair{GL_SCISSOR_TEST,scissor}})if(on)glEnable(cap);else glDisable(cap);
+        ~State(){glScissor(scissorBox[0],scissorBox[1],scissorBox[2],scissorBox[3]);gl::BindFramebuffer(0x8CA9,drawFramebuffer);gl::BindFramebuffer(0x8CA8,readFramebuffer);glViewport(viewport[0],viewport[1],viewport[2],viewport[3]);gl::UseProgram(program);gl::BindVertexArray(vao);gl::BindBuffer(0x8C2A,arrayBuffer);glCullFace(cullMode);glFrontFace(front);glDepthFunc(depthFunc);glDepthMask(depthWrite);glClearColor(clear[0],clear[1],clear[2],clear[3]);for(auto [cap,on]:{std::pair{GL_DEPTH_TEST,depth},std::pair{GL_CULL_FACE,cull},std::pair{GL_BLEND,blend},std::pair{GL_SCISSOR_TEST,scissor}})if(on)glEnable(cap);else glDisable(cap);
             for(int i=0;i<10;++i){gl::ActiveTexture(gl::Texture0+i);glBindTexture(0x8C2A,textures[i][0]);glBindTexture(0x8C1A,textures[i][1]);gl::BindSampler(i,samplers[i]);}gl::ActiveTexture(gl::Texture0+31);glBindTexture(0x8C1A,array31);glBindTexture(GL_TEXTURE_2D,texture31);gl::BindSampler(31,sampler31);gl::ActiveTexture(active);}
     };
     static glm::vec3 linear(glm::vec3 c){for(int j=0;j<3;++j)c[j]=c[j]<=.04045f?c[j]/12.92f:std::pow((c[j]+.055f)/1.055f,2.4f);return c;}
@@ -448,6 +471,11 @@ private:
         if(!sheen||sh[0]!=0x4c424953)throw std::runtime_error("Missing ray sheen environment");
         texels_[1].x=readHdr(sheen,64,7,6,3);texels_[1].y=readHdr(sheen,128,1,1,2);environmentLoaded_=true;
     }
+    void resetLightingHistory(bool boundedMotion){
+        const bool keepDenoiser=boundedMotion&&(historyValid_||denoiseHistoryValid_)&&rayParameters_.denoise;
+        resetHistory();denoiseHistoryValid_=keepDenoiser;
+        if(keepDenoiser)lightingRefreshFrames_=8;
+    }
     void updateLights(const std::vector<PunctualLightData>& lights,float environmentStrength,float angularDiameter){
         const bool soft=angularDiameter>0||std::any_of(lights.begin(),lights.end(),[](const auto& light){return light.radius>0;});if(soft!=softShadows_||angularDiameter!=previousAngularDiameter_)resetHistory();softShadows_=soft;previousAngularDiameter_=angularDiameter;texels_[3]=glm::floatBitsToUint(glm::vec4(std::tan(glm::radians(angularDiameter*.5f)),0,0,0));
         const auto previousCount=texels_[0].x;std::array<glm::uvec4,64> previousLights{};std::copy_n(texels_.begin()+4,64,previousLights.begin());
@@ -457,7 +485,22 @@ private:
             texels_[index]=glm::floatBitsToUint(glm::vec4(l.position,l.range));texels_[index+1]=glm::floatBitsToUint(glm::vec4(l.color,l.intensity));
             texels_[index+2]=glm::floatBitsToUint(glm::vec4(l.direction,l.outerCos));texels_[index+3]=glm::floatBitsToUint(glm::vec4(l.innerCos,float(l.type),l.radius,0));
         }
-        if(previousCount!=texels_[0].x||!std::equal(previousLights.begin(),previousLights.begin()+texels_[0].x*4,texels_.begin()+4))resetHistory();
+        if(previousCount!=texels_[0].x||!std::equal(previousLights.begin(),previousLights.begin()+texels_[0].x*4,texels_.begin()+4)){
+            // Only bounded rigid light motion may retain denoiser history.
+            // Raw reservoirs/probes/world cache always reject previous lighting.
+            bool boundedMotion=previousCount==texels_[0].x;
+            for(std::size_t i=0;i<texels_[0].x&&boundedMotion;++i){
+                const auto offset=i*4;const auto oldPosition=glm::uintBitsToFloat(previousLights[offset]);
+                const auto newPosition=glm::uintBitsToFloat(texels_[4+offset]);
+                const auto oldDirection=glm::uintBitsToFloat(previousLights[offset+2]);
+                const auto newDirection=glm::uintBitsToFloat(texels_[6+offset]);
+                boundedMotion=oldPosition.w==newPosition.w&&oldDirection.w==newDirection.w
+                    &&previousLights[offset+1]==texels_[5+offset]&&previousLights[offset+3]==texels_[7+offset]
+                    &&glm::distance(glm::vec3(oldPosition),glm::vec3(newPosition))<=.25f
+                    &&glm::distance(glm::vec3(oldDirection),glm::vec3(newDirection))<=.1f;
+            }
+            resetLightingHistory(boundedMotion);
+        }
     }
 
     void uploadTextures(){GLint maximum=0;glGetIntegerv(0x8C2B,&maximum);if(texels_.size()>std::size_t(maximum))throw std::runtime_error("Ray textures exceed buffer limits");gl::BindBuffer(0x8C2A,buffers_[4]);gl::BufferData(0x8C2A,texels_.size()*sizeof(glm::uvec4),texels_.data(),gl::StaticDraw);gl::ActiveTexture(gl::Texture0+4);glBindTexture(0x8C2A,bufferTextures_[4]);gl::TexBuffer(0x8C2A,0x8D70,buffers_[4]);}
@@ -471,7 +514,7 @@ private:
     RayTracingSettings rayParameters_{};glm::vec2 displaySize_{1};
     bool softShadows_=false,shadowValid_=false;float previousAngularDiameter_=-1;int shadowWidth_=0,shadowHeight_=0;std::array<GLuint,2> shadowHistory_{},shadowFilter_{};std::unique_ptr<Shader> shadowTrace_,shadowDenoise_;
     std::unique_ptr<Shader> shader_,basicShader_,classicShader_,probeShader_,basicProbeShader_,classicProbeShader_;Shader denoise_;std::array<GLuint,5> buffers_{},bufferTextures_{};GLuint framebuffer_=0,depth_=0,vao_=0,softwareImage_=0,image_=0;int width_=0,height_=0,softwareLayers_=0;bool ready_=false,geometryDirty_=true,softwareAllocated_=false,reflectionAllocated_=false;
-    std::array<GLuint,5> reflectionTargets_{};std::array<GLuint,2> filterImages_{},historyImages_{};int currentBank_=0;glm::mat4 previousVP_{1};glm::vec3 previousSun_{0},previousRadiance_{0};float previousEnvironmentStrength_=-1;int frameIndex_=0,historyFrames_=0;bool historyValid_=false,sceneChanged_=false,probeHistoryValid_=false;std::size_t previousPose_=0;RayProbeUpdates probeUpdates_;RayWorldCache worldCache_;std::uint32_t worldEpoch_=1;
+    std::array<GLuint,5> reflectionTargets_{};std::array<GLuint,2> filterImages_{},historyImages_{};int currentBank_=0;glm::mat4 previousVP_{1};glm::vec3 previousSun_{0},previousRadiance_{0};float previousEnvironmentStrength_=-1;int frameIndex_=0,historyFrames_=0;bool denoiseHistoryValid_=false;int lightingRefreshFrames_=0;bool historyValid_=false,sceneChanged_=false,probeHistoryValid_=false;std::size_t previousPose_=0;RayProbeUpdates probeUpdates_;RayWorldCache worldCache_;std::uint32_t worldEpoch_=1;
     std::vector<InstanceCache> instanceCache_;bool softwareInstancesDirty_=true;
     std::map<std::tuple<std::uint64_t,float,float,float,float,float,GLuint,std::array<float,17>>,Geometry,KeyLess> geometry_;std::vector<glm::vec4> nodes_,triangles_,instances_,top_;std::map<int,std::pair<uint32_t,uint32_t>> ranges_;std::vector<int> changedRoots_;
 #if defined(ENGINE_VULKAN_RT)

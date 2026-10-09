@@ -1,4 +1,5 @@
 #pragma once
+#include "Rendering/ShaderAssets.h"
 #include "Rendering/Effects/SubsurfaceEffect.h"
 #include "Rendering/Effects/ScatterThickness.h"
 #include "Scene/Prefab.h"
@@ -16,8 +17,8 @@ namespace engine {
 class PrefabPreviewRenderer final {
 public:
     explicit PrefabPreviewRenderer(const std::filesystem::path& assets)
-        :shader_(assets/"Shaders"/"StandardLighting.glsl",{"Lit","LitBasic","LitBasicPunctual","LitClassic","LitClassicPunctual","Shadow","Wireframe","Scatter","ScatterDepth","RayInputs"}),environment_(assets/"Environments"/"kiara_1_dawn.ibl"),
-         subsurface_(assets/"Shaders/Subsurface.glsl"),floor_(Mesh::plane(.5f)),shadow_(1024),material_(shader_),floorMaterial_(shader_),rayShaderPath_(assets/"Shaders") {
+        :shader_(ShaderAssets::lighting(assets/"Shaders"),{"Lit","LitBasic","LitBasicPunctual","LitClassic","LitClassicPunctual","Shadow","Wireframe","Scatter","ScatterDepth","RayInputs"}),environment_(assets/"Environments"/"kiara_1_dawn.ibl"),
+         subsurface_(assets/"Shaders/PostProcess/Subsurface.glsl"),floor_(Mesh::plane(.5f)),shadow_(1024),material_(shader_),floorMaterial_(shader_),rayShaderPath_(assets/"Shaders") {
         for(auto* material:{&material_,&floorMaterial_}) {
             environment_.configure(*material);
             for(const auto* flag:{"hasNormalTexture","hasMetallicTexture","hasRoughnessTexture","hasAoTexture","hasEmissiveTexture"}) material->set(flag,false);

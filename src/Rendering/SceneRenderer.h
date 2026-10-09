@@ -1,7 +1,9 @@
-﻿#pragma once
+#pragma once
 #include "Scene/Scene.h"
 #include "Rendering/RayTracing/RayReflections.h"
 #include "Rendering/ShadowMap.h"
+#include "Rendering/ShaderAssets.h"
+#include "Rendering/PunctualShadowMap.h"
 #include "Rendering/EnvironmentLighting.h"
 #include "Rendering/SkyboxRenderer.h"
 #include "Rendering/Graphics/Graphics.h"
@@ -21,8 +23,8 @@ namespace engine {
 class SceneRenderer final {
 public:
     SceneRenderer(Scene& scene,const std::filesystem::path& shaderPath)
-        :scene_(scene),shader_(shaderPath,{"Lit","LitBasic","LitBasicPunctual","LitClassic","LitClassicPunctual","Shadow","Wireframe","Scatter","ScatterDepth","RayInputs"}),cube_(Mesh::cube()),plane_(ground()),environment_(shaderPath.parent_path().parent_path()/"Environments"/"kiara_1_dawn.ibl"),skybox_(shaderPath.parent_path()/"Skybox.glsl"),material_(shader_),outline_(shaderPath),subsurface_(shaderPath.parent_path()/"Subsurface.glsl") {
-        rayShaderPath_=shaderPath.parent_path();
+        :scene_(scene),shader_(shaderPath,{"Lit","LitBasic","LitBasicPunctual","LitClassic","LitClassicPunctual","Shadow","Wireframe","Scatter","ScatterDepth","RayInputs"}),cube_(Mesh::cube()),plane_(ground()),environment_(ShaderAssets::rootFromLighting(shaderPath).parent_path()/"Environments"/"kiara_1_dawn.ibl"),skybox_(ShaderAssets::rootFromLighting(shaderPath)/"Environment"/"Skybox.glsl"),material_(shader_),outline_(shaderPath),subsurface_(ShaderAssets::rootFromLighting(shaderPath)/"PostProcess"/"Subsurface.glsl") {
+        rayShaderPath_=ShaderAssets::rootFromLighting(shaderPath);
         environment_.configure(material_);
         material_.set("hasShadowMap",true);material_.set("shadowMap",1);
         material_.set("shadowBias",.0002f);material_.set("shadowStrength",.85f);
@@ -156,7 +158,8 @@ public:
         const DrawStyle cubeStyle{{1,1},0.4f,48.0f};
         material_.set("lightSpaceMatrix",lightSpace);
         material_.set("cameraPosition",cameraPosition);
-        setPunctualLights(material_,scenePunctualLights(scene_));
+        const auto punctualLights=scenePunctualLights(scene_);setPunctualLights(material_,punctualLights);
+        material_.set("hasPunctualShadowMap",false);material_.set("punctualShadowMap",31);material_.set("radialShadow",false);
         lightSpace_=lightSpace;
         if(!settings.wireframe) {
             auto [fixed,moving]=shadowStates(preview);
@@ -213,6 +216,7 @@ public:
         shadow_.bindTexture(1);
         if(usesPbr())environment_.bind();
         if(!settings.rayTracing){rayFailed_=false;if(reflections_)reflections_->resetHistory();}
+        bool traced=false;
         if(settings.rayTracing&&!rayFailed_&&settings.depthTest&&settings.depthWrite) {
           try {
             if(!reflections_)reflections_=std::make_unique<RayReflections>(rayShaderPath_);
@@ -231,9 +235,10 @@ public:
                 });
             };
             for(const auto& object:scene_.objects())collectRay(*object);if(preview)collectRay(*preview);
-            if(reflections_->render(entries,width,height,viewProjection,cameraPosition,direction,radiance,[&]{drawBodies(viewProjection,"RayInputs",cubeStyle,preview);},DrawCalls::Stage::Scene,scenePunctualLights(scene_),settings.lighting().environmentStrength,!usesPbr(),source?source->angularDiameter:0.f,settings.rayParameters)){rayMotion_.commit();reflections_->bind(material_);}
+            if(reflections_->render(entries,width,height,viewProjection,cameraPosition,direction,radiance,[&]{drawBodies(viewProjection,"RayInputs",cubeStyle,preview);},DrawCalls::Stage::Scene,scenePunctualLights(scene_),settings.lighting().environmentStrength,!usesPbr(),source?source->angularDiameter:0.f,settings.rayParameters)){traced=true;rayMotion_.commit();reflections_->bind(material_);}
           }catch(const std::exception& e){rayFailed_=true;rayError_=e.what();std::cerr<<"Ray reflections unavailable: "<<e.what()<<char(10);material_.set("hasRayReflections",false);}
         }
+        if(!traced&&!punctualLights.empty())renderPunctualShadows(punctualLights,cubeStyle,preview);
         drawBodies(viewProjection,"Lit",cubeStyle,preview);
         if(!scatterDraws_.empty()&&settings.depthTest&&settings.depthWrite) {
             subsurface_.apply(width,height,scene_.camera()->projection(float(width)/height),settings.lighting().exposureEV,[&]{
@@ -274,7 +279,7 @@ private:
             DrawCalls::Scope scope(DrawCalls::Stage::Scene,settings.alphaMode==2?"Transparent":"Transmission",draw.object->name,draw.meshName,draw.object->id());const auto cull=glIsEnabled(GL_CULL_FACE);if(settings.doubleSided)glDisable(GL_CULL_FACE);glFrontFace(glm::determinant(glm::mat3(draw.matrix))<0?GL_CW:GL_CCW);graphics_.DrawMesh(*draw.mesh,material_,draw.matrix,viewProjection,"Lit",draw.style);if(cull)glEnable(GL_CULL_FACE);
         }glFrontFace(GL_CCW);
     }
-    ShadowMap shadow_;
+    ShadowMap shadow_;PunctualShadowMap punctualShadows_;
     Material material_;
     Graphics graphics_;
     OutlineEffect outline_;
@@ -373,12 +378,12 @@ private:
         glm::mat4 lightSpace{1};GLuint program=0;bool cull=false,animated=false;std::vector<ShadowItem> draws;
         bool operator==(const ShadowState&)const=default;
     };
-    std::pair<ShadowState,ShadowState> shadowStates(const Object* preview) {
+    std::pair<ShadowState,ShadowState> shadowStates(const Object* preview,bool allCasters=false) {
         ShadowState fixed;fixed.lightSpace=lightSpace_;fixed.program=shader_.passes().at("PASS_SHADOW");fixed.cull=glIsEnabled(GL_CULL_FACE)!=0;
         ShadowState dynamic=fixed;
         const auto append=[&](const Object& object){if(!object.meshRenderer)return;
             visitDrawMeshes(object,[&](const Mesh& mesh,const glm::mat4& matrix,const ImportedPart* part,bool){
-                if(!mesh.visible(lightSpace_,matrix))return;
+                if(!allCasters&&!mesh.visible(lightSpace_,matrix))return;
                 const auto& renderer=*object.meshRenderer;const auto index=part?static_cast<std::size_t>(part-renderer.importedModel->parts.data()):0;
                 const auto& settings=part?(index<renderer.materialSlots.size()?renderer.materialSlots[index].material:part->material):renderer.material;
                 if(settings.transparent(usesPbr()))return;
@@ -390,6 +395,42 @@ private:
             },true);
         };
         for(const auto& object:scene_.objects())append(*object);if(preview)append(*preview);return {std::move(fixed),std::move(dynamic)};
+    }
+    std::vector<std::pair<ShadowState,ShadowState>> punctualShadowStates_;
+    void renderPunctualShadows(const std::vector<PunctualLightData>& lights,const DrawStyle& style,const Object* preview){
+        int layers=0;for(const auto& light:lights)layers+=light.type==2?1:6;
+        if(punctualShadows_.resize(layers))punctualShadowStates_.clear();
+        // One complete caster snapshot detects off-camera changes and animation.
+        auto casters=shadowStates(preview,true);casters.first.lightSpace=casters.second.lightSpace=glm::mat4(1);
+        const auto directionalSpace=lightSpace_;
+        punctualShadowStates_.resize(layers);int base=0;
+        for(std::size_t index=0;index<lights.size();++index){
+            const auto& light=lights[index];float farPlane=light.range;
+            if(farPlane<=0){farPlane=.1f;for(const auto* state:{&casters.first,&casters.second})for(const auto& draw:state->draws){
+                const auto center=glm::vec3(draw.matrix*glm::vec4(draw.mesh->center(),1));
+                const float scale=std::max({glm::length(glm::vec3(draw.matrix[0])),glm::length(glm::vec3(draw.matrix[1])),glm::length(glm::vec3(draw.matrix[2]))});
+                farPlane=std::max(farPlane,glm::distance(center,light.position)+glm::length(draw.mesh->extent())*scale);
+            }}
+            farPlane=std::max(farPlane,.02f);const float nearPlane=std::min(.01f,farPlane*.001f);const int faces=light.type==2?1:6;
+            const auto key="["+std::to_string(index)+"]";
+            material_.set("punctualShadowInfo"+key,glm::vec4(float(base),float(faces),nearPlane,farPlane));
+            const auto spot=faces==1?PunctualShadowMap::spotMatrix(light.position,light.direction,light.outerCos,nearPlane,farPlane):glm::mat4(1);
+            material_.set("punctualShadowMatrix"+key,spot);
+            material_.set("radialShadow",faces==6);material_.set("shadowLightPosition",light.position);material_.set("shadowFarPlane",farPlane);
+            for(int face=0;face<faces;++face){
+                lightSpace_=faces==1?spot:PunctualShadowMap::pointMatrix(light.position,face,nearPlane,farPlane);
+                auto next=casters;next.first.lightSpace=next.second.lightSpace=lightSpace_;
+                // Radial depth depends on farPlane as well as the view matrix.
+                if(next!=punctualShadowStates_[base+face]||next.first.animated||next.second.animated){
+                    material_.set("lightSpaceMatrix",lightSpace_);auto target=punctualShadows_.bind(base+face);
+                    drawBodies(glm::mat4(1),"Shadow",style,preview);
+                    punctualShadowStates_[base+face]=std::move(next);
+                }
+            }
+            base+=faces;
+        }
+        lightSpace_=directionalSpace;material_.set("lightSpaceMatrix",lightSpace_);material_.set("radialShadow",false);
+        punctualShadows_.bindTexture();material_.set("hasPunctualShadowMap",true);
     }
     StaticModelBatches staticBatches_;
     glm::mat4 lightSpace_{1};bool shadowValid_=false,staticShadowValid_=false,hadDynamicShadow_=false;

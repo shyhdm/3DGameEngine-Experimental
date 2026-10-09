@@ -31,6 +31,9 @@ include(cmake/ConvexDecomposition.cmake)
 add_library(3DGameEngine INTERFACE)
 add_library(3DGameEngine::Engine ALIAS 3DGameEngine)
 target_compile_features(3DGameEngine INTERFACE cxx_std_20)
+if(WIN32)
+    target_link_libraries(3DGameEngine INTERFACE bcrypt)
+endif()
 target_include_directories(3DGameEngine INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty" ${LUA_INCLUDE_DIR})
 target_link_libraries(3DGameEngine INTERFACE ${LUA_LIBRARIES} nlohmann_json::nlohmann_json)
 target_link_libraries(3DGameEngine INTERFACE glfw OpenGL::GL glm::glm imgui::imgui Threads::Threads)
@@ -81,13 +84,6 @@ endif()
 target_link_libraries(3DGameEngineDemo PRIVATE 3DGameEngine::Engine)
 include(cmake/RayTracing.cmake)
 engine_copy_physx_runtime(3DGameEngineDemo)
-add_custom_command(TARGET 3DGameEngineDemo POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:3DGameEngineDemo>/Licenses"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/Licenses/VHACD.txt" "$<TARGET_FILE_DIR:3DGameEngineDemo>/Licenses/VHACD.txt"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/Licenses/LegitProfiler.txt" "$<TARGET_FILE_DIR:3DGameEngineDemo>/Licenses/LegitProfiler.txt"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/Licenses/glTF-Sample-Renderer.txt" "$<TARGET_FILE_DIR:3DGameEngineDemo>/Licenses/glTF-Sample-Renderer.txt"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/Licenses/glTF-Sample-Renderer-NOTICE.txt" "$<TARGET_FILE_DIR:3DGameEngineDemo>/Licenses/glTF-Sample-Renderer-NOTICE.txt"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty/ImGui/LICENSE.txt" "$<TARGET_FILE_DIR:3DGameEngineDemo>/Licenses/ImGui.txt")
 target_compile_definitions(3DGameEngineDemo PRIVATE ENGINE_ASSET_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets")
 add_custom_command(TARGET 3DGameEngineDemo POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/assets" "$<TARGET_FILE_DIR:3DGameEngineDemo>/assets")
@@ -99,3 +95,17 @@ if(MSVC)
 else()
     target_compile_options(3DGameEngineDemo PRIVATE -Wall -Wextra -Wpedantic)
 endif()
+
+# Synchronize the organized GLSL and SPIR-V tree even on shader-only builds.
+add_custom_target(EngineShaderAssets ALL
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders" "$<TARGET_FILE_DIR:3DGameEngineDemo>/Assets/Shaders")
+if(TARGET EngineRayTracingShader)
+    add_dependencies(EngineShaderAssets EngineRayTracingShader)
+endif()
+add_dependencies(3DGameEngineDemo EngineShaderAssets)
+
+# Keep all asset attributions beside the executable, outside model assets.
+add_custom_target(EngineLicenseAssets ALL
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/Licenses" "$<TARGET_FILE_DIR:3DGameEngineDemo>/Licenses"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty/ImGui/LICENSE.txt" "$<TARGET_FILE_DIR:3DGameEngineDemo>/Licenses/ImGui.txt")
+add_dependencies(3DGameEngineDemo EngineLicenseAssets)

@@ -11,7 +11,7 @@ public:
  GLuint texture()const{return texture_;}
  void prepare(const std::filesystem::path& path){
   if(texture_)return;
-  shader_=std::make_unique<Shader>(path/"RayWorldCache.glsl");
+  shader_=std::make_unique<Shader>(path/"RayTracing"/"GI"/"RayWorldCache.glsl");
   glGenTextures(1,&texture_);gl::GenFramebuffers(1,&framebuffer_);
   gl::ActiveTexture(gl::Texture0+6);glBindTexture(0x8C1A,texture_);
   std::vector<glm::vec4> empty(256*256*3,glm::vec4(0));

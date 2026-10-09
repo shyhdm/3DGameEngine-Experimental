@@ -6,7 +6,7 @@ Default material variants are used initially; alternate variants can be selected
 PotOfCoalsAnimationPointer texture-transform rotation tracks are evaluated. Other glTF node animation remains in the initial pose.
 GLB point and spot lights are instantiated as editable scene child objects. Imported directional lights are ignored; the scene owns the main directional light. Imported point/spot lights preserve unbounded range when omitted by the source. Up to 16 additional enabled lights are rendered; no separate shadows for these lights.
 Transmission is a screen-space approximation with environment fallback outside the viewport. Intersecting transparent parts and multiple internal refractions are not path traced.
-ImportManifest.json records the active files and conversion hashes. Licenses retains original asset attribution.
+ImportManifest.json records the active files and conversion hashes. Original asset attribution and license texts are in ../../../Licenses/Models/SampleAssets (project root).
 
 Additional complete objects and scenes are selected by actual model content, including assets also tagged testing.
 AdditionalModels.json lists 24 newly added prefabs. Original GLBs remain in this directory and in the download directory.

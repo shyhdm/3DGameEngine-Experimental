@@ -19,6 +19,7 @@ struct RayTracingSettings {
     bool screenProbeGI=true;
     bool worldSpaceGI=true;
     bool roughReflectionReuse=true;
+    bool giFallbackQueue=true; // Hardware-only scheduling; no lighting approximation.
     bool operator==(const RayTracingSettings&)const=default;
 };
 // Probe banks are tiled into the existing shared image. Keep this layout in

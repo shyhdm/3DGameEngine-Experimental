@@ -1,10 +1,12 @@
 #pragma once
+#include "Rendering/ShaderAssets.h"
 #ifndef VK_USE_PLATFORM_WIN32_KHR
 #define VK_USE_PLATFORM_WIN32_KHR
 #endif
 #include "Rendering/OpenGL.h"
 #include "Rendering/Graphics/RenderCommon.h"
 #include "Diagnostics/RayTracingDiagnostics.h"
+#include "RayPipelineCache.h"
 
 #ifndef VK_NO_PROTOTYPES
 #define VK_NO_PROTOTYPES
@@ -58,10 +60,10 @@ public:
             glFinish(); vkDeviceWaitIdle(device_);
             ReleaseOutput();
             for (auto& [key, mesh] : meshes_)Release(mesh.structure);
-            Release(top_); Release(scratch_); Release(instances_); Release(instanceData_); Release(triangles_); Release(parameters_); Release(textureData_);Release(worldCache_);
+            Release(top_); Release(scratch_); Release(instances_); Release(instanceData_); Release(triangles_); Release(parameters_); Release(textureData_);Release(worldCache_);Release(probeQueue_);
             for (auto& b : history_)Release(b);
             for (auto p : pipelines_)if (p)vkDestroyPipeline(device_, p, nullptr);
-            if (pipelineCache_)vkDestroyPipelineCache(device_, pipelineCache_, nullptr);
+            for(auto cache:pipelineCaches_)if(cache)vkDestroyPipelineCache(device_,cache,nullptr);
             if (pipelineLayout_)vkDestroyPipelineLayout(device_, pipelineLayout_, nullptr);
             if (descriptorPool_)vkDestroyDescriptorPool(device_, descriptorPool_, nullptr);
             if (descriptorLayout_)vkDestroyDescriptorSetLayout(device_, descriptorLayout_, nullptr);
@@ -111,34 +113,36 @@ public:
     void SetTextureHeader(const glm::uvec4* data,std::size_t count){Wait();if(textureData_.mapped&&count*sizeof(glm::uvec4)<=textureData_.size)std::memcpy(textureData_.mapped,data,count*sizeof(glm::uvec4));}
     // Vulkan pipeline compilation does not need the OpenGL context. Keep the
     // editor responsive while the driver prepares a newly used material path.
-    bool Prepare(bool basic,bool transmission,bool classic,bool soft,bool probes=false){
+    bool Prepare(bool basic,bool transmission,bool classic,bool soft,bool probes=false,bool queue=false){
         if(pipelineBuild_.valid()){
             if(pipelineBuild_.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return false;
             pipelineBuild_.get();
         }
         bool ready=true;for(int pass=0;pass<(transmission&&!basic?3:2);++pass)ready&=bool(pipelines_[pass==1&&probes?(classic?13:basic?12:11):(classic?5:basic?3:0)+pass]);if(soft)ready&=bool(pipelines_[7]);
         if(probes)ready&=bool(pipelines_[classic?10:basic?9:8])&&bool(pipelines_[14]);
+        if(probes&&queue)ready&=bool(pipelines_[15])&&bool(pipelines_[16])&&bool(pipelines_[classic?19:basic?18:17]);
         if(ready)return true;
-        pipelineBuild_=std::async(std::launch::async,[this,basic,transmission,classic,soft,probes]{EnsurePipelines(basic,transmission,classic,soft,probes);});return false;
+        pipelineBuild_=std::async(std::launch::async,[this,basic,transmission,classic,soft,probes,queue]{EnsurePipelines(basic,transmission,classic,soft,probes,queue);});return false;
     }
     void SetTimingEnabled(bool enabled) {
         if(timingEnabled_==enabled)return;
         Wait();timingEnabled_=enabled;ResetTimings();
     }
-    void ResetTimings(){for(auto& window:timingWindows_)window.clear();timingPending_=false;}
+    void ResetTimings(){for(auto& window:timingWindows_)window.clear();timingPending_=false;queueStatsValid_=queueStatsPending_=false;queueStats_.fill(0);}
     std::string TimingText()const {
         if(!timingEnabled_)return {};
         if(!queryPool_)return "Vulkan phase timing N/A (device timestamps unavailable)\n";
-        static constexpr const char* names[]={"Vulkan GPU total","TLAS update","Image acquire","Reflection","GI gather/trace","GI resolve/fallback","World cache update","Transmission","SoftShadow","Image release"};
+        static constexpr const char* names[]={"Vulkan GPU total","TLAS update","Image acquire","Reflection","GI gather/trace","GI resolve/fallback","World cache update","Transmission","SoftShadow","Image release","GI classify","GI queue arguments","GI queued fallback"};
         std::string text="Vulkan GPU phases: AVG / P95 / MAX (completed frames)\n";
         for(int i=0;i<TimingCount;++i)text+=timingWindows_[i].format(names[i])+"\n";
-        return text+"Vulkan total includes phase barriers; excludes CPU waits and external semaphore wait.\n";
+        if(queueStatsValid_)text+="GI queue last completed frame: visible "+std::to_string(queueStats_[2])+", resolved "+std::to_string(queueStats_[3])+", queued "+std::to_string(queueStats_[0])+", cold "+std::to_string(queueStats_[4])+", incompatible "+std::to_string(queueStats_[5])+", low support "+std::to_string(queueStats_[6])+", overflow "+std::to_string(queueStats_[11])+"\n";
+        return text+"GI resolve/fallback includes queue subphases when enabled; do not add twice.\nVulkan total includes phase barriers; excludes CPU waits and external semaphore wait.\n";
     }
     bool preparing()const noexcept{return pipelineBuild_.valid();}
     GLuint Draw(const std::vector<glm::vec4>& source, const Parameters& parameters) {
         Wait();
-        if(!Prepare(parameters.dimensions.w!=0,parameters.dimensions.z!=0,parameters.timing.w!=0,parameters.eye.w>0,parameters.material.x>0))throw std::logic_error("Ray pipelines are not ready.");
-        Resize(parameters.dimensions.x, parameters.dimensions.y,parameters.eye.w>0,parameters.material.x>0);
+        if(!Prepare(parameters.dimensions.w!=0,parameters.dimensions.z!=0,parameters.timing.w!=0,parameters.eye.w>0,parameters.material.x>0,parameters.material.z>0))throw std::logic_error("Ray pipelines are not ready.");
+        Resize(parameters.dimensions.x, parameters.dimensions.y,parameters.eye.w>0,parameters.material.x>0,parameters.material.z>0);
         const uint32_t count = static_cast<uint32_t>(source.size() / 10);
         const bool update = count == instanceCount_ && top_.handle;
         if (count != instanceCount_) {
@@ -174,7 +178,7 @@ public:
         geometry.geometry.instances.data.deviceAddress = Address(instances_);
         const glm::ivec4 timingConfig(parameters.dimensions.x,parameters.dimensions.y,
             parameters.dimensions.z+int(parameters.eye.w>0)*2+int(parameters.material.x>0)*4+int(parameters.material.y>0)*8,
-            parameters.dimensions.w+parameters.timing.w*2);
+            parameters.dimensions.w+parameters.timing.w*2+int(parameters.material.z>0)*4);
         if(timingConfig!=timingConfig_){ResetTimings();timingConfig_=timingConfig;}
         Begin();
         timingUsed_.fill(false);
@@ -210,8 +214,30 @@ public:
             if(pass==1&&parameters.material.x>0){
                 Stamp(Resolve,false);
                 Barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_WRITE_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
-                vkCmdBindPipeline(command_,VK_PIPELINE_BIND_POINT_COMPUTE,pipelines_[parameters.timing.w!=0?10:parameters.dimensions.w!=0?9:8]);
-                vkCmdDispatch(command_,(width_+7)/8,(height_+7)/8,1);
+                if(parameters.material.z>0){
+                    Stamp(Classify,false);
+                    Barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT|VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT|VK_ACCESS_INDIRECT_COMMAND_READ_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_ACCESS_TRANSFER_WRITE_BIT);
+                    fillBuffer_(command_,probeQueue_.handle,0,96,0);
+                    Barrier(VK_PIPELINE_STAGE_TRANSFER_BIT|VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_TRANSFER_WRITE_BIT|VK_ACCESS_SHADER_WRITE_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
+                    vkCmdBindPipeline(command_,VK_PIPELINE_BIND_POINT_COMPUTE,pipelines_[15]);
+                    vkCmdDispatch(command_,(width_+7)/8,(height_+7)/8,1);Stamp(Classify,true);
+                    Stamp(QueueArgs,false);
+                    Barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_WRITE_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
+                    vkCmdBindPipeline(command_,VK_PIPELINE_BIND_POINT_COMPUTE,pipelines_[16]);vkCmdDispatch(command_,1,1,1);Stamp(QueueArgs,true);
+                    Stamp(Fallback,false);
+                    Barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_WRITE_BIT,VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT|VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_INDIRECT_COMMAND_READ_BIT|VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
+                    vkCmdBindPipeline(command_,VK_PIPELINE_BIND_POINT_COMPUTE,pipelines_[parameters.timing.w!=0?19:parameters.dimensions.w!=0?18:17]);
+                    dispatchIndirect_(command_,probeQueue_.handle,32);
+                    // Only overflow dispatches the original full-screen resolver.
+                    // Keeping it out of the ray queue shader avoids carrying the
+                    // probe resolver's register lifetime into every queued ray.
+                    Barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_WRITE_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
+                    vkCmdBindPipeline(command_,VK_PIPELINE_BIND_POINT_COMPUTE,pipelines_[parameters.timing.w!=0?10:parameters.dimensions.w!=0?9:8]);
+                    dispatchIndirect_(command_,probeQueue_.handle,64);Stamp(Fallback,true);
+                }else{
+                    vkCmdBindPipeline(command_,VK_PIPELINE_BIND_POINT_COMPUTE,pipelines_[parameters.timing.w!=0?10:parameters.dimensions.w!=0?9:8]);
+                    vkCmdDispatch(command_,(width_+7)/8,(height_+7)/8,1);
+                }
                 Stamp(Resolve,true);
                 if(parameters.material.y>0){
                     Stamp(Cache,false);
@@ -229,13 +255,14 @@ public:
         vkCmdPipelineBarrier(command_, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr, 1, &release);
         Stamp(ReleasePhase,true);
         Stamp(Total,true);
+        if(parameters.material.z>0&&timingEnabled_)Barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_WRITE_BIT,VK_PIPELINE_STAGE_HOST_BIT,VK_ACCESS_HOST_READ_BIT);
         Check(vkEndCommandBuffer(command_), "end hardware frame");
         VkPipelineStageFlags stage = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
         VkSubmitInfo submit{ VK_STRUCTURE_TYPE_SUBMIT_INFO };
         submit.commandBufferCount = 1; submit.pCommandBuffers = &command_;
         if (handedOff_) { submit.waitSemaphoreCount = 1; submit.pWaitSemaphores = &glReady_; submit.pWaitDstStageMask = &stage; }
         submit.signalSemaphoreCount = 1; submit.pSignalSemaphores = &vkReady_;
-        Check(vkQueueSubmit(queue_, 1, &submit, fence_), "submit hardware frame"); pending_ = true;timingPending_=timingEnabled_&&queryPool_;
+        Check(vkQueueSubmit(queue_, 1, &submit, fence_), "submit hardware frame"); pending_ = true;timingPending_=timingEnabled_&&queryPool_;queueStatsPending_=parameters.material.z>0&&timingEnabled_;
         const GLenum layout = 0x958D;
         glWaitSemaphore_(glVkReady_, 0, nullptr, 1, &sharedTexture_, &layout);
         historyIndex_ = 1 - historyIndex_;
@@ -264,7 +291,7 @@ public:
     }
     const std::string& DeviceName() const { return deviceName_; }
 private:
-    enum TimingPhase{Total,Top,Acquire,Reflection,Indirect,Resolve,Cache,Transmission,Shadows,ReleasePhase,TimingCount};
+    enum TimingPhase{Total,Top,Acquire,Reflection,Indirect,Resolve,Cache,Transmission,Shadows,ReleasePhase,Classify,QueueArgs,Fallback,TimingCount};
     VkQueryPool queryPool_=VK_NULL_HANDLE;
     PFN_vkCreateQueryPool createQueryPool_=nullptr;
     PFN_vkDestroyQueryPool destroyQueryPool_=nullptr;
@@ -284,7 +311,9 @@ private:
         writeTimestamp_(command_,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,queryPool_,phase*2+int(end));
         if(end)timingUsed_[phase]=true;
     }
+    std::array<uint32_t,14> queueStats_{};bool queueStatsPending_=false,queueStatsValid_=false;
     void CollectTimings(){
+        if(queueStatsPending_){std::memcpy(queueStats_.data(),probeQueue_.mapped,sizeof(queueStats_));queueStatsPending_=false;queueStatsValid_=true;}
         if(!timingPending_)return;
         timingPending_=false;
         const uint64_t mask=timestampBits_>=64?UINT64_MAX:(uint64_t(1)<<timestampBits_)-1;
@@ -310,6 +339,7 @@ private:
     PFN_vkCmdBindPipeline vkCmdBindPipeline=nullptr;
     PFN_vkCmdDispatch vkCmdDispatch=nullptr;
     PFN_vkCmdPipelineBarrier vkCmdPipelineBarrier=nullptr;
+    PFN_vkCmdFillBuffer fillBuffer_=nullptr;PFN_vkCmdDispatchIndirect dispatchIndirect_=nullptr;
     PFN_vkCreateBuffer vkCreateBuffer=nullptr;
     PFN_vkCreateCommandPool vkCreateCommandPool=nullptr;
     PFN_vkCreateComputePipelines vkCreateComputePipelines=nullptr;
@@ -503,7 +533,7 @@ private:
         getASAddress_ = Load<PFN_vkGetAccelerationStructureDeviceAddressKHR>("vkGetAccelerationStructureDeviceAddressKHR");
         getMemoryHandle_ = Load<PFN_vkGetMemoryWin32HandleKHR>("vkGetMemoryWin32HandleKHR"); getSemaphoreHandle_ = Load<PFN_vkGetSemaphoreWin32HandleKHR>("vkGetSemaphoreWin32HandleKHR");
         VkPhysicalDeviceAccelerationStructurePropertiesKHR asProps{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR };
-        VkPhysicalDeviceProperties2 props{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2 }; props.pNext = &asProps; vkGetPhysicalDeviceProperties2(physical_, &props);
+        VkPhysicalDeviceProperties2 props{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2 }; props.pNext = &asProps; vkGetPhysicalDeviceProperties2(physical_, &props);cacheDevice_=props.properties;
         timestampBits_=families[family_].timestampValidBits;timestampPeriod_=props.properties.limits.timestampPeriod;
         if(timestampBits_&&timestampPeriod_>0){
             createQueryPool_=Load<PFN_vkCreateQueryPool>("vkCreateQueryPool");
@@ -521,6 +551,7 @@ private:
         VkCommandBufferAllocateInfo command{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO }; command.commandPool = commandPool_; command.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY; command.commandBufferCount = 1;
         Check(vkAllocateCommandBuffers(device_, &command, &command_), "allocate commands");
         VkFenceCreateInfo fence{ VK_STRUCTURE_TYPE_FENCE_CREATE_INFO }; Check(vkCreateFence(device_, &fence, nullptr, &fence_), "create fence");
+        fillBuffer_=Load<PFN_vkCmdFillBuffer>("vkCmdFillBuffer");dispatchIndirect_=Load<PFN_vkCmdDispatchIndirect>("vkCmdDispatchIndirect");
         parameters_ = Allocate(sizeof(Parameters), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, true);
         worldCache_=Allocate(65536*64,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,true);std::memset(worldCache_.mapped,0,size_t(worldCache_.size));
         CreatePipelines();
@@ -596,57 +627,97 @@ private:
         if (!recording)Finish();
     }
     void CreatePipelines() {
-        std::array<VkDescriptorSetLayoutBinding, 7> bindings{};
+        std::array<VkDescriptorSetLayoutBinding, 8> bindings{};
         for (uint32_t i = 0; i < bindings.size(); ++i)bindings[i] = { i,i == 0 ? VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR : i == 6 ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : i == 3 ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr };
         VkDescriptorSetLayoutCreateInfo layout{ VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO }; layout.bindingCount = static_cast<uint32_t>(bindings.size()); layout.pBindings = bindings.data();
         Check(vkCreateDescriptorSetLayout(device_, &layout, nullptr, &descriptorLayout_), "create descriptor layout");
         VkPipelineLayoutCreateInfo pipelineLayout{ VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO }; pipelineLayout.setLayoutCount = 1; pipelineLayout.pSetLayouts = &descriptorLayout_;
         Check(vkCreatePipelineLayout(device_, &pipelineLayout, nullptr, &pipelineLayout_), "create pipeline layout");
-        VkDescriptorPoolSize sizes[] = { {VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR,1},{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,4},{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,1},{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,1} };
+        VkDescriptorPoolSize sizes[] = { {VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR,1},{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,5},{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,1},{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,1} };
         VkDescriptorPoolCreateInfo pool{ VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO }; pool.maxSets = 1; pool.poolSizeCount = 4; pool.pPoolSizes = sizes;
         Check(vkCreateDescriptorPool(device_, &pool, nullptr, &descriptorPool_), "create descriptors");
         VkDescriptorSetAllocateInfo allocate{ VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO }; allocate.descriptorPool = descriptorPool_; allocate.descriptorSetCount = 1; allocate.pSetLayouts = &descriptorLayout_;
         Check(vkAllocateDescriptorSets(device_, &allocate, &descriptorSet_), "allocate descriptors");
 
-        std::error_code cacheError;
-        const auto cachePath = std::filesystem::temp_directory_path(cacheError) / "3DGameEngine-Reflections.pipelinecache";
-        std::vector<char> cached;
-        if (!cacheError) {
-            std::ifstream cache(cachePath, std::ios::binary | std::ios::ate);
-            if (cache) { auto size = cache.tellg(); if (size > 0 && size < 64 * 1024 * 1024) { cached.resize(static_cast<size_t>(size)); cache.seekg(0); if (!cache.read(cached.data(), cached.size()))cached.clear(); } }
-        }
-        VkPipelineCacheCreateInfo cacheInfo{ VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO }; cacheInfo.initialDataSize = cached.size(); cacheInfo.pInitialData = cached.data();
-        auto cacheResult = vkCreatePipelineCache(device_, &cacheInfo, nullptr, &pipelineCache_);
-        if (cacheResult != VK_SUCCESS) { cacheInfo.initialDataSize = 0; cacheInfo.pInitialData = nullptr; Check(vkCreatePipelineCache(device_, &cacheInfo, nullptr, &pipelineCache_), "create pipeline cache"); }
-        if(!cacheError)pipelineCachePath_=cachePath;
+        InitializeShaderCaches(bindings);
     }
-    void EnsurePipelines(bool basic,bool transmission,bool classic,bool soft,bool probes=false){
-        const std::array<const char*,15> shaderNames{"RayReflection.spv","RayIndirect.spv","RayTransmission.spv","RayReflectionBasic.spv","RayIndirectBasic.spv","RayReflectionClassic.spv","RayIndirectClassic.spv","RaySoftShadows.spv","RayProbeResolve.spv","RayProbeResolveBasic.spv","RayProbeResolveClassic.spv","RayProbeIndirect.spv","RayProbeIndirectBasic.spv","RayProbeIndirectClassic.spv","RayWorldUpdate.spv"};bool created=false;
+    inline static constexpr std::array<const char*,20> ShaderNames{"RayReflection.spv","RayIndirect.spv","RayTransmission.spv","RayReflectionBasic.spv","RayIndirectBasic.spv","RayReflectionClassic.spv","RayIndirectClassic.spv","RaySoftShadows.spv","RayProbeResolve.spv","RayProbeResolveBasic.spv","RayProbeResolveClassic.spv","RayProbeIndirect.spv","RayProbeIndirectBasic.spv","RayProbeIndirectClassic.spv","RayWorldUpdate.spv","RayProbeClassify.spv","RayProbeArgs.spv","RayProbeFallback.spv","RayProbeFallbackBasic.spv","RayProbeFallbackClassic.spv"};
+    struct CachedShader {std::filesystem::path file,cacheFile;std::vector<uint32_t> code;std::string error;};
+    std::filesystem::path ResolveShaderFile(const char* name)const{
+        auto file=ShaderAssets::rayBinary(shaderPath_,name);std::error_code error;
+        if(!std::filesystem::exists(file,error)){
+            std::array<wchar_t,32768> module{};auto length=GetModuleFileNameW(nullptr,module.data(),static_cast<DWORD>(module.size()));
+            if(length&&length<module.size())file=ShaderAssets::rayBinary(std::filesystem::path(std::wstring(module.data(),length)).parent_path()/"Assets"/"Shaders",name);
+        }
+        return file;
+    }
+    void InitializeShaderCaches(const std::array<VkDescriptorSetLayoutBinding,8>& bindings){
+        // Freeze binary inputs for this renderer. The version key and every
+        // lazily created pipeline then describe the same shader snapshot.
+        for(size_t i=0;i<ShaderNames.size();++i){auto& shader=cachedShaders_[i];shader.file=ResolveShaderFile(ShaderNames[i]);
+            std::ifstream file(shader.file,std::ios::binary|std::ios::ate);
+            if(!file){shader.error="Missing hardware shader: "+shader.file.string();continue;}
+            const auto size=static_cast<std::streamoff>(file.tellg());
+            if(size<=0||size%4||size>16*1024*1024){shader.error="Invalid SPIR-V: "+shader.file.string();continue;}
+            shader.code.resize(static_cast<size_t>(size)/4);file.seekg(0);file.read(reinterpret_cast<char*>(shader.code.data()),size);
+            if(!file){shader.code.clear();shader.error="Cannot read "+shader.file.string();}
+        }
+        try{
+            std::error_code error;auto temporary=std::filesystem::temp_directory_path(error);if(error)return;
+            cacheStore_=std::make_unique<RayPipelineCacheStore>(temporary/"3DGameEngine-RayCache",shaderPath_);legacyCachePath_=temporary/"3DGameEngine-Reflections.pipelinecache";
+            RayCacheFingerprint layout;layout.text("HardwareRayTracing pipeline layout v1");layout.number(1);layout.number(0);layout.number(bindings.size());
+            for(const auto& binding:bindings){layout.number(binding.binding);layout.number(binding.descriptorType);layout.number(binding.descriptorCount);layout.number(binding.stageFlags);layout.number(0);}
+            layout.number(sizeof(Parameters));
+            for(size_t offset:{offsetof(Parameters,inverseVP),offsetof(Parameters,viewProjection),offsetof(Parameters,previousVP),offsetof(Parameters,previousInverseVP),offsetof(Parameters,eye),offsetof(Parameters,sun),offsetof(Parameters,previousEye),offsetof(Parameters,dimensions),offsetof(Parameters,material),offsetof(Parameters,timing)})layout.number(offset);
+            layout.text("main");layout.number(VK_SHADER_STAGE_COMPUTE_BIT);layout.number(0);layout.number(0);const auto layoutKey=layout.key();
+            RayCacheFingerprint device;device.number(cacheDevice_.vendorID);device.number(cacheDevice_.deviceID);device.number(cacheDevice_.driverVersion);device.number(cacheDevice_.apiVersion);device.bytes(cacheDevice_.pipelineCacheUUID);const auto deviceKey=device.key();
+            for(size_t i=0;i<ShaderNames.size();++i){auto& shader=cachedShaders_[i];if(shader.code.empty())continue;
+                RayCacheFingerprint version;version.text("RayPipelineCache v1");version.text(ShaderNames[i]);version.text(layoutKey);version.text(deviceKey);version.bytes({reinterpret_cast<const unsigned char*>(shader.code.data()),shader.code.size()*sizeof(uint32_t)});
+                shader.cacheFile=cacheStore_->path(std::filesystem::path(ShaderNames[i]).stem().string(),version.key());currentCacheNames_.insert(shader.cacheFile.filename().string());
+            }
+        }catch(const std::exception& e){cacheStore_.reset();std::cerr<<"Ray pipeline disk cache disabled: "<<e.what()<<'\n';}
+    }
+    VkPipelineCache ShaderCache(size_t index){
+        if(pipelineCaches_[index])return pipelineCaches_[index];std::vector<unsigned char> cached;
+        if(cacheStore_)try{cached=cacheStore_->load(cachedShaders_[index].cacheFile);}catch(const std::exception& e){std::cerr<<"Ray pipeline cache read skipped: "<<e.what()<<'\n';}
+        VkPipelineCacheCreateInfo info{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};info.initialDataSize=cached.size();info.pInitialData=cached.data();
+        auto result=vkCreatePipelineCache(device_,&info,nullptr,&pipelineCaches_[index]);
+        if(result!=VK_SUCCESS){info.initialDataSize=0;info.pInitialData=nullptr;cached.clear();Check(vkCreatePipelineCache(device_,&info,nullptr,&pipelineCaches_[index]),"create shader pipeline cache");}
+        if(!cached.empty())persistedCacheNames_.insert(cachedShaders_[index].cacheFile.filename().string());
+        std::clog<<"Ray pipeline cache "<<(cached.empty()?"new: ":"loaded: ")<<ShaderNames[index]<<'\n';return pipelineCaches_[index];
+    }
+    bool SaveShaderCache(size_t index){
+        if(!cacheStore_)return false;
+        try{size_t size=0;if(vkGetPipelineCacheData(device_,pipelineCaches_[index],&size,nullptr)!=VK_SUCCESS||size==0||size>RayPipelineCacheStore::Limit)return false;
+            std::vector<unsigned char> bytes(size);if(vkGetPipelineCacheData(device_,pipelineCaches_[index],&size,bytes.data())!=VK_SUCCESS)return false;bytes.resize(size);
+            if(cacheStore_->save(cachedShaders_[index].cacheFile,bytes)){persistedCacheNames_.insert(cachedShaders_[index].cacheFile.filename().string());return true;}
+            std::cerr<<"Ray pipeline cache save skipped: "<<ShaderNames[index]<<'\n';
+        }catch(const std::exception& e){std::cerr<<"Ray pipeline cache save skipped: "<<e.what()<<'\n';}return false;
+    }
+    void EnsurePipelines(bool basic,bool transmission,bool classic,bool soft,bool probes=false,bool queue=false){
+        bool saved=false;
         const int basePasses=transmission&&!basic?3:2;
-        for(int pass=0;pass<basePasses+(soft?1:0)+(probes?2:0);++pass){int i=pass==basePasses+(soft?1:0)+1?14:pass==basePasses+(soft?1:0)?(classic?10:basic?9:8):pass==basePasses?7:pass==1&&probes?(classic?13:basic?12:11):(classic?5:basic?3:0)+pass;if(pipelines_[i])continue;created=true;
-            auto shaderFile=shaderPath_/shaderNames[i];
-            if(!std::filesystem::exists(shaderFile)){std::array<wchar_t,32768> module{};auto length=GetModuleFileNameW(nullptr,module.data(),static_cast<DWORD>(module.size()));if(length&&length<module.size())shaderFile=std::filesystem::path(std::wstring(module.data(),length)).parent_path()/"Assets"/"Shaders"/shaderNames[i];}
-            const auto path=shaderFile.string();
-            std::ifstream file(path, std::ios::binary | std::ios::ate); if (!file)throw std::runtime_error("Missing hardware shader: " + path);
-            auto size = static_cast<size_t>(file.tellg()); if (!size || size % 4 || size > 16 * 1024 * 1024)throw std::runtime_error("Invalid SPIR-V: " + path);
-            std::vector<uint32_t> code(size / 4); file.seekg(0); file.read(reinterpret_cast<char*>(code.data()), size); if (!file)throw std::runtime_error("Cannot read " + path);
+        const int queuePass=basePasses+(soft?1:0)+(probes?2:0);
+        for(int pass=0;pass<queuePass+(probes&&queue?3:0);++pass){int i=pass==queuePass?15:pass==queuePass+1?16:pass==queuePass+2?(classic?19:basic?18:17):pass==basePasses+(soft?1:0)+1?14:pass==basePasses+(soft?1:0)?(classic?10:basic?9:8):pass==basePasses?7:pass==1&&probes?(classic?13:basic?12:11):(classic?5:basic?3:0)+pass;if(pipelines_[i])continue;
+            const auto& shader=cachedShaders_[i];if(shader.code.empty())throw std::runtime_error(shader.error);
+            const auto& code=shader.code;const auto size=code.size()*sizeof(uint32_t);
             VkShaderModuleCreateInfo moduleInfo{ VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO }; moduleInfo.codeSize = size; moduleInfo.pCode = code.data();
             VkShaderModule module; Check(vkCreateShaderModule(device_, &moduleInfo, nullptr, &module), "create ray query shader");
             VkComputePipelineCreateInfo pipeline{ VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO }; pipeline.layout = pipelineLayout_; pipeline.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
             pipeline.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT; pipeline.stage.module = module; pipeline.stage.pName = "main";
-            auto result = vkCreateComputePipelines(device_, pipelineCache_, 1, &pipeline, nullptr, &pipelines_[i]); vkDestroyShaderModule(device_, module, nullptr); Check(result, "create ray query pipeline");
+            auto result = vkCreateComputePipelines(device_, ShaderCache(i), 1, &pipeline, nullptr, &pipelines_[i]); vkDestroyShaderModule(device_, module, nullptr); Check(result, "create ray query pipeline");
+            saved=SaveShaderCache(i)||saved;
         }
-        size_t cacheSize = 0;
-        if (created&&!pipelineCachePath_.empty() && vkGetPipelineCacheData(device_, pipelineCache_, &cacheSize, nullptr) == VK_SUCCESS && cacheSize < 64 * 1024 * 1024) {
-            std::vector<char> bytes(cacheSize);
-            if (vkGetPipelineCacheData(device_, pipelineCache_, &cacheSize, bytes.data()) == VK_SUCCESS) { std::ofstream file(pipelineCachePath_, std::ios::binary); file.write(bytes.data(), cacheSize); }
-        }
+        // Prune only after all requested pipelines were prepared successfully
+        // and a replacement was durably saved. Unrelated project files stay.
+        if(saved&&cacheStore_)try{cacheStore_->prune(currentCacheNames_,persistedCacheNames_);cacheStore_->removeLegacy(legacyCachePath_);}
+        catch(const std::exception& e){std::cerr<<"Ray pipeline cache cleanup skipped: "<<e.what()<<'\n';}
     }
     void UpdateDescriptors() {
         VkWriteDescriptorSetAccelerationStructureKHR acceleration{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR }; acceleration.accelerationStructureCount = 1; acceleration.pAccelerationStructures = &top_.handle;
-        std::array<VkWriteDescriptorSet, 7> writes{};
-        const Buffer* buffers[] = { &triangles_,&instanceData_,nullptr,&textureData_,&worldCache_,&parameters_ };
-        std::array<VkDescriptorBufferInfo, 6> infos{};
+        std::array<VkWriteDescriptorSet, 8> writes{};
+        const Buffer* buffers[] = { &triangles_,&instanceData_,nullptr,&textureData_,&worldCache_,&parameters_,&probeQueue_ };
+        std::array<VkDescriptorBufferInfo, 7> infos{};
         VkDescriptorImageInfo image{ VK_NULL_HANDLE,outputView_,VK_IMAGE_LAYOUT_GENERAL };
         for (uint32_t i = 0; i < writes.size(); ++i) {
             auto& w = writes[i]; w.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET; w.dstSet = descriptorSet_; w.dstBinding = i; w.descriptorCount = 1;
@@ -692,7 +763,13 @@ private:
         sharedHandles_.clear();
         outputView_ = VK_NULL_HANDLE; outputImage_ = VK_NULL_HANDLE; outputMemory_ = VK_NULL_HANDLE; handedOff_ = false;
     }
-    void Resize(int width, int height,bool soft,bool probes=false) {
+    void Resize(int width, int height,bool soft,bool probes=false,bool queue=false) {
+        // Header: counters [0..13], normal dispatch [8..10], overflow
+        // dispatch [16..18]; packed pixel payload starts at word 24.
+        const VkDeviceSize queueBytes=96+(queue?VkDeviceSize(width)*VkDeviceSize(height)*sizeof(uint32_t):0);
+        if(queueBytes>storageLimit_)throw std::runtime_error("GI fallback queue exceeds Vulkan storage limit");
+        if(probeQueue_.size<queueBytes){Release(probeQueue_);probeQueue_=Allocate(queueBytes,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT,true);}
+
         const uint32_t layers=probes?ScreenProbeLayout(width,height,soft).layers():soft?15:13;
         if (width == width_ && height == height_ && outputLayers_==layers)return;
         
@@ -747,13 +824,18 @@ private:
     VkFence fence_ = VK_NULL_HANDLE;
     VkDescriptorSetLayout descriptorLayout_ = VK_NULL_HANDLE;
     VkPipelineLayout pipelineLayout_ = VK_NULL_HANDLE;
-    VkPipelineCache pipelineCache_ = VK_NULL_HANDLE;
+    VkPhysicalDeviceProperties cacheDevice_{};
+    std::array<VkPipelineCache,20> pipelineCaches_{};
+    std::array<CachedShader,20> cachedShaders_;
+    std::unique_ptr<RayPipelineCacheStore> cacheStore_;
+    std::set<std::string> currentCacheNames_,persistedCacheNames_;
+    std::filesystem::path legacyCachePath_;
     VkDescriptorPool descriptorPool_ = VK_NULL_HANDLE;
     VkDescriptorSet descriptorSet_ = VK_NULL_HANDLE;
-    std::future<void> pipelineBuild_;std::filesystem::path pipelineCachePath_;std::array<VkPipeline, 15> pipelines_{};
+    std::future<void> pipelineBuild_;std::array<VkPipeline, 20> pipelines_{};
     std::map<int, Mesh> meshes_;
     Structure top_;
-    Buffer worldCache_,textureData_,triangles_, instances_, instanceData_, scratch_, parameters_, history_[2];
+    Buffer probeQueue_,worldCache_,textureData_,triangles_, instances_, instanceData_, scratch_, parameters_, history_[2];
     VkImage outputImage_ = VK_NULL_HANDLE;
     VkImageView outputView_ = VK_NULL_HANDLE;
     VkDeviceMemory outputMemory_ = VK_NULL_HANDLE;

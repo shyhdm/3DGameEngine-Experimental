@@ -23,7 +23,7 @@ int main() {
         // Development scripts take precedence over packaged scripts.
         auto scripts=std::filesystem::path(ENGINE_ASSET_DIR)/"Scripts"/"Scene";
         if(!std::filesystem::exists(scripts/"Default.lua"))scripts=assets/"Scripts"/"Scene";
-        const auto shader=assets/"shaders"/"StandardLighting.glsl";
+        const auto shader=engine::ShaderAssets::lighting(assets/"Shaders");
         for(const auto& entry:std::filesystem::directory_iterator(scripts)) {
             if(!entry.is_regular_file()||entry.path().extension()!=".lua")continue;
             const auto utf8=entry.path().stem().u8string();const std::string name(utf8.begin(),utf8.end());
