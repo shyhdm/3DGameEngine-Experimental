@@ -2,6 +2,7 @@
 #include "Rendering/Graphics/RenderCommon.h"
 #include <imgui.h>
 #include <algorithm>
+#include <functional>
 
 namespace engine {
 class RenderConfig final {
@@ -33,7 +34,7 @@ public:
         ImGui::PopItemWidth();
         ImGui::PopID();
     }
-    static void drawLighting(RenderSettings& settings,bool hardware=false,const std::string& rayStatus={}) {
+    static void drawLighting(RenderSettings& settings,bool hardware=false,const std::string& rayStatus={},const std::function<bool()>& detectHardware={}) {
         if(!ImGui::CollapsingHeader("光照配置")) return;
         ImGui::PushID("LightingConfig");
         ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x*0.60f);
@@ -44,12 +45,9 @@ public:
         ImGui::SliderFloat("曝光（EV）",&lighting.exposureEV,-6,6,"%.2f",ImGuiSliderFlags_AlwaysClamp);
         ImGui::SliderFloat("环境光强度",&lighting.environmentStrength,0,4,"%.2f",ImGuiSliderFlags_AlwaysClamp);
         ImGui::Checkbox("天空盒",&settings.skybox);
-        ImGui::Checkbox("光线追踪###RayTracing",&settings.rayTracing);
-        if(settings.rayTracing) {
-            ImGui::SameLine();
-            ImGui::BeginDisabled(!hardware);
-            ImGui::Checkbox("硬件优化",&settings.rayParameters.hardware);
-            ImGui::EndDisabled();
+        if(ImGui::Checkbox(settings.rayTracing&&hardware?"光线追踪(硬件)###RayTracing":"光线追踪###RayTracing",&settings.rayTracing)&&settings.rayTracing) {
+            hardware=detectHardware?detectHardware():hardware;
+            settings.rayParameters.hardware=hardware;
         }
         if(settings.rayTracing&&!rayStatus.empty())ImGui::TextWrapped("%s",rayStatus.c_str());
         if(settings.rayTracing&&ImGui::TreeNode("光追参数")) {

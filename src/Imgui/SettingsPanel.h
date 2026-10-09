@@ -7,7 +7,7 @@
 namespace engine {
 class SettingsPanel final {
 public:
-    void draw(ImGuiSystem& imgui,RenderSettings& render,PhysicsSettings& physics,bool hardware=false,const std::string& rayStatus={}) {
+    void draw(ImGuiSystem& imgui,RenderSettings& render,PhysicsSettings& physics,bool hardware=false,const std::string& rayStatus={},const std::function<bool()>& detectHardware={}) {
         const auto* viewport=ImGui::GetMainViewport();
         const float scale=ImGui::GetStyle().FontScaleDpi;
         ImGui::SetNextWindowPos(viewport->WorkPos,ImGuiCond_FirstUseEver);
@@ -17,7 +17,7 @@ public:
         if(ImGui::Begin("Setting###Settings",nullptr,ImGuiWindowFlags_NoFocusOnAppearing)) {
             EditorConfig::draw(imgui);
             RenderConfig::draw(render);
-            RenderConfig::drawLighting(render,hardware,rayStatus);
+            RenderConfig::drawLighting(render,hardware,rayStatus,detectHardware);
             PhysicsConfig::draw(physics,render.wireframe);
         }
         ImGui::End();

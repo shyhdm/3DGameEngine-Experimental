@@ -29,16 +29,16 @@ public:
         history_.beginFrame(scene);
         history_.shortcuts(scene&&scene->manipulatingObject(),imgui.historyShortcut());
         ObjectPanels::deleteSelectedShortcut(scene);
-        const bool hardwareSupported=scene?scene->rayTracingHardwareSupported():hardwareCapability_.value_or(false);
-        if(scene) {
-            // Availability belongs to this scene; keep the user's global preference.
-            hardwareCapability_=hardwareSupported;
-        }
+        const bool hardwareSupported=hardwareCapability_.value_or(false);
+        const auto detectHardware=[this,scene] {
+            hardwareCapability_=scene&&scene->rayTracingHardwareSupported();
+            return *hardwareCapability_;
+        };
         const auto before=captureSettings(imgui);
         EditorState::SceneData sceneBefore;
         debugSceneName_=sceneName;
         drawPanel(fps,debugText,imgui,scene,sceneName);
-        settingsPanel_.draw(imgui,renderSettings_,physicsSettings_,hardwareSupported,scene?scene->rayTracingStatus():std::string{});
+        settingsPanel_.draw(imgui,renderSettings_,physicsSettings_,hardwareSupported,scene?scene->rayTracingStatus():std::string{},detectHardware);
         mouseTools_.draw(panelPosition_);
         if(showDebugInfo_) drawResources();
         prefabs_.drawPreview(renderSettings_);
