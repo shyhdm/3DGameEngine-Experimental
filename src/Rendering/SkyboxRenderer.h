@@ -10,16 +10,19 @@ public:
     explicit SkyboxRenderer(std::filesystem::path shader):shaderPath_(std::move(shader)) {}
     ~SkyboxRenderer(){if(texture_)glDeleteTextures(1,&texture_);if(framebuffer_)gl::DeleteFramebuffers(1,&framebuffer_);if(vao_)gl::DeleteVertexArrays(1,&vao_);}
     SkyboxRenderer(const SkyboxRenderer&)=delete;
-    void draw(const glm::mat4& projection,const glm::mat4& view,glm::vec3 sunDirection) {
+    void draw(const glm::mat4& projection,const glm::mat4& view,glm::vec3 sunDirection,bool hdr=false) {
         State saved;
         prepare(sunDirection);
         setup();glEnable(0x884F);
-        shader_->usePass("Sky");shader_->setMatrix4("inverseProjection",glm::inverse(projection));shader_->setMatrix4("inverseView",glm::inverse(view));
+        shader_->usePass("Sky");shader_->setBool("hdrOutput",hdr);shader_->setMatrix4("inverseProjection",glm::inverse(projection));shader_->setMatrix4("inverseView",glm::inverse(view));
         gl::ActiveTexture(gl::Texture0);gl::BindSampler(0,0);glBindTexture(0x8513,texture_);shader_->setInt("environmentMap",0);
         gl::BindVertexArray(vao_);
         DrawCalls::Scope scope(DrawCalls::Stage::Scene,"Skybox","Skybox","Fullscreen");glDrawArrays(GL_TRIANGLES,0,3);
     }
+    GLuint texture(glm::vec3 sun){prepare(sun);return texture_;}
+    std::uint64_t revision()const{return revision_;}
 private:
+    std::uint64_t revision_=0;
     static constexpr int size=256;
     std::filesystem::path shaderPath_;std::unique_ptr<Shader> shader_;GLuint texture_=0,framebuffer_=0,vao_=0;bool ready_=false;glm::vec3 sun_{};
     static void setup(){glDisable(GL_DEPTH_TEST);glDepthMask(GL_FALSE);glDisable(GL_BLEND);glDisable(GL_CULL_FACE);glDisable(GL_SCISSOR_TEST);glDisable(0x8DB9);glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);glPolygonMode(GL_FRONT_AND_BACK,GL_FILL);}
@@ -43,7 +46,7 @@ private:
             shader_->setInt("face",face);
             DrawCalls::Scope scope(DrawCalls::Stage::Scene,"SkyBake","Skybox","CubemapFace");glDrawArrays(GL_TRIANGLES,0,3);
         }
-        sun_=sun;ready_=true;
+        sun_=sun;ready_=true;++revision_;
     }
     struct State {
         GLint draw,read,active,cube,sampler,program,vao,viewport[4],polygon[2];GLboolean depth,write,cull,blend,scissor,srgb,seamless,colors[4];

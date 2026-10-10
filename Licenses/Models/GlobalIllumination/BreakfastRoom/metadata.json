@@ -1,0 +1,15 @@
+{
+  "name": "The Breakfast Room",
+  "author": "Wig42",
+  "collection": "Benedikt Bitterli Rendering Resources",
+  "source": "https://github.com/ErfanMo77/gltf-research-scenes/tree/main/scenes/breakfast-room",
+  "license": "CC-BY-3.0",
+  "licenseUrl": "https://creativecommons.org/licenses/by/3.0/",
+  "licenseDirectory": "Licenses/Models/GlobalIllumination/BreakfastRoom",
+  "model": "Assets/Models/GlobalIllumination/BreakfastRoom.glb",
+  "scene": "GlobalIllumination",
+  "triangles": 269538,
+  "meshParts": 53,
+  "sha256": "4664e9458b156eb1f23fe7aa76f984f93670e24fea5ed9270f8f7906cb9a81bb",
+  "adaptation": "Extended glTF packed into GLB; original geometry, textures and material settings preserved; source camera and distant light configured in Lua. Source environment not imported."
+}

@@ -119,6 +119,23 @@ bool rawTrace(vec3 o,vec3 d,float limit,out Hit h){
     return h.instanceIndex>=0;
 }
 #endif
+bool contactTrace(vec3 o,vec3 d,float limit,int excluded,out Hit h){
+#if defined(HARDWARE_RAY_QUERY)
+    rayQueryEXT query;rayQueryInitializeEXT(query,sceneAcceleration,gl_RayFlagsNoOpaqueEXT,255,o,0.0001,d,limit);
+    RAY_LOOP while(rayQueryProceedEXT(query)){
+        if(rayQueryGetIntersectionTypeEXT(query,false)==gl_RayQueryCandidateIntersectionTriangleEXT&&int(rayQueryGetIntersectionInstanceCustomIndexEXT(query,false))!=excluded)rayQueryConfirmIntersectionEXT(query);
+    }
+    if(rayQueryGetIntersectionTypeEXT(query,true)==gl_RayQueryCommittedIntersectionNoneEXT)return false;
+    h.t=rayQueryGetIntersectionTEXT(query,true);h.instanceIndex=int(rayQueryGetIntersectionInstanceCustomIndexEXT(query,true));h.triangleIndex=int(instanceAt(h.instanceIndex*10+9).z)+int(rayQueryGetIntersectionPrimitiveIndexEXT(query,true));h.bary=rayQueryGetIntersectionBarycentricsEXT(query,true);return true;
+#else
+    h.t=limit;h.instanceIndex=-1;int stack[64];int count=1;stack[0]=0;
+    RAY_LOOP while(count>0){int node=stack[--count];vec4 low=texelFetch(topNodes,node*2),high=texelFetch(topNodes,node*2+1);if(!boxHit(o,d,low.xyz,high.xyz,h.t))continue;
+        if(high.w<0){if(count<62){stack[count++]=int(low.w);stack[count++]=int(-high.w-1.0);}}
+        else if(int(low.w)!=excluded)meshTrace(int(low.w),o,d,h);
+    }
+    return h.instanceIndex>=0;
+#endif
+}
 int wrapTexel(int p,int size,int wrap){if(wrap==33071)return clamp(p,0,size-1);int period=wrap==33648?size*2:size;int value=((p%period)+period)%period;return value>=size?period-1-value:value;}
 vec4 unpackColor(uint p){return vec4(p&255u,(p>>8)&255u,(p>>16)&255u,(p>>24)&255u)/255.0;}
 vec4 texturePixel(int offset,ivec2 p,uvec4 header){p=ivec2(wrapTexel(p.x,int(header.x),int(header.z)),wrapTexel(p.y,int(header.y),int(header.w)));int index=p.y*int(header.x)+p.x;return unpackColor(textureAt(offset+1+index/4)[index%4]);}
@@ -414,6 +431,32 @@ vec3 SafeRefract(vec3 ray,vec3 normal,float eta){float cosine=clamp(dot(-ray,nor
 vec2 shadowDisk(){float r=sqrt(randomFloat()),a=2.0*M_PI*randomFloat();return vec2(cos(a),sin(a))*r;}
 float sunVisibility(vec3 position,vec3 normal,vec3 direction){float slope=dataFloat(3).x;if(slope>0.0){vec2 disk=shadowDisk()*slope;direction=SafeNormalize(direction+basis(direction)*vec3(disk,0));}return rayVisibility(position,normal,direction,10000.0);}
 float localVisibility(vec3 position,vec3 normal,int index){int m=4+index*4;vec3 delta=dataFloat(m).xyz-position;float distance=length(delta),radius=dataFloat(m+3).z;vec3 direction=SafeNormalize(delta);if(radius>0.0){vec2 disk=shadowDisk()*radius;delta+=basis(direction)*vec3(disk,0);distance=length(delta);direction=SafeNormalize(delta);}return rayVisibility(position,normal,direction,max(distance-.0002,0.0));}
+vec3 shadeTransmissionTerminal(RaySurface surface,vec3 ray,int samples){
+    if(surface.unlit)return surface.s.base+surface.emission;
+    Surface s=surface.s;vec3 V=-ray,L=SafeNormalize(sun.xyz),result=vec3(0);
+    vec3 contribution=EvaluatePunctual(s,V,L)*previousEye.rgb;
+    if(any(greaterThan(contribution,vec3(0)))){
+        int count=dataFloat(3).x>0.0?samples:1;float visibility=0.0;
+        RAY_LOOP for(int i=0;i<count;++i)visibility+=sunVisibility(surface.position,surface.geometric,L);
+        result+=contribution*visibility/float(count);
+    }
+    RAY_LOOP for(int index=0;index<min(int(textureAt(0).x),16);++index){
+        int i=4+index*4;vec4 position=dataFloat(i),color=dataFloat(i+1),direction=dataFloat(i+2),kind=dataFloat(i+3);
+        vec3 delta=position.xyz-surface.position;float distance2=max(dot(delta,delta),.000001);vec3 light=SafeNormalize(delta);
+        float attenuation=1.0/distance2;
+        if(position.w>0.0)attenuation*=sq(clamp(1.0-pow(sqrt(distance2)/position.w,4.0),0.0,1.0));
+        if(kind.y>1.5)attenuation*=sq(clamp((dot(-light,direction.xyz)-direction.w)/max(kind.x-direction.w,.000001),0.0,1.0));
+        if(attenuation>0.0&&color.a>0.0){
+            contribution=EvaluatePunctual(s,V,light)*color.rgb*color.a*attenuation;
+            if(any(greaterThan(contribution,vec3(0)))){
+                int count=kind.z>0.0?samples:1;float visibility=0.0;
+                RAY_LOOP for(int sampleIndex=0;sampleIndex<count;++sampleIndex)visibility+=localVisibility(surface.position,surface.geometric,index);
+                result+=contribution*visibility/float(count);
+            }
+        }
+    }
+    return result+surfaceEnvironment(surface,V)+surface.emission;
+}
 // Three quantized visibilities fit exactly into the 24-bit mantissa of a float.
 float packShadow(vec3 value){uvec3 q=uvec3(clamp(value,0.0,1.0)*255.0+.5);return float(q.x|(q.y<<8)|(q.z<<16));}
 void evaluateShadows(ivec2 pixel,ivec2 size,out vec4 first,out vec4 second){
@@ -429,9 +472,9 @@ void evaluateShadows(ivec2 pixel,ivec2 size,out vec4 first,out vec4 second){
 }
 float averageColor(vec3 value){return dot(value,vec3(.2126,.7152,.0722));}
 vec3 absorb(vec3 color,float distance,float attenuationDistance){return attenuationDistance>0.0?exp(log(clamp(color,vec3(.00001),vec3(1)))*distance/attenuationDistance):vec3(1);}
-vec3 tracePath(vec3 origin,vec3 ray,float footprint,float initialIor,vec3 initialAbsorption,float initialDistance,int spectralChannel,bool mirrorPath,bool terminalEnvironment){
+vec3 tracePathBudgetHit(vec3 origin,vec3 ray,float footprint,float initialIor,vec3 initialAbsorption,float initialDistance,int spectralChannel,bool mirrorPath,bool terminalEnvironment,int bounceBudget,bool supplied,Hit first){
     vec3 result=vec3(0),throughput=vec3(1),mediumColor=initialAbsorption;float mediumDistance=initialDistance,currentIor=initialIor;
-    int bounceLimit=clamp(int(dataFloat(68).y),1,4);RAY_LOOP for(int bounce=0;bounce<4;++bounce){if(bounce>=bounceLimit)break;Hit hit;if(!trace(origin,ray,hit)){result+=throughput*environmentRadiance(ray,0.0);break;}
+    int bounceLimit=clamp(bounceBudget,1,4);RAY_LOOP for(int bounce=0;bounce<4;++bounce){if(bounce>=bounceLimit)break;Hit hit;if(bounce==0&&supplied)hit=first;else if(!trace(origin,ray,hit)){result+=throughput*environmentRadiance(ray,0.0);break;}
         throughput*=absorb(mediumColor,hit.t,mediumDistance);RaySurface surface=loadSurface(hit,origin,ray,footprint+hit.t*.002);
         if(surface.alphaMode>1.5&&randomFloat()>surface.alpha){origin=surface.position+ray*.0003;continue;}
         bool terminal=bounce==bounceLimit-1||(mirrorPath&&surface.s.trans<=.001&&(surface.s.metal<.95||surface.s.r>.045));
@@ -450,6 +493,87 @@ vec3 tracePath(vec3 origin,vec3 ray,float footprint,float initialIor,vec3 initia
         if(dot(ray,surface.geometric)<=0.0&&event>=pt)break;
         origin=surface.position+surface.geometric*sign(dot(ray,surface.geometric))*max(.0002,length(surface.position)*.000004)+ray*.0001;
         footprint*=1.5; // The bounded path does not need roulette.
+    }
+    return max(result,vec3(0));
+}
+
+vec3 tracePathBudget(vec3 origin,vec3 ray,float footprint,float initialIor,vec3 initialAbsorption,float initialDistance,int spectralChannel,bool mirrorPath,bool terminalEnvironment,int bounceBudget){
+    return tracePathBudgetHit(origin,ray,footprint,initialIor,initialAbsorption,initialDistance,spectralChannel,mirrorPath,terminalEnvironment,bounceBudget,false,Hit(0.0,0,0,vec2(0)));
+}
+vec3 tracePath(vec3 origin,vec3 ray,float footprint,float initialIor,vec3 initialAbsorption,float initialDistance,int spectralChannel,bool mirrorPath,bool terminalEnvironment){
+    return tracePathBudget(origin,ray,footprint,initialIor,initialAbsorption,initialDistance,spectralChannel,mirrorPath,terminalEnvironment,int(dataFloat(68).y));
+}
+float dielectricReflectance(float cosine,float incident,float transmitted){
+    if(abs(incident-transmitted)<1e-6)return 0.0;
+    float eta=incident/transmitted,k=1.0-eta*eta*max(1.0-cosine*cosine,0.0);if(k<=0.0)return 1.0;
+    float ct=sqrt(k),rs=(incident*cosine-transmitted*ct)/max(incident*cosine+transmitted*ct,1e-8),rp=(transmitted*cosine-incident*ct)/max(transmitted*cosine+incident*ct,1e-8);
+    return clamp(.5*(rs*rs+rp*rp),0.0,1.0);
+}
+int transmissionBranchSamples(int samples,vec3 throughput){
+    if(dataFloat(68).z<.5||dataFloat(68).w<.5)return samples;
+    float weight=clamp(max(throughput.r,max(throughput.g,throughput.b)),0.0,1.0);
+    return clamp(int(ceil(float(samples)*sqrt(weight))),1,samples);
+}
+vec3 traceGlassTransmission(vec3 origin,vec3 ray,float footprint,float initialIor,vec3 initialAbsorption,float initialDistance,int spectralChannel){
+    vec4 pendingOrigin[4],pendingRay[4],pendingWeight[4],pendingMedium[4];
+    pendingOrigin[0]=vec4(origin,initialIor);pendingRay[0]=vec4(ray,initialDistance);pendingWeight[0]=vec4(1);pendingMedium[0]=vec4(initialAbsorption,0);
+    int count=1,budget=32;vec3 result=vec3(0);
+    RAY_LOOP for(int path=0;path<16;++path){
+        if(count<=0||budget<=0)break;--count;
+        origin=pendingOrigin[count].xyz;ray=pendingRay[count].xyz;float currentIor=pendingOrigin[count].w,mediumDistance=pendingRay[count].w;vec3 throughput=pendingWeight[count].rgb,mediumColor=pendingMedium[count].rgb;
+        RAY_LOOP for(int segment=0;segment<16;++segment){
+            if(budget--<=0)break;
+            Hit hit;if(!trace(origin,ray,hit)){result+=throughput*environmentRadiance(ray,0.0);break;}
+            RaySurface surface=loadSurface(hit,origin,ray,footprint+hit.t*.002);Surface s=surface.s;
+            bool smoothGlass=s.trans>=.999&&s.metal<=.001&&s.r<=.12&&s.coat<=.001&&s.scatterWeight<=.001&&surface.alphaMode<1.5&&!surface.unlit;
+            if(!smoothGlass){
+                int opaqueBudget=max(int(dataFloat(68).y)-1,1),samples=transmissionBranchSamples(opaqueBudget>1||dataFloat(69).z>13.5?clamp(int(dataFloat(68).x),1,32):1,throughput);vec3 incoming=vec3(0);
+                if(opaqueBudget==1&&surface.alphaMode<.5&&s.trans<=.001){
+                    incoming=absorb(mediumColor,hit.t,mediumDistance)*shadeTransmissionTerminal(surface,ray,samples);
+                }else{
+                    RAY_LOOP for(int sampleIndex=0;sampleIndex<samples;++sampleIndex)incoming+=tracePathBudgetHit(origin,ray,footprint,currentIor,mediumColor,mediumDistance,spectralChannel,false,true,opaqueBudget,true,hit);
+                    incoming/=float(samples);
+                }
+                result+=throughput*incoming;break;
+            }
+            throughput*=absorb(mediumColor,hit.t,mediumDistance);
+            float contactEpsilon=max(.0002,length(surface.position)*.000004);
+            if(!surface.front){
+                vec3 contactOrigin=surface.position-ray*(contactEpsilon*4.0);Hit contact;
+                if(contactTrace(contactOrigin,ray,contactEpsilon*8.0,hit.instanceIndex,contact)){
+                    RaySurface receiver=loadSurface(contact,contactOrigin,ray,footprint);
+                    if(receiver.alphaMode<.5&&receiver.s.trans<=.001){
+                        int opaqueBudget=max(int(dataFloat(68).y)-1,1),samples=transmissionBranchSamples(opaqueBudget>1||dataFloat(69).z>13.5?clamp(int(dataFloat(68).x),1,32):1,throughput);vec3 incoming=vec3(0);
+                        if(opaqueBudget==1)incoming=shadeTransmissionTerminal(receiver,ray,samples);
+                        else{
+                            RAY_LOOP for(int sampleIndex=0;sampleIndex<samples;++sampleIndex)incoming+=tracePathBudgetHit(contactOrigin,ray,footprint,currentIor,vec3(1),0.0,spectralChannel,false,true,opaqueBudget,true,contact);
+                            incoming/=float(samples);
+                        }
+                        result+=throughput*incoming;break;
+                    }
+                }
+            }
+            float target=surface.front?surface.ior:1.0;
+            if(spectralChannel>=0&&surface.front)target=max(1.0,target+(float(spectralChannel)-1.0)*(target-1.0)*surface.dispersion*.025);
+            float epsilon=max(.0002,length(surface.position)*.000004),f=dielectricReflectance(clamp(dot(-ray,s.N),0.0,1.0),currentIor,target);
+            vec3 reflected=SafeNormalize(reflect(ray,s.N)),refracted=SafeRefract(ray,s.N,currentIor/target);
+            if(dot(refracted,refracted)<1e-12){ray=reflected;origin=surface.position+surface.geometric*epsilon+ray*.0001;continue;}
+            vec3 reflectionWeight=throughput*f;
+            float reflectionContribution=max(reflectionWeight.r,max(reflectionWeight.g,reflectionWeight.b));
+            bool scheduleReflection=count<4&&reflectionContribution>.0005;
+            if(scheduleReflection&&dataFloat(68).z>.5&&dataFloat(68).w>.5&&reflectionContribution<.01){
+                float survival=max(reflectionContribution/.01,.05);
+                scheduleReflection=randomFloat()<survival;
+                if(scheduleReflection)reflectionWeight/=survival;
+            }
+            if(scheduleReflection){
+                pendingOrigin[count]=vec4(surface.position+surface.geometric*epsilon+reflected*.0001,currentIor);pendingRay[count]=vec4(reflected,mediumDistance);pendingWeight[count]=vec4(reflectionWeight,0);pendingMedium[count]=vec4(mediumColor,0);++count;
+            }
+            throughput*=(1.0-f)*(surface.front?s.base*s.trans:vec3(1));
+            if(max(throughput.r,max(throughput.g,throughput.b))<.0005)break;
+            ray=refracted;currentIor=target;mediumColor=surface.front?surface.attenuation:vec3(1);mediumDistance=surface.front?surface.attenuationDistance:0.0;
+            origin=surface.position-surface.geometric*epsilon+ray*.0001;
+        }
     }
     return max(result,vec3(0));
 }
@@ -535,12 +659,15 @@ void evaluateRays(ivec2 pixel,ivec2 size,out vec4 reflected,out vec4 lighting,ou
     vec3 diffuse=resampledDiffuse(pixel,size,primary,s,geometric,position.xyz,origin,footprint,reservoir,reservoirWeight);
     lighting=vec4(diffuse,inputAt(pixel,4).a);
 #elif defined(PASS_TRANSMISSION)
-    if(s.trans<=0.0)return;vec3 transmission=vec3(0);int channels=surface.dispersion>0.0?3:1;
-    RAY_LOOP for(int c=0;c<channels;++c){int channel=surface.dispersion>0.0?c:-1;
+    if(s.trans<=0.0)return;vec3 transmission=vec3(0);int channels=surface.dispersion>0.0?3:1;uint transmissionState=randomState;
+    RAY_LOOP for(int c=0;c<channels;++c){randomState=transmissionState;int channel=surface.dispersion>0.0?c:-1;
         float ior=max(1.0,surface.ior+(channel>=0?float(channel)-1.0:0.0)*(surface.ior-1.0)*surface.dispersion*.025);
         vec3 ray=SafeRefract(-V,s.N,surface.front?1.0/ior:ior);if(dot(ray,ray)<1e-12)continue;
         vec3 absorption=surface.front?surface.attenuation:vec3(1);float absorptionDistance=surface.front?surface.attenuationDistance:0.0;
-        vec3 value=tracePath(position.xyz-geometric*epsilon+ray*epsilon,ray,footprint,surface.front?ior:1.0,absorption,absorptionDistance,channel,false,true);
+        bool smoothGlass=s.trans>=.999&&s.metal<=.001&&s.r<=.12&&s.coat<=.001&&s.scatterWeight<=.001&&surface.alphaMode<1.5;
+        vec3 value=vec3(0);int samples=smoothGlass?1:clamp(int(dataFloat(68).x),1,32);
+        RAY_LOOP for(int sampleIndex=0;sampleIndex<samples;++sampleIndex)value+=smoothGlass?traceGlassTransmission(position.xyz-geometric*epsilon+ray*epsilon,ray,footprint,surface.front?ior:1.0,absorption,absorptionDistance,channel):tracePath(position.xyz-geometric*epsilon+ray*epsilon,ray,footprint,surface.front?ior:1.0,absorption,absorptionDistance,channel,false,true);
+        value/=float(samples);
         if(channel<0)transmission+=value;else if(channel==0)transmission.r+=value.r;else if(channel==1)transmission.g+=value.g;else transmission.b+=value.b;
     }
     transmitted=vec4(transmission,1);

@@ -7,9 +7,10 @@ in vec2 uv;out vec4 outputColor;
 uniform sampler2D scatterImage,depthImage,sceneImage,originalScatter;
 uniform vec2 viewport,depthParameters;
 uniform float projectionScale,exposureEV;
+uniform bool hdrOutput=false;
 float depthAt(vec2 p){float z=texture(depthImage,p).r*2.0-1.0;return abs(depthParameters.y/max(abs(z+depthParameters.x),0.000001));}
 vec3 linearColor(vec3 c){return mix(c/12.92,pow((c+0.055)/1.055,vec3(2.4)),step(vec3(0.04045),c));}
-vec3 displayColor(vec3 c){c=max(c,vec3(0))*exp2(clamp(exposureEV,-6.0,6.0));c=c/(vec3(1)+c);return mix(c*12.92,1.055*pow(c,vec3(1.0/2.4))-0.055,step(vec3(0.0031308),c));}
+vec3 displayColor(vec3 c){c=max(c,vec3(0))*exp2(clamp(exposureEV,-6.0,6.0));if(hdrOutput)return c;c=c/(vec3(1)+c);return mix(c*12.92,1.055*pow(c,vec3(1.0/2.4))-0.055,step(vec3(0.0031308),c));}
 void main(){
  vec4 original=texture(originalScatter,uv);
 #if defined(PASS_COMPOSITE)
@@ -28,7 +29,7 @@ void main(){
 #if defined(PASS_BLUR)
  outputColor=vec4(blurred,original.a);
 #else
- vec4 scene=texture(sceneImage,uv);vec3 l=linearColor(clamp(scene.rgb,0.0,0.9999));vec3 radiance=l/max(vec3(1)-l,vec3(0.0001))/exp2(clamp(exposureEV,-6.0,6.0));outputColor=vec4(displayColor(radiance+blurred-original.rgb),scene.a);
+ vec4 scene=texture(sceneImage,uv);vec3 l=linearColor(clamp(scene.rgb,0.0,0.9999));vec3 radiance=hdrOutput?max(scene.rgb,vec3(0))/exp2(clamp(exposureEV,-6.0,6.0)):l/max(vec3(1)-l,vec3(0.0001))/exp2(clamp(exposureEV,-6.0,6.0));outputColor=vec4(displayColor(radiance+blurred-original.rgb),scene.a);
 #endif
 }
 #endif

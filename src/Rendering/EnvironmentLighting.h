@@ -3,6 +3,8 @@
 #include <fstream>
 #include <array>
 #include <cmath>
+#include <functional>
+#include "Rendering/SkyboxRenderer.h"
 namespace engine {
 // Offline diffuse convolution, GGX roughness mips and split-sum BRDF integration.
 class EnvironmentLighting final {
@@ -31,8 +33,24 @@ public:
             loadSheen(path.parent_path()/(path.stem().string()+".sheen.ibl"));
         }catch(...){glDeleteTextures(5,textures_.data());textures_={};throw;}
     }
-    ~EnvironmentLighting(){glDeleteTextures(5,textures_.data());}
+    ~EnvironmentLighting(){glDeleteTextures(5,textures_.data());if(filterFbo_)gl::DeleteFramebuffers(1,&filterFbo_);if(filterVao_)gl::DeleteVertexArrays(1,&filterVao_);}
     EnvironmentLighting(const EnvironmentLighting&)=delete;EnvironmentLighting& operator=(const EnvironmentLighting&)=delete;
+    void update(SkyboxRenderer& sky,glm::vec3 sun,const std::filesystem::path& shaderPath){
+        const GLuint source=sky.texture(sun);if(revision_==sky.revision())return;
+        GLint active,cube,draw,read,program,vao,viewport[4],polygon[2],sampler,pack;GLboolean colors[4];
+        glGetIntegerv(0x84E0,&active);gl::ActiveTexture(gl::Texture0);glGetIntegerv(0x8514,&cube);glGetIntegerv(0x8919,&sampler);glGetIntegerv(0x8CA6,&draw);glGetIntegerv(0x8CAA,&read);glGetIntegerv(gl::CurrentProgram,&program);glGetIntegerv(0x85B5,&vao);glGetIntegerv(GL_VIEWPORT,viewport);glGetIntegerv(GL_POLYGON_MODE,polygon);glGetIntegerv(GL_PACK_ALIGNMENT,&pack);glGetBooleanv(GL_COLOR_WRITEMASK,colors);
+        const std::array<GLenum,6> flags{GL_DEPTH_TEST,GL_BLEND,GL_CULL_FACE,GL_SCISSOR_TEST,0x8DB9,0x884F};std::array<GLboolean,6> enabled{};for(int i=0;i<6;++i){enabled[i]=glIsEnabled(flags[i]);glDisable(flags[i]);}
+        struct Restore{std::function<void()> restore;~Restore(){restore();}} restore{[&]{gl::BindFramebuffer(0x8CA9,draw);gl::BindFramebuffer(0x8CA8,read);gl::UseProgram(program);gl::BindVertexArray(vao);gl::ActiveTexture(gl::Texture0);glBindTexture(0x8513,cube);gl::BindSampler(0,sampler);gl::ActiveTexture(active);glViewport(viewport[0],viewport[1],viewport[2],viewport[3]);glPolygonMode(GL_FRONT_AND_BACK,polygon[0]);glColorMask(colors[0],colors[1],colors[2],colors[3]);glPixelStorei(GL_PACK_ALIGNMENT,pack);for(int i=0;i<6;++i)if(enabled[i])glEnable(flags[i]);else glDisable(flags[i]);}};
+        if(!filter_){filter_=std::make_unique<Shader>(shaderPath);gl::GenFramebuffers(1,&filterFbo_);gl::GenVertexArrays(1,&filterVao_);}
+        glEnable(0x884F);glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);glPolygonMode(GL_FRONT_AND_BACK,GL_FILL);glPixelStorei(GL_PACK_ALIGNMENT,1);
+        gl::BindFramebuffer(gl::Framebuffer,filterFbo_);glDrawBuffer(0x8CE0);glReadBuffer(0x8CE0);gl::BindVertexArray(filterVao_);gl::BindSampler(0,0);glBindTexture(0x8513,source);filter_->use();filter_->setInt("sourceSky",0);
+        std::array<std::vector<glm::vec4>,3> next;
+        const std::array<int,3> slots{0,1,3},sizes{32,128,64},levels{1,8,7};
+        for(int mode=0;mode<3;++mode){filter_->setInt("mode",mode);for(int level=0;level<levels[mode];++level){const int size=sizes[mode]>>level;glViewport(0,0,size,size);filter_->setFloat("roughness",levels[mode]==1?0.f:float(level)/float(levels[mode]-1));for(int face=0;face<6;++face){gl::FramebufferTexture2D(gl::Framebuffer,0x8CE0,0x8515+face,textures_[slots[mode]],level);if(gl::CheckFramebufferStatus(gl::Framebuffer)!=0x8CD5)throw std::runtime_error("Environment filter framebuffer incomplete");filter_->setInt("face",face);glDrawArrays(GL_TRIANGLES,0,3);const auto start=next[mode].size();next[mode].resize(start+size*size);glReadPixels(0,0,size,size,GL_RGBA,GL_FLOAT,next[mode].data()+start);}}}
+        filtered_=std::move(next);revision_=sky.revision();
+    }
+    const auto& filtered()const{return filtered_;}
+    std::uint64_t revision()const{return revision_;}
     void configure(Material& material) const {
         material.set("hasEnvironmentMap",true);material.set("environmentIrradiance",7);material.set("environmentSpecular",8);material.set("environmentBrdf",9);material.set("environmentMaxLod",7.f);material.set("environmentCharlie",27);material.set("environmentCharlieLut",28);material.set("charlieMaxLod",6.f);
     }
@@ -47,6 +65,7 @@ public:
     }
 private:
     std::array<GLuint,5> textures_{};
+    std::unique_ptr<Shader> filter_;GLuint filterFbo_=0,filterVao_=0;std::uint64_t revision_=0;std::array<std::vector<glm::vec4>,3> filtered_;
     void loadSheen(const std::filesystem::path& path) {
         std::ifstream file(path,std::ios::binary);std::array<std::uint32_t,5> header{};file.read(reinterpret_cast<char*>(header.data()),sizeof(header));
         if(!file||header[0]!=0x4c424953||header[1]!=1||header[2]!=64||header[3]!=7||header[4]!=128)throw std::runtime_error("Invalid sheen environment: "+path.string());

@@ -456,6 +456,7 @@ void evaluateShadows(ivec2 pixel,ivec2 size,out vec4 first,out vec4 second){
 float averageColor(vec3 value){return dot(value,vec3(.2126,.7152,.0722));}
 vec3 absorb(vec3 color,float distance,float attenuationDistance){return attenuationDistance>0.0?exp(log(clamp(color,vec3(.00001),vec3(1)))*distance/attenuationDistance):vec3(1);}
 bool probeMode(){return dataFloat(69).x>.5;}
+vec3 cachedDiffuseTail(RaySurface surface,vec3 ray);
 vec3 tracePath(vec3 origin,vec3 ray,float footprint,float initialIor,vec3 initialAbsorption,float initialDistance,int spectralChannel,bool mirrorPath,bool terminalEnvironment){
     vec3 result=vec3(0),throughput=vec3(1),mediumColor=initialAbsorption;float mediumDistance=initialDistance,currentIor=initialIor;
     int bounceLimit=clamp(int(dataFloat(68).y),1,4);RAY_LOOP for(int bounce=0;bounce<4;++bounce){if(bounce>=bounceLimit)break;Hit hit;
@@ -464,7 +465,9 @@ vec3 tracePath(vec3 origin,vec3 ray,float footprint,float initialIor,vec3 initia
         throughput*=absorb(mediumColor,hit.t,mediumDistance);RaySurface surface=loadSurface(hit,origin,ray,footprint+hit.t*.002);
         if(surface.alphaMode>1.5&&randomFloat()>surface.alpha){origin=surface.position+ray*.0003;continue;}
         bool terminal=bounce==bounceLimit-1||(mirrorPath&&surface.s.trans<=.001&&(surface.s.metal<.95||surface.s.r>.045));
-        result+=throughput*shadeSurface(surface,ray,terminal&&terminalEnvironment);if(surface.unlit||terminal)break;
+        result+=throughput*shadeSurface(surface,ray,terminal&&terminalEnvironment);
+        if(terminal&&!terminalEnvironment&&!mirrorPath&&!surface.unlit)result+=throughput*cachedDiffuseTail(surface,ray);
+        if(surface.unlit||terminal)break;
         Surface s=surface.s;vec3 V=-ray,F=classicMode()?vec3(clamp(s.classicSpec,0.0,1.0)):Fresnel(s,max(dot(s.N,V),0.0));float coatF=s.coat*F_Schlick(.04,max(dot(s.C,V),0.0));
         vec3 kd=(1.0-F)*(1.0-s.metal)*(1.0-s.trans)*s.base*(1.0-s.dt)*(1.0-coatF);
         vec3 kt=(1.0-F)*(1.0-s.metal)*s.trans*s.base*(1.0-coatF),ks=F*(1.0-coatF)+vec3(coatF);
@@ -608,6 +611,37 @@ bool worldProbe(ivec2 p,out vec4 color,out vec4 statistics){
  float elapsed=float(frameNumber())-oldPosition.w;
  if(oldKey!=surfaceKey||oldPosition.w<=0||oldNormal.w!=dataFloat(95).y||elapsed<0||elapsed>(dataFloat(70).y>.5?4.0:64.0)||distance(oldPosition.xyz,position.xyz)>.06||dot(oldNormal.xyz,normal.xyz)<.995||abs(dot(normal.xyz,oldPosition.xyz-position.xyz))>.0025||oldColor.w<1)return false;
  color=vec4(oldColor.rgb,max(oldAge,4.0));float l=dot(max(color.rgb,vec3(0)),vec3(.2126,.7152,.0722));statistics=vec4(l,0,oldPosition.w,4);return true;
+}
+vec3 cachedDiffuseTail(RaySurface surface,vec3 ray){
+#if defined(PASS_INDIRECT) || defined(PASS_PROBERESOLVE)
+    if(classicMode()||!canReuse()||dataFloat(95).x<.5||dataFloat(69).y<.5||dataFloat(70).y>.5||surface.s.metal>=.95||surface.s.trans>0.0||surface.s.dt>0.0||probeDirty(surface.position))return vec3(0);
+    vec4 clip=previousVP*vec4(surface.position,1);
+    if(clip.w<=0.0)return vec3(0);
+    vec2 uv=clip.xy/clip.w*.5+.5;
+    if(any(lessThan(uv,vec2(0)))||any(greaterThanEqual(uv,vec2(1))))return vec3(0);
+#if defined(HARDWARE_RAY_QUERY)
+    ivec2 size=dimensions.xy;
+#else
+    ivec2 size=ivec2(viewport);
+#endif
+    ivec2 p=ivec2(uv*vec2(size));vec4 previousPosition=inputAt(p,10),previousNormal=inputAt(p,11);
+    uint key=(uint(inputAt(p,12).a+.5)-1u)>>4u;
+    float tolerance=max(.003,length(surface.position-eye.xyz)*.001);
+    if(key==0u||previousPosition.a<=0.0||distance(previousPosition.xyz,surface.position)>tolerance||dot(previousNormal.xyz,surface.s.N)<.995||dot(inputAt(p,12).xyz,surface.geometric)<.995)return vec3(0);
+    uint slot=worldHash(surface.position,surface.s.N);vec4 oldPosition,oldNormal,radiance;uint oldKey;float age;
+#if defined(HARDWARE_RAY_QUERY)
+    oldPosition=worldEntries[slot].position;oldNormal=worldEntries[slot].normal;radiance=worldEntries[slot].radiance;oldKey=worldEntries[slot].metadata.y;age=radiance.w;
+#else
+    ivec2 address=ivec2(int(slot&255u),int(slot>>8u));oldPosition=texelFetch(worldCache,ivec3(address,0),0);oldNormal=texelFetch(worldCache,ivec3(address,1),0);radiance=texelFetch(worldCache,ivec3(address,2),0);oldKey=uint(radiance.w+.5);age=4.0;
+#endif
+    float elapsed=float(frameNumber())-oldPosition.w;
+    if(oldKey!=key||oldNormal.w!=dataFloat(95).y||age<4.0||elapsed<0.0||elapsed>16.0||distance(oldPosition.xyz,surface.position)>.06||dot(oldNormal.xyz,surface.s.N)<.995||abs(dot(surface.geometric,oldPosition.xyz-surface.position))>.0025||any(isnan(radiance))||any(isinf(radiance)))return vec3(0);
+    vec3 F=classicMode()?vec3(clamp(surface.s.classicSpec,0.0,1.0)):Fresnel(surface.s,max(dot(surface.s.N,-ray),0.0));
+    vec3 diffuse=classicMode()?surface.s.base*surface.s.classicDiffuse:(1.0-F)*(1.0-surface.s.metal)*surface.s.base;
+    return max(radiance.rgb,vec3(0))*diffuse;
+#else
+    return vec3(0);
+#endif
 }
 bool reprojectProbe(ivec2 p,ivec2 size,out vec4 color,out vec4 candidate,out vec4 weights,out vec4 statistics){
     color=vec4(0);candidate=vec4(0);weights=vec4(0);statistics=vec4(0);

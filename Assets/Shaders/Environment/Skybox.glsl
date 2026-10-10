@@ -2,6 +2,7 @@ uniform mat4 inverseProjection,inverseView;
 uniform samplerCube environmentMap;
 uniform vec3 sunDirection;
 uniform int face;
+uniform bool hdrOutput=false;
 #ifdef VERTEX_SHADER
 out vec2 uv;
 void main(){uv=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(uv*2-1,1,1);}
@@ -31,10 +32,13 @@ void main(){
  sky=mix(sky,cloudColor,cloud*.92);
  // A softly filtered solar disc; its direction follows the scene light.
  sky+=vec3(1,.91,.72)*(.7*pow(facing,128)+2.5*smoothstep(.99965,.99993,facing))*(1-cloud*.85);
- sky=mix(vec3(.19,.22,.25),sky,smoothstep(-.18,.015,d.y));
- color=vec4(sky,1);
+ float groundHorizon=pow(1.0-clamp(-d.y,0.0,1.0),3.0);
+ vec3 ground=mix(vec3(.34,.33,.30),vec3(.64,.69,.73),groundHorizon);
+ sky=mix(ground,sky,smoothstep(-.18,.015,d.y));
+ vec3 c=clamp(sky,0.0,.9999);c=mix(c/12.92,pow((c+.055)/1.055,vec3(2.4)),step(vec3(.04045),c));
+ color=vec4(min(c/max(vec3(1)-c,vec3(.0001)),vec3(64)),1);
 }
 #else
-void main(){vec4 p=inverseProjection*vec4(uv*2-1,1,1);vec3 d=mat3(inverseView)*normalize(p.xyz/p.w);color=vec4(texture(environmentMap,d).rgb,1);}
+void main(){vec4 p=inverseProjection*vec4(uv*2-1,1,1);vec3 d=mat3(inverseView)*normalize(p.xyz/p.w);vec3 sky=texture(environmentMap,d).rgb;if(!hdrOutput){sky=sky/(vec3(1)+sky);sky=mix(sky*12.92,1.055*pow(sky,vec3(1.0/2.4))-.055,step(vec3(.0031308),sky));}color=vec4(sky,1);}
 #endif
 #endif

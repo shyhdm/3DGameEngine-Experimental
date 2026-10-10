@@ -40,7 +40,9 @@ public:
         }
         // Classic highlight controls and PBR parameters are independent.
         EditWidgets::ColorEdit3("颜色",&color.x,ImGuiColorEditFlags_Float);
-        EditWidgets::SliderFloat("法线强度",&material.normalScale,0,4,"%.3f");
+        if(!pbr)EditWidgets::Checkbox("无光照",&material.unlit);
+        if(pbr||(!material.unlit&&(!material.normalTexture.empty()||bool(material.images[1]))))
+            EditWidgets::SliderFloat("法线强度",&material.normalScale,0,4,"%.3f");
         if(pbr) {
             EditWidgets::SliderFloat("金属度",&material.metallic,0,1,"%.3f");
             EditWidgets::SliderFloat("粗糙度",&material.roughness,0,1,"%.3f");
@@ -72,20 +74,21 @@ public:
                 EditWidgets::SliderFloat("散射方向性",&material.scatterAnisotropy,-.9f,.9f);
                 ImGui::TreePop();
             }
-        } else {
+        } else if(!material.unlit) {
             EditWidgets::SliderFloat("高光强度",&surface.x,0,1,"%.3f");
             EditWidgets::DragFloat("高光指数",&surface.y,.5f,1,1024,"%.1f",ImGuiSliderFlags_AlwaysClamp);
             EditWidgets::DragFloat("漫反射",&material.diffuse,.005f,0,2,"%.3f",ImGuiSliderFlags_AlwaysClamp);
         }
         EditWidgets::Combo("透明模式",&material.alphaMode,"不透明\0裁切\0混合\0");
-        EditWidgets::SliderFloat("不透明度",&material.opacity,0,1);
+        if(pbr||material.alphaMode!=0)EditWidgets::SliderFloat("不透明度",&material.opacity,0,1);
         if(material.alphaMode==1)EditWidgets::SliderFloat("裁切阈值",&material.alphaCutoff,0,1);
         EditWidgets::Checkbox("双面",&material.doubleSided);
-        EditWidgets::Checkbox("无光照",&material.unlit);
-        EditWidgets::SliderFloat("AO 强度",&material.aoStrength,0,1,"%.3f");
+        if(pbr)EditWidgets::Checkbox("无光照",&material.unlit);
+        if(pbr||(!material.unlit&&(!material.aoTexture.empty()||bool(material.images[4]))))
+            EditWidgets::SliderFloat("AO 强度",&material.aoStrength,0,1,"%.3f");
         EditWidgets::ColorEdit3("自发光颜色",&material.emissiveColor.x,ImGuiColorEditFlags_Float);
         EditWidgets::DragFloat("自发光强度",&material.emissiveStrength,.01f,0,1000,"%.3f",ImGuiSliderFlags_AlwaysClamp);
-        EditWidgets::DragFloat("环境光",&material.ambient,.005f,0,2,"%.3f",ImGuiSliderFlags_AlwaysClamp);
+        if(pbr||!material.unlit)EditWidgets::DragFloat("环境光",&material.ambient,.005f,0,2,"%.3f",ImGuiSliderFlags_AlwaysClamp);
     }
 };
 } // namespace engine

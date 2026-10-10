@@ -25,7 +25,7 @@ public:
             if(old.matrix==now.matrix)continue;
             moved=true;fastUntil_=frame+refreshFrames;
             // Moving an emitter can immediately change illumination everywhere.
-            if(e.settings&&e.settings->emissiveStrength>0){full=true;continue;}
+            if(e.settings&&(e.settings->unlit||(e.settings->emissiveStrength>0&&glm::any(glm::greaterThan(e.settings->emissiveColor,glm::vec3(0)))))){full=true;continue;}
             const auto a=e.mesh->worldBounds(old.matrix),b=e.mesh->worldBounds(now.matrix);
             glm::vec3 low=glm::min(a.first,b.first),high=glm::max(a.second,b.second);
             const float padding=std::max(.5f,glm::length(high-low)*.5f);

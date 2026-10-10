@@ -15,6 +15,9 @@
 #include "Rendering/TransmissionBuffer.h"
 #include "Rendering/PbrLighting.h"
 #include "Rendering/Effects/OutlineEffect.h"
+#include "Rendering/Effects/VolumetricFog.h"
+#include "Rendering/Effects/BloomEffect.h"
+#include "Rendering/Effects/CausticEffect.h"
 #include "Rendering/Effects/SubsurfaceEffect.h"
 #include "Rendering/Effects/ScatterThickness.h"
 #include "Physics/PhysicsDebugRenderer.h"
@@ -23,13 +26,14 @@ namespace engine {
 class SceneRenderer final {
 public:
     SceneRenderer(Scene& scene,const std::filesystem::path& shaderPath)
-        :scene_(scene),shader_(shaderPath,{"Lit","LitBasic","LitBasicPunctual","LitClassic","LitClassicPunctual","Shadow","Wireframe","Scatter","ScatterDepth","RayInputs"}),cube_(Mesh::cube()),plane_(ground()),environment_(ShaderAssets::rootFromLighting(shaderPath).parent_path()/"Environments"/"kiara_1_dawn.ibl"),skybox_(ShaderAssets::rootFromLighting(shaderPath)/"Environment"/"Skybox.glsl"),material_(shader_),outline_(shaderPath),subsurface_(ShaderAssets::rootFromLighting(shaderPath)/"PostProcess"/"Subsurface.glsl") {
+        :scene_(scene),shader_(shaderPath,{"Lit","LitBasic","LitBasicPunctual","LitClassic","LitClassicPunctual","Shadow","Wireframe","Scatter","ScatterDepth","RayInputs"}),cube_(Mesh::cube()),plane_(ground()),environment_(ShaderAssets::rootFromLighting(shaderPath).parent_path()/"Environments"/"kiara_1_dawn.ibl"),skybox_(ShaderAssets::rootFromLighting(shaderPath)/"Environment"/"Skybox.glsl"),material_(shader_),outline_(shaderPath),subsurface_(ShaderAssets::rootFromLighting(shaderPath)/"PostProcess"/"Subsurface.glsl"),fog_(ShaderAssets::rootFromLighting(shaderPath)/"Environment"/"VolumetricFog.comp"),bloom_(ShaderAssets::rootFromLighting(shaderPath)/"PostProcess"/"Bloom.glsl") {
         rayShaderPath_=ShaderAssets::rootFromLighting(shaderPath);
         environment_.configure(material_);
         material_.set("hasShadowMap",true);material_.set("shadowMap",1);
         material_.set("shadowBias",.0002f);material_.set("shadowStrength",.85f);
         material_.set("shadowFilterRadius",2);
     }
+    std::string volumetricFogStatus()const{return fog_.status();}
     Shader& shader() noexcept { return shader_; }
     const Mesh& objectMesh(const Object& object) {
         if(object.meshRenderer->groundSlab) return plane_;
@@ -72,11 +76,12 @@ public:
         return matrix;
     }
     void resetRayTracingScene() {
-        rayFailed_=false;rayError_.clear();rayMotion_.clear();
+        rayFailed_=false;rayError_.clear();rayMotion_.clear();caustics_.reset();causticFailed_=false;
         if(reflections_)reflections_->resetScene();
         else rayCapabilityChecked_=false;
     }
     bool rayTracingHardwareSupported() {
+        if(!usesPbr())return false;
         if(!reflections_&&!rayCapabilityChecked_) {
             rayCapabilityChecked_=true;
             try{reflections_=std::make_unique<RayReflections>(rayShaderPath_);}
@@ -84,14 +89,14 @@ public:
         }
         return reflections_&&reflections_->hardwareSupported();
     }
-    bool rayTracingHardwareActive()const noexcept{return !scene_.renderSettings().wireframe&&scene_.renderSettings().rayTracing&&reflections_&&reflections_->hardwareActive();}
+    bool rayTracingHardwareActive()const noexcept{return usesPbr()&&!scene_.renderSettings().wireframe&&scene_.renderSettings().rayTracing&&reflections_&&reflections_->hardwareActive();}
     void setRayTracingDiagnostics(bool value){rayDiagnostics_=value;if(reflections_)reflections_->setDiagnosticsEnabled(value);}
     std::vector<double> rayTracingDebugSamples()const {
-        return scene_.renderSettings().rayTracing&&rayTracingStatus().empty()&&reflections_?reflections_->debugCpuSamples():std::vector<double>{};
+        return usesPbr()&&scene_.renderSettings().rayTracing&&rayTracingStatus().empty()&&reflections_?reflections_->debugCpuSamples():std::vector<double>{};
     }
     std::string rayTracingDebugText()const {
         const auto& settings=scene_.renderSettings();const auto& p=settings.rayParameters;
-        if(!settings.rayTracing)return "RayTracing OFF\n";
+        if(!usesPbr()||!settings.rayTracing)return "RayTracing OFF\n";
         const auto status=rayTracingStatus();
         const char* backend=rayTracingHardwareActive()?"Hardware":reflections_&&reflections_->preparing()?"Hardware preparing":"Software BVH";
         char line[256];std::snprintf(line,sizeof(line),"RayTracing ON | %s | Scale %.2fx\nSamples %d | Bounces %d | Denoise %s | Reuse %s\n",backend,p.resolution,p.samples,p.bounces,p.denoise?"ON":"OFF",p.reuse?"ON":"OFF");std::string text=line;
@@ -100,7 +105,7 @@ public:
     }
     std::string rayTracingStatus()const {
         const auto& settings=scene_.renderSettings();
-        if(!settings.rayTracing)return {};
+        if(!usesPbr()||!settings.rayTracing)return {};
         if(settings.wireframe)return "线框模式下不运行光追";
         if(!settings.depthTest||!settings.depthWrite)return "光追需要开启深度测试和深度写入";
         if(rayFailed_)return "光追未运行："+rayError_;
@@ -115,7 +120,7 @@ public:
         if (width<=0 || height<=0) return;
         renderWidth_=width;renderHeight_=height;staticBatches_.beginFrame();
         DrawCalls::Scope sceneScope(DrawCalls::Stage::Scene,"Lit");
-        transparentDraws_.clear();scatterDraws_.clear();TransparentState restoreTransparency;glDisable(GL_BLEND);material_.set("hasSceneColor",false);material_.set("hasRayReflections",false);
+        transparentDraws_.clear();scatterDraws_.clear();TransparentState restoreTransparency;glDisable(GL_BLEND);material_.set("hasSceneColor",false);material_.set("hasRayReflections",false);material_.set("hasCaustics",false);if(!scene_.renderSettings().caustics.enabled)causticFailed_=false;
         if(!scene_.camera()) {
             const auto& background=scene_.renderSettings().background;
             glClearColor(background.x,background.y,background.z,1);
@@ -181,11 +186,23 @@ public:
             }
             staticShadowState_=std::move(fixed);dynamicShadowState_=std::move(moving);hadDynamicShadow_=hasMoving;shadowValid_=true;
         }
+        const bool hdr=bloom_.begin(width,height,!settings.wireframe&&((settings.bloom.enabled&&settings.bloom.strength>0)||(settings.lensFlare.enabled&&settings.lensFlare.strength>0)),settings.lensFlare.enabled&&settings.lensFlare.strength>0);
+        struct BloomGuard{BloomEffect& effect;~BloomGuard(){effect.cancel();}} bloomGuard{bloom_};
+        material_.set("hdrOutput",hdr);
         glViewport(0,0,width,height);
-        glClearColor(settings.background.x,settings.background.y,settings.background.z,1);
-        glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+        const auto background=hdr?BloomEffect::inverseDisplay(settings.background):settings.background;
+        glClearColor(background.x,background.y,background.z,1);
+        glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);bloom_.clearEmission();
         const auto viewProjection=(*scene_.camera()).projection(static_cast<float>(width)/static_cast<float>(height))*(*scene_.camera()).view();
-        if(settings.skybox)skybox_.draw(scene_.camera()->projection(float(width)/height),scene_.camera()->view(),direction);
+        auto fogSettings=settings.volumetricFog;fogSettings.enabled=fogSettings.enabled&&!settings.wireframe;
+        const bool fogLocalShadows=fogSettings.enabled&&!punctualLights.empty();
+        if(fogLocalShadows)renderPunctualShadows(punctualLights,cubeStyle,preview);
+        material_.set("hasPunctualShadowMap",false);
+        fog_.prepare(width,height,scene_.camera()->projection(float(width)/height),scene_.camera()->view(),cameraPosition,direction,radiance,lightSpace,shadow_.textureId(),fogSettings,punctualLights,punctualShadowInfo_,punctualShadowMatrices_,fogLocalShadows?punctualShadows_.textureId():0);fog_.bind(material_);
+        bloom_.emissionOutput(false);
+        environment_.update(skybox_,direction,rayShaderPath_/"Environment"/"EnvironmentFilter.glsl");
+        if(settings.skybox)skybox_.draw(scene_.camera()->projection(float(width)/height),scene_.camera()->view(),direction,hdr);
+        bloom_.emissionOutput(true);
         if(settings.depthTest) glEnable(GL_DEPTH_TEST); else glDisable(GL_DEPTH_TEST);
         glDepthMask(settings.depthWrite?GL_TRUE:GL_FALSE);
         if(settings.cullBackFaces) glEnable(GL_CULL_FACE); else glDisable(GL_CULL_FACE);
@@ -215,9 +232,9 @@ public:
         }
         shadow_.bindTexture(1);
         if(usesPbr())environment_.bind();
-        if(!settings.rayTracing){rayFailed_=false;if(reflections_)reflections_->resetHistory();}
+        if(!usesPbr()||!settings.rayTracing){rayFailed_=false;if(reflections_)reflections_->resetHistory();}
         bool traced=false;
-        if(settings.rayTracing&&!rayFailed_&&settings.depthTest&&settings.depthWrite) {
+        if(usesPbr()&&settings.rayTracing&&!rayFailed_&&settings.depthTest&&settings.depthWrite) {
           try {
             if(!reflections_)reflections_=std::make_unique<RayReflections>(rayShaderPath_);
             reflections_->setDiagnosticsEnabled(rayDiagnostics_);
@@ -235,18 +252,33 @@ public:
                 });
             };
             for(const auto& object:scene_.objects())collectRay(*object);if(preview)collectRay(*preview);
-            if(reflections_->render(entries,width,height,viewProjection,cameraPosition,direction,radiance,[&]{drawBodies(viewProjection,"RayInputs",cubeStyle,preview);},DrawCalls::Stage::Scene,scenePunctualLights(scene_),settings.lighting().environmentStrength,!usesPbr(),source?source->angularDiameter:0.f,settings.rayParameters)){traced=true;rayMotion_.commit();reflections_->bind(material_);}
+            reflections_->setEnvironment(environment_.filtered(),environment_.revision());
+            if(reflections_->render(entries,width,height,viewProjection,cameraPosition,direction,radiance,[&]{drawBodies(viewProjection,"RayInputs",cubeStyle,preview);},DrawCalls::Stage::Scene,scenePunctualLights(scene_),settings.lighting().environmentStrength,!usesPbr(),source?source->angularDiameter:0.f,settings.rayParameters)){traced=true;rayMotion_.commit();reflections_->bind(material_);
+                if(settings.caustics.enabled&&!causticFailed_&&usesPbr()&&settings.caustics.strength>0){try{caustics_.prepare(rayShaderPath_,entries,*reflections_,width,height,viewProjection,direction,radiance,settings.caustics);caustics_.bind(material_);}catch(const std::exception& e){causticFailed_=true;material_.set("hasCaustics",false);std::cerr<<"Glass caustics unavailable: "<<e.what()<<char(10);}}
+            }
           }catch(const std::exception& e){rayFailed_=true;rayError_=e.what();std::cerr<<"Ray reflections unavailable: "<<e.what()<<char(10);material_.set("hasRayReflections",false);}
         }
-        if(!traced&&!punctualLights.empty())renderPunctualShadows(punctualLights,cubeStyle,preview);
+        if(!traced&&!punctualLights.empty()){
+            if(!fogLocalShadows)renderPunctualShadows(punctualLights,cubeStyle,preview);
+            else{punctualShadows_.bindTexture();material_.set("hasPunctualShadowMap",true);}
+        }
         drawBodies(viewProjection,"Lit",cubeStyle,preview);
         if(!scatterDraws_.empty()&&settings.depthTest&&settings.depthWrite) {
-            subsurface_.apply(width,height,scene_.camera()->projection(float(width)/height),settings.lighting().exposureEV,[&]{
+            bloom_.emissionOutput(false);
+            subsurface_.apply(width,height,scene_.camera()->projection(float(width)/height),settings.lighting().exposureEV,hdr,[&]{
                 for(const auto& draw:scatterDraws_){materialTextures_.apply(material_,*draw.settings,draw.color,true);material_.set("thicknessScale",std::max({glm::length(glm::vec3(draw.matrix[0])),glm::length(glm::vec3(draw.matrix[1])),glm::length(glm::vec3(draw.matrix[2]))}));if(draw.settings->doubleSided)glDisable(GL_CULL_FACE);else if(settings.cullBackFaces)glEnable(GL_CULL_FACE);glFrontFace(glm::determinant(glm::mat3(draw.matrix))<0?GL_CW:GL_CCW);DrawCalls::Scope scope(DrawCalls::Stage::Scene,"Scatter",draw.object->name,draw.meshName,draw.object->id());captureScatterThickness(*draw.mesh,draw.matrix,viewProjection,draw.style);graphics_.DrawMesh(*draw.mesh,material_,draw.matrix,viewProjection,"Scatter",draw.style);}
             });
         }
+        bloom_.emissionOutput(true);
         drawTransparent(viewProjection,width,height);
         material_.set("hasRayReflections",false);
+        glm::vec4 flareSun{-10,-10,0,0};
+        const auto solarClip=scene_.camera()->projection(float(width)/height)*scene_.camera()->view()*glm::vec4(direction,0);
+        if(settings.skybox&&solarClip.w>0&&glm::any(glm::greaterThan(radiance,glm::vec3(0)))){
+            flareSun=glm::vec4(glm::vec2(solarClip)/solarClip.w*.5f+.5f,scene_.camera()->projection(float(width)/height)[1][1]*std::tan(glm::radians(std::max(source?source->angularDiameter*.5f:0.f,.27f)))*.5f,std::clamp(glm::length(radiance),0.f,1.f));
+        }
+        if(hdr)bloom_.finish(settings.bloom,settings.lensFlare,flareSun,glm::min(radiance*8.f*std::exp2(settings.lighting().exposureEV),glm::vec3(512)));
+        material_.set("hdrOutput",false);
         if(scene_.wireframe()) {DrawCalls::Scope debugScope(DrawCalls::Stage::Physics,"Collision","World","CollisionLines");physicsDebug_.Draw(physics,viewProjection);}
         drawSelectionOutline(width,height,preview);staticBatches_.endFrame();
     }
@@ -268,7 +300,7 @@ private:
     EnvironmentLighting environment_;
     SkyboxRenderer skybox_;
     bool usesPbr()const{return scene_.renderSettings().lightingModel==LightingModel::CookTorranceGGX;}
-    bool rayFailed_=false;std::string rayError_;std::filesystem::path rayShaderPath_;bool rayDiagnostics_=false;bool rayCapabilityChecked_=false;std::unique_ptr<RayReflections> reflections_;
+    bool causticFailed_=false;bool rayFailed_=false;std::string rayError_;std::filesystem::path rayShaderPath_;bool rayDiagnostics_=false;bool rayCapabilityChecked_=false;std::unique_ptr<RayReflections> reflections_;
     MaterialTextures materialTextures_;
     TransmissionBuffer transmissionBuffer_;
     struct TransparentDraw {const Object* object;const Mesh* mesh;glm::mat4 matrix;const MaterialSettings* settings;glm::vec3 color;DrawStyle style;std::string_view meshName;float depth;};
@@ -285,6 +317,9 @@ private:
     OutlineEffect outline_;
     ModelLibrary models_;
     SubsurfaceEffect subsurface_;
+    VolumetricFog fog_;
+    BloomEffect bloom_;
+    CausticEffect caustics_;
     ScatterThickness scatterThickness_;
     int renderWidth_=0,renderHeight_=0;
     PhysicsDebugRenderer physicsDebug_;
@@ -396,6 +431,8 @@ private:
         };
         for(const auto& object:scene_.objects())append(*object);if(preview)append(*preview);return {std::move(fixed),std::move(dynamic)};
     }
+    std::array<glm::vec4,16> punctualShadowInfo_{};
+    std::array<glm::mat4,16> punctualShadowMatrices_{};
     std::vector<std::pair<ShadowState,ShadowState>> punctualShadowStates_;
     void renderPunctualShadows(const std::vector<PunctualLightData>& lights,const DrawStyle& style,const Object* preview){
         int layers=0;for(const auto& light:lights)layers+=light.type==2?1:6;
@@ -413,9 +450,10 @@ private:
             }}
             farPlane=std::max(farPlane,.02f);const float nearPlane=std::min(.01f,farPlane*.001f);const int faces=light.type==2?1:6;
             const auto key="["+std::to_string(index)+"]";
-            material_.set("punctualShadowInfo"+key,glm::vec4(float(base),float(faces),nearPlane,farPlane));
+            punctualShadowInfo_[index]=glm::vec4(float(base),float(faces),nearPlane,farPlane);
+            material_.set("punctualShadowInfo"+key,punctualShadowInfo_[index]);
             const auto spot=faces==1?PunctualShadowMap::spotMatrix(light.position,light.direction,light.outerCos,nearPlane,farPlane):glm::mat4(1);
-            material_.set("punctualShadowMatrix"+key,spot);
+            punctualShadowMatrices_[index]=spot;material_.set("punctualShadowMatrix"+key,spot);
             material_.set("radialShadow",faces==6);material_.set("shadowLightPosition",light.position);material_.set("shadowFarPlane",farPlane);
             for(int face=0;face<faces;++face){
                 lightSpace_=faces==1?spot:PunctualShadowMap::pointMatrix(light.position,face,nearPlane,farPlane);

@@ -29,7 +29,7 @@ public:
         ImGui::EndDisabled();
         if(ImGui::Button("恢复默认")) {
             const auto previous=settings;settings=RenderSettings{};
-            settings.rayTracing=previous.rayTracing;settings.skybox=previous.skybox;settings.lightingModel=previous.lightingModel;settings.blinnPhong=previous.blinnPhong;settings.cookTorranceGGX=previous.cookTorranceGGX;settings.rayParameters=previous.rayParameters;
+            settings.rayTracing=previous.rayTracing;settings.skybox=previous.skybox;settings.lightingModel=previous.lightingModel;settings.blinnPhong=previous.blinnPhong;settings.cookTorranceGGX=previous.cookTorranceGGX;settings.rayParameters=previous.rayParameters;settings.volumetricFog=previous.volumetricFog;settings.bloom=previous.bloom;settings.lensFlare=previous.lensFlare;settings.caustics=previous.caustics;
         }
         ImGui::PopItemWidth();
         ImGui::PopID();
@@ -39,12 +39,48 @@ public:
         ImGui::PushID("LightingConfig");
         ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x*0.60f);
         int model=static_cast<int>(settings.lightingModel);
-        if(ImGui::Combo("光照模型",&model,"Lambert + Blinn-Phong\0Cook-Torrance GGX\0"))
+        if(ImGui::Combo("光照模型",&model,"Lambert + Blinn-Phong\0PBR+GGX\0"))
             settings.lightingModel=static_cast<LightingModel>(model);
+        if(settings.lightingModel!=LightingModel::CookTorranceGGX)settings.rayTracing=false;
         auto& lighting=settings.lighting();
         ImGui::SliderFloat("曝光（EV）",&lighting.exposureEV,-6,6,"%.2f",ImGuiSliderFlags_AlwaysClamp);
         ImGui::SliderFloat("环境光强度",&lighting.environmentStrength,0,4,"%.2f",ImGuiSliderFlags_AlwaysClamp);
         ImGui::Checkbox("天空盒",&settings.skybox);
+        ImGui::Checkbox("Bloom 泛光",&settings.bloom.enabled);
+        if(settings.bloom.enabled&&ImGui::TreeNode("泛光参数")){
+            ImGui::SliderFloat("强度",&settings.bloom.strength,0,2,"%.3f",ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("阈值",&settings.bloom.threshold,0,20,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("扩散范围",&settings.bloom.radius,.5f,3,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+            ImGui::TreePop();
+        }
+        ImGui::Checkbox("镜头耀斑",&settings.lensFlare.enabled);
+        if(ImGui::IsItemHovered())ImGui::SetTooltip("可见太阳和明亮表面的镜头光斑与光环；独立于 Bloom，屏幕外光源不生成耀斑。");
+        if(settings.lensFlare.enabled&&ImGui::TreeNode("耀斑参数")){
+            auto& flare=settings.lensFlare;
+            ImGui::SliderFloat("强度",&flare.strength,0,2,"%.3f",ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("阈值",&flare.threshold,0,30,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("光斑间距",&flare.ghostSpacing,.1f,1,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("光环半径",&flare.haloRadius,.05f,.6f,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("色散",&flare.chromaticAberration,0,.02f,"%.4f",ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("星芒强度",&flare.starStrength,0,2,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("星芒长度",&flare.starLength,.02f,.3f,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("旋转角度",&flare.rotation,0,180,"%.1f",ImGuiSliderFlags_AlwaysClamp);
+            ImGui::Combo("光斑形状",&flare.apertureShape,"圆形\0六边形\0");
+            ImGui::SliderFloat("光斑柔化",&flare.apertureSoftness,.05f,1,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+            ImGui::TreePop();
+        }
+        ImGui::Checkbox("体积光",&settings.volumetricFog.enabled);
+        if(ImGui::IsItemHovered())ImGui::SetTooltip("太阳、点光源和聚光灯在空气中的散射与光束；复用阴影遮挡。增加渲染开销，独立于光追开关。");
+        if(settings.volumetricFog.enabled&&ImGui::TreeNode("体积光参数")) {
+            auto& fog=settings.volumetricFog;
+            ImGui::SliderFloat("雾密度",&fog.density,0,.2f,"%.3f",ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("前向散射",&fog.anisotropy,-.9f,.9f,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("雾范围",&fog.distance,1,100,"%.1f",ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("高度衰减",&fog.heightFalloff,0,2,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+            ImGui::ColorEdit3("雾散射颜色",&fog.albedo.x,ImGuiColorEditFlags_NoInputs);
+            ImGui::TreePop();
+        }
+        if(settings.lightingModel==LightingModel::CookTorranceGGX){
         if(ImGui::Checkbox(settings.rayTracing&&hardware?"光线追踪(硬件)###RayTracing":"光线追踪###RayTracing",&settings.rayTracing)&&settings.rayTracing) {
             hardware=detectHardware?detectHardware():hardware;
             settings.rayParameters.hardware=hardware;
@@ -69,9 +105,20 @@ public:
             if(ImGui::IsItemHovered())ImGui::SetTooltip("共享间接光探针，保留渲染分辨率；不可靠的几何边缘单独追踪。实验功能，可能损失细小光照变化。");
             ImGui::TreePop();
         }
+        if(settings.rayTracing) {
+            ImGui::Checkbox("玻璃焦散",&settings.caustics.enabled);
+            if(ImGui::IsItemHovered())ImGui::SetTooltip("太阳穿过光滑玻璃后聚集到表面的光照；需要开启光线追踪并使用 PBR 光照。");
+            if(settings.caustics.enabled&&ImGui::TreeNode("焦散参数")){
+                ImGui::SliderInt("光子分辨率",&settings.caustics.photonResolution,64,512,"%d",ImGuiSliderFlags_AlwaysClamp);
+                ImGui::SliderFloat("覆盖半径",&settings.caustics.radius,.02f,.5f,"%.3f",ImGuiSliderFlags_AlwaysClamp);
+                ImGui::SliderFloat("强度",&settings.caustics.strength,0,2,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+                ImGui::TreePop();
+            }
+        }
+        }
         if(ImGui::Button("恢复默认")) {
             RenderSettings defaults;defaults.lightingModel=settings.lightingModel;
-            lighting=defaults.lighting();settings.skybox=defaults.skybox;settings.rayTracing=defaults.rayTracing;settings.rayParameters=defaults.rayParameters;settings.rayParameters.hardware=hardware;
+            lighting=defaults.lighting();settings.volumetricFog=defaults.volumetricFog;settings.bloom=defaults.bloom;settings.lensFlare=defaults.lensFlare;settings.caustics=defaults.caustics;settings.skybox=defaults.skybox;settings.rayTracing=defaults.rayTracing;settings.rayParameters=defaults.rayParameters;settings.rayParameters.hardware=hardware;
         }
         ImGui::PopItemWidth();ImGui::PopID();
     }

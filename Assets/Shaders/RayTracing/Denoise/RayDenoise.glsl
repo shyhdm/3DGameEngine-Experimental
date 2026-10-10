@@ -14,7 +14,7 @@ uniform sampler2DArray surfaces,history,momentsImage,colorImage;
 uniform samplerBuffer motionTransforms;
 uniform bool objectMotionAvailable;
 uniform int motionTransformCount;
-uniform mat4 previousVP;
+uniform mat4 previousVP,currentVP;
 uniform vec2 viewport;
 uniform bool historyValid,cameraMoving,geometryMoving,lightingMoving,screenProbeGI,probeHistoryValid;
 uniform int stepWidth,guideBank,momentOffset;
@@ -138,6 +138,22 @@ transmitted=accumulate(p,2,transmittedMoments);
 #endif
 }
 #elif defined(PASS_FILTER)
+float giConnection(ivec2 p,ivec2 q,vec3 origin,vec3 face,float tolerance){
+    if(stepWidth<4||length(vec2(q-p))<=4.0)return 1.0;
+    vec3 target=guide(q,0).xyz;
+    int taps=length(vec2(q-p))>12.0?2:1;
+    for(int tap=1;tap<=2;++tap){
+        if(tap>taps)break;
+        vec3 expected=mix(origin,target,float(tap)/float(taps+1));
+        vec4 clip=currentVP*vec4(expected,1);
+        if(clip.w<=0.0)return 0.0;
+        vec2 uv=clip.xy/clip.w*.5+.5;
+        if(any(lessThan(uv,vec2(0)))||any(greaterThanEqual(uv,vec2(1))))return 0.0;
+        vec4 surface=guide(ivec2(uv*viewport),0);
+        if(surface.a<=0.0||abs(dot(face,surface.xyz-expected))>max(tolerance*2.0,.002))return 0.0;
+    }
+    return 1.0;
+}
 void main(){
     ivec2 p=ivec2(gl_FragCoord.xy);
     reflected=texelFetch(colorImage,ivec3(p,0),0);
@@ -162,7 +178,7 @@ void main(){
         ivec2 q=clamp(p+ivec2(x,y),ivec2(0),ivec2(viewport)-1);
         if(!compatible(p,q))continue;
         float giLuminance=luminance(texelFetch(colorImage,ivec3(q,1),0).rgb);
-        if(screenProbeGI&&firstPass){
+        if(screenProbeGI){
             // A 3x3 pixel window can see only one shared probe and report zero
             // variance inside a firefly patch. Measure independent donors one
             // probe spacing apart so cold/moving surfaces can be filtered.
@@ -183,20 +199,32 @@ void main(){
     vec4 mt=texelFetch(momentsImage,ivec3(p,momentOffset+2),0);
 #endif
     vec3 variance=max(vec3(mr.z,ml.z,mt.z),spatial*(firstPass?min(vec3(1),4.0/max(vec3(mr.w,ml.w,mt.w),vec3(1))):vec3(.25)));
+    if(screenProbeGI)variance.y=max(variance.y,spatial.y*.5);
     vec3 sigma=4.0*sqrt(variance+vec3(1e-6))+vec3(.01);
     vec3 centerLuminance=vec3(luminance(reflected.rgb),luminance(lighting.rgb),luminance(transmitted.rgb));
     vec3 sumReflection=vec3(0),sumLighting=vec3(0),sumTransmission=vec3(0),total=vec3(0);
     float kernel[5]=float[5](1,4,6,4,1);vec3 face=guide(p,2).xyz;
+    float relativeNoise=sqrt(max(ml.z,0.0))/max(luminance(lighting.rgb),.02);
+    float confidence=smoothstep(8.0,32.0,ml.w)*(1.0-smoothstep(.08,.35,relativeNoise));
+    int giStride=firstPass?1:int(round(mix(4.0,1.0,confidence)));
     for(int y=-2;y<=2;++y)for(int x=-2;x<=2;++x){
         ivec2 q=clamp(p+ivec2(x,y)*stepWidth,ivec2(0),ivec2(viewport)-1);
-        if(!compatible(p,q))continue;
+        bool surfaceCompatible=compatible(p,q);
         vec3 delta=guide(q,0).xyz-position.xyz;
         float spatialWeight=kernel[x+2]*kernel[y+2]*pow(max(dot(normal.xyz,guide(q,1).xyz),0.0),64.0);
         spatialWeight*=exp(-abs(dot(face,delta))/max(tolerance*.5,.0001));
         vec4 r=filterReflection?texelFetch(colorImage,ivec3(q,0),0):vec4(0);
-        vec4 l=texelFetch(colorImage,ivec3(q,1),0);
+        ivec2 giPixel=screenProbeGI?clamp(p+ivec2(x,y)*stepWidth*giStride,ivec2(0),ivec2(viewport)-1):q;
+        vec4 l=texelFetch(colorImage,ivec3(giPixel,1),0);
         vec4 t=filterTransmission?texelFetch(colorImage,ivec3(q,2),0):vec4(0);
         vec3 weight=spatialWeight*exp(-abs(centerLuminance-vec3(luminance(r.rgb),luminance(l.rgb),luminance(t.rgb)))/sigma);
+        if(screenProbeGI){
+            vec4 giNormal=guide(giPixel,1);vec3 giDelta=guide(giPixel,0).xyz-position.xyz;
+            float giSpatial=compatible(p,giPixel)?kernel[x+2]*kernel[y+2]*pow(max(dot(normal.xyz,giNormal.xyz),0.0),64.0)*exp(-abs(dot(face,giDelta))/max(tolerance*.5,.0001)):0.0;
+            if(giSpatial>0.0)giSpatial*=giConnection(p,giPixel,position.xyz,face,tolerance);
+            weight.y=giSpatial*exp(-abs(centerLuminance.y-luminance(l.rgb))/sigma.y);
+        }else if(!surfaceCompatible)weight.y=0.0;
+        if(!surfaceCompatible)weight.xz=vec2(0);
         if(!filterReflection||r.a<=0.0)weight.x=0.0;
         if(!filterTransmission||t.a<=0.0)weight.z=0.0;
         sumReflection+=r.rgb*weight.x;sumLighting+=l.rgb*weight.y;sumTransmission+=t.rgb*weight.z;total+=weight;

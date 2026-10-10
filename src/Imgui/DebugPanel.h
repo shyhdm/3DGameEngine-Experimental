@@ -69,18 +69,18 @@ public:
     [[nodiscard]] Scene::MouseTool mouseTool() const noexcept { return mouseTools_.selected(); }
     [[nodiscard]] bool paused() const noexcept { return paused_; }
     [[nodiscard]] bool showDebugInfo() const noexcept { return showDebugInfo_; }
-    [[nodiscard]] bool showRayTracingDebug()const noexcept{return showDebugInfo_&&debugInformation_==1;}
-    std::string rayTracingDebugText(const Scene* scene,double fps)const {
+    [[nodiscard]] bool showLightingDebug()const noexcept{return showDebugInfo_&&debugInformation_==1;}
+    std::string lightingDebugText(const Scene* scene,double fps)const {
         char line[160];std::snprintf(line,sizeof(line),"Scene %s | FPS %.1f\n",debugSceneName_.c_str(),fps);
-        return std::string(line)+(scene?scene->rayTracingDebugText():"没有活动场景");
+        std::string text=std::string(line)+(scene?scene->rayTracingDebugText():"没有活动场景");
+        const auto fogStatus=scene?scene->volumetricFogStatus():std::string{};
+        if(!fogStatus.empty()){if(!text.empty()&&text.back()!='\n')text+='\n';text+=fogStatus;}
+        return text;
     }
-    void drawRayTracingDebug(const Scene* scene,double fps)const {
+    void drawLightingDebug(const Scene* scene,double fps)const {
         const auto* viewport=ImGui::GetMainViewport();const float scale=ImGui::GetStyle().FontScaleDpi;
-        const auto text=rayTracingDebugText(scene,fps);
+        const auto text=lightingDebugText(scene,fps);
         ImVec2 position{viewport->WorkPos.x+8*scale,viewport->WorkPos.y+6*scale};
-        if(const auto* setting=ImGui::FindWindowByName("Setting###Settings");setting&&setting->Active&&setting->Collapsed&&
-            setting->Pos.x<=position.x&&setting->Pos.x+setting->Size.x>position.x&&
-            setting->Pos.y<=position.y&&setting->Pos.y+setting->Size.y>position.y)position.y=setting->Pos.y+setting->Size.y+6*scale;
         Debuger::DrawText(text,position,15*scale);
         const auto samples=scene?scene->rayTracingDebugSamples():std::vector<double>{};
         if(samples.empty())return;
@@ -110,7 +110,7 @@ private:
         const auto values=[](const Settings& s) {
             const auto& r=s.render;const auto& p=s.physics;const auto& m=s.mouse;const auto& t=s.style;
             return std::tuple{s.paused,s.debug,s.icons,int(r.lightingModel),r.blinnPhong.exposureEV,r.blinnPhong.environmentStrength,r.cookTorranceGGX.exposureEV,r.cookTorranceGGX.environmentStrength,
-                r.skybox,r.rayTracing,r.rayParameters.resolution,r.rayParameters.samples,r.rayParameters.bounces,r.rayParameters.denoise,r.rayParameters.reuse,r.rayParameters.hardware,r.rayParameters.screenProbeGI,r.rayParameters.worldSpaceGI,r.rayParameters.roughReflectionReuse,r.wireframe,r.depthTest,r.depthWrite,r.cullBackFaces,r.lineWidth,r.background,p.collisionGrid,p.useGpu,p.middleLaunch,p.softIterations,p.softResolution,p.softSelfCollision,p.projectile,p.launchSpeed,p.launchSize,p.launchMass,
+                r.volumetricFog.enabled,r.volumetricFog.density,r.volumetricFog.anisotropy,r.volumetricFog.distance,r.volumetricFog.heightFalloff,r.volumetricFog.baseHeight,r.volumetricFog.albedo,r.skybox,r.rayTracing,r.rayParameters.resolution,r.rayParameters.samples,r.rayParameters.bounces,r.rayParameters.denoise,r.rayParameters.reuse,r.rayParameters.hardware,r.rayParameters.screenProbeGI,r.rayParameters.worldSpaceGI,r.rayParameters.roughReflectionReuse,r.wireframe,r.depthTest,r.depthWrite,r.cullBackFaces,r.lineWidth,r.background,p.collisionGrid,p.useGpu,p.middleLaunch,p.softIterations,p.softResolution,p.softSelfCollision,p.projectile,p.launchSpeed,p.launchSize,p.launchMass,
                 m.localSpace,m.dragStrength,m.dragDamping,m.dragForceLimit,int(s.tool),s.theme,t.FontSizeBase,t.WindowRounding,t.ChildRounding,t.PopupRounding,t.FrameRounding,t.ScrollbarRounding,t.GrabRounding,
                 t.WindowBorderSize,t.ChildBorderSize,t.PopupBorderSize,t.FrameBorderSize,t.WindowPadding.x,t.WindowPadding.y,t.FramePadding.x,t.FramePadding.y,t.ItemSpacing.x,t.ItemSpacing.y,t.ItemInnerSpacing.x,t.ItemInnerSpacing.y,t.IndentSpacing,t.ScrollbarSize,t.GrabMinSize};
         };
@@ -145,7 +145,7 @@ private:
             ImGui::DockBuilderSetNodePos(dockId,ImVec2(viewport->WorkPos.x+viewport->WorkSize.x-width,viewport->WorkPos.y));
             ImGui::DockBuilderSetNodeSize(dockId,ImVec2(width,viewport->WorkSize.y));
             ImGuiID mainDock=0;
-            const float sceneHeight=std::min(100.f*scale/viewport->WorkSize.y,.35f);
+            const float sceneHeight=std::min(260.f*scale/viewport->WorkSize.y,.35f);
             const ImGuiID sceneDock=ImGui::DockBuilderSplitNode(dockId,ImGuiDir_Down,sceneHeight,nullptr,&mainDock);
             ImGui::DockBuilderDockWindow("Debug",mainDock);
             ImGui::DockBuilderDockWindow("Hierarchy",mainDock);
@@ -164,7 +164,7 @@ private:
             ImGui::Text("FPS: %.1f",fps);
             ImGui::SameLine();
             if (ImGui::Button("复制调试信息")) {
-                std::string text=debugInformation_==1?rayTracingDebugText(scene,fps):debugText?debugText:"";
+                std::string text=debugInformation_==1?lightingDebugText(scene,fps):debugText?debugText:"";
                 text+="\nSystem resources (whole system / adapter, not this process):\n";
                 const auto snapshot=resources_.Read();
                 for(size_t i=0;i<snapshot.size();++i) {
@@ -179,7 +179,7 @@ private:
             ImGui::SameLine();ImGui::Checkbox("显示图标",&showIcons_);
             if(showDebugInfo_) {
                 ImGui::SetNextItemWidth(130*scale);
-                ImGui::Combo("调试类型",&debugInformation_,"物理\0光线追踪\0");
+                ImGui::Combo("调试类型",&debugInformation_,"物理\0光照\0");
             }
 
         }

@@ -232,6 +232,7 @@ private:
                 GLsizei length=0; GLint size=0; GLenum type=0;
                 gl::GetActiveUniform(program,static_cast<GLuint>(index),maxLength,&length,&size,&type,name.data());
                 const std::string uniform=name.substr(0,static_cast<std::size_t>(length));
+                if(type==0x8B5F)gl::Uniform1i(gl::GetUniformLocation(program,uniform.c_str()),29);
                 if(type==0x8DC1)gl::Uniform1i(gl::GetUniformLocation(program,uniform.c_str()),31);
                 if(type==0x8B60)gl::Uniform1i(gl::GetUniformLocation(program,uniform.c_str()),cubeUnit++);
                 if (type==gl::Sampler2D && seen.insert(uniform).second) samplers_.push_back(uniform);

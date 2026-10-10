@@ -28,6 +28,12 @@ public:
 #endif
     }
     ~RayReflections(){gl::DeleteBuffers(5,buffers_.data());glDeleteTextures(5,bufferTextures_.data());glDeleteTextures(1,&softwareImage_);glDeleteTextures(1,&depth_);glDeleteTextures(5,reflectionTargets_.data());glDeleteTextures(2,historyImages_.data());glDeleteTextures(2,filterImages_.data());glDeleteTextures(2,shadowHistory_.data());glDeleteTextures(2,shadowFilter_.data());gl::DeleteFramebuffers(1,&framebuffer_);gl::DeleteVertexArrays(1,&vao_);}
+    void setEnvironment(const std::array<std::vector<glm::vec4>,3>& maps,std::uint64_t revision){
+        if(environmentRevision_==revision)return;updateEnvironment();
+        const std::array<int,3> offsets{int(texels_[0].y),int(texels_[0].z),int(texels_[1].x)};
+        for(int i=0;i<3;++i){if(maps[i].empty()||std::size_t(offsets[i]+1)+maps[i].size()>texels_.size())throw std::runtime_error("Invalid sky environment payload");for(std::size_t j=0;j<maps[i].size();++j)texels_[offsets[i]+1+j]=glm::floatBitsToUint(maps[i][j]);}
+        environmentRevision_=revision;texturesDirty_=true;resetHistory();
+    }
     void setDiagnosticsEnabled(bool value){diagnostics_.setEnabled(value);
 #if defined(ENGINE_VULKAN_RT)
         if(hardware_)hardware_->SetTimingEnabled(value);
@@ -238,6 +244,13 @@ public:
         if(next.screenProbeGI&&next.reuse&&next.worldSpaceGI)worldCache_.update(image_,width_,height_,currentBank_,softShadows_,frameIndex_-1,float(worldEpoch_),vao_);
         ready_=true;return true;
     }
+    void bindCausticScene(Shader& shader){
+        updateSoftwareInstances();shader.setInt("nodes",0);shader.setInt("triangles",1);shader.setInt("instances",2);shader.setInt("topNodes",3);shader.setInt("surfaceTexels",4);shader.setBool("classicLighting",false);shader.setInt("frameIndex",frameIndex_);
+        for(int i=0;i<5;++i){gl::ActiveTexture(gl::Texture0+i);gl::BindSampler(i,0);glBindTexture(0x8C2A,bufferTextures_[i]);}
+    }
+    GLuint causticGuides()const{return image_;}
+    int causticBank()const{return currentBank_;}
+    glm::vec2 causticGuideSize()const{return {float(width_),float(height_)};}
     void bind(Material& material)const{gl::ActiveTexture(gl::Texture0+31);glBindTexture(0x8C1A,image_);gl::BindSampler(31,0);material.set("rayReflectionImage",31);material.set("raySurfaceLayer",currentBank_*6);material.set("rayViewport",displaySize_);material.set("rayPixelScale",displaySize_.y/height_);material.set("hasRayReflections",ready_);material.set("hasRayRoughReflectionReuse",ready_&&rayParameters_.roughReflectionReuse);material.set("hasRaySoftShadows",ready_&&softShadows_);}
 private:
     void resolve(const glm::mat4& vp,DrawCalls::Stage stage){
@@ -257,7 +270,7 @@ private:
         {DrawCalls::Scope scope(stage,"RayTemporal","World","Fullscreen");glDrawArrays(GL_TRIANGLES,0,3);}
         // Temporal color and moments are already in the next history bank.
         // Spatial filtering reads that estimate without copying or blurring it.
-        denoise_.usePass(transmissionActive_?"Filter":"FilterOpaque");denoise_.setInt("guideBank",currentBank_);denoise_.setBool("roughReflectionReuse",rayParameters_.roughReflectionReuse);denoise_.setInt("surfaces",5);denoise_.setInt("momentsImage",7);denoise_.setInt("momentOffset",3);denoise_.setInt("colorImage",8);denoise_.setVector2("viewport",glm::vec2(width_,height_));
+        denoise_.usePass(transmissionActive_?"Filter":"FilterOpaque");denoise_.setMatrix4("currentVP",vp);denoise_.setBool("screenProbeGI",rayParameters_.screenProbeGI);denoise_.setInt("guideBank",currentBank_);denoise_.setBool("roughReflectionReuse",rayParameters_.roughReflectionReuse);denoise_.setInt("surfaces",5);denoise_.setInt("momentsImage",7);denoise_.setInt("momentOffset",3);denoise_.setInt("colorImage",8);denoise_.setVector2("viewport",glm::vec2(width_,height_));
         gl::ActiveTexture(gl::Texture0+7);glBindTexture(0x8C1A,currentHistory);gl::BindSampler(7,0);gl::BindSampler(8,0);gl::DrawBuffers(transmissionActive_?3:2,outputs);
         // Only rasterized geometry can carry denoised lighting. Project a
         // conservative union of world bounds; near-plane intersections use
@@ -428,7 +441,7 @@ private:
     }
     struct RayMaterial {MaterialSettings settings;std::array<const Texture*,materialMapCount> maps;int offset;};
     std::vector<RayMaterial> materials_;
-    bool environmentLoaded_=false;
+    bool environmentLoaded_=false;std::uint64_t environmentRevision_=0;
     void appendFloat(glm::vec4 value){texels_.push_back(glm::floatBitsToUint(value));texturesDirty_=true;}
     int material(const MaterialSettings& m,const std::array<const Texture*,materialMapCount>& maps){
         for(const auto& item:materials_)if(item.maps==maps&&item.settings.renderEquivalent(m))return item.offset;

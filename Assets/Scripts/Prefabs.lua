@@ -231,6 +231,12 @@ return {
     },
 
     {
+        name = "SponzaGI",
+        model = "Models/GlobalIllumination/SponzaGI.glb", collision = "ConvexMesh",
+        static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
+    },
+
+    {
         name = "Sponza",
         model = "Models/SampleAssets/Sponza.glb", collision = "ConvexMesh",
         static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
@@ -402,5 +408,10 @@ return {
         name = "WaterBottle",
         model = "Models/SampleAssets/WaterBottle.glb", collision = "ConvexMesh",
         static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
+    },
+    {
+        name = "BreakfastRoom",
+        model = "Models/GlobalIllumination/BreakfastRoom.glb", collision = "ConvexMesh",
+        static = true, color = {1, 1, 1}, material = "material.standard",
     },
 }

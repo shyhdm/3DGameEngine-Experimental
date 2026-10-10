@@ -10,7 +10,7 @@ namespace engine {
 class RayMotionHistory final {
 public:
     ~RayMotionHistory(){if(texture_)glDeleteTextures(1,&texture_);}
-    void clear(){previous_.clear();next_.clear();stable_.clear();uniformColor_.clear();nextStable_=1;}
+    void clear(){previous_.clear();next_.clear();stable_.clear();nextStable_=1;}
     void prepare(std::span<SceneMeshDraw> draws) {
         next_.clear();data_.assign(5,glm::vec4(0));
         for(auto& draw:draws) {
@@ -25,19 +25,9 @@ public:
                 delta=old->second.matrix*glm::inverse(draw.matrix);metadata={1,float(old->second.id),0,0};
                 for(const auto& mapping:draw.settings->mappings)if(mapping.animation)metadata.x=0;
             }
-            // Stable cache identity survives visibility changes. Restrict this first
-            // cache to untextured, uniform-color rigid diffuse receivers.
-            auto [uniform,inserted]=uniformColor_.try_emplace(draw.mesh->geometryRevision(),true);
-            if(inserted&&!draw.mesh->vertices().empty()){
-                const auto first=draw.mesh->vertices().front().color;
-                for(const auto& vertex:draw.mesh->vertices())if(vertex.color!=first){uniform->second=false;break;}
-            }
-            const auto& material=*draw.settings;
-            bool textured=!material.texture.empty()||!material.normalTexture.empty()||!material.metallicTexture.empty()||!material.roughnessTexture.empty()||!material.aoTexture.empty()||!material.emissiveTexture.empty();
-            for(const auto& image:material.images)textured|=bool(image);
-            for(const auto& texture:material.extraTextures)textured|=!texture.empty();
-            const bool cacheable=!textured&&uniform->second&&!draw.mesh->skinned()&&!draw.settings->advanced()&&
-                draw.settings->texture.empty()&&!draw.settings->images[0]&&draw.settings->normalTexture.empty()&&!draw.settings->images[1]&&
+            const bool animated=std::any_of(draw.settings->mappings.begin(),draw.settings->mappings.end(),[](const auto& mapping){return bool(mapping.animation);});
+            const bool cacheable=!draw.mesh->skinned()&&!draw.settings->advanced()&&!animated&&
+                draw.settings->alphaMode==0&&draw.settings->opacity>=1.f&&
                 draw.settings->metallic<.95f&&!draw.settings->unlit;
             if(cacheable){
                 auto found=stable_.find(key);
@@ -62,7 +52,7 @@ private:
     struct Record {glm::mat4 matrix;MaterialSettings settings;glm::vec3 color;std::pair<std::optional<float>,std::optional<float>> surface;std::uint64_t pose;int id;};
     using Key=std::tuple<Object::Id,std::uint64_t,std::size_t>;
     std::map<Key,Record> previous_,next_;
-    std::map<Key,int> stable_;std::map<std::uint64_t,bool> uniformColor_;int nextStable_=1;
+    std::map<Key,int> stable_;int nextStable_=1;
     std::vector<glm::vec4> data_;
     GpuBuffer buffer_;GLuint texture_=0;
 };

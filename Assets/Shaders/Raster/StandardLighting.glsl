@@ -262,6 +262,7 @@ uniform int metallicChannel=0,roughnessChannel=0;
 // 0: Lambert + Blinn-Phong; 1: metallic-roughness Cook-Torrance GGX.
 uniform int lightingModel = 1;
 uniform float exposureEV = 0.76;
+uniform bool hdrOutput=false;
 uniform float environmentStrength = 0.60;
 uniform bool hasEnvironmentMap = false;
 uniform samplerCube environmentIrradiance,environmentSpecular;
@@ -351,6 +352,9 @@ float RasterPunctualVisibility(int index){
 }
 float PunctualVisibility(int index){return !RaySurfaceValid()?RasterPunctualVisibility(index):hasRaySoftShadows?SoftShadowVisibility(index+1):((uint(RayLighting().a)&(1u<<uint(index)))!=0u?1.0:0.0);}
 layout(location=0) out vec4 outputColor;
+#if !defined(PASS_RAYINPUTS) && !defined(PASS_SCATTER) && !defined(PASS_SCATTERDEPTH)
+layout(location=1) out vec4 flareEmission;
+#endif
 #if defined(PASS_RAYINPUTS)
 flat in float raySurfaceToken;
 flat in float rayCacheToken;
@@ -415,12 +419,29 @@ vec3 ClearcoatEnvironment(vec3 N,vec3 V,float r)
     float F=0.04+0.96*pow(1.0-nv,5.0);
     return mix(EnvironmentColor(R.y),EnvironmentColor(0.0),r*r)*F*(1.0-0.5*r)*max(environmentStrength,0.0);
 }
+uniform bool hasVolumetricFog=false;
+uniform sampler3D volumetricFogTexture;
+uniform vec3 fogCameraForward;
+uniform vec4 fogParameters;
+vec4 FogAtSurface(){
+    if(!hasVolumetricFog)return vec4(0,0,0,1);
+    float depth=dot(i.worldPosition-cameraPosition,fogCameraForward);
+    float z=clamp(log(max(depth,fogParameters.x)/fogParameters.x)/log(fogParameters.y/fogParameters.x),0.0,1.0);
+    float slices=float(textureSize(volumetricFogTexture,0).z);
+    return texture(volumetricFogTexture,vec3(gl_FragCoord.xy/fogParameters.zw,(z*(slices-1.0)+.5)/slices));
+}
+uniform sampler2D causticImage;
+uniform bool hasCaustics=false;
+vec3 causticResponse=vec3(0);
 vec3 DisplayColor(vec3 radiance)
 {
     #if defined(PASS_RAYINPUTS)
     return max(radiance,vec3(0));
 #endif
+    if(hasCaustics)radiance+=causticResponse*texelFetch(causticImage,ivec2(gl_FragCoord.xy),0).rgb;
+    vec4 fog=FogAtSurface();radiance=radiance*fog.a+fog.rgb;
     vec3 exposed=max(radiance,vec3(0.0))*exp2(clamp(exposureEV,-6.0,6.0));
+    if(hdrOutput)return min(exposed,vec3(60000.0));
     return LinearToSrgb(exposed/(1.0+exposed));
 }
 
@@ -706,6 +727,7 @@ vec3 Absorption(vec3 value,float distance)
 }
 vec3 InverseDisplay(vec3 color)
 {
+    if(hdrOutput)return max(color,vec3(0))/exp2(clamp(exposureEV,-6.0,6.0));
     vec3 linear=SrgbToLinear(clamp(color,0.0,0.9999));return linear/max(vec3(1.0)-linear,vec3(0.0001))/exp2(clamp(exposureEV,-6.0,6.0));
 }
 vec3 TransmissionSample(vec3 N,vec3 V,float r,float eta,float distance)
@@ -758,8 +780,12 @@ void main()
     outputColor=vec4(0);return;
 #endif
     vec3 albedo=SrgbToLinear(clamp(materialColor*i.tint,0.0,1.0))*SrgbToLinear(baseSample.rgb)*i.vertexColor.rgb;
+    if(hasCaustics&&!unlit&&transmission<=.001){float metal=clamp(metallic*(hasMetallicTexture?texture(metallicTexture,MapUV(2))[clamp(metallicChannel,0,3)]:1.0),0.0,1.0);causticResponse=albedo*(1.0-metal)/3.141592654;}
     vec3 emission=SrgbToLinear(clamp(emissiveColor,0.0,1.0))*max(emissiveStrength,0.0);if(hasEmissiveTexture)emission*=SrgbToLinear(texture(emissiveTexture,MapUV(5)).rgb);
 #if !defined(PASS_RAYINPUTS)
+#if !defined(PASS_RAYINPUTS) && !defined(PASS_SCATTER) && !defined(PASS_SCATTERDEPTH)
+    flareEmission=vec4(min(emission*exp2(exposureEV),vec3(60000)),alphaMode==2?alpha:1.0);
+#endif
     if(unlit){outputColor=vec4(DisplayColor(albedo+emission),alphaMode==2?alpha:1.0);return;}
 #endif
     vec3 N=hasNormalTexture?MapNormal(geometric,normalTexture,1,normalScale):geometric;
@@ -843,7 +869,7 @@ void main()
     vec3 scattered=(1.0-F)*(1.0-s.metal)*multiscatterColor*(frontRadiance*0.65+backRadiance*0.35)*max(ambientStrength,0.0)*max(environmentStrength,0.0)*ao;
     scattered+=((1.0-shadow)*ScatterLight(s,V,L)+(backVisibility-(1.0-shadow))*ScatterBackLight(s,V,L))*max(lightColor,vec3(0));
     for(int index=0;index<min(punctualCount,16);++index){vec3 l,radiance;GetPunctualLight(index,l,radiance);scattered+=ScatterLight(s,V,l)*radiance;}
-    scattered*=s.scatterWeight*(1.0-s.coat*F_Schlick(0.04,nv));
+    scattered*=FogAtSurface().a*s.scatterWeight*(1.0-s.coat*F_Schlick(0.04,nv));
     outputColor=vec4(max(scattered,vec3(0)),max(attenuationDistance>0?attenuationDistance:0.1,0.001)*max(thicknessScale,0.001));return;
 #endif
     vec3 color=EnvironmentSurface(s,V,ao)+(1.0-shadow)*EvaluatePunctual(s,V,L)*max(lightColor,vec3(0));

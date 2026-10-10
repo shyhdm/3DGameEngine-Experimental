@@ -24,6 +24,7 @@ public:
         glBindTexture(0x8C1A,texture);gl::ActiveTexture(active);
         if(!framebuffer_)gl::GenFramebuffers(1,&framebuffer_);layers_=layers;return true;
     }
+    GLuint textureId()const{return depth_;}
     void bindTexture()const{GLint active=0;glGetIntegerv(0x84E0,&active);gl::ActiveTexture(gl::Texture0+31);glBindTexture(0x8C1A,depth_);gl::BindSampler(31,0);gl::ActiveTexture(active);}
     class Scope final {
     public:

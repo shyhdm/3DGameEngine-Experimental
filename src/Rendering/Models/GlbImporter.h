@@ -136,6 +136,7 @@ private:
         for(const auto& source:document_.value("materials",Json::array())) {
 
             MaterialSettings m;
+            m.ambient=1.f;
             const auto sourceId=std::filesystem::absolute(path).lexically_normal().generic_u8string();
             m.id="imported:"+std::string(reinterpret_cast<const char*>(sourceId.data()),sourceId.size())+"#"+std::to_string(materials_.size());
             m.name=source.value("name","GLB Material");m.doubleSided=source.value("doubleSided",false);

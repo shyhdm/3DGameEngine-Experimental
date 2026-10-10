@@ -37,6 +37,31 @@ struct ScreenProbeLayout {
         return {tile%tileColumns*columns,tile/tileColumns*rows,baseLayer+slot/capacity()};
     }
 };
+struct VolumetricFogSettings {
+    bool enabled=true;
+    float density=.035f,anisotropy=.5f,distance=40.f;
+    float heightFalloff=.1f,baseHeight=0.f;
+    glm::vec3 albedo{.9f};
+    bool operator==(const VolumetricFogSettings&)const=default;
+};
+struct BloomSettings {
+    bool enabled=true;
+    float strength=.15f,threshold=1.f,radius=1.f;
+    bool operator==(const BloomSettings&)const=default;
+};
+struct LensFlareSettings {
+    bool enabled=true;
+    float strength=.15f,threshold=4.f,ghostSpacing=.4f,haloRadius=.3f,chromaticAberration=.003f;
+    float starStrength=.2f,starLength=.12f,rotation=0.f,apertureSoftness=.25f;
+    int apertureShape=0;
+    bool operator==(const LensFlareSettings&)const=default;
+};
+struct CausticSettings {
+    bool enabled=false;
+    int photonResolution=512;
+    float radius=.08f,strength=1.f;
+    bool operator==(const CausticSettings&)const=default;
+};
 struct RenderSettings {
     LightingModel lightingModel=LightingModel::CookTorranceGGX;
     LightingSettings blinnPhong{0.0f,1.0f};
@@ -47,6 +72,10 @@ struct RenderSettings {
     const LightingSettings& lighting() const noexcept {
         return lightingModel==LightingModel::BlinnPhong?blinnPhong:cookTorranceGGX;
     }
+    VolumetricFogSettings volumetricFog{};
+    BloomSettings bloom{};
+    LensFlareSettings lensFlare{};
+    CausticSettings caustics{};
     bool skybox=true;
     bool rayTracing=false;
     RayTracingSettings rayParameters{};
