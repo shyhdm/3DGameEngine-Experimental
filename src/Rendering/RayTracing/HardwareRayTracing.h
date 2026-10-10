@@ -113,16 +113,16 @@ public:
     void SetTextureHeader(const glm::uvec4* data,std::size_t count){Wait();if(textureData_.mapped&&count*sizeof(glm::uvec4)<=textureData_.size)std::memcpy(textureData_.mapped,data,count*sizeof(glm::uvec4));}
     // Vulkan pipeline compilation does not need the OpenGL context. Keep the
     // editor responsive while the driver prepares a newly used material path.
-    bool Prepare(bool basic,bool transmission,bool classic,bool soft,bool probes=false,bool queue=false){
+    bool Prepare(bool basic,bool transmission,bool classic,bool soft,bool probes=false,bool queue=false,bool cascades=false){
         if(pipelineBuild_.valid()){
             if(pipelineBuild_.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return false;
             pipelineBuild_.get();
         }
-        bool ready=true;for(int pass=0;pass<(transmission&&!basic?3:2);++pass)ready&=bool(pipelines_[pass==1&&probes?(classic?13:basic?12:11):(classic?5:basic?3:0)+pass]);if(soft)ready&=bool(pipelines_[7]);
+        bool ready=true;for(int pass=0;pass<(transmission&&!basic?3:2);++pass){if(cascades&&pass==1)continue;ready&=bool(pipelines_[pass==1&&probes?(classic?13:basic?12:11):(classic?5:basic?3:0)+pass]);}if(soft)ready&=bool(pipelines_[7]);if(cascades)for(int i=20;i<28;++i)ready&=bool(pipelines_[i]);
         if(probes)ready&=bool(pipelines_[classic?10:basic?9:8])&&bool(pipelines_[14]);
         if(probes&&queue)ready&=bool(pipelines_[15])&&bool(pipelines_[16])&&bool(pipelines_[classic?19:basic?18:17]);
         if(ready)return true;
-        pipelineBuild_=std::async(std::launch::async,[this,basic,transmission,classic,soft,probes,queue]{EnsurePipelines(basic,transmission,classic,soft,probes,queue);});return false;
+        pipelineBuild_=std::async(std::launch::async,[this,basic,transmission,classic,soft,probes,queue,cascades]{EnsurePipelines(basic,transmission,classic,soft,probes,queue,cascades);});return false;
     }
     void SetTimingEnabled(bool enabled) {
         if(timingEnabled_==enabled)return;
@@ -134,15 +134,15 @@ public:
         if(!queryPool_)return "Vulkan phase timing N/A (device timestamps unavailable)\n";
         static constexpr const char* names[]={"Vulkan GPU total","TLAS update","Image acquire","Reflection","GI gather/trace","GI resolve/fallback","World cache update","Transmission","SoftShadow","Image release","GI classify","GI queue arguments","GI queued fallback"};
         std::string text="Vulkan GPU phases: AVG / P95 / MAX (completed frames)\n";
-        for(int i=0;i<TimingCount;++i)text+=timingWindows_[i].format(names[i])+"\n";
+        for(int i=0;i<TimingCount;++i)text+=timingWindows_[i].format(i==Indirect&&cascadeTwoBounceTiming_?"GI gather/trace (includes intermediate RC resolve)":names[i])+"\n";
         if(queueStatsValid_)text+="GI queue last completed frame: visible "+std::to_string(queueStats_[2])+", resolved "+std::to_string(queueStats_[3])+", queued "+std::to_string(queueStats_[0])+", cold "+std::to_string(queueStats_[4])+", incompatible "+std::to_string(queueStats_[5])+", low support "+std::to_string(queueStats_[6])+", overflow "+std::to_string(queueStats_[11])+"\n";
         return text+"GI resolve/fallback includes queue subphases when enabled; do not add twice.\nVulkan total includes phase barriers; excludes CPU waits and external semaphore wait.\n";
     }
     bool preparing()const noexcept{return pipelineBuild_.valid();}
     GLuint Draw(const std::vector<glm::vec4>& source, const Parameters& parameters) {
-        Wait();
-        if(!Prepare(parameters.dimensions.w!=0,parameters.dimensions.z!=0,parameters.timing.w!=0,parameters.eye.w>0,parameters.material.x>0,parameters.material.z>0))throw std::logic_error("Ray pipelines are not ready.");
-        Resize(parameters.dimensions.x, parameters.dimensions.y,parameters.eye.w>0,parameters.material.x>0,parameters.material.z>0);
+        Wait();cascadeTwoBounceTiming_=parameters.material.x==2&&parameters.material.y>0;
+        if(!Prepare(parameters.dimensions.w!=0,parameters.dimensions.z!=0,parameters.timing.w!=0,parameters.eye.w>0,parameters.material.x==1,parameters.material.z>0,parameters.material.x==2))throw std::logic_error("Ray pipelines are not ready.");
+        Resize(parameters.dimensions.x, parameters.dimensions.y,parameters.eye.w>0,parameters.material.x==1,parameters.material.z>0,parameters.material.x==2);
         const uint32_t count = static_cast<uint32_t>(source.size() / 10);
         const bool update = count == instanceCount_ && top_.handle;
         if (count != instanceCount_) {
@@ -206,6 +206,18 @@ public:
                 vkCmdPipelineBarrier(command_,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,1,&order,0,nullptr,0,nullptr);}
             const int phase=pass==passCount?Shadows:pass==0?Reflection:pass==1?Indirect:Transmission;
             Stamp(phase,false);
+            if(pass==1&&parameters.material.x==2){
+                const int sweeps=parameters.material.y>0.f?2:1;
+                for(int sweep=0;sweep<sweeps;++sweep){
+                    const int base=sweep==0?20:25,passes=sweep==0?5:3;
+                    for(int i=0;i<passes;++i){
+                        if(sweep==sweeps-1&&i==(sweep==0?3:1)){Stamp(phase,true);Stamp(Resolve,false);}
+                        Barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_WRITE_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
+                        vkCmdBindPipeline(command_,VK_PIPELINE_BIND_POINT_COMPUTE,pipelines_[base+i]);vkCmdDispatch(command_,(width_+7)/8,(height_+7)/8,i==0&&sweep==0?3:1);
+                    }
+                }
+                Stamp(Resolve,true);continue;
+            }
             vkCmdBindPipeline(command_,VK_PIPELINE_BIND_POINT_COMPUTE,pipelines_[pass==passCount?7:pass==1&&parameters.material.x>0?(parameters.timing.w!=0?13:parameters.dimensions.w!=0?12:11):(parameters.timing.w!=0?5:parameters.dimensions.w!=0?3:0)+pass]);
             const bool gather=pass==1&&parameters.material.x>0;
             const int dispatchWidth=gather?(width_+3)/4:width_,dispatchHeight=gather?(height_+3)/4:height_;
@@ -273,8 +285,8 @@ public:
         glSignalSemaphore_(glGlReady_, 0, nullptr, 1, &sharedTexture_, &layout); glFlush(); handedOff_ = true;
     }
     bool Dedicated()const noexcept{return dedicated_;}
-    GLuint Inputs(int width,int height,bool soft=false,bool probes=false) {
-        Wait();bool changed=width!=width_||height!=height_||outputLayers_!=uint32_t(probes?ScreenProbeLayout(width,height,soft).layers():soft?15:13);Resize(width,height,soft,probes);
+    GLuint Inputs(int width,int height,bool soft=false,bool probes=false,bool cascades=false) {
+        Wait();bool changed=width!=width_||height!=height_||outputLayers_!=uint32_t(cascades?(soft?20:18):probes?ScreenProbeLayout(width,height,soft).layers():soft?15:13);Resize(width,height,soft,probes,false,cascades);
         if(changed) {
             Begin();VkImageMemoryBarrier release{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
             release.oldLayout=VK_IMAGE_LAYOUT_UNDEFINED;release.newLayout=VK_IMAGE_LAYOUT_GENERAL;
@@ -302,7 +314,7 @@ private:
     uint32_t timestampBits_=0;
     double timestampPeriod_=0;
     glm::ivec4 timingConfig_{-1};
-    std::array<bool,TimingCount> timingUsed_{};
+    std::array<bool,TimingCount> timingUsed_{};bool cascadeTwoBounceTiming_=false;
     std::array<RayTimingWindow,TimingCount> timingWindows_;
     void Stamp(int phase,bool end){
         if(!timingEnabled_||!queryPool_)return;
@@ -641,7 +653,7 @@ private:
 
         InitializeShaderCaches(bindings);
     }
-    inline static constexpr std::array<const char*,20> ShaderNames{"RayReflection.spv","RayIndirect.spv","RayTransmission.spv","RayReflectionBasic.spv","RayIndirectBasic.spv","RayReflectionClassic.spv","RayIndirectClassic.spv","RaySoftShadows.spv","RayProbeResolve.spv","RayProbeResolveBasic.spv","RayProbeResolveClassic.spv","RayProbeIndirect.spv","RayProbeIndirectBasic.spv","RayProbeIndirectClassic.spv","RayWorldUpdate.spv","RayProbeClassify.spv","RayProbeArgs.spv","RayProbeFallback.spv","RayProbeFallbackBasic.spv","RayProbeFallbackClassic.spv"};
+    inline static constexpr std::array<const char*,28> ShaderNames{"RayReflection.spv","RayIndirect.spv","RayTransmission.spv","RayReflectionBasic.spv","RayIndirectBasic.spv","RayReflectionClassic.spv","RayIndirectClassic.spv","RaySoftShadows.spv","RayProbeResolve.spv","RayProbeResolveBasic.spv","RayProbeResolveClassic.spv","RayProbeIndirect.spv","RayProbeIndirectBasic.spv","RayProbeIndirectClassic.spv","RayWorldUpdate.spv","RayProbeClassify.spv","RayProbeArgs.spv","RayProbeFallback.spv","RayProbeFallbackBasic.spv","RayProbeFallbackClassic.spv","RayProbeCascadeTrace.spv","RayProbeCascadeMergeFar.spv","RayProbeCascadeMergeNear.spv","RayProbeCascadeIntegrate.spv","RayProbeCascadeResolve.spv","RayProbeCascadeBounceTrace.spv","RayProbeCascadeBounceIntegrate.spv","RayProbeCascadeBounceResolve.spv"};
     struct CachedShader {std::filesystem::path file,cacheFile;std::vector<uint32_t> code;std::string error;};
     std::filesystem::path ResolveShaderFile(const char* name)const{
         auto file=ShaderAssets::rayBinary(shaderPath_,name);std::error_code error;
@@ -694,11 +706,11 @@ private:
             std::cerr<<"Ray pipeline cache save skipped: "<<ShaderNames[index]<<'\n';
         }catch(const std::exception& e){std::cerr<<"Ray pipeline cache save skipped: "<<e.what()<<'\n';}return false;
     }
-    void EnsurePipelines(bool basic,bool transmission,bool classic,bool soft,bool probes=false,bool queue=false){
+    void EnsurePipelines(bool basic,bool transmission,bool classic,bool soft,bool probes=false,bool queue=false,bool cascades=false){
         bool saved=false;
         const int basePasses=transmission&&!basic?3:2;
         const int queuePass=basePasses+(soft?1:0)+(probes?2:0);
-        for(int pass=0;pass<queuePass+(probes&&queue?3:0);++pass){int i=pass==queuePass?15:pass==queuePass+1?16:pass==queuePass+2?(classic?19:basic?18:17):pass==basePasses+(soft?1:0)+1?14:pass==basePasses+(soft?1:0)?(classic?10:basic?9:8):pass==basePasses?7:pass==1&&probes?(classic?13:basic?12:11):(classic?5:basic?3:0)+pass;if(pipelines_[i])continue;
+        std::vector<int> requested;for(int pass=0;pass<queuePass+(probes&&queue?3:0);++pass){if(cascades&&pass==1)continue;int i=pass==queuePass?15:pass==queuePass+1?16:pass==queuePass+2?(classic?19:basic?18:17):pass==basePasses+(soft?1:0)+1?14:pass==basePasses+(soft?1:0)?(classic?10:basic?9:8):pass==basePasses?7:pass==1&&probes?(classic?13:basic?12:11):(classic?5:basic?3:0)+pass;requested.push_back(i);}if(cascades)for(int i=20;i<28;++i)requested.push_back(i);for(int i:requested){if(pipelines_[i])continue;
             const auto& shader=cachedShaders_[i];if(shader.code.empty())throw std::runtime_error(shader.error);
             const auto& code=shader.code;const auto size=code.size()*sizeof(uint32_t);
             VkShaderModuleCreateInfo moduleInfo{ VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO }; moduleInfo.codeSize = size; moduleInfo.pCode = code.data();
@@ -763,14 +775,14 @@ private:
         sharedHandles_.clear();
         outputView_ = VK_NULL_HANDLE; outputImage_ = VK_NULL_HANDLE; outputMemory_ = VK_NULL_HANDLE; handedOff_ = false;
     }
-    void Resize(int width, int height,bool soft,bool probes=false,bool queue=false) {
+    void Resize(int width, int height,bool soft,bool probes=false,bool queue=false,bool cascades=false) {
         // Header: counters [0..13], normal dispatch [8..10], overflow
         // dispatch [16..18]; packed pixel payload starts at word 24.
         const VkDeviceSize queueBytes=96+(queue?VkDeviceSize(width)*VkDeviceSize(height)*sizeof(uint32_t):0);
         if(queueBytes>storageLimit_)throw std::runtime_error("GI fallback queue exceeds Vulkan storage limit");
         if(probeQueue_.size<queueBytes){Release(probeQueue_);probeQueue_=Allocate(queueBytes,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT,true);}
 
-        const uint32_t layers=probes?ScreenProbeLayout(width,height,soft).layers():soft?15:13;
+        const uint32_t layers=cascades?(soft?20:18):probes?ScreenProbeLayout(width,height,soft).layers():soft?15:13;
         if (width == width_ && height == height_ && outputLayers_==layers)return;
         
         // GL errors persist across unrelated renderer calls and scene switches.
@@ -825,14 +837,14 @@ private:
     VkDescriptorSetLayout descriptorLayout_ = VK_NULL_HANDLE;
     VkPipelineLayout pipelineLayout_ = VK_NULL_HANDLE;
     VkPhysicalDeviceProperties cacheDevice_{};
-    std::array<VkPipelineCache,20> pipelineCaches_{};
-    std::array<CachedShader,20> cachedShaders_;
+    std::array<VkPipelineCache,28> pipelineCaches_{};
+    std::array<CachedShader,28> cachedShaders_;
     std::unique_ptr<RayPipelineCacheStore> cacheStore_;
     std::set<std::string> currentCacheNames_,persistedCacheNames_;
     std::filesystem::path legacyCachePath_;
     VkDescriptorPool descriptorPool_ = VK_NULL_HANDLE;
     VkDescriptorSet descriptorSet_ = VK_NULL_HANDLE;
-    std::future<void> pipelineBuild_;std::array<VkPipeline, 20> pipelines_{};
+    std::future<void> pipelineBuild_;std::array<VkPipeline, 28> pipelines_{};
     std::map<int, Mesh> meshes_;
     Structure top_;
     Buffer probeQueue_,worldCache_,textureData_,triangles_, instances_, instanceData_, scratch_, parameters_, history_[2];

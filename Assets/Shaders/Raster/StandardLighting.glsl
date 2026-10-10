@@ -466,7 +466,7 @@ vec3 MapNormal(vec3 N,sampler2D image,int slot,float strength)
 
 float CalculateShadow(vec3 N, vec3 L)
 {
-    if(RaySurfaceValid())return (1.0-(hasRaySoftShadows?SoftShadowVisibility(0):float(uint(RayLighting().a)>>16)/255.0))*clamp(shadowStrength,0.0,1.0);
+    if(RaySurfaceValid())return 1.0-(hasRaySoftShadows?SoftShadowVisibility(0):float(uint(RayLighting().a)>>16)/255.0);
     if (!hasShadowMap || i.lightPosition.w <= 0.0) return 0.0;
     vec3 projected = i.lightPosition.xyz / i.lightPosition.w * 0.5 + 0.5;
     float bias = max(max(shadowBias, 0.0) * (1.0 - max(dot(N,L),0.0)), max(shadowBias, 0.00005) * 0.5);

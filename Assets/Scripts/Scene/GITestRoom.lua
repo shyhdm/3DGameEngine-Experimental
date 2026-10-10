@@ -1,39 +1,50 @@
-local function matte(model, name, position, scale, color, rotation)
-    local id = assert(scene.spawn(model, position[1], position[2], position[3], 1, false))
+local function structure(name, position, scale, color)
+    local id = assert(scene.spawn("Cube", position[1], position[2], position[3], 1, true))
     assert(scene.set_name(id, name))
     assert(scene.set_static(id, true))
     assert(scene.set_scale(id, scale[1], scale[2], scale[3]))
-    if rotation then assert(scene.set_rotation(id, rotation[1], rotation[2], rotation[3])) end
     assert(scene.set_material(id, "material.standard", {
-        color = color, metallic = 0, roughness = 1, specular = 0, ambient = 1,
+        color = color, metallic = 0, roughness = 0.9, specular = 0.04, ambient = 1,
     }))
     return id
 end
 
 function on_start()
+    local white = {0.78, 0.78, 0.75}
+    local floor = {0.68, 0.67, 0.64}
+    local blue = {0.055, 0.16, 0.72}
+    local green = {0.12, 0.58, 0.10}
+    local red = {0.68, 0.10, 0.065}
+    structure("大厅·地板", {0, -0.2, 0}, {24.8, 0.4, 40.8}, floor)
+    structure("大厅·蓝色反弹墙", {-12.2, 4.5, 0}, {0.4, 9, 40.8}, blue)
+    structure("大厅·绿色后墙", {0, 4.5, -20.2}, {24, 9, 0.4}, green)
+    structure("大厅·红色前墙", {0, 4.5, 20.2}, {24, 9, 0.4}, red)
+    structure("侧窗·下墙", {12.2, 0.65, 0}, {0.4, 1.3, 40.8}, white)
+    structure("侧窗·上墙", {12.2, 7.45, 0}, {0.4, 3.1, 40.8}, white)
+    local windows = {-15, -9, -3, 3, 9, 15}
+    local edge = -20.4
+    for i, center in ipairs(windows) do
+        local left = center - 1.7
+        structure("侧窗·窗间墙 " .. i, {12.2, 3.6, (edge + left) * 0.5}, {0.4, 4.6, left - edge}, white)
+        edge = center + 1.7
+    end
+    structure("侧窗·末端墙", {12.2, 3.6, (edge + 20.4) * 0.5}, {0.4, 4.6, 20.4 - edge}, white)
+    structure("天窗·左顶板", {-7.7, 9.2, 0}, {9.4, 0.4, 40.8}, white)
+    structure("天窗·右顶板", {7.7, 9.2, 0}, {9.4, 0.4, 40.8}, white)
+    structure("天窗·前顶板", {0, 9.2, 12.2}, {6, 0.4, 16.4}, white)
+    structure("天窗·后顶板", {0, 9.2, -12.2}, {6, 0.4, 16.4}, white)
+    for row, z in ipairs({-15, -9, -3, 3, 9, 15}) do
+        structure("柱廊·左柱 " .. row, {-5.5, 4.5, z}, {0.9, 9, 0.9}, white)
+        structure("柱廊·右柱 " .. row, {5.5, 4.5, z}, {0.9, 9, 0.9}, white)
+    end
+    assert(scene.set_name(scene.camera(), "大厅观察相机"))
     assert(scene.set_camera(scene.camera(), {
-        position = {0, 1.65, 2.3}, target = {0, 1.15, -1.7},
-        fov = 68, near = 0.01, far = 30, move_speed = 2,
+        position = {0.5, 2.2, 16.5}, target = {1.0, 3.6, -12},
+        fov = 72, near = 0.03, far = 150, move_speed = 5,
     }))
+    assert(scene.set_name(scene.light(), "侧窗与天窗太阳"))
     assert(scene.set_light(scene.light(), {
-        azimuth = 45, elevation = 15, intensity = 10,
-        color = {1, 0.97, 0.92}, angular_diameter = 0.53,
+        azimuth = 100, elevation = 12,
+        color = {1, 0.97, 0.92}, intensity = 10, angular_diameter = 0.53,
     }))
-    local white = {0.78, 0.78, 0.78}
-    matte("Cube", "白色地板", {0, -0.1, 0}, {6.4, 0.2, 6.4}, white)
-    matte("Cube", "白色天花板", {0, 3.1, 0}, {6.4, 0.2, 6.4}, white)
-    matte("Cube", "白色后墙", {0, 1.5, -3.1}, {6.4, 3, 0.2}, white)
-    matte("Cube", "红色反弹墙", {-3.1, 1.5, 0}, {0.2, 3, 6.4}, {0.75, 0.035, 0.025})
-    matte("Cube", "蓝色反弹墙", {3.1, 1.5, 0}, {0.2, 3, 6.4}, {0.025, 0.12, 0.75})
-    matte("Cube", "窗墙左侧", {-2.1, 1.5, 3.1}, {2.2, 3, 0.2}, white)
-    matte("Cube", "窗墙右侧", {2.1, 1.5, 3.1}, {2.2, 3, 0.2}, white)
-    matte("Cube", "窗台下墙", {0, 0.4, 3.1}, {2, 0.8, 0.2}, white)
-    matte("Cube", "窗洞上墙", {0, 2.8, 3.1}, {2, 0.4, 0.2}, white)
-    matte("Cube", "窗框竖条", {0, 1.7, 3.1}, {0.08, 1.8, 0.28}, white)
-    matte("Cube", "红墙旁白色方块", {-2.15, 0.5, -1.25}, {0.9, 1, 0.9}, white)
-    matte("Cube", "蓝墙旁白色方块", {2.15, 0.5, -1.25}, {0.9, 1, 0.9}, white)
-    matte("Cube", "中央遮挡块", {-0.6, 0.85, -0.8}, {1.1, 1.7, 1.1}, white, {0, 18, 0})
-    matte("Sphere", "阴影内白球", {0.8, 0.5, -2}, {0.5, 0.5, 0.5}, white)
-    matte("Cube", "后墙遮光顶板", {0, 1.5, -2.5}, {1.7, 0.15, 0.85}, white)
-    matte("Cube", "遮光区白色参照", {0, 0.3, -2.55}, {0.55, 0.6, 0.55}, white)
 end

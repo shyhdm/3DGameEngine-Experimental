@@ -97,12 +97,18 @@ public:
             ImGui::Checkbox("光照复用",&parameters.reuse);
             ImGui::Checkbox("粗糙反射复用",&parameters.roughReflectionReuse);
             if(ImGui::IsItemHovered())ImGui::SetTooltip("普通粗糙非金属表面复用间接光，减少反射追踪；光滑、金属与特殊材质保留精确反射。宽泛反射是近似值，可关闭对比。");
+            ImGui::BeginDisabled(!hardware);
+            ImGui::Checkbox("辐射级联 GI（实验）",&parameters.radianceCascades);
+            if(ImGui::IsItemHovered())ImGui::SetTooltip("硬件屏幕表面三层辐射级联；反弹次数至少为 2 时增加第二次漫反射，复用当前屏幕内表面的单次反弹光照。屏幕外表面仍为单次反弹，不含玻璃间接光。第二次反弹会增加追踪开销。");
+            ImGui::EndDisabled();
+            ImGui::BeginDisabled(hardware&&parameters.radianceCascades);
             ImGui::Checkbox("屏幕探针间接光",&parameters.screenProbeGI);
             ImGui::BeginDisabled(!parameters.screenProbeGI||!parameters.reuse);
             ImGui::Checkbox("世界空间光照缓存",&parameters.worldSpaceGI);
             if(ImGui::IsItemHovered())ImGui::SetTooltip("相机移动后复用有效的表面间接光；场景或光照变化时重新更新。");
             ImGui::EndDisabled();
             if(ImGui::IsItemHovered())ImGui::SetTooltip("共享间接光探针，保留渲染分辨率；不可靠的几何边缘单独追踪。实验功能，可能损失细小光照变化。");
+            ImGui::EndDisabled();
             ImGui::TreePop();
         }
         if(settings.rayTracing) {

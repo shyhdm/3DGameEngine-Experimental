@@ -16,6 +16,7 @@ struct RayTracingSettings {
     int samples=10,bounces=2;
     bool denoise=true,reuse=true;
     bool hardware=true;
+    bool radianceCascades=false;
     bool screenProbeGI=true;
     bool worldSpaceGI=true;
     bool roughReflectionReuse=true;
