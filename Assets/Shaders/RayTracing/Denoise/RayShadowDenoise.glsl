@@ -25,7 +25,7 @@ void main(){
     // Clip each light's visibility independently. A light can move a shadow
     // across a stationary wall even when reprojection still matches perfectly.
     vec3 mean[6],square[6];float count=0.0;
-    if(reuse&&lightingMoving){
+    if(reuse&&(lightingMoving||cameraMoving)){
         for(int group=0;group<6;++group){mean[group]=vec3(0);square[group]=vec3(0);}
         for(int y=-1;y<=1;++y)for(int x=-1;x<=1;++x){
             ivec2 q=p+ivec2(x,y);if(any(lessThan(q,ivec2(0)))||any(greaterThanEqual(q,size)))continue;
@@ -40,7 +40,7 @@ void main(){
         vec3 current=decoded(surfaces,p,group,13);result[group]=current;
         if(reuse){
             vec3 old=decoded(history,oldPixel,group,0);
-            if(lightingMoving){
+            if(lightingMoving||cameraMoving){
                 vec3 center=mean[group]/max(count,1.0);
                 vec3 deviation=sqrt(max(square[group]/max(count,1.0)-center*center,vec3(0)));
                 // A narrow allowance avoids rejecting small sample fluctuations;

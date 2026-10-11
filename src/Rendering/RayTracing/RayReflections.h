@@ -52,6 +52,7 @@ public:
 #if defined(ENGINE_VULKAN_RT)
         if(hardwareSelected_&&hardware_)text+=hardware_->TimingText();
 #endif
+        if(rayParameters_.denoise)text+="\nDenoise: RC split v4 (world donors direct, fallback filtered)";
         if(neeGiActive_)text+=std::string(rayParameters_.radianceCascades?"\nRC world probes | Fallback paths ":"\nGI NEE + MIS | New paths ")+std::to_string(rayParameters_.giSamples);
         return text+std::string("\nRough reflection GI reuse: ")+(rayParameters_.roughReflectionReuse?"ON":"OFF")+(rayParameters_.radianceCascades?(rayParameters_.bounces>=2?"\nGI: sparse world radiance cascades, two diffuse bounces":"\nGI: sparse world radiance cascades, single bounce"):rayParameters_.screenProbeGI?"\nGI: adaptive probes (4x4), compact atlas, full-size resolve":"\nGI: per-pixel");
     }
@@ -315,7 +316,9 @@ private:
         const bool clipped=filterRect.z<width_||filterRect.w<height_;
         GLuint input=currentHistory;
         std::unique_ptr<RayGpuTimer::Scope> indirectTiming;
-        for(int iteration=0;iteration<3;++iteration){
+        // RC donors bypass diffuse filtering; only fallback pixels need it.
+        const int filterPasses=rayParameters_.screenProbeGI?5:3;
+        for(int iteration=0;iteration<filterPasses;++iteration){
             GLuint target=filterImages_[iteration%2];
             for(int i=0;i<3;++i)gl::FramebufferTextureLayer(gl::Framebuffer,outputs[i],target,0,i);
             // Moments are sampled in this pass: detach their render targets.
