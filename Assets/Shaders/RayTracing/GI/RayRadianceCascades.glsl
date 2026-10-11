@@ -1,25 +1,65 @@
 int rcLevels(){return clamp(int(sun.w),1,7);}
 int rcGather(){return clamp(int(previousEye.w),0,rcLevels()-1);}
-ivec3 rcGrid(int level){return max(ivec3(16,8,16)>>level,ivec3(1));}
-int rcCount(int level){if(level==0&&dataFloat(93).w>0.0)return 18432;ivec3 g=rcGrid(level);return g.x*g.y*g.z;}
+// Reserve enough hash space for the densest selectable screen footprint.
+// Angular resolution grows by four while spatial capacity falls by four.
+int rcCapacityBase(){int target=max(16384,(dimensions.x*dimensions.y+7)/8);return 1<<min(19,findMSB(target-1)+1);}
+int rcCount(int level){return max(rcCapacityBase()>>(2*level),8);}
 int rcSide(int level){return 8<<level;}
 int rcEntries(int level){int side=rcSide(level);return rcCount(level)*side*side;}
 int rcBase(){return eye.w>0.0?15:13;}
-int rcOffset(int level){int offset=rcBase(),capacity=dimensions.x*dimensions.y;for(int i=0;i<level;++i)offset+=((i==0?1179648:rcEntries(i))+capacity-1)/capacity;return offset;}
-int rcReservedCount(){int n=18432;for(int i=1;i<rcLevels();++i)n+=rcCount(i);return n;}
+int rcOffset(int level){int offset=rcBase(),capacity=dimensions.x*dimensions.y;for(int i=0;i<level;++i)offset+=(rcEntries(i)+capacity-1)/capacity;return offset;}
+int rcReservedCount(){int n=0;for(int i=0;i<rcLevels();++i)n+=rcCount(i);return n;}
 int rcSHLayers(){return (rcReservedCount()*9+dimensions.x*dimensions.y-1)/(dimensions.x*dimensions.y);}
 ivec3 rcAddress(int layer,int index){return ivec3(index%dimensions.x,(index/dimensions.x)%dimensions.y,layer+index/(dimensions.x*dimensions.y));}
-int rcProbe(ivec3 cell,int level){ivec3 g=rcGrid(level);return (cell.z*g.y+cell.y)*g.x+cell.x;}
-ivec3 rcCell(int probe,int level){ivec3 g=rcGrid(level);return ivec3(probe%g.x,(probe/g.x)%g.y,probe/(g.x*g.y));}
 vec3 rcLow(){return dataFloat(93).xyz;}
 vec3 rcExtent(){return dataFloat(94).xyz;}
-vec3 rcStep(int level){return rcExtent()/vec3(rcGrid(level));}
-vec3 rcPosition(ivec3 cell,int level){return rcLow()+(vec3(cell)+.5)*rcStep(level);}
-int rcMetaIndex(int probe,int level){for(int i=0;i<level;++i)probe+=(i==0?18432:rcCount(i));return probe;}
-vec4 rcMeta(int probe,int level){return imageLoad(surfaces,rcAddress(rcOffset(rcLevels())+rcSHLayers()*2+(16384+dimensions.x*dimensions.y-1)/(dimensions.x*dimensions.y),rcMetaIndex(probe,level)));}
+int rcMetaIndex(int probe,int level){for(int i=0;i<level;++i)probe+=rcCount(i);return probe;}
+int rcKeyLayer(){return rcOffset(rcLevels())+2*rcSHLayers();}
+int rcMetaLayer(){return rcKeyLayer()+(rcReservedCount()+dimensions.x*dimensions.y-1)/(dimensions.x*dimensions.y);}
+vec4 rcMeta(int probe,int level){return imageLoad(surfaces,rcAddress(rcMetaLayer(),rcMetaIndex(probe,level)));}
+layout(std430,set=0,binding=7) buffer SparseProbeRequests {uint sparseWords[];};
+int rcStateOffset(){int n=0;for(int level=0;level<7;++level)n+=rcCount(level);return n;}
+int rcStatsOffset(){return 2*rcStateOffset();}
+bool rcComplete(int probe,int level){return sparseWords[rcStateOffset()+rcMetaIndex(probe,level)]!=0u;}
+float rcFineBase(){return max(max(max(rcExtent().x,rcExtent().y),rcExtent().z)/4096.0,.0001);}
+float rcDesiredLod(vec3 position){
+    if(dataFloat(93).w<=0.0)return 8.0;
+    // Spherical shells around the camera. Use the receiving position so that
+    // rotating the camera cannot change a stationary surface's spatial LOD.
+    float distanceToCamera=max(length(position-eye.xyz),.001);
+    return clamp(log2(dataFloat(94).w*distanceToCamera/(dataFloat(93).w*rcFineBase())),3.0,20.0);
+}
+int rcFineLod(vec3 position){return int(floor(rcDesiredLod(position)));}
+float rcFineStep(int lod){return rcFineBase()*exp2(float(lod));}
+uint rcHash(ivec3 c,int lod){uint h=uint(c.x)*73856093u^uint(c.y)*19349663u^uint(c.z)*83492791u^uint(lod)*2654435761u;h^=h>>16;h*=2246822519u;return h^(h>>13);}
+uint rcPackedKey(ivec3 cell,int lod){return uint(cell.x)|(uint(cell.y)<<9)|(uint(cell.z)<<18)|(uint(lod)<<27);}
+bool rcKeyInBounds(ivec3 cell){return all(greaterThanEqual(cell,ivec3(0)))&&all(lessThan(cell,ivec3(512)));}
+ivec3 rcKeyCell(uint key){return ivec3(key&511u,(key>>9)&511u,(key>>18)&511u);}
+// Open addressing uses free slots across the table, instead of dropping a
+// request merely because its original eight-slot bucket is full.
+int rcFind(ivec3 cell,int lod,int level){
+    if(!rcKeyInBounds(cell))return -1;
+    uint key=rcPackedKey(cell,lod),mask=uint(rcCount(level)-1),start=rcHash(cell,lod)&mask;
+    int offset=rcMetaIndex(0,level),limit=min(rcCount(level),1024);
+    RAY_LOOP for(int i=0;i<limit;++i){int slot=int((start+uint(i))&mask);uint stored=sparseWords[offset+slot];if(stored==key)return slot;if(stored==0xffffffffu)return -1;}
+    return -1;
+}
+void rcRequest(ivec3 cell,int lod,int level){
+    if(!rcKeyInBounds(cell)||lod>26)return;
+    uint key=rcPackedKey(cell,lod),mask=uint(rcCount(level)-1),start=rcHash(cell,lod)&mask;
+    int offset=rcMetaIndex(0,level),limit=min(rcCount(level),1024);
+    RAY_LOOP for(int i=0;i<limit;++i){int slot=int((start+uint(i))&mask);uint old=atomicCompSwap(sparseWords[offset+slot],0xffffffffu,key);if(old==key||old==0xffffffffu)return;}
+    atomicAdd(sparseWords[rcStatsOffset()+2+level],1u);
+}
+uint rcSeed(int probe,int direction,int level){return sparseWords[rcMetaIndex(probe,level)]^uint(direction)*9781u^uint(level)*0x735a2d97u;}
+void rcRequestNeighbours(vec3 position,int lod,int level){
+    ivec3 cell=ivec3(floor((position-rcLow())/rcFineStep(lod)-.5));
+    RAY_LOOP for(int z=0;z<2;++z)for(int y=0;y<2;++y)for(int x=0;x<2;++x)rcRequest(cell+ivec3(x,y,z),lod,level);
+}
+int rcProbeLod(vec4 meta){return int(meta.w)/512;}
 vec3 rcDirection(int direction,int level){int side=rcSide(level);float z=1.0-2.0*(float(direction/side)+.5)/float(side),phi=2.0*M_PI*(float(direction%side)+.5)/float(side);float r=sqrt(max(1.0-z*z,0.0));return vec3(r*cos(phi),z,r*sin(phi));}
-float rcBegin(int level){return level==0?0.0:length(rcStep(0))*exp2(float(level-1))*clamp(dataFloat(70).z,.05,4.0);}
-float rcEnd(int level){return level==rcLevels()-1?10000.0:rcBegin(level+1);}
+float rcBegin(int level,int lod){return level==0?0.0:rcFineStep(lod)*.8660254*clamp(dataFloat(70).z,.05,4.0);}
+float rcEnd(int level,int lod){return level==rcLevels()-1?10000.0:rcFineStep(lod)*1.7320508*clamp(dataFloat(70).z,.05,4.0);}
 float rcBasis(int i,vec3 d){
     if(i==0)return .282094792;
     if(i==1)return .488602512*d.y;
@@ -32,48 +72,29 @@ float rcBasis(int i,vec3 d){
     return .546274215*(d.x*d.x-d.y*d.y);
 }
 bool rcVisible(vec3 origin,vec3 target){vec3 delta=target-origin;float distance=length(delta);if(distance<.0005)return true;Hit hit;return !trace(origin,delta/distance,max(distance-.0003,.0001),hit);}
-vec3 rcIrradianceFixed(vec3 position,vec3 normal,bool first,out float support){
-    int level=rcGather();vec3 coordinate=(position-rcLow())/rcStep(level)-.5;ivec3 cell=ivec3(floor(coordinate));vec3 blend=fract(coordinate),sum=vec3(0);support=0.0;
-    float epsilon=max(.0004,length(position)*.000008);vec3 origin=position+normal*epsilon;
-    for(int z=0;z<2;++z)for(int y=0;y<2;++y)for(int x=0;x<2;++x){
-        ivec3 c=cell+ivec3(x,y,z);if(any(lessThan(c,ivec3(0)))||any(greaterThanEqual(c,rcGrid(level))))continue;
-        int probe=rcProbe(c,level);vec4 meta=rcMeta(probe,level);if(meta.w<256.0||dot(meta.xyz-origin,normal)<=0.0)continue;
-        float weight=(x==0?1.0-blend.x:blend.x)*(y==0?1.0-blend.y:blend.y)*(z==0?1.0-blend.z:blend.z);if(weight<.0001||!rcVisible(origin,meta.xyz))continue;
-        vec3 value=vec3(0);int layer=rcOffset(rcLevels())+(first?0:rcSHLayers());
-        for(int k=0;k<9;++k)value+=imageLoad(surfaces,rcAddress(layer,rcMetaIndex(probe,level)*9+k)).rgb*rcBasis(k,normal)*(k==0?1.0:k<4?2.0/3.0:.25);
-        sum+=max(value,vec3(0))*weight;support+=weight;
-    }
-    return support>.0001?sum/max(support,.0001):vec3(0);
-}
-layout(std430,set=0,binding=7) buffer SparseProbeRequests {uint sparseWords[];};
-float rcFineBase(){return max(max(max(rcExtent().x,rcExtent().y),rcExtent().z)/4096.0,.0001);}
-int rcFineLod(vec3 position){
-    float base=rcFineBase();
-    for(int lod=20;lod>=3;--lod){float step=base*exp2(float(lod));vec3 center=rcLow()+(floor((position-rcLow())/step)+.5)*step;
-        if(step*dataFloat(93).w<=dataFloat(94).w*max(length(center-eye.xyz),.001))return lod;}
-    return 3;
-}
-float rcFineStep(int lod){return rcFineBase()*exp2(float(lod));}
-uint rcHash(ivec3 c,int lod){uint h=uint(c.x)*73856093u^uint(c.y)*19349663u^uint(c.z)*83492791u^uint(lod)*2654435761u;h^=h>>16;h*=2246822519u;return h^(h>>13);}
-uint rcPackedKey(ivec3 cell,int lod){return uint(cell.x)|(uint(cell.y)<<9)|(uint(cell.z)<<18)|(uint(lod)<<27);}
-bool rcKeyInBounds(ivec3 cell){return all(greaterThanEqual(cell,ivec3(0)))&&all(lessThan(cell,ivec3(512)));}
-int rcFineFind(ivec3 cell,int lod){if(!rcKeyInBounds(cell))return -1;uint key=rcPackedKey(cell,lod),bucket=(rcHash(cell,lod)&2047u)*8u;for(uint i=0u;i<8u;++i)if(sparseWords[bucket+i]==key)return 2048+int(bucket+i);return -1;}
-int rcKeyLayer(){return rcOffset(rcLevels())+2*rcSHLayers();}
-int rcMetaLayer(){return rcKeyLayer()+(16384+dimensions.x*dimensions.y-1)/(dimensions.x*dimensions.y);}
-void rcFineRequest(ivec3 cell,int lod){if(!rcKeyInBounds(cell))return;uint key=rcPackedKey(cell,lod),bucket=(rcHash(cell,lod)&2047u)*8u;for(uint i=0u;i<8u;++i){uint old=atomicMin(sparseWords[bucket+i],key);if(old==key||old==0xffffffffu)return;key=max(old,key);}}
 vec3 rcIrradiance(vec3 position,vec3 normal,bool first,out float support){
-    if(dataFloat(93).w>0.0&&rcGather()==0){int lod=rcFineLod(position);vec3 origin=position+normal*max(.0004,length(position)*.000008);int layer=rcOffset(rcLevels())+(first?0:rcSHLayers());vec3 accumulated=vec3(0);float remaining=1.0,coverage=0.0;
-        for(int choice=0;choice<2;++choice){int level=lod+choice;float step=rcFineStep(level);vec3 coordinate=(position-rcLow())/step-.5,blend=fract(coordinate);ivec3 cell=ivec3(floor(coordinate));vec3 sum=vec3(0);support=0.0;
-            for(int z=0;z<2;++z)for(int y=0;y<2;++y)for(int x=0;x<2;++x){int probe=rcFineFind(cell+ivec3(x,y,z),level);if(probe<0)continue;vec4 meta=rcMeta(probe,0);if(meta.w<256.0||dot(meta.xyz-origin,normal)<=0.0)continue;float weight=(x==0?1.0-blend.x:blend.x)*(y==0?1.0-blend.y:blend.y)*(z==0?1.0-blend.z:blend.z);if(weight<.0001||!rcVisible(origin,meta.xyz))continue;vec3 value=vec3(0);for(int k=0;k<9;++k)value+=imageLoad(surfaces,rcAddress(layer,probe*9+k)).rgb*rcBasis(k,normal)*(k==0?1.0:k<4?2.0/3.0:.25);sum+=max(value,vec3(0))*weight;support+=weight;}
-            float confidence=smoothstep(.05,.3,support),weight=remaining*confidence;
-            accumulated+=sum/max(support,.0001)*weight;coverage+=weight;remaining*=1.0-confidence;
-            if(remaining<.001){support=coverage;return accumulated/max(coverage,.0001);}
+    int cascade=rcGather();float desired=rcDesiredLod(position);int lod=int(floor(desired))+cascade;
+    vec3 origin=position+normal*max(.0004,length(position)*.000008);
+    int layer=rcOffset(rcLevels())+(first?0:rcSHLayers());vec3 accumulated=vec3(0);float coverage=0.0;
+    // Blend adjacent desired resolutions, using only visible, allocated donors.
+    RAY_LOOP for(int choice=0;choice<2;++choice){int resolution=lod+choice;float step=rcFineStep(resolution);
+        vec3 coordinate=(position-rcLow())/step-.5,blend=fract(coordinate);ivec3 cell=ivec3(floor(coordinate));
+        vec3 sum=vec3(0);float available=0.0;
+        RAY_LOOP for(int z=0;z<2;++z)for(int y=0;y<2;++y)for(int x=0;x<2;++x){
+            int probe=rcFind(cell+ivec3(x,y,z),resolution,cascade);if(probe<0)continue;
+            vec4 meta=rcMeta(probe,cascade);if(meta.w<256.0||dot(meta.xyz-origin,normal)<=0.0)continue;
+            float weight=(x==0?1.0-blend.x:blend.x)*(y==0?1.0-blend.y:blend.y)*(z==0?1.0-blend.z:blend.z);
+            if(weight<.0001||!rcVisible(origin,meta.xyz))continue;
+            vec3 value=vec3(0);
+            for(int k=0;k<9;++k)value+=imageLoad(surfaces,rcAddress(layer,rcMetaIndex(probe,cascade)*9+k)).rgb*rcBasis(k,normal)*(k==0?1.0:k<4?2.0/3.0:.25);
+            sum+=max(value,vec3(0))*weight;available+=weight;
         }
-        float fixedSupport;vec3 fixedValue=rcIrradianceFixed(position,normal,first,fixedSupport);float fixedWeight=remaining*smoothstep(.05,.3,fixedSupport);
-        accumulated+=fixedValue*fixedWeight;coverage+=fixedWeight;support=coverage;
-        return coverage>.0001?accumulated/coverage:vec3(0);
+        float requested=choice==0?1.0-fract(desired):fract(desired);
+        // If a resolution is absent, retain the supported other resolution.
+        float weight=max(requested,.001)*smoothstep(.0001,.05,available);
+        accumulated+=sum/max(available,.0001)*weight;coverage+=weight;
     }
-    return rcIrradianceFixed(position,normal,first,support);
+    support=coverage;return coverage>.0001?accumulated/coverage:vec3(0);
 }
 vec3 rcShade(RaySurface surface,vec3 ray){
 #if defined(PASS_PROBECASCADEBOUNCETRACE)
@@ -106,10 +127,10 @@ vec4 rcInterval(vec3 origin,vec3 direction,float start,float end){
 }
 vec4 rcParent(int probe,int direction,int level){
     int parent=level+1,side=rcSide(level),parentSide=rcSide(parent);vec4 meta=rcMeta(probe,level);
-    vec3 coordinate=(meta.xyz-rcLow())/rcStep(parent)-.5;ivec3 cell=ivec3(floor(coordinate));vec3 blend=fract(coordinate);vec4 sum=vec4(0);float total=0,geometrySupport=0;int mask=int(meta.w)-256;
+    int parentLod=rcProbeLod(meta)+1;vec3 coordinate=(meta.xyz-rcLow())/rcFineStep(parentLod)-.5;ivec3 cell=ivec3(floor(coordinate));vec3 blend=fract(coordinate);vec4 sum=vec4(0);float total=0,geometrySupport=0;int mask=int(meta.w)-256;
     RAY_LOOP for(int z=0;z<2;++z)for(int y=0;y<2;++y)for(int x=0;x<2;++x){
         int bit=(z*2+y)*2+x;if((mask&(1<<bit))==0)continue;
-        ivec3 c=cell+ivec3(x,y,z);int donor=rcProbe(c,parent);if(rcMeta(donor,parent).w<256.0)continue;
+        ivec3 c=cell+ivec3(x,y,z);int donor=rcFind(c,parentLod,parent);if(donor<0||rcMeta(donor,parent).w<256.0)continue;
         float weight=(x==0?1.0-blend.x:blend.x)*(y==0?1.0-blend.y:blend.y)*(z==0?1.0-blend.z:blend.z);vec4 angular=vec4(0);
         geometrySupport+=weight;float angularSupport=0.0;
         RAY_LOOP for(int dy=0;dy<2;++dy)for(int dx=0;dx<2;++dx){int child=(direction/side*2+dy)*parentSide+direction%side*2+dx;vec4 interval=imageLoad(surfaces,rcAddress(rcOffset(parent),donor*parentSide*parentSide+child));float valid=step(0.0,interval.a);angular+=interval*(valid*.25);angularSupport+=valid*.25;}
@@ -120,7 +141,7 @@ vec4 rcParent(int probe,int direction,int level){
     // All visible donor intervals blocked their own prefixes: keep the
     // conservative zero instead of launching a full far trace per fine probe.
     if(total<.0001&&geometrySupport>.0001)return vec4(0);
-    if(total<.0001)return rcInterval(meta.xyz,rcDirection(direction,level),rcEnd(level),10000.0);
+    if(total<.0001)return rcInterval(meta.xyz,rcDirection(direction,level),rcEnd(level,rcProbeLod(meta)),10000.0);
     return sum/total;
 }
 vec3 rcFallback(ivec2 pixel,int bounces){
@@ -183,41 +204,82 @@ void main(){
 #endif
     int index=pixel.y*dimensions.x+pixel.x;
 #if defined(PASS_PROBECASCREQUEST)
-    if(dataFloat(93).w<=0.0||pixel.y>=dimensions.y||(pixel.x&3)!=0||(pixel.y&3)!=0)return;vec4 surface=inputAt(pixel,0);if(surface.a<=0.0)return;int lod=rcFineLod(surface.xyz);
-    for(int choice=0;choice<2;++choice){int level=lod+choice;ivec3 cell=ivec3(floor((surface.xyz-rcLow())/rcFineStep(level)-.5));for(int z=0;z<2;++z)for(int y=0;y<2;++y)for(int x=0;x<2;++x)rcFineRequest(cell+ivec3(x,y,z),level);}
+    int cascade=int(gl_GlobalInvocationID.z);if(cascade>=rcLevels())return;
+    if(cascade==0){
+        if(pixel.y>=dimensions.y)return;
+        vec4 surface=inputAt(pixel,0);if(surface.a<=0.0)return;
+        float desired=rcDesiredLod(surface.xyz);int lod=int(floor(desired));
+        // Every visible pixel requests its actual tile, including thin geometry
+        // and LOD boundaries skipped by the previous four-pixel request grid.
+        RAY_LOOP for(int choice=0;choice<2;++choice){int resolution=lod+choice;
+            ivec3 cell=ivec3(floor((surface.xyz-rcLow())/rcFineStep(resolution)));
+            rcRequest(cell,resolution,0);
+            if(rcGather()>0)rcRequest(ivec3(floor((surface.xyz-rcLow())/rcFineStep(resolution+rcGather()))),resolution+rcGather(),rcGather());
+        }
+        // Keep interpolation support around sampled pixels. Tiny numerical
+        // differences at an exact cell boundary must not create debug holes.
+        bool boundary=fract(desired)<.001;
+        if((pixel.x&3)==0&&(pixel.y&3)==0||boundary){
+            RAY_LOOP for(int choice=boundary?-1:0;choice<2;++choice){int resolution=max(lod+choice,3);
+                rcRequestNeighbours(surface.xyz,resolution,0);
+                if(rcGather()>0)rcRequestNeighbours(surface.xyz,resolution+rcGather(),rcGather());}
+        }
+    }else{
+        // Close the request set from fine to coarse before tracing any interval.
+        // Parent requests are generated from the final child hash slots.
+        if(index>=rcCount(cascade-1))return;
+        uint key=sparseWords[rcMetaIndex(index,cascade-1)];if(key==0xffffffffu)return;
+        int lod=int(key>>27);vec3 origin=rcLow()+(vec3(rcKeyCell(key))+.5)*rcFineStep(lod);
+        rcRequestNeighbours(origin,lod+1,cascade);
+    }
 #elif defined(PASS_PROBECASCADEPREPARE)
-    int level=int(gl_GlobalInvocationID.z);if(level>=rcLevels()||index>=rcCount(level))return;vec3 origin;float checkDistance=length(rcStep(level));bool valid=true;int lod=0;
-    if(level==0&&index>=2048){int slot=index-2048;uint key=sparseWords[slot];if(key==0xffffffffu){imageStore(surfaces,rcAddress(rcKeyLayer(),slot),vec4(0));imageStore(surfaces,rcAddress(rcMetaLayer(),index),vec4(0));return;}ivec3 c=ivec3(key&511u,(key>>9)&511u,(key>>18)&511u);lod=int(key>>27);imageStore(surfaces,rcAddress(rcKeyLayer(),slot),vec4(c,float(lod+1)));origin=rcLow()+(vec3(c)+.5)*rcFineStep(lod);checkDistance=rcFineStep(lod)*1.732;}
-    else origin=rcPosition(rcCell(index,level),level);
-    float closest=10000.0;bool interior=false;
-    for(int axis=0;axis<6;++axis){vec3 direction=vec3(0);direction[axis/2]=(axis&1)==0?1.0:-1.0;Hit hit;if(trace(origin,direction,checkDistance,hit)&&hit.t<closest){RaySurface surface=loadSurface(hit,origin,direction,.0001);closest=hit.t;interior=!surface.front&&!surface.doubleSided;}}
-    valid=!interior;int mask=0;
-    if(valid&&level<rcLevels()-1){vec3 coordinate=(origin-rcLow())/rcStep(level+1)-.5;ivec3 base=ivec3(floor(coordinate));for(int z=0;z<2;++z)for(int y=0;y<2;++y)for(int x=0;x<2;++x){ivec3 p=base+ivec3(x,y,z);if(any(lessThan(p,ivec3(0)))||any(greaterThanEqual(p,rcGrid(level+1))))continue;if(rcVisible(origin,rcPosition(p,level+1)))mask|=1<<((z*2+y)*2+x);}}
-    imageStore(surfaces,rcAddress(rcMetaLayer(),rcMetaIndex(index,level)),vec4(origin,valid?256+mask+(index>=2048&&level==0?512*lod:0):0));
+    int level=int(gl_GlobalInvocationID.z);if(level>=rcLevels()||index>=rcCount(level))return;
+    int slot=rcMetaIndex(index,level);uint key=sparseWords[slot];
+    if(key==0xffffffffu){imageStore(surfaces,rcAddress(rcKeyLayer(),slot),vec4(0));imageStore(surfaces,rcAddress(rcMetaLayer(),slot),vec4(0));return;}
+    atomicAdd(sparseWords[rcStatsOffset()+9+level],1u);
+    if(rcComplete(index,level))return;
+    ivec3 c=rcKeyCell(key);int lod=int(key>>27);float step=rcFineStep(lod);
+    imageStore(surfaces,rcAddress(rcKeyLayer(),slot),vec4(c,float(lod+1)));
+    vec3 origin=rcLow()+(vec3(c)+.5)*step;float closest=10000.0;bool interior=false;
+    for(int axis=0;axis<6;++axis){vec3 direction=vec3(0);direction[axis/2]=(axis&1)==0?1.0:-1.0;
+        Hit hit;if(trace(origin,direction,step*1.732,hit)&&hit.t<closest){RaySurface surface=loadSurface(hit,origin,direction,.0001);closest=hit.t;interior=!surface.front&&!surface.doubleSided;}}
+    int mask=0;
+    if(!interior&&level<rcLevels()-1){
+        float parentStep=step*2.0;ivec3 base=ivec3(floor((origin-rcLow())/parentStep-.5));
+        RAY_LOOP for(int z=0;z<2;++z)for(int y=0;y<2;++y)for(int x=0;x<2;++x){ivec3 p=base+ivec3(x,y,z);
+            if(rcFind(p,lod+1,level+1)>=0&&rcVisible(origin,rcLow()+(vec3(p)+.5)*parentStep))mask|=1<<((z*2+y)*2+x);}
+    }
+    imageStore(surfaces,rcAddress(rcMetaLayer(),slot),vec4(origin,interior?0:256+mask+512*lod));
+    if(interior)sparseWords[rcStateOffset()+slot]=1u;
 #elif defined(PASS_PROBECASCADETRACE) || defined(PASS_PROBECASCADEBOUNCETRACE)
     int level=int(gl_GlobalInvocationID.z);
 #if defined(PASS_PROBECASCADEBOUNCETRACE)
 #endif
-    if(level>=rcLevels()||index>=rcEntries(level))return;int side=rcSide(level),probe=index/(side*side);vec4 meta=rcMeta(probe,level);randomState=uint(index)+uint(level)*0x735a2d97u;vec4 value=vec4(0);
-    if(meta.w>=256.0){
+    if(level>=rcLevels()||index>=rcEntries(level))return;int side=rcSide(level),probe=index/(side*side);vec4 meta=rcMeta(probe,level);randomState=rcSeed(probe,index%(side*side),level);vec4 value=vec4(0);
+    if(meta.w<256.0||rcComplete(probe,level))return;
+    {
 #if defined(PASS_PROBECASCADEBOUNCETRACE)
         value=rcInterval(meta.xyz,rcDirection(index%(side*side),level),0.0,10000.0);
 #else
-        value=rcInterval(meta.xyz,rcDirection(index%(side*side),level),rcBegin(level),rcEnd(level));
+        value=rcInterval(meta.xyz,rcDirection(index%(side*side),level),rcBegin(level,rcProbeLod(meta)),rcEnd(level,rcProbeLod(meta)));
 #endif
     }
     imageStore(surfaces,rcAddress(rcOffset(level),index),value);
 #elif defined(PASS_PROBECASCADEMERGEFAR) || defined(PASS_PROBECASCADEMERGENEAR)
     int level=int(gl_GlobalInvocationID.z);if(level>=rcLevels()-1)return;
-    if(index>=rcEntries(level))return;int side=rcSide(level),probe=index/(side*side);vec4 near=imageLoad(surfaces,rcAddress(rcOffset(level),index));
-    if(near.a>0.0){randomState=uint(index)+uint(level)*0x735a2d97u;vec4 far=rcParent(probe,index%(side*side),level);near=vec4(near.rgb+near.a*far.rgb,near.a*far.a);}
+    if(index>=rcEntries(level))return;int side=rcSide(level),probe=index/(side*side);if(rcMeta(probe,level).w<256.0||rcComplete(probe,level))return;vec4 near=imageLoad(surfaces,rcAddress(rcOffset(level),index));
+    if(near.a>0.0){randomState=rcSeed(probe,index%(side*side),level);vec4 far=rcParent(probe,index%(side*side),level);near=vec4(near.rgb+near.a*far.rgb,near.a*far.a);}
     imageStore(surfaces,rcAddress(rcOffset(level),index),near);
 #elif defined(PASS_PROBECASCADEINTEGRATE) || defined(PASS_PROBECASCADEBOUNCEINTEGRATE)
-    int level=int(gl_WorkGroupID.z),probe=int(gl_WorkGroupID.x);
+    int level=int(gl_WorkGroupID.z),probe=int(gl_WorkGroupID.x)+int(gl_WorkGroupID.y)*1024;
     if(level>=rcLevels()||probe>=rcCount(level))return;
     int lane=int(gl_LocalInvocationIndex),side=rcSide(level),directions=side*side;
     vec3 coefficients[9];for(int k=0;k<9;++k)coefficients[k]=vec3(0);
-    RAY_LOOP for(int i=lane;i<directions;i+=64){vec3 radiance=imageLoad(surfaces,rcAddress(rcOffset(level),probe*directions+i)).rgb,direction=rcDirection(i,level);for(int k=0;k<9;++k)coefficients[k]+=radiance*rcBasis(k,direction)*(4.0*M_PI/float(directions));}
+    bool validProbe=rcMeta(probe,level).w>=256.0;
+    // All lanes in this workgroup share the same probe. Empty groups can exit
+    // before the reduction barriers; their SH is never read by reconstruction.
+    if(!validProbe||rcComplete(probe,level))return;
+    RAY_LOOP for(int i=lane;validProbe&&i<directions;i+=64){vec3 radiance=imageLoad(surfaces,rcAddress(rcOffset(level),probe*directions+i)).rgb,direction=rcDirection(i,level);for(int k=0;k<9;++k)coefficients[k]+=radiance*rcBasis(k,direction)*(4.0*M_PI/float(directions));}
     for(int k=0;k<9;++k)rcPartialSH[lane*9+k]=coefficients[k];
     barrier();
     for(int stride=32;stride>0;stride>>=1){if(lane<stride)for(int k=0;k<9;++k)rcPartialSH[lane*9+k]+=rcPartialSH[(lane+stride)*9+k];barrier();}
@@ -234,6 +296,11 @@ void main(){
 #endif
         imageStore(surfaces,rcAddress(rcOffset(rcLevels())+rcSHLayers(),shIndex),vec4(value,1));
     }
+#if defined(PASS_PROBECASCADEBOUNCEINTEGRATE)
+    sparseWords[rcStateOffset()+rcMetaIndex(probe,level)]=1u;
+#else
+    if(material.y<=0.0||level!=rcGather())sparseWords[rcStateOffset()+rcMetaIndex(probe,level)]=1u;
+#endif
 #else
     bool validPixel=all(lessThan(pixel,dimensions.xy));vec4 position=validPixel?inputAt(pixel,0):vec4(0);float visibility=validPixel?inputAt(pixel,4).a:0.0;vec3 value=vec3(0);float probeSupport=0.0,fallback=0.0;
     if(position.a>0.0){float support;value=rcIrradiance(position.xyz,SafeNormalize(inputAt(pixel,2).xyz),false,support);probeSupport=support;if(support<.0001){fallback=1.0;value=rcFallback(pixel,material.y>0.0?2:1);}}
@@ -242,7 +309,7 @@ void main(){
     if(material.w>0.0){
         if(gl_LocalInvocationIndex==0u){rcVisibleCount=0u;rcFallbackCount=0u;}barrier();
         if(position.a>0.0){atomicAdd(rcVisibleCount,1u);if(fallback>0.5)atomicAdd(rcFallbackCount,1u);}barrier();
-        if(gl_LocalInvocationIndex==0u){atomicAdd(sparseWords[16384],rcVisibleCount);atomicAdd(sparseWords[16385],rcFallbackCount);}
+        if(gl_LocalInvocationIndex==0u){atomicAdd(sparseWords[rcStatsOffset()],rcVisibleCount);atomicAdd(sparseWords[rcStatsOffset()+1],rcFallbackCount);}
     }
 #endif
 }

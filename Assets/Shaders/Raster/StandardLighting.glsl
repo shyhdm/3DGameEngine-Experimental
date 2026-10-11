@@ -274,18 +274,20 @@ uniform sampler2DArray rayReflectionImage;
 uniform bool showProbeLodPatches=false;
 uniform vec3 probeLodLow,probeLodExtent;
 uniform float probeLodFocal,probeLodTarget;
-uniform int probeCascadeCount;
+uniform int probeCascadeCount,probeGatherCascade;
 vec3 ProbeLodPatchColor(vec3 position){
-    ivec3 size=textureSize(rayReflectionImage,0);ivec3 cell;int level=31;
-    if(probeLodFocal>0.0){float base=max(max(max(probeLodExtent.x,probeLodExtent.y),probeLodExtent.z)/4096.0,.0001);level=3;
-        for(int lod=20;lod>=3;--lod){float step=base*exp2(float(lod));vec3 center=probeLodLow+(floor((position-probeLodLow)/step)+.5)*step;
-            if(step*probeLodFocal<=probeLodTarget*max(length(center-cameraPosition),.001)){level=lod;break;}}
-        cell=ivec3(floor((position-probeLodLow)/(base*exp2(float(level)))));
-        uint h=uint(cell.x)*73856093u^uint(cell.y)*19349663u^uint(cell.z)*83492791u^uint(level)*2654435761u;h^=h>>16;h*=2246822519u;h^=h>>13;
-        int metaCount=18432;for(int j=1;j<probeCascadeCount;++j){ivec3 g=max(ivec3(16,8,16)>>j,ivec3(1));metaCount+=g.x*g.y*g.z;}int metaLayers=(metaCount+size.x*size.y-1)/(size.x*size.y),keyLayer=size.z-metaLayers-(16384+size.x*size.y-1)/(size.x*size.y);bool allocated=false;
-        for(uint i=0u;i<8u;++i){int slot=int((h&2047u)*8u+i);vec4 key=texelFetch(rayReflectionImage,ivec3(slot%size.x,(slot/size.x)%size.y,keyLayer+slot/(size.x*size.y)),0);if(int(key.w)==level+1&&all(equal(ivec3(key.xyz),cell))){allocated=true;break;}}
-        if(!allocated)return vec3(.18);
-    }else cell=clamp(ivec3(floor((position-probeLodLow)/max(probeLodExtent,vec3(.01))*vec3(16,8,16))),ivec3(0),ivec3(15,7,15));
+    ivec3 size=textureSize(rayReflectionImage,0);
+    float base=max(max(max(probeLodExtent.x,probeLodExtent.y),probeLodExtent.z)/4096.0,.0001);
+    float desired=probeLodFocal>0.0?clamp(log2(probeLodTarget*max(length(position-cameraPosition),.001)/(probeLodFocal*base)),3.0,20.0):8.0;
+    int level=int(floor(desired))+probeGatherCascade;
+    ivec3 cell=ivec3(floor((position-probeLodLow)/(base*exp2(float(level)))));
+    uint h=uint(cell.x)*73856093u^uint(cell.y)*19349663u^uint(cell.z)*83492791u^uint(level)*2654435761u;h^=h>>16;h*=2246822519u;h^=h>>13;
+    int targetCapacity=max(16384,(size.x*size.y+7)/8);uint rounded=uint(targetCapacity-1);rounded|=rounded>>1;rounded|=rounded>>2;rounded|=rounded>>4;rounded|=rounded>>8;rounded|=rounded>>16;int baseCapacity=min(int(rounded+1u),524288);
+    int metaCount=0,offset=0,slots=max(baseCapacity>>(2*probeGatherCascade),8);
+    for(int j=0;j<probeCascadeCount;++j){int n=max(baseCapacity>>(2*j),8);metaCount+=n;if(j<probeGatherCascade)offset+=n;}
+    int keyLayers=(metaCount+size.x*size.y-1)/(size.x*size.y),keyLayer=size.z-2*keyLayers;bool allocated=false;
+    for(int i=0;i<min(slots,1024);++i){int slot=offset+int((h+uint(i))&uint(slots-1));vec4 key=texelFetch(rayReflectionImage,ivec3(slot%size.x,(slot/size.x)%size.y,keyLayer+slot/(size.x*size.y)),0);if(key.w==0.0)break;if(int(key.w)==level+1&&all(equal(ivec3(key.xyz),cell))){allocated=true;break;}}
+    if(!allocated)return vec3(.18);
     uint hash=uint(cell.x)*73856093u^uint(cell.y)*19349663u^uint(cell.z)*83492791u^uint(level)*2654435761u;hash^=hash>>16;hash*=2246822519u;hash^=hash>>13;
     return .2+.75*vec3(hash&255u,(hash>>8)&255u,(hash>>16)&255u)/255.0;
 }

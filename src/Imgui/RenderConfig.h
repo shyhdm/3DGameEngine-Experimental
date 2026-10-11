@@ -123,7 +123,7 @@ public:
                 if(ImGui::IsItemDeactivatedAfterEdit()||(cascadeCountChanged&&!editingCascadeCount))parameters.cascadeCount=pendingCascadeCount;
                 parameters.gatherCascade=std::clamp(parameters.gatherCascade,0,parameters.cascadeCount-1);
                 ImGui::SliderInt("重建层级",&parameters.gatherCascade,0,parameters.cascadeCount-1,"%d",ImGuiSliderFlags_AlwaysClamp);
-                if(ImGui::IsItemHovered())ImGui::SetTooltip("选择输出间接光的级联层：0为最细层，较高层更粗；空间分辨率LOD只在第0层重建时使用。");
+                if(ImGui::IsItemHovered())ImGui::SetTooltip("选择输出间接光的级联层：0为最细层，较高层更粗；每层均使用稀疏哈希，空间分辨率LOD按照到相机的直线距离选择图块，呈球形分布。");
                 ImGui::SliderFloat("距离倍率",&parameters.cascadeDistanceMultiplier,.05f,4.f,"%.3f",ImGuiSliderFlags_AlwaysClamp);
                 if(ImGui::IsItemHovered())ImGui::SetTooltip("缩放级联追踪的距离区间，不改变探针间距；最后一层仍负责远距离光照。");
                 ImGui::BeginDisabled(!parameters.spatialProbeLod);
