@@ -162,6 +162,7 @@ private:
 class MaterialTextures final {
 public:
     static float animationSeconds(){return std::chrono::duration<float>(std::chrono::steady_clock::now()-animationStart_).count();}
+    void clear(){textures_.clear();embedded_.clear();}
     ~MaterialTextures(){for(const auto& [key,id]:samplers_)gl::DeleteSamplers(1,&id);}
     void apply(Material& material,const MaterialSettings& settings,const glm::vec3& color,bool pbr=true) {
         if(!pbr&&material.usesPbr()) {

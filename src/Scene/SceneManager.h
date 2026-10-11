@@ -98,7 +98,7 @@ public:
     }
     [[nodiscard]] std::vector<std::string> names() const {
         std::vector<std::string> result;result.reserve(scenes_.size()+factories_.size());
-        for(const auto& [name,scene]:scenes_)result.push_back(name);
+        for(const auto& [name,scene]:scenes_)if(!factories_.contains(name))result.push_back(name);
         for(const auto& [name,factory]:factories_)result.push_back(name);
         std::sort(result.begin(),result.end());return result;
     }
@@ -109,8 +109,10 @@ public:
     [[nodiscard]] Scene* current() const noexcept { return current_; }
     [[nodiscard]] int currentIndex() const noexcept {
         if(!current_)return -1;
-        return static_cast<int>(std::distance(scenes_.begin(),scenes_.lower_bound(currentName_))+
-            std::distance(factories_.begin(),factories_.lower_bound(currentName_)));
+        auto index=std::distance(factories_.begin(),factories_.lower_bound(currentName_));
+        for(auto it=scenes_.begin();it!=scenes_.lower_bound(currentName_);++it)
+            if(!factories_.contains(it->first))++index;
+        return static_cast<int>(index);
     }
     [[nodiscard]] double renderGpuMilliseconds() const noexcept {
         return renderTimer_ && renderTimer_->HasResult()?renderTimer_->Milliseconds():-1;
@@ -144,10 +146,12 @@ public:
             std::string next=std::exchange(pending_,{});
             const bool reload=std::exchange(pendingReload_,false);
             if (next!=currentName_||reload) {
-                Scene* scene=realize(next);
+                const auto previousName=currentName_;
                 deactivate();
+                if(factories_.contains(previousName)){glFinish();gl::UseProgram(0);scenes_.erase(previousName);}
+                Scene* scene=realize(next);
                 try { scene->onEnter(); }
-                catch (...) { scene->onExit(); throw; }
+                catch (...) { scene->onExit();if(factories_.contains(next)){glFinish();gl::UseProgram(0);scenes_.erase(next);}throw; }
                 current_=scene;
                 currentName_=std::move(next);++activationRevision_;
             }
@@ -170,7 +174,9 @@ public:
         requireIdle();
         if (name==currentName_ || name==pending_)
             throw std::logic_error("Cannot remove an active or pending scene.");
-        if (!scenes_.erase(name)&&!factories_.erase(name)) throw std::out_of_range("Unknown scene: "+name);
+        const auto instances=scenes_.erase(name);
+        const auto factories=factories_.erase(name);
+        if(!instances&&!factories)throw std::out_of_range("Unknown scene: "+name);
     }
     void clear() {
         requireIdle();
@@ -190,7 +196,7 @@ private:
         if(factory==factories_.end())throw std::out_of_range("Unknown scene: "+name);
         auto scene=factory->second();
         if(!scene)throw std::runtime_error("Scene factory returned no scene: "+name);
-        auto* result=scene.get();scenes_.emplace(name,std::move(scene));factories_.erase(factory);return result;
+        auto* result=scene.get();scenes_.emplace(name,std::move(scene));return result;
     }
     Scene* current_=nullptr;
     std::string currentName_,pending_;

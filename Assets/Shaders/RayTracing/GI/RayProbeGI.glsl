@@ -457,7 +457,7 @@ float averageColor(vec3 value){return dot(value,vec3(.2126,.7152,.0722));}
 vec3 absorb(vec3 color,float distance,float attenuationDistance){return attenuationDistance>0.0?exp(log(clamp(color,vec3(.00001),vec3(1)))*distance/attenuationDistance):vec3(1);}
 bool probeMode(){return dataFloat(69).x>.5;}
 vec3 cachedDiffuseTail(RaySurface surface,vec3 ray);
-vec3 tracePath(vec3 origin,vec3 ray,float footprint,float initialIor,vec3 initialAbsorption,float initialDistance,int spectralChannel,bool mirrorPath,bool terminalEnvironment){
+vec3 tracePathCached(vec3 origin,vec3 ray,float footprint,float initialIor,vec3 initialAbsorption,float initialDistance,int spectralChannel,bool mirrorPath,bool terminalEnvironment,bool reuseFirstRadiance,vec3 firstRadiance,uint firstRandomState){
     vec3 result=vec3(0),throughput=vec3(1),mediumColor=initialAbsorption;float mediumDistance=initialDistance,currentIor=initialIor;
     int bounceLimit=clamp(int(dataFloat(68).y),1,4);RAY_LOOP for(int bounce=0;bounce<4;++bounce){if(bounce>=bounceLimit)break;Hit hit;
         bool found=trace(origin,ray,hit);
@@ -465,7 +465,7 @@ vec3 tracePath(vec3 origin,vec3 ray,float footprint,float initialIor,vec3 initia
         throughput*=absorb(mediumColor,hit.t,mediumDistance);RaySurface surface=loadSurface(hit,origin,ray,footprint+hit.t*.002);
         if(surface.alphaMode>1.5&&randomFloat()>surface.alpha){origin=surface.position+ray*.0003;continue;}
         bool terminal=bounce==bounceLimit-1||(mirrorPath&&surface.s.trans<=.001&&(surface.s.metal<.95||surface.s.r>.045));
-        result+=throughput*shadeSurface(surface,ray,terminal&&terminalEnvironment);
+        bool cached=bounce==0&&reuseFirstRadiance;result+=throughput*(cached?firstRadiance:shadeSurface(surface,ray,terminal&&terminalEnvironment));if(cached)randomState=firstRandomState;
         if(terminal&&!terminalEnvironment&&!mirrorPath&&!surface.unlit)result+=throughput*cachedDiffuseTail(surface,ray);
         if(surface.unlit||terminal)break;
         Surface s=surface.s;vec3 V=-ray,F=classicMode()?vec3(clamp(s.classicSpec,0.0,1.0)):Fresnel(s,max(dot(s.N,V),0.0));float coatF=s.coat*F_Schlick(.04,max(dot(s.C,V),0.0));
@@ -486,18 +486,30 @@ vec3 tracePath(vec3 origin,vec3 ray,float footprint,float initialIor,vec3 initia
     return max(result,vec3(0));
 }
 
+vec3 tracePath(vec3 origin,vec3 ray,float footprint,float initialIor,vec3 initialAbsorption,float initialDistance,int spectralChannel,bool mirrorPath,bool terminalEnvironment){
+    return tracePathCached(origin,ray,footprint,initialIor,initialAbsorption,initialDistance,spectralChannel,mirrorPath,terminalEnvironment,false,vec3(0),0u);
+}
+
 // Weighted reservoir resampling adapted from RobotTraining_Physx.
 // Keep a direction and random seed, not stale lighting: every reused candidate
 // is evaluated again against the current acceleration structure and material.
-vec3 candidateLighting(vec3 origin,vec3 normal,vec3 geometric,vec4 candidate,float footprint){
-    float cosine=max(dot(normal,candidate.xyz),0.0);if(cosine<=0.0||dot(geometric,candidate.xyz)<=0.0)return vec3(0);
+vec3 candidateLighting(vec3 origin,vec3 normal,vec3 geometric,vec4 candidate,float footprint,out uint firstRandomState,out bool reusable){
+    firstRandomState=0u;reusable=false;float cosine=max(dot(normal,candidate.xyz),0.0);if(cosine<=0.0||dot(geometric,candidate.xyz)<=0.0)return vec3(0);
     randomState=uint(candidate.w);Hit hit;vec3 incoming;
-    if(trace(origin,candidate.xyz,hit))incoming=shadeSurface(loadSurface(hit,origin,candidate.xyz,footprint+hit.t*.002),candidate.xyz,false);
+    if(trace(origin,candidate.xyz,hit)){RaySurface surface=loadSurface(hit,origin,candidate.xyz,footprint+hit.t*.002);incoming=shadeSurface(surface,candidate.xyz,false);reusable=surface.alphaMode<1.5;}
     else incoming=environmentRadiance(candidate.xyz,0.0);
+    firstRandomState=randomState;
     return incoming*(cosine/M_PI);
 }
 float targetValue(vec3 color,vec3 diffuseWeight){return max(averageColor(color*diffuseWeight),.001);}
+#if defined(ENABLE_NEE_GI) && defined(BASIC_PBR) && !defined(CLASSIC_RAYS)
+vec3 sampledIndirect(Surface surface,vec3 geometric,vec3 position,vec3 origin,float footprint,out vec4 selected);
+#endif
 vec3 resampledDiffuse(ivec2 pixel,ivec2 size,Hit primary,Surface surface,vec3 geometric,vec3 position,vec3 origin,float footprint,out vec4 selected,out vec4 weights){
+#if defined(ENABLE_NEE_GI) && defined(BASIC_PBR) && !defined(CLASSIC_RAYS)
+    weights=vec4(1.0,max(dataFloat(95).w,1.0),float(materialIndex(primary)+1),float(primary.instanceIndex+1));
+    return sampledIndirect(surface,geometric,position,origin,footprint,selected);
+#else
     selected=vec4(0);weights=vec4(0);
     if(surface.metal>=.99)return cubeSample(int(textureAt(0).y),surface.N,0.0)*dataFloat(2).x;
     vec3 diffuseWeight=surface.base*(1.0-surface.metal)*(1.0-surface.trans);
@@ -520,15 +532,15 @@ vec3 resampledDiffuse(ivec2 pixel,ivec2 size,Hit primary,Surface surface,vec3 ge
     // The reference doubles fresh candidates after disocclusion. These are
     // one-secondary-hit candidates, not ten complete multi-bounce paths.
     int configuredSamples=clamp(int(dataFloat(68).x),1,32);int freshCount=historicalWeight.y>=1.0?configuredSamples:configuredSamples*2;
-    vec3 selectedColor=vec3(0);float sum=0.0,count=0.0;
+    vec3 selectedColor=vec3(0);uint selectedRandomState=0u;bool selectedReusable=false;float sum=0.0,count=0.0;
     RAY_LOOP for(int i=0;i<freshCount+1;++i){bool fromHistory=i==freshCount;if(fromHistory&&historicalWeight.y<1.0)break;
         vec4 candidate=historicalSample;
         if(!fromHistory){float z=1.0-2.0*randomFloat(),phi=2.0*M_PI*randomFloat();vec3 direction=vec3(sqrt(max(0.0,1.0-z*z))*cos(phi),z,sqrt(max(0.0,1.0-z*z))*sin(phi));if(randomFloat()<.9)direction=cosineDirection(surface.N);candidate=vec4(direction,floor(randomFloat()*16777215.0));}
-        uint savedState=randomState;vec3 color=candidateLighting(origin,surface.N,geometric,candidate,footprint);randomState=savedState;
+        uint savedState=randomState,firstRandomState;bool reusable;vec3 color=candidateLighting(origin,surface.N,geometric,candidate,footprint,firstRandomState,reusable);randomState=savedState;
         float motion=length(uv*vec2(size)-(vec2(pixel)+.5));float m=fromHistory?min(historicalWeight.y,mix(8.0,2.0,clamp(motion*.5,0.0,1.0))):1.0;
         float proposal=.9*max(dot(surface.N,candidate.xyz),0.0)/M_PI+.1/(4.0*M_PI);
         float w=targetValue(color,diffuseWeight)*(fromHistory?historicalWeight.x*m:1.0/proposal);
-        sum+=w;count+=m;if(randomFloat()*sum<w){selected=candidate;selectedColor=color;}
+        sum+=w;count+=m;if(randomFloat()*sum<w){selected=candidate;selectedColor=color;selectedRandomState=firstRandomState;selectedReusable=reusable;}
     }
     float weight=sum/max(count*targetValue(selectedColor,diffuseWeight),1e-8);
     weights=vec4(weight,count,float(materialIndex(primary)+1),float(primary.instanceIndex+1));
@@ -538,9 +550,10 @@ vec3 resampledDiffuse(ivec2 pixel,ivec2 size,Hit primary,Surface surface,vec3 ge
         float cosine=max(dot(surface.N,selected.xyz),0.0);
         if(cosine<=0.0||dot(geometric,selected.xyz)<=0.0)return vec3(0);
         randomState=uint(selected.w);
-        selectedColor=tracePath(origin,selected.xyz,footprint,1.0,vec3(1),0.0,-1,false,false)*(cosine/M_PI);
+        selectedColor=tracePathCached(origin,selected.xyz,footprint,1.0,vec3(1),0.0,-1,false,false,selectedReusable,selectedColor*(M_PI/cosine),selectedRandomState)*(cosine/M_PI);
     }
     return selectedColor*weight;
+#endif
 }
 // Sparse screen probes use the full-resolution guides. Each cell traces at
 // one representative surface; incompatible pixels fall back to per-pixel GI.

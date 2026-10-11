@@ -20,6 +20,7 @@ struct SceneMeshDraw {
 // transform storage independently for main and shadow submissions.
 class SceneInstanceBatches final {
 public:
+    void clear(){main_.clear();shadow_.clear();ray_.clear();groups_.clear();candidates_.clear();bounds_.clear();order_.clear();}
     template<class Submit>
     void draw(Graphics& graphics,std::span<const SceneMeshDraw> draws,bool shadow,Submit&& submit,bool rayInputs=false) {
         groups_.clear();candidates_.clear();bounds_.clear();order_.clear();

@@ -9,6 +9,7 @@
 #include <fstream>
 #include <functional>
 #include <cfloat>
+#include <bit>
 #include <iostream>
 #include <numeric>
 #include <memory>
@@ -33,7 +34,7 @@ public:
         if(environmentRevision_==revision)return;updateEnvironment();
         const std::array<int,3> offsets{int(texels_[0].y),int(texels_[0].z),int(texels_[1].x)};
         for(int i=0;i<3;++i){if(maps[i].empty()||std::size_t(offsets[i]+1)+maps[i].size()>texels_.size())throw std::runtime_error("Invalid sky environment payload");for(std::size_t j=0;j<maps[i].size();++j)texels_[offsets[i]+1+j]=glm::floatBitsToUint(maps[i][j]);}
-        environmentRevision_=revision;texturesDirty_=true;resetHistory();
+        environmentRevision_=revision;environmentDirty_=true;resetHistory();
     }
     void setDiagnosticsEnabled(bool value){diagnostics_.setEnabled(value);
 #if defined(ENGINE_VULKAN_RT)
@@ -51,7 +52,8 @@ public:
 #if defined(ENGINE_VULKAN_RT)
         if(hardwareSelected_&&hardware_)text+=hardware_->TimingText();
 #endif
-        return text+std::string("\nRough reflection GI reuse: ")+(rayParameters_.roughReflectionReuse?"ON":"OFF")+(rayParameters_.radianceCascades?(rayParameters_.bounces>=2?"\nGI: radiance cascades (3 levels), two diffuse bounces (screen-visible reuse)":"\nGI: radiance cascades (3 levels), single bounce"):rayParameters_.screenProbeGI?"\nGI: adaptive probes (4x4), compact atlas, full-size resolve":"\nGI: per-pixel");
+        if(neeGiActive_)text+=std::string(rayParameters_.radianceCascades?"\nRC world probes | Fallback paths ":"\nGI NEE + MIS | New paths ")+std::to_string(rayParameters_.giSamples);
+        return text+std::string("\nRough reflection GI reuse: ")+(rayParameters_.roughReflectionReuse?"ON":"OFF")+(rayParameters_.radianceCascades?(rayParameters_.bounces>=2?"\nGI: world radiance cascades (3 levels), two diffuse bounces":"\nGI: world radiance cascades (3 levels), single bounce"):rayParameters_.screenProbeGI?"\nGI: adaptive probes (4x4), compact atlas, full-size resolve":"\nGI: per-pixel");
     }
     void setMotionTransforms(GLuint texture,int count){motionTexture_=texture;motionCount_=count;}
     void resetHistory(){historyValid_=false;denoiseHistoryValid_=false;lightingRefreshFrames_=0;historyFrames_=0;++worldEpoch_;}
@@ -69,7 +71,13 @@ public:
     }
     // Scene activation is a bounded retry point. Keep healthy pipelines warm.
     void resetScene() {
+        glFinish();
+#if defined(ENGINE_VULKAN_RT)
+        if(hardware_)hardware_->ResetScene();
+#endif
         resetHistory();ready_=false;probeUpdates_.clear();resetDiagnostics();resetMaterialCache();
+        for(auto buffer:buffers_){gl::BindBuffer(0x8C2A,buffer);gl::BufferData(0x8C2A,0,nullptr,0x88E8);}
+        gl::BindBuffer(0x8C2A,0);
 #if defined(ENGINE_VULKAN_RT)
         if(!hardware_) {
             hardware_=HardwareRayTracing::Create(path_);
@@ -101,7 +109,7 @@ public:
     bool render(const std::vector<Entry>& entries,int width,int height,const glm::mat4& vp,glm::vec3 eye,glm::vec3 sun,glm::vec3 radiance,const std::function<void()>& drawInputs,DrawCalls::Stage stage=DrawCalls::Stage::Scene,const std::vector<PunctualLightData>& lights={},float environmentStrength=.6f,bool classic=false,float angularDiameter=0.f,const RayTracingSettings& parameters={}){
         RayTracingDiagnostics::CpuScope cpu{&diagnostics_};
         const auto prepareBegin=diagnostics_.enabled?std::chrono::steady_clock::now():std::chrono::steady_clock::time_point{};
-        auto next=parameters;next.resolution=std::isfinite(next.resolution)?std::clamp(next.resolution,.25f,1.f):1.f;next.samples=std::clamp(next.samples,1,32);next.bounces=std::clamp(next.bounces,1,4);next.radianceCascades=next.radianceCascades&&next.hardware&&!classic&&hardwareSupported()&&width*next.resolution>=96&&height*next.resolution>=96;if(next.radianceCascades){next.screenProbeGI=false;next.worldSpaceGI=false;next.giFallbackQueue=false;}if(next!=rayParameters_){resetHistory();resetDiagnostics();}rayParameters_=next;displaySize_=glm::vec2(width,height);width=std::max(1,int(std::round(width*next.resolution)));height=std::max(1,int(std::round(height*next.resolution)));texels_[68]=glm::floatBitsToUint(glm::vec4(next.samples,next.bounces,float(next.reuse),float(next.denoise)));
+        auto next=parameters;next.resolution=std::isfinite(next.resolution)?std::clamp(next.resolution,.25f,1.f):1.f;next.samples=std::clamp(next.samples,1,32);next.giSamples=std::clamp(next.giSamples,1,32);next.bounces=std::clamp(next.bounces,1,4);next.radianceCascades=next.radianceCascades&&next.hardware&&!classic&&hardwareSupported()&&width*next.resolution>=96&&height*next.resolution>=96;if(next.radianceCascades){next.screenProbeGI=false;next.worldSpaceGI=false;next.giFallbackQueue=false;}if(next!=rayParameters_){resetHistory();resetDiagnostics();}rayParameters_=next;displaySize_=glm::vec2(width,height);width=std::max(1,int(std::round(width*next.resolution)));height=std::max(1,int(std::round(height*next.resolution)));texels_[68]=glm::floatBitsToUint(glm::vec4(next.samples,next.bounces,float(next.reuse),float(next.denoise)));
         const bool selected=next.hardware&&hardwareSupported();
         if(selected!=hardwareSelected_){resetHistory();reflectionAllocated_=false;diagnostics_.reset();}
         hardwareSelected_=selected;
@@ -116,12 +124,15 @@ public:
             catch(const std::exception& e){std::cerr<<"Ray shader fallback: "<<e.what()<<'\n';hardwareError_=e.what();hardware_.reset();hardwareSelected_=false;reflectionAllocated_=false;image_=0;}
         }
 #endif
+        neeGiActive_=basicScene&&!classic&&(next.screenProbeGI||next.radianceCascades);
         const auto oldMaterials=materials_.size();
         denoiseHistoryValid_=false;if(lightingRefreshFrames_>0)--lightingRefreshFrames_;
         updateEnvironment();pruneMaterialCache(entries);updateLights(lights,environmentStrength,angularDiameter);
 
         std::size_t pose=0;bool animatedMaterial=false;for(const auto& entry:entries){const auto combine=[&](std::size_t value){pose^=value+0x9e3779b9+(pose<<6)+(pose>>2);};if(classic){combine(std::hash<float>{}(entry.classicSurface.x));combine(std::hash<float>{}(entry.classicSurface.y));}combine(entry.mesh->geometryRevision());combine(entry.mesh->poseRevision());combine(reinterpret_cast<std::size_t>(entry.mesh));for(int column=0;column<4;++column)for(int row=0;row<4;++row)combine(std::hash<float>{}(entry.matrix[column][row]));if(entry.settings)for(const auto& mapping:entry.settings->mappings)animatedMaterial|=bool(mapping.animation);}sceneChanged_=pose!=previousPose_||animatedMaterial;previousPose_=pose;
         update(entries);
+        if(neeGiActive_)updateLightSampling();
+        const bool cascadeRefresh=sceneChanged_||geometryDirty_||texturesDirty_||environmentDirty_||!historyValid_||previousSun_!=sun||previousRadiance_!=radiance||previousEnvironmentStrength_!=environmentStrength;
         if(oldMaterials!=materials_.size()||previousRadiance_!=radiance||previousEnvironmentStrength_!=environmentStrength)resetHistory();
         else if(previousSun_!=sun)resetLightingHistory(glm::distance(previousSun_,sun)<=.1f);
         previousSun_=sun;previousRadiance_=radiance;previousEnvironmentStrength_=environmentStrength;
@@ -135,7 +146,8 @@ public:
             texels_[71+i*2]=glm::floatBitsToUint(glm::vec4(region.low,0));
             texels_[72+i*2]=glm::floatBitsToUint(glm::vec4(region.high,0));
         }
-        texels_[95]=glm::floatBitsToUint(glm::vec4(float(next.screenProbeGI&&next.reuse&&next.worldSpaceGI),float(worldEpoch_),float(next.roughReflectionReuse),0));
+        if(next.radianceCascades){Bounds bounds;for(const auto& instance:instanceCache_)bounds.add(instance.world);glm::vec3 extent=glm::max(bounds.high-bounds.low,glm::vec3(.01f));texels_[93]=glm::floatBitsToUint(glm::vec4(bounds.low,0));texels_[94]=glm::floatBitsToUint(glm::vec4(extent,0));}
+        texels_[95]=glm::floatBitsToUint(glm::vec4(float(next.screenProbeGI&&next.reuse&&next.worldSpaceGI),float(worldEpoch_),float(next.roughReflectionReuse),float(next.giSamples)));
         texels_[69]=glm::floatBitsToUint(glm::vec4(float(next.screenProbeGI),float(probeHistoryValid_),float(softShadows_?15:13),float(next.reuse)));
 #if defined(ENGINE_VULKAN_RT)
         hardwareTexturesDirty_|=texturesDirty_;
@@ -143,17 +155,17 @@ public:
         hardwareGeometryDirty_|=geometryDirty_;
 #endif
         if(texturesDirty_){uploadTextures();texturesDirty_=false;}
-        else {gl::BindBuffer(0x8C2A,buffers_[4]);gl::BufferSubData(0x8C2A,0,96*sizeof(glm::uvec4),texels_.data());}
+        else {gl::BindBuffer(0x8C2A,buffers_[4]);gl::BufferSubData(0x8C2A,0,(environmentDirty_?environmentTexels_:96)*sizeof(glm::uvec4),texels_.data());if(samplingEnvironmentDirty_)gl::BufferSubData(0x8C2A,samplingOffset_*sizeof(glm::uvec4),1536*sizeof(glm::uvec4),texels_.data()+samplingOffset_);}
         GLuint image=0;
 #if defined(ENGINE_VULKAN_RT)
         if(hardwareSelected_&&hardware_)try{
             if(hardwareTexturesDirty_){hardware_->SetTextures(texels_);hardwareTexturesDirty_=false;}
-            else hardware_->SetTextureHeader(texels_.data(),96);
+            else {hardware_->SetTextureHeader(texels_.data(),96);if(environmentDirty_)hardware_->SetTextureRange(0,texels_.data(),environmentTexels_);if(samplingEnvironmentDirty_)hardware_->SetTextureRange(samplingOffset_,texels_.data()+samplingOffset_,1536);}
             if(hardwareGeometryDirty_){hardware_->SetGeometry(triangles_,ranges_,hardwareChangedRoots_);hardwareGeometryDirty_=false;hardwareChangedRoots_.clear();}
             image=hardware_->Inputs(width,height,softShadows_,next.screenProbeGI,next.radianceCascades);
         }catch(const std::exception& e){std::cerr<<"Ray query fallback: "<<e.what()<<'\n';hardwareError_=e.what();hardware_.reset();hardwareSelected_=false;reflectionAllocated_=false;image_=0;}
 #endif
-        geometryDirty_=false;diagnostics_.prepared(prepareBegin);
+        environmentDirty_=samplingEnvironmentDirty_=false;geometryDirty_=false;diagnostics_.prepared(prepareBegin);
         if(!image){updateSoftwareInstances();if(!softwareImage_)glGenTextures(1,&softwareImage_);image=softwareImage_;gl::ActiveTexture(gl::Texture0+31);glBindTexture(0x8C1A,image);
             if(width!=width_||height!=height_||!softwareAllocated_||softwareLayers_!=(next.screenProbeGI?ScreenProbeLayout(width,height,softShadows_).layers():softShadows_?15:13)){softwareLayers_=next.screenProbeGI?ScreenProbeLayout(width,height,softShadows_).layers():softShadows_?15:13;gl::TexImage3D(0x8C1A,0,0x8814,width,height,softwareLayers_,0,GL_RGBA,GL_FLOAT,nullptr);softwareAllocated_=true;}
             glTexParameteri(0x8C1A,GL_TEXTURE_MIN_FILTER,GL_NEAREST);glTexParameteri(0x8C1A,GL_TEXTURE_MAG_FILTER,GL_NEAREST);}
@@ -184,7 +196,7 @@ public:
         gl::BindFramebuffer(gl::Framebuffer,restore.drawFramebuffer);
 #if defined(ENGINE_VULKAN_RT)
         if(hardwareSelected_&&hardware_)try{
-            HardwareRayTracing::Parameters params{};params.previousVP=previousVP_;params.viewProjection=vp;params.eye=glm::vec4(eye,float(softShadows_));params.sun=glm::vec4(sun,0);params.previousEye=glm::vec4(radiance,0);params.dimensions={width,height,traceTransmission?1:0,basicScene?1:0};params.timing.x=frameIndex_++;params.timing.y=historyValid_;params.timing.z=currentBank_;params.timing.w=classic;params.material.x=next.radianceCascades?2.f:float(next.screenProbeGI);params.material.y=next.radianceCascades?float(next.bounces>=2):float(next.worldSpaceGI&&next.reuse);params.material.z=float(next.giFallbackQueue&&next.screenProbeGI);params.material.w=float(diagnostics_.enabled);
+            HardwareRayTracing::Parameters params{};params.previousVP=previousVP_;params.viewProjection=vp;params.eye=glm::vec4(eye,float(softShadows_));params.sun=glm::vec4(sun,0);params.previousEye=glm::vec4(radiance,0);params.dimensions={width,height,traceTransmission?1:0,basicScene?1:0};params.timing.x=frameIndex_++;params.timing.y=historyValid_;params.timing.z=currentBank_;params.timing.w=classic;params.material.x=next.radianceCascades?2.f:float(next.screenProbeGI);params.material.y=next.radianceCascades?float(next.bounces>=2):float(next.worldSpaceGI&&next.reuse);params.material.z=next.radianceCascades?float(cascadeRefresh):float(next.giFallbackQueue&&next.screenProbeGI);params.material.w=float(diagnostics_.enabled);
             {RayGpuTimer::Scope timing(diagnostics_.timer(RayTracingDiagnostics::Hardware));hardware_->SetTimingEnabled(diagnostics_.enabled);hardware_->ReleaseToVulkan();hardware_->Draw(instances_,params);}
             resolve(vp,stage);ready_=true;return true;
         }catch(const std::exception& e){std::cerr<<"Ray query frame failed: "<<e.what()<<'\n';hardwareError_=e.what();hardware_.reset();hardwareSelected_=false;reflectionAllocated_=false;image_=0;return false;}
@@ -196,9 +208,9 @@ public:
         if(!activeShader){if(classic)activeShader=std::make_unique<Shader>(path_/"RayTracing"/"Tracing"/"RayReflections.glsl",std::initializer_list<std::string>{"ReflectionClassic","IndirectClassic"});else if(basicScene)activeShader=std::make_unique<Shader>(path_/"RayTracing"/"Tracing"/"RayReflections.glsl",std::initializer_list<std::string>{"ReflectionBasic","IndirectBasic"});else activeShader=std::make_unique<Shader>(path_/"RayTracing"/"Tracing"/"RayReflections.glsl",std::initializer_list<std::string>{"Reflection","Indirect","Transmission"});}
         auto& probeShader=classic?classicProbeShader_:basicScene?basicProbeShader_:probeShader_;
         if(next.screenProbeGI&&!probeShader){
-            if(classic)probeShader=std::make_unique<Shader>(path_/"RayTracing"/"GI"/"RayProbeGI.glsl",std::initializer_list<std::string>{"IndirectClassic","ProbeResolveClassic"});
-            else if(basicScene)probeShader=std::make_unique<Shader>(path_/"RayTracing"/"GI"/"RayProbeGI.glsl",std::initializer_list<std::string>{"IndirectBasic","ProbeResolveBasic"});
-            else probeShader=std::make_unique<Shader>(path_/"RayTracing"/"GI"/"RayProbeGI.glsl",std::initializer_list<std::string>{"Indirect","ProbeResolve"});
+            if(classic)probeShader=loadProbeShader({"IndirectClassic","ProbeResolveClassic"});
+            else if(basicScene)probeShader=loadProbeShader({"IndirectBasic","ProbeResolveBasic"});
+            else probeShader=loadProbeShader({"Indirect","ProbeResolve"});
         }
         const std::array<const char*,3> passes=classic?std::array<const char*,3>{"ReflectionClassic","IndirectClassic",""}:basicScene?std::array<const char*,3>{"ReflectionBasic","IndirectBasic",""}:std::array<const char*,3>{"Reflection","Indirect","Transmission"};const int frame=frameIndex_++;
         const ScreenProbeLayout probeLayout(width,height,softShadows_);
@@ -264,7 +276,7 @@ private:
         const GLenum temporalOutputs[]={outputs[0],outputs[1],GL_NONE,outputs[3],outputs[4]};
         gl::DrawBuffers(transmissionActive_?6:5,transmissionActive_?outputs:temporalOutputs);glViewport(0,0,width_,height_);glDisable(GL_DEPTH_TEST);glDisable(GL_CULL_FACE);glDisable(GL_BLEND);glDisable(GL_SCISSOR_TEST);
         if(gl::CheckFramebufferStatus(gl::Framebuffer)!=gl::FramebufferComplete)throw std::runtime_error("Ray denoise framebuffer is incomplete");
-        denoise_.usePass(transmissionActive_?"Temporal":"TemporalOpaque");denoise_.setBool("roughReflectionReuse",rayParameters_.roughReflectionReuse);denoise_.setInt("surfaces",5);denoise_.setInt("history",6);denoise_.setInt("guideBank",currentBank_);denoise_.setBool("historyValid",historyValid_||denoiseHistoryValid_);denoise_.setBool("lightingMoving",lightingRefreshFrames_>0);denoise_.setBool("screenProbeGI",rayParameters_.screenProbeGI);denoise_.setBool("radianceCascadesGI",rayParameters_.radianceCascades);denoise_.setBool("probeHistoryValid",probeHistoryValid_);denoise_.setBool("cameraMoving",vp!=previousVP_);denoise_.setBool("geometryMoving",sceneChanged_);denoise_.setMatrix4("previousVP",previousVP_);denoise_.setVector2("viewport",glm::vec2(width_,height_));
+        denoise_.usePass(transmissionActive_?"Temporal":"TemporalOpaque");denoise_.setBool("roughReflectionReuse",rayParameters_.roughReflectionReuse);denoise_.setBool("neeGI",neeGiActive_);denoise_.setInt("surfaces",5);denoise_.setInt("history",6);denoise_.setInt("guideBank",currentBank_);denoise_.setBool("historyValid",historyValid_||denoiseHistoryValid_);denoise_.setBool("lightingMoving",lightingRefreshFrames_>0);denoise_.setBool("screenProbeGI",rayParameters_.screenProbeGI);denoise_.setBool("radianceCascadesGI",rayParameters_.radianceCascades);denoise_.setBool("probeHistoryValid",probeHistoryValid_);denoise_.setBool("cameraMoving",vp!=previousVP_);denoise_.setBool("geometryMoving",sceneChanged_);denoise_.setMatrix4("previousVP",previousVP_);denoise_.setVector2("viewport",glm::vec2(width_,height_));
         denoise_.setBool("objectMotionAvailable",motionTexture_!=0);denoise_.setInt("motionTransforms",9);denoise_.setInt("motionTransformCount",motionCount_);
         if(motionTexture_){gl::ActiveTexture(gl::Texture0+9);glBindTexture(0x8C2A,motionTexture_);gl::BindSampler(9,0);}
         gl::ActiveTexture(gl::Texture0+5);glBindTexture(0x8C1A,image_);gl::BindSampler(5,0);gl::ActiveTexture(gl::Texture0+6);glBindTexture(0x8C1A,previousHistory);gl::BindSampler(6,0);gl::BindVertexArray(vao_);
@@ -355,7 +367,7 @@ private:
     }
     void upload(int slot,const std::vector<glm::vec4>& data){GLint maximum=0;glGetIntegerv(0x8C2B,&maximum);if(data.size()>static_cast<std::size_t>(maximum))throw std::runtime_error("Ray geometry exceeds OpenGL texture buffer limits");gl::BindBuffer(0x8C2A,buffers_[slot]);gl::BufferData(0x8C2A,static_cast<std::ptrdiff_t>(data.size()*sizeof(glm::vec4)),data.data(),0x88E8);gl::ActiveTexture(gl::Texture0+slot);glBindTexture(0x8C2A,bufferTextures_[slot]);gl::TexBuffer(0x8C2A,0x8814,buffers_[slot]);}
     void resetMaterialCache(){
-        texels_.resize(environmentTexels_);textureOffsets_.clear();materials_.clear();texturesDirty_=true;
+        texels_.resize(environmentTexels_);samplingOffset_=samplingCapacity_=0;textureOffsets_.clear();materials_.clear();texturesDirty_=true;
         geometry_.clear();nodes_.clear();triangles_.clear();ranges_.clear();instanceCache_.clear();instances_.clear();top_.clear();
         geometryDirty_=softwareInstancesDirty_=true;changedRoots_.clear();resetHistory();
 #if defined(ENGINE_VULKAN_RT)
@@ -464,7 +476,7 @@ private:
     }
     struct RayMaterial {MaterialSettings settings;std::array<const Texture*,materialMapCount> maps;int offset;};
     std::vector<RayMaterial> materials_;
-    std::size_t environmentTexels_=96;bool environmentLoaded_=false;std::uint64_t environmentRevision_=0;
+    std::size_t environmentTexels_=96;bool environmentLoaded_=false,environmentDirty_=false,samplingEnvironmentDirty_=false;std::uint64_t environmentRevision_=0;
     void appendFloat(glm::vec4 value){texels_.push_back(glm::floatBitsToUint(value));texturesDirty_=true;}
     int material(const MaterialSettings& m,const std::array<const Texture*,materialMapCount>& maps){
         for(const auto& item:materials_)if(item.maps==maps&&item.settings.renderEquivalent(m))return item.offset;
@@ -511,6 +523,60 @@ private:
         const bool keepDenoiser=boundedMotion&&(historyValid_||denoiseHistoryValid_)&&rayParameters_.denoise;
         resetHistory();denoiseHistoryValid_=keepDenoiser;
         if(keepDenoiser)lightingRefreshFrames_=8;
+    }
+    bool neeGiActive_=false;
+    std::size_t samplingOffset_=0,samplingCapacity_=0;
+    void updateLightSampling(){
+        if(environmentDirty_&&samplingOffset_&&!sceneChanged_&&!geometryDirty_&&!texturesDirty_){
+            const int environment=int(texels_[0].z);int envSize=int(texels_[environment].x),envBase=environment+1;while(envSize>16){envBase+=envSize*envSize*6;envSize/=2;}
+            std::array<double,1536> weights{};double total=0;
+            for(int f=0;f<6;++f)for(int y=0;y<16;++y)for(int x=0;x<16;++x){int i=f*256+y*16+x;auto c=glm::uintBitsToFloat(texels_[envBase+f*envSize*envSize+(y*envSize/16)*envSize+x*envSize/16]);double u=(x+.5)/8.-1,v=(y+.5)/8.-1;weights[i]=std::max(double(glm::dot(glm::vec3(c),glm::vec3(.2126f,.7152f,.0722f))),1e-8)/std::pow(1+u*u+v*v,1.5);total+=weights[i];}
+            double sum=0;float previous=0;for(int i=0;i<1536;++i){sum+=weights[i];float cdf=i==1535?1.f:float(sum/total);texels_[samplingOffset_+i]=glm::floatBitsToUint(glm::vec4(cdf,cdf-previous,0,0));previous=cdf;}
+            environmentSamplingAverage_=float(total/(64*4*3.141592653589793));samplingEnvironmentDirty_=true;
+        }
+        if(sceneChanged_||geometryDirty_||texturesDirty_||!samplingOffset_){
+            std::vector<glm::vec4> payload(1537,glm::vec4(0));
+            const int environment=int(texels_[0].z);int envSize=int(texels_[environment].x),envBase=environment+1;
+            while(envSize>16){envBase+=envSize*envSize*6;envSize/=2;}
+            double envSum=0;std::vector<double> environmentWeights(1536);
+            for(int f=0;f<6;++f)for(int y=0;y<16;++y)for(int x=0;x<16;++x){
+                const int i=f*256+y*16+x;const auto c=glm::uintBitsToFloat(texels_[envBase+f*envSize*envSize+(y*envSize/16)*envSize+x*envSize/16]);
+                const double u=(x+.5)/8.-1,v=(y+.5)/8.-1;
+                environmentWeights[i]=std::max(double(glm::dot(glm::vec3(c),glm::vec3(.2126f,.7152f,.0722f))),1e-8)/std::pow(1+u*u+v*v,1.5);
+                envSum+=environmentWeights[i];
+            }
+            double sum=0;float previous=0;
+            for(int i=0;i<1536;++i){sum+=environmentWeights[i];float cdf=i==1535?1.f:float(sum/envSum);payload[i]={cdf,cdf-previous,0,0};previous=cdf;}
+            std::vector<double> emitterWeights;double emitterSum=0;glm::dvec3 center(0);
+            for(std::size_t i=0;i<instances_.size()/10;++i){
+                const auto range=ranges_.at(int(instances_[i*10+4].w));if(!range.second)continue;
+                const int m=int(triangles_[range.first*16+9].w);const auto emission=glm::uintBitsToFloat(texels_[m+11]);
+                double power=std::max(double(glm::dot(glm::vec3(emission),glm::vec3(.2126f,.7152f,.0722f))),0.);
+                if(power<=0)continue;
+                glm::mat4 model(instances_[i*10+5],instances_[i*10+6],instances_[i*10+7],instances_[i*10+8]);
+                for(uint32_t j=range.first;j<range.first+range.second;++j){
+                    auto a=glm::vec3(model*glm::vec4(glm::vec3(triangles_[j*16]),1));auto b=glm::vec3(model*glm::vec4(glm::vec3(triangles_[j*16+1]),1));auto c=glm::vec3(model*glm::vec4(glm::vec3(triangles_[j*16+2]),1));
+                    double weight=power*.5*double(glm::length(glm::cross(b-a,c-a)));if(weight<=1e-12)continue;
+                    emitterSum+=weight;center+=glm::dvec3((a+b+c)/3.f)*weight;emitterWeights.push_back(weight);payload.emplace_back(float(j),float(i),0,0);
+                }
+            }
+            if(emitterSum>0)center/=emitterSum;payload[1536]=glm::vec4(glm::vec3(center),float(emitterSum));
+            sum=0;previous=0;for(std::size_t i=0;i<emitterWeights.size();++i){sum+=emitterWeights[i];float cdf=i+1==emitterWeights.size()?1.f:float(sum/emitterSum);payload[1537+i].z=cdf;payload[1537+i].w=cdf-previous;previous=cdf;}
+            if(payload.size()>samplingCapacity_){
+                samplingCapacity_=std::bit_ceil(payload.size());if(texels_.size()+samplingCapacity_>16777216)throw std::runtime_error("Active light sampling table exceeds addressing limits");
+                samplingOffset_=texels_.size();texels_.resize(texels_.size()+samplingCapacity_);
+            }
+            for(std::size_t i=0;i<payload.size();++i)texels_[samplingOffset_+i]=glm::floatBitsToUint(payload[i]);
+            texels_[1].z=uint32_t(samplingOffset_+1537);texels_[1].w=uint32_t(emitterWeights.size());
+            environmentSamplingAverage_=float(envSum/(64*4*3.141592653589793));texturesDirty_=true;
+        }
+        auto control=glm::uintBitsToFloat(texels_[3]);control.y=float(samplingOffset_);control.z=environmentSamplingAverage_;control.w=1;texels_[3]=glm::floatBitsToUint(control);
+    }
+    float environmentSamplingAverage_=0;
+    std::unique_ptr<Shader> loadProbeShader(std::initializer_list<std::string> passes){
+        std::ifstream base(path_/"RayTracing"/"GI"/"RayProbeGI.glsl"),sampling(path_/"RayTracing"/"GI"/"RayLightSampling.glsl");
+        if(!base||!sampling)throw std::runtime_error("Missing GI light sampling shader");std::ostringstream source;source<<"#define ENABLE_NEE_GI 1\n"<<base.rdbuf()<<'\n'<<sampling.rdbuf();
+        auto shader=std::make_unique<Shader>();shader->loadSource(source.str(),passes,"Probe GI light sampling");return shader;
     }
     void updateLights(const std::vector<PunctualLightData>& lights,float environmentStrength,float angularDiameter){
         const bool soft=angularDiameter>0||std::any_of(lights.begin(),lights.end(),[](const auto& light){return light.radius>0;});if(soft!=softShadows_||angularDiameter!=previousAngularDiameter_)resetHistory();softShadows_=soft;previousAngularDiameter_=angularDiameter;texels_[3]=glm::floatBitsToUint(glm::vec4(std::tan(glm::radians(angularDiameter*.5f)),0,0,0));

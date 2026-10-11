@@ -9,6 +9,7 @@ namespace engine {
 class StaticModelBatches final {
 public:
     struct Group {std::size_t first=0,count=1;std::shared_ptr<const ModelData> mesh;};
+    void clear(){entries_.clear();seen_.clear();}
     void beginFrame(){seen_.clear();}
     void endFrame(){std::erase_if(entries_,[&](const auto& entry){return !seen_.contains(entry.first);});}
 

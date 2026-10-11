@@ -1,138 +1,133 @@
-int rcSpacing(int level){return 12<<level;}
+ivec3 rcGrid(int level){return ivec3(16,8,16)>>level;}
+int rcCount(int level){ivec3 g=rcGrid(level);return g.x*g.y*g.z;}
 int rcSide(int level){return 8<<level;}
-ivec2 rcGrid(int level){int spacing=rcSpacing(level);return (dimensions.xy+spacing-1)/spacing;}
-int rcEntries(int level){ivec2 grid=rcGrid(level);int side=rcSide(level);return grid.x*grid.y*side*side;}
+int rcEntries(int level){int side=rcSide(level);return rcCount(level)*side*side;}
 int rcBase(){return eye.w>0.0?15:13;}
 int rcOffset(int level){int offset=rcBase(),capacity=dimensions.x*dimensions.y;for(int i=0;i<level;++i)offset+=(rcEntries(i)+capacity-1)/capacity;return offset;}
-ivec3 rcAddress(int level,int index){int capacity=dimensions.x*dimensions.y;return ivec3(index%dimensions.x,(index/dimensions.x)%dimensions.y,rcOffset(level)+index/capacity);}
-ivec2 rcAnchor(ivec2 cell,int level){return min(cell*rcSpacing(level)+rcSpacing(level)/2,dimensions.xy-1);}
+int rcSHLayers(){return (rcCount(0)*9+dimensions.x*dimensions.y-1)/(dimensions.x*dimensions.y);}
+ivec3 rcAddress(int layer,int index){return ivec3(index%dimensions.x,(index/dimensions.x)%dimensions.y,layer+index/(dimensions.x*dimensions.y));}
+int rcProbe(ivec3 cell,int level){ivec3 g=rcGrid(level);return (cell.z*g.y+cell.y)*g.x+cell.x;}
+ivec3 rcCell(int probe,int level){ivec3 g=rcGrid(level);return ivec3(probe%g.x,(probe/g.x)%g.y,probe/(g.x*g.y));}
+vec3 rcLow(){return dataFloat(93).xyz;}
+vec3 rcExtent(){return dataFloat(94).xyz;}
+vec3 rcStep(int level){return rcExtent()/vec3(rcGrid(level));}
+vec3 rcPosition(ivec3 cell,int level){return rcLow()+(vec3(cell)+.5)*rcStep(level);}
+int rcMetaIndex(int probe,int level){for(int i=0;i<level;++i)probe+=rcCount(i);return probe;}
+vec4 rcMeta(int probe,int level){return imageLoad(surfaces,rcAddress(rcOffset(3)+rcSHLayers()*2,rcMetaIndex(probe,level)));}
 vec3 rcDirection(int direction,int level){int side=rcSide(level);float z=1.0-2.0*(float(direction/side)+.5)/float(side),phi=2.0*M_PI*(float(direction%side)+.5)/float(side);float r=sqrt(max(1.0-z*z,0.0));return vec3(r*cos(phi),z,r*sin(phi));}
-float rcBegin(int level){return level==0?0.0:level==1?2.0:8.0;}
-float rcEnd(int level){return level==0?2.0:level==1?8.0:10000.0;}
-vec3 rcShade(RaySurface surface,vec3 ray){
-    vec3 value=vec3(0);
-#if defined(PASS_PROBECASCADEBOUNCETRACE) || defined(PASS_PROBECASCADEBOUNCEMERGEFAR) || defined(PASS_PROBECASCADEBOUNCEMERGENEAR) || defined(PASS_PROBECASCADEBOUNCERESOLVE)
-    Surface s=surface.s;if(surface.unlit||s.metal>=1.0||s.trans>=1.0)return value;
-    vec4 clip=viewProjection*vec4(surface.position,1);if(clip.w<=0.0)return value;
-    vec2 coordinate=(clip.xy/clip.w*.5+.5)*vec2(dimensions.xy)-.5;ivec2 base=ivec2(floor(coordinate));vec2 blend=fract(coordinate);
-    vec3 irradiance=vec3(0);float total=0.0;
-    float tolerance=clamp(length(surface.position-eye.xyz)*.004,.01,.15);
-    for(int y=0;y<2;++y)for(int x=0;x<2;++x){
-        ivec2 pixel=base+ivec2(x,y);if(any(lessThan(pixel,ivec2(0)))||any(greaterThanEqual(pixel,dimensions.xy)))continue;
-        vec4 position=inputAt(pixel,0);if(position.a<=0.0||length(position.xyz-surface.position)>tolerance||dot(inputAt(pixel,2).xyz,surface.geometric)<.95)continue;
-        vec4 cached=imageLoad(surfaces,ivec3(pixel,rcOffset(3)+1));if(cached.a<=0.0)continue;
-        float weight=(x==0?1.0-blend.x:blend.x)*(y==0?1.0-blend.y:blend.y);irradiance+=cached.rgb*weight;total+=weight;
-    }
-    if(total>.1){vec3 F=Fresnel(s,max(dot(s.N,-ray),0.0));value+=(1.0-F)*(1.0-s.metal)*(1.0-s.trans)*(1.0-s.dt)*s.base*surface.ao*irradiance/total;}
-#else
-    value=shadeSurface(surface,ray,false);
-#endif
-    return value;
+float rcBegin(int level){return level==0?0.0:length(rcStep(level-1));}
+float rcEnd(int level){return level==2?10000.0:length(rcStep(level));}
+float rcBasis(int i,vec3 d){
+    if(i==0)return .282094792;
+    if(i==1)return .488602512*d.y;
+    if(i==2)return .488602512*d.z;
+    if(i==3)return .488602512*d.x;
+    if(i==4)return 1.092548431*d.x*d.y;
+    if(i==5)return 1.092548431*d.y*d.z;
+    if(i==6)return .315391565*(3.0*d.z*d.z-1.0);
+    if(i==7)return 1.092548431*d.x*d.z;
+    return .546274215*(d.x*d.x-d.y*d.y);
 }
-vec4 rcInterval(ivec2 pixel,vec3 direction,float start,float end){
-    vec4 position=inputAt(pixel,0);if(position.a<=0.0)return vec4(0);
-    vec3 geometric=SafeNormalize(inputAt(pixel,2).xyz);
-    if(dot(geometric,direction)<=0.0)return vec4(0);
-    float epsilon=max(.0002,length(position.xyz)*.000004);
-    vec3 origin=position.xyz+geometric*epsilon;
-    randomState=uint(pixel.x)+uint(pixel.y)*uint(dimensions.x)+0x735a2d97u;
-    Hit hit;
-    if(start>0.0&&trace(origin,direction,start,hit)){RaySurface surface=loadSurface(hit,origin,direction,.0001);return vec4(max(rcShade(surface,direction),vec3(0)),0);}
+bool rcVisible(vec3 origin,vec3 target){vec3 delta=target-origin;float distance=length(delta);if(distance<.0005)return true;Hit hit;return !trace(origin,delta/distance,max(distance-.0003,.0001),hit);}
+vec3 rcIrradiance(vec3 position,vec3 normal,bool first,out float support){
+    vec3 coordinate=(position-rcLow())/rcStep(0)-.5;ivec3 cell=ivec3(floor(coordinate));vec3 blend=fract(coordinate),sum=vec3(0);support=0.0;
+    float epsilon=max(.0004,length(position)*.000008);vec3 origin=position+normal*epsilon;
+    for(int z=0;z<2;++z)for(int y=0;y<2;++y)for(int x=0;x<2;++x){
+        ivec3 c=cell+ivec3(x,y,z);if(any(lessThan(c,ivec3(0)))||any(greaterThanEqual(c,rcGrid(0))))continue;
+        int probe=rcProbe(c,0);vec4 meta=rcMeta(probe,0);if(meta.w<256.0||dot(meta.xyz-origin,normal)<=0.0)continue;
+        float weight=(x==0?1.0-blend.x:blend.x)*(y==0?1.0-blend.y:blend.y)*(z==0?1.0-blend.z:blend.z);if(weight<.0001||!rcVisible(origin,meta.xyz))continue;
+        vec3 value=vec3(0);int layer=rcOffset(3)+(first?0:rcSHLayers());
+        for(int k=0;k<9;++k)value+=imageLoad(surfaces,rcAddress(layer,probe*9+k)).rgb*rcBasis(k,normal)*(k==0?1.0:k<4?2.0/3.0:.25);
+        sum+=max(value,vec3(0))*weight;support+=weight;
+    }
+    return support>.0001?sum/support:vec3(0);
+}
+vec3 rcShade(RaySurface surface,vec3 ray){
+#if defined(PASS_PROBECASCADEBOUNCETRACE)
+    Surface s=surface.s;if(surface.unlit||s.metal>=1.0||s.trans>=1.0)return vec3(0);
+    float support;vec3 irradiance=rcIrradiance(surface.position,surface.geometric,true,support);
+    vec3 F=Fresnel(s,max(dot(s.N,-ray),0.0));return (1.0-F)*(1.0-s.metal)*(1.0-s.trans)*(1.0-s.dt)*s.base*surface.ao*irradiance;
+#else
+    return shadeSurface(surface,ray,false);
+#endif
+}
+vec4 rcInterval(vec3 origin,vec3 direction,float start,float end){
+    Hit hit;if(start>0.0&&trace(origin,direction,start,hit))return vec4(0);
     origin+=direction*start;
     if(trace(origin,direction,end-start,hit)){
         RaySurface surface=loadSurface(hit,origin,direction,.0001);
+        if(!surface.front&&!surface.doubleSided)return vec4(0);
         return vec4(max(rcShade(surface,direction),vec3(0)),0);
     }
-#if defined(PASS_PROBECASCADEBOUNCETRACE) || defined(PASS_PROBECASCADEBOUNCERESOLVE)
+#if defined(PASS_PROBECASCADEBOUNCETRACE)
     return vec4(0);
 #else
     return end>=10000.0?vec4(environmentRadiance(direction,0.0),0):vec4(0,0,0,1);
 #endif
 }
-bool rcCompatible(ivec2 receiver,ivec2 donor,float range){
-    vec4 p=inputAt(receiver,0),q=inputAt(donor,0);if(p.a<=0.0||q.a<=0.0)return false;
-    uint a=(uint(inputAt(receiver,2).a+.5)-1u)>>4u,b=(uint(inputAt(donor,2).a+.5)-1u)>>4u;
-    vec3 n=inputAt(receiver,1).xyz,m=inputAt(donor,1).xyz,delta=q.xyz-p.xyz;
-    return a==b&&dot(n,m)>.97&&abs(dot(n,delta))<max(.005,range*.005)&&length(delta)<=range;
-}
-vec4 rcParent(ivec2 pixel,int direction,int level){
-    int parent=level+1,parentSide=rcSide(parent),side=rcSide(level),spacing=rcSpacing(parent);
-    vec2 coordinates=(vec2(pixel)-vec2(spacing/2))/float(spacing);ivec2 cell=ivec2(floor(coordinates));vec2 blend=fract(coordinates);
-    vec4 sum=vec4(0);float total=0.0;
-    for(int y=0;y<2;++y)for(int x=0;x<2;++x){
-        ivec2 c=cell+ivec2(x,y),grid=rcGrid(parent);if(any(lessThan(c,ivec2(0)))||any(greaterThanEqual(c,grid)))continue;
-        ivec2 donor=rcAnchor(c,parent);if(!rcCompatible(pixel,donor,rcEnd(level)*.5))continue;
-        float weight=(x==0?1.0-blend.x:blend.x)*(y==0?1.0-blend.y:blend.y);
-        vec4 angular=vec4(0);
-        for(int dy=0;dy<2;++dy)for(int dx=0;dx<2;++dx){
-            int child=(direction/side*2+dy)*parentSide+direction%side*2+dx;
-            int index=(c.y*grid.x+c.x)*parentSide*parentSide+child;
-            angular+=imageLoad(surfaces,rcAddress(parent,index))*.25;
-        }
+vec4 rcParent(int probe,int direction,int level){
+    int parent=level+1,side=rcSide(level),parentSide=rcSide(parent);vec4 meta=rcMeta(probe,level);
+    vec3 coordinate=(meta.xyz-rcLow())/rcStep(parent)-.5;ivec3 cell=ivec3(floor(coordinate));vec3 blend=fract(coordinate);vec4 sum=vec4(0);float total=0;int mask=int(meta.w)-256;
+    for(int z=0;z<2;++z)for(int y=0;y<2;++y)for(int x=0;x<2;++x){
+        int bit=(z*2+y)*2+x;if((mask&(1<<bit))==0)continue;
+        ivec3 c=cell+ivec3(x,y,z);int donor=rcProbe(c,parent);if(rcMeta(donor,parent).w<256.0)continue;
+        float weight=(x==0?1.0-blend.x:blend.x)*(y==0?1.0-blend.y:blend.y)*(z==0?1.0-blend.z:blend.z);vec4 angular=vec4(0);
+        for(int dy=0;dy<2;++dy)for(int dx=0;dx<2;++dx){int child=(direction/side*2+dy)*parentSide+direction%side*2+dx;angular+=imageLoad(surfaces,rcAddress(rcOffset(parent),donor*parentSide*parentSide+child))*.25;}
         sum+=angular*weight;total+=weight;
     }
-    if(total<.05)return rcInterval(pixel,rcDirection(direction,level),rcEnd(level),10000.0);
+    if(total<.0001)return rcInterval(meta.xyz,rcDirection(direction,level),rcEnd(level),10000.0);
     return sum/total;
 }
-vec3 rcExact(ivec2 pixel){
-    vec3 n=inputAt(pixel,1).xyz,result=vec3(0);
-    for(int i=0;i<64;++i){vec3 direction=rcDirection(i,0);result+=rcInterval(pixel,direction,0.0,10000.0).rgb*max(dot(n,direction),0.0)*.0625;}
-    return result;
+vec3 rcFallback(ivec2 pixel,int bounces){
+    vec3 position=inputAt(pixel,0).xyz,normal=SafeNormalize(inputAt(pixel,2).xyz);float epsilon=max(.0002,length(position)*.000004);vec3 origin=position+normal*epsilon,ray=SafeNormalize(position-eye.xyz);Hit primary;vec3 start=position-ray*max(.001,length(position)*.00001);
+    if(!trace(start,ray,primary))return vec3(0);RaySurface surface=loadSurface(primary,start,ray,.0001);if(distance(surface.position,position)>max(length(position)*.0001,.003))return vec3(0);
+    surface.s.N=SafeNormalize(inputAt(pixel,1).xyz);surface.s.r=inputAt(pixel,1).w;mat3 frame=basis(surface.s.N);surface.s.T=frame[0];surface.s.B=frame[1];
+    randomState=uint(pixel.x)+uint(pixel.y)*uint(dimensions.x)+uint(frameNumber())*9781u+0x735a2d97u;vec4 selected;
+    return sampledIndirectBudget(surface.s,normal,position,origin,.0001,int(dataFloat(95).w),bounces,selected);
 }
 void main(){
-    ivec2 dispatch=ivec2(gl_GlobalInvocationID.xy);
-    if(any(greaterThanEqual(dispatch,dimensions.xy)))return;
-    int index=dispatch.y*dimensions.x+dispatch.x;
-#if defined(PASS_PROBECASCADETRACE) || defined(PASS_PROBECASCADEBOUNCETRACE)
-    int level=int(gl_GlobalInvocationID.z);if(level>=3||index>=rcEntries(level))return;
-    int side=rcSide(level),directions=side*side,probe=index/directions;ivec2 grid=rcGrid(level),cell=ivec2(probe%grid.x,probe/grid.x);
-    ivec2 pixel=rcAnchor(cell,level);vec3 direction=rcDirection(index%directions,level);
-    #if defined(PASS_PROBECASCADEBOUNCETRACE)
-    imageStore(surfaces,rcAddress(level,index),rcInterval(pixel,direction,0.0,10000.0));
-#else
-    imageStore(surfaces,rcAddress(level,index),rcInterval(pixel,direction,rcBegin(level),rcEnd(level)));
+    ivec2 pixel=ivec2(gl_GlobalInvocationID.xy);if(pixel.x>=dimensions.x)return;int index=pixel.y*dimensions.x+pixel.x;
+#if defined(PASS_PROBECASCADEPREPARE)
+    int level=int(gl_GlobalInvocationID.z);if(level>=3||index>=rcCount(level))return;ivec3 c=rcCell(index,level);vec3 origin=rcPosition(c,level);bool valid=true;float closest=10000.0;bool interior=false;
+    for(int axis=0;axis<6;++axis){vec3 direction=vec3(0);direction[axis/2]=(axis&1)==0?1.0:-1.0;Hit hit;if(trace(origin,direction,length(rcStep(level)),hit)&&hit.t<closest){RaySurface surface=loadSurface(hit,origin,direction,.0001);closest=hit.t;interior=!surface.front&&!surface.doubleSided;}}
+    valid=!interior;int mask=0;
+    if(valid&&level<2){vec3 coordinate=(origin-rcLow())/rcStep(level+1)-.5;ivec3 base=ivec3(floor(coordinate));for(int z=0;z<2;++z)for(int y=0;y<2;++y)for(int x=0;x<2;++x){ivec3 p=base+ivec3(x,y,z);if(any(lessThan(p,ivec3(0)))||any(greaterThanEqual(p,rcGrid(level+1))))continue;if(rcVisible(origin,rcPosition(p,level+1)))mask|=1<<((z*2+y)*2+x);}}
+    imageStore(surfaces,rcAddress(rcOffset(3)+rcSHLayers()*2,rcMetaIndex(index,level)),vec4(origin,valid?256+mask:0));
+#elif defined(PASS_PROBECASCADETRACE) || defined(PASS_PROBECASCADEBOUNCETRACE)
+    int level=int(gl_GlobalInvocationID.z);
+#if defined(PASS_PROBECASCADEBOUNCETRACE)
+    if(level>0)return;
 #endif
-#elif defined(PASS_PROBECASCADEMERGEFAR) || defined(PASS_PROBECASCADEMERGENEAR) || defined(PASS_PROBECASCADEBOUNCEMERGEFAR) || defined(PASS_PROBECASCADEBOUNCEMERGENEAR)
-#if defined(PASS_PROBECASCADEMERGEFAR) || defined(PASS_PROBECASCADEBOUNCEMERGEFAR)
+    if(level>=3||index>=rcEntries(level))return;int side=rcSide(level),probe=index/(side*side);vec4 meta=rcMeta(probe,level);randomState=uint(index)+uint(level)*0x735a2d97u;vec4 value=vec4(0);
+    if(meta.w>=256.0){
+#if defined(PASS_PROBECASCADEBOUNCETRACE)
+        value=rcInterval(meta.xyz,rcDirection(index%(side*side),level),0.0,10000.0);
+#else
+        value=rcInterval(meta.xyz,rcDirection(index%(side*side),level),rcBegin(level),rcEnd(level));
+#endif
+    }
+    imageStore(surfaces,rcAddress(rcOffset(level),index),value);
+#elif defined(PASS_PROBECASCADEMERGEFAR) || defined(PASS_PROBECASCADEMERGENEAR)
+#if defined(PASS_PROBECASCADEMERGEFAR)
     int level=1;
 #else
     int level=0;
 #endif
-    if(index>=rcEntries(level))return;int side=rcSide(level),directions=side*side,probe=index/directions;ivec2 grid=rcGrid(level),cell=ivec2(probe%grid.x,probe/grid.x);
-    vec4 near=imageLoad(surfaces,rcAddress(level,index));
-    if(near.a>0.0){vec4 far=rcParent(rcAnchor(cell,level),index%directions,level);near=vec4(near.rgb+near.a*far.rgb,near.a*far.a);}
-    imageStore(surfaces,rcAddress(level,index),near);
+    if(index>=rcEntries(level))return;int side=rcSide(level),probe=index/(side*side);vec4 near=imageLoad(surfaces,rcAddress(rcOffset(level),index));
+    if(near.a>0.0){randomState=uint(index)+uint(level)*0x735a2d97u;vec4 far=rcParent(probe,index%(side*side),level);near=vec4(near.rgb+near.a*far.rgb,near.a*far.a);}
+    imageStore(surfaces,rcAddress(rcOffset(level),index),near);
 #elif defined(PASS_PROBECASCADEINTEGRATE) || defined(PASS_PROBECASCADEBOUNCEINTEGRATE)
-    ivec2 grid=rcGrid(0);if(index>=grid.x*grid.y)return;
-    ivec2 cell=ivec2(index%grid.x,index/grid.x),pixel=rcAnchor(cell,0);vec4 position=inputAt(pixel,0);vec3 value=vec3(0),normal=inputAt(pixel,1).xyz;
-    if(position.a>0.0)for(int i=0;i<64;++i)value+=imageLoad(surfaces,rcAddress(0,index*64+i)).rgb*max(dot(normal,rcDirection(i,0)),0.0)*.0625;
+    if(index>=rcCount(0)*9)return;int probe=index/9,k=index%9;vec3 value=vec3(0);for(int i=0;i<64;++i)value+=imageLoad(surfaces,rcAddress(rcOffset(0),probe*64+i)).rgb*rcBasis(k,rcDirection(i,0))*(4.0*M_PI/64.0);
 #if defined(PASS_PROBECASCADEBOUNCEINTEGRATE)
-    value+=imageLoad(surfaces,ivec3(dispatch,rcOffset(3))).rgb;
-#endif
-    imageStore(surfaces,ivec3(dispatch,rcOffset(3)),vec4(value,position.a>0.0?1.0:0.0));
+    value+=imageLoad(surfaces,rcAddress(rcOffset(3),index)).rgb;
 #else
-    ivec2 pixel=dispatch;vec4 position=inputAt(pixel,0);float visibility=inputAt(pixel,4).a;if(position.a<=0.0){imageStore(surfaces,ivec3(pixel,4),vec4(0));
-#if defined(PASS_PROBECASCADERESOLVE)
-        imageStore(surfaces,ivec3(pixel,rcOffset(3)+1),vec4(0));
+    imageStore(surfaces,rcAddress(rcOffset(3),index),vec4(value,1));
 #endif
-        return;}
-    vec2 coordinates=(vec2(pixel)-vec2(6))/12.0;ivec2 cell=ivec2(floor(coordinates));vec2 blend=fract(coordinates);vec3 color=vec3(0);float total=0.0;ivec2 grid=rcGrid(0);
-    for(int y=0;y<2;++y)for(int x=0;x<2;++x){
-        ivec2 c=cell+ivec2(x,y);if(any(lessThan(c,ivec2(0)))||any(greaterThanEqual(c,grid)))continue;
-        ivec2 donor=rcAnchor(c,0);if(!rcCompatible(pixel,donor,2.0))continue;
-        int probe=c.y*grid.x+c.x;vec4 value=imageLoad(surfaces,ivec3(probe%dimensions.x,probe/dimensions.x,rcOffset(3)));if(value.a<=0.0)continue;
-        float weight=(x==0?1.0-blend.x:blend.x)*(y==0?1.0-blend.y:blend.y);color+=value.rgb*weight;total+=weight;
-    }
-    if(total<.05){color=rcExact(pixel);
-#if defined(PASS_PROBECASCADEBOUNCERESOLVE)
-        color+=imageLoad(surfaces,ivec3(pixel,rcOffset(3)+1)).rgb;
-#endif
-    }else color/=total;
-    if(any(isnan(color))||any(isinf(color)))color=vec3(0);
-    #if defined(PASS_PROBECASCADERESOLVE)
-    imageStore(surfaces,ivec3(pixel,rcOffset(3)+1),vec4(max(color,vec3(0)),1));
-#endif
-    imageStore(surfaces,ivec3(pixel,4),vec4(max(color,vec3(0)),visibility));
-    imageStore(surfaces,ivec3(pixel,layerIndex(6)),vec4(0));imageStore(surfaces,ivec3(pixel,layerIndex(7)),vec4(0,1,0,0));
+    imageStore(surfaces,rcAddress(rcOffset(3)+rcSHLayers(),index),vec4(value,1));
+#else
+    if(pixel.y>=dimensions.y)return;vec4 position=inputAt(pixel,0);float visibility=inputAt(pixel,4).a;vec3 value=vec3(0);
+    if(position.a>0.0){float support;value=rcIrradiance(position.xyz,SafeNormalize(inputAt(pixel,2).xyz),false,support);if(support<.0001)value=rcFallback(pixel,material.y>0.0?2:1);}
+    if(any(isnan(value))||any(isinf(value)))value=vec3(0);
+    imageStore(surfaces,ivec3(pixel,4),vec4(max(value,vec3(0)),visibility));imageStore(surfaces,ivec3(pixel,layerIndex(6)),vec4(0));imageStore(surfaces,ivec3(pixel,layerIndex(7)),vec4(0,1,0,0));
 #endif
 }

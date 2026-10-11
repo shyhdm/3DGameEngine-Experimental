@@ -18,7 +18,7 @@ uniform mat4 previousVP,currentVP;
 uniform vec2 viewport;
 uniform bool historyValid,cameraMoving,geometryMoving,lightingMoving,screenProbeGI,probeHistoryValid;
 uniform int stepWidth,guideBank,momentOffset;
-uniform bool firstPass,radianceCascadesGI;
+uniform bool firstPass,radianceCascadesGI,neeGI;
 uniform bool roughReflectionReuse;
 layout(location=0) out vec4 reflected;
 layout(location=1) out vec4 lighting;
@@ -26,7 +26,7 @@ layout(location=2) out vec4 transmitted;
 float luminance(vec3 c){return dot(c,vec3(.2126,.7152,.0722));}
 vec4 guide(ivec2 p,int layer){int actual=layer<3?layer+guideBank*6:layer>=10&&layer<=12?(1-guideBank)*6+layer-10:(layer==6||layer==7)?9+guideBank*2+layer-6:layer;return texelFetch(surfaces,ivec3(p,actual),0);}
 bool sharedGI(){return screenProbeGI||radianceCascadesGI;}
-int giSpacing(){return radianceCascadesGI?12:4;}
+int giSpacing(){return radianceCascadesGI?1:4;}
 bool sharedReflection(ivec2 p){return roughReflectionReuse&&guide(p,1).w>=.75&&((uint(guide(p,2).a+.5)-1u)&4u)!=0u;}
 bool compatible(ivec2 p,ivec2 q){vec4 a=guide(p,0),b=guide(q,0);vec4 n=guide(p,1),m=guide(q,1);return b.a>0.0&&dot(guide(p,2).xyz,guide(q,2).xyz)>.95&&dot(n.xyz,m.xyz)>.85&&abs(n.w-m.w)<.1;}
 float toleranceAt(vec3 position){return max(length(dFdx(position))+length(dFdy(position)),.0001);}
@@ -49,6 +49,7 @@ vec4 accumulate(ivec2 p,int layer,out vec4 moments){
         // Sparse donors correlate neighboring pixels. Reject isolated path
         // fireflies using compatible surfaces one donor period apart, while
         // retaining coherent bright indirect illumination.
+        if(!neeGI){
         float values[9];int samples=0;float probeTolerance=toleranceAt(position.xyz);
         for(int y=-1;y<=1;++y)for(int x=-1;x<=1;++x){
             ivec2 q=clamp(p+ivec2(x,y)*8,ivec2(0),ivec2(viewport)-1);
@@ -59,6 +60,7 @@ vec4 accumulate(ivec2 p,int layer,out vec4 moments){
         }
         for(int i=1;i<samples;++i){float value=values[i];int j=i-1;while(j>=0&&values[j]>value){values[j+1]=values[j];--j;}values[j+1]=value;}
         if(samples>=5){float median=values[samples/2];float limit=max(median*4.0,median+.02);current.rgb*=min(1.0,limit/max(l,1e-6));}
+        }
         l=luminance(current.rgb);m=vec2(l,l*l);moments=vec4(m,0,age);
         // Moving geometry invalidates raw probe radiance, not every validated
         // pixel history. Keep a short, clipped history on matching surfaces;
@@ -216,7 +218,7 @@ void main(){
         float spatialWeight=kernel[x+2]*kernel[y+2]*pow(max(dot(normal.xyz,guide(q,1).xyz),0.0),64.0);
         spatialWeight*=exp(-abs(dot(face,delta))/max(tolerance*.5,.0001));
         vec4 r=filterReflection?texelFetch(colorImage,ivec3(q,0),0):vec4(0);
-        ivec2 giPixel=sharedGI()?clamp(p+ivec2(x,y)*stepWidth*giStride*(radianceCascadesGI?3:1),ivec2(0),ivec2(viewport)-1):q;
+        ivec2 giPixel=sharedGI()?clamp(p+ivec2(x,y)*stepWidth*giStride,ivec2(0),ivec2(viewport)-1):q;
         vec4 l=texelFetch(colorImage,ivec3(giPixel,1),0);
         vec4 t=filterTransmission?texelFetch(colorImage,ivec3(q,2),0):vec4(0);
         vec3 weight=spatialWeight*exp(-abs(centerLuminance-vec3(luminance(r.rgb),luminance(l.rgb),luminance(t.rgb)))/sigma);

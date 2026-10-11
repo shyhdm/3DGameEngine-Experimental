@@ -156,6 +156,7 @@ class ModelLibrary
 {
 public:
     ModelLibrary()=default;
+    void clearImported(){imported_.clear();}
     ModelLibrary(const ModelLibrary&)=delete;
     ModelLibrary& operator=(const ModelLibrary&)=delete;
     ModelLibrary(ModelLibrary&&)=delete;

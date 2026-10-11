@@ -78,7 +78,13 @@ public:
     void resetRayTracingScene() {
         rayFailed_=false;rayError_.clear();rayMotion_.clear();caustics_.reset();causticFailed_=false;
         if(reflections_)reflections_->resetScene();
-        else rayCapabilityChecked_=false;
+        else {rayCapabilityChecked_=false;glFinish();}
+        for(const auto* name:materialMapNames)material_.clearTexture(name);
+        materialTextures_.clear();
+        transparentDraws_.clear();scatterDraws_.clear();bodyDraws_.clear();
+        instanceBatches_.clear();staticBatches_.clear();models_.clearImported();
+        staticShadowState_={};dynamicShadowState_={};punctualShadowStates_.clear();
+        shadowValid_=staticShadowValid_=hadDynamicShadow_=false;
     }
     bool rayTracingHardwareSupported() {
         if(!usesPbr())return false;

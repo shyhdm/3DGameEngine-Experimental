@@ -13,7 +13,7 @@ struct LightingSettings {
 };
 struct RayTracingSettings {
     float resolution=1.f;
-    int samples=10,bounces=2;
+    int samples=10,bounces=2,giSamples=2;
     bool denoise=true,reuse=true;
     bool hardware=true;
     bool radianceCascades=false;

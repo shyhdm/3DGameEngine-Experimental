@@ -77,6 +77,15 @@ public:
     }
     HardwareRayTracing(const HardwareRayTracing&) = delete;
     HardwareRayTracing& operator=(const HardwareRayTracing&) = delete;
+    void ResetScene() {
+        glFinish();Wait();
+        Release(top_);
+        for(auto& [key,mesh]:meshes_)Release(mesh.structure);
+        meshes_.clear();geometryCache_.clear();previousSource_.clear();previousInstances_.clear();
+        Release(scratch_);Release(instances_);Release(instanceData_);Release(triangles_);Release(textureData_);
+        instanceCount_=0;topGeometryChanged_=true;cascadeCacheValid_=false;
+        ResetTimings();
+    }
     void SetGeometry(const std::vector<glm::vec4>& triangles, const std::map<int, std::pair<uint32_t, uint32_t>>& ranges,const std::vector<int>& changed) {
         Wait();
         if(triangles.size()*sizeof(glm::vec4)>storageLimit_)throw std::runtime_error("Ray geometry exceeds Vulkan storage limits");
@@ -110,6 +119,7 @@ public:
 
     }
     void SetTextures(const std::vector<glm::uvec4>& texels){Wait();if(texels.size()*sizeof(glm::uvec4)>storageLimit_)throw std::runtime_error("Ray textures exceed Vulkan storage limits");Release(textureData_);textureData_=Allocate(texels.size()*sizeof(glm::uvec4),VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,true);std::memcpy(textureData_.mapped,texels.data(),static_cast<size_t>(textureData_.size));}
+    void SetTextureRange(std::size_t offset,const glm::uvec4* data,std::size_t count){Wait();if(!textureData_.mapped||offset>textureData_.size/sizeof(glm::uvec4)||count>textureData_.size/sizeof(glm::uvec4)-offset)throw std::runtime_error("Ray texture update exceeds allocated range");std::memcpy(static_cast<glm::uvec4*>(textureData_.mapped)+offset,data,count*sizeof(glm::uvec4));}
     void SetTextureHeader(const glm::uvec4* data,std::size_t count){Wait();if(textureData_.mapped&&count*sizeof(glm::uvec4)<=textureData_.size)std::memcpy(textureData_.mapped,data,count*sizeof(glm::uvec4));}
     // Vulkan pipeline compilation does not need the OpenGL context. Keep the
     // editor responsive while the driver prepares a newly used material path.
@@ -118,7 +128,7 @@ public:
             if(pipelineBuild_.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return false;
             pipelineBuild_.get();
         }
-        bool ready=true;for(int pass=0;pass<(transmission&&!basic?3:2);++pass){if(cascades&&pass==1)continue;ready&=bool(pipelines_[pass==1&&probes?(classic?13:basic?12:11):(classic?5:basic?3:0)+pass]);}if(soft)ready&=bool(pipelines_[7]);if(cascades)for(int i=20;i<28;++i)ready&=bool(pipelines_[i]);
+        bool ready=true;for(int pass=0;pass<(transmission&&!basic?3:2);++pass){if(cascades&&pass==1)continue;ready&=bool(pipelines_[pass==1&&probes?(classic?13:basic?12:11):(classic?5:basic?3:0)+pass]);}if(soft)ready&=bool(pipelines_[7]);if(cascades)for(int i=20;i<29;++i)ready&=bool(pipelines_[i]);
         if(probes)ready&=bool(pipelines_[classic?10:basic?9:8])&&bool(pipelines_[14]);
         if(probes&&queue)ready&=bool(pipelines_[15])&&bool(pipelines_[16])&&bool(pipelines_[classic?19:basic?18:17]);
         if(ready)return true;
@@ -140,9 +150,9 @@ public:
     }
     bool preparing()const noexcept{return pipelineBuild_.valid();}
     GLuint Draw(const std::vector<glm::vec4>& source, const Parameters& parameters) {
-        Wait();cascadeTwoBounceTiming_=parameters.material.x==2&&parameters.material.y>0;
-        if(!Prepare(parameters.dimensions.w!=0,parameters.dimensions.z!=0,parameters.timing.w!=0,parameters.eye.w>0,parameters.material.x==1,parameters.material.z>0,parameters.material.x==2))throw std::logic_error("Ray pipelines are not ready.");
-        Resize(parameters.dimensions.x, parameters.dimensions.y,parameters.eye.w>0,parameters.material.x==1,parameters.material.z>0,parameters.material.x==2);
+        Wait();cascadeTwoBounceTiming_=false;if(parameters.material.x!=2)cascadeCacheValid_=false;
+        if(!Prepare(parameters.dimensions.w!=0,parameters.dimensions.z!=0,parameters.timing.w!=0,parameters.eye.w>0,parameters.material.x==1,parameters.material.x==1&&parameters.material.z>0,parameters.material.x==2))throw std::logic_error("Ray pipelines are not ready.");
+        Resize(parameters.dimensions.x, parameters.dimensions.y,parameters.eye.w>0,parameters.material.x==1,parameters.material.x==1&&parameters.material.z>0,parameters.material.x==2);
         const uint32_t count = static_cast<uint32_t>(source.size() / 10);
         const bool update = count == instanceCount_ && top_.handle;
         if (count != instanceCount_) {
@@ -178,7 +188,7 @@ public:
         geometry.geometry.instances.data.deviceAddress = Address(instances_);
         const glm::ivec4 timingConfig(parameters.dimensions.x,parameters.dimensions.y,
             parameters.dimensions.z+int(parameters.eye.w>0)*2+int(parameters.material.x>0)*4+int(parameters.material.y>0)*8,
-            parameters.dimensions.w+parameters.timing.w*2+int(parameters.material.z>0)*4);
+            parameters.dimensions.w+parameters.timing.w*2+int(parameters.material.x==1&&parameters.material.z>0)*4);
         if(timingConfig!=timingConfig_){ResetTimings();timingConfig_=timingConfig;}
         Begin();
         timingUsed_.fill(false);
@@ -207,15 +217,16 @@ public:
             const int phase=pass==passCount?Shadows:pass==0?Reflection:pass==1?Indirect:Transmission;
             Stamp(phase,false);
             if(pass==1&&parameters.material.x==2){
-                const int sweeps=parameters.material.y>0.f?2:1;
-                for(int sweep=0;sweep<sweeps;++sweep){
-                    const int base=sweep==0?20:25,passes=sweep==0?5:3;
-                    for(int i=0;i<passes;++i){
-                        if(sweep==sweeps-1&&i==(sweep==0?3:1)){Stamp(phase,true);Stamp(Resolve,false);}
-                        Barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_WRITE_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
-                        vkCmdBindPipeline(command_,VK_PIPELINE_BIND_POINT_COMPUTE,pipelines_[base+i]);vkCmdDispatch(command_,(width_+7)/8,(height_+7)/8,i==0&&sweep==0?3:1);
-                    }
+                if(parameters.material.z>0.0f||!cascadeCacheValid_){
+                    Barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_WRITE_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
+                    vkCmdBindPipeline(command_,VK_PIPELINE_BIND_POINT_COMPUTE,pipelines_[28]);vkCmdDispatch(command_,(width_+7)/8,(height_+7)/8,3);
+                    for(int i=0;i<4;++i){Barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_WRITE_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);vkCmdBindPipeline(command_,VK_PIPELINE_BIND_POINT_COMPUTE,pipelines_[20+i]);vkCmdDispatch(command_,(width_+7)/8,(std::max(height_,(131072+width_-1)/width_)+7)/8,i==0?3:1);}
+                    if(parameters.material.y>0.0f)for(int i=0;i<2;++i){Barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_WRITE_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);vkCmdBindPipeline(command_,VK_PIPELINE_BIND_POINT_COMPUTE,pipelines_[25+i]);vkCmdDispatch(command_,(width_+7)/8,(std::max(height_,(131072+width_-1)/width_)+7)/8,1);}
+                    cascadeCacheValid_=true;
                 }
+                Stamp(phase,true);Stamp(Resolve,false);
+                Barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_WRITE_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
+                vkCmdBindPipeline(command_,VK_PIPELINE_BIND_POINT_COMPUTE,pipelines_[24]);vkCmdDispatch(command_,(width_+7)/8,(height_+7)/8,1);
                 Stamp(Resolve,true);continue;
             }
             vkCmdBindPipeline(command_,VK_PIPELINE_BIND_POINT_COMPUTE,pipelines_[pass==passCount?7:pass==1&&parameters.material.x>0?(parameters.timing.w!=0?13:parameters.dimensions.w!=0?12:11):(parameters.timing.w!=0?5:parameters.dimensions.w!=0?3:0)+pass]);
@@ -267,14 +278,14 @@ public:
         vkCmdPipelineBarrier(command_, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr, 1, &release);
         Stamp(ReleasePhase,true);
         Stamp(Total,true);
-        if(parameters.material.z>0&&timingEnabled_)Barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_WRITE_BIT,VK_PIPELINE_STAGE_HOST_BIT,VK_ACCESS_HOST_READ_BIT);
+        if(parameters.material.x==1&&parameters.material.z>0&&timingEnabled_)Barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_WRITE_BIT,VK_PIPELINE_STAGE_HOST_BIT,VK_ACCESS_HOST_READ_BIT);
         Check(vkEndCommandBuffer(command_), "end hardware frame");
         VkPipelineStageFlags stage = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
         VkSubmitInfo submit{ VK_STRUCTURE_TYPE_SUBMIT_INFO };
         submit.commandBufferCount = 1; submit.pCommandBuffers = &command_;
         if (handedOff_) { submit.waitSemaphoreCount = 1; submit.pWaitSemaphores = &glReady_; submit.pWaitDstStageMask = &stage; }
         submit.signalSemaphoreCount = 1; submit.pSignalSemaphores = &vkReady_;
-        Check(vkQueueSubmit(queue_, 1, &submit, fence_), "submit hardware frame"); pending_ = true;timingPending_=timingEnabled_&&queryPool_;queueStatsPending_=parameters.material.z>0&&timingEnabled_;
+        Check(vkQueueSubmit(queue_, 1, &submit, fence_), "submit hardware frame"); pending_ = true;timingPending_=timingEnabled_&&queryPool_;queueStatsPending_=parameters.material.x==1&&parameters.material.z>0&&timingEnabled_;
         const GLenum layout = 0x958D;
         glWaitSemaphore_(glVkReady_, 0, nullptr, 1, &sharedTexture_, &layout);
         historyIndex_ = 1 - historyIndex_;
@@ -286,7 +297,7 @@ public:
     }
     bool Dedicated()const noexcept{return dedicated_;}
     GLuint Inputs(int width,int height,bool soft=false,bool probes=false,bool cascades=false) {
-        Wait();bool changed=width!=width_||height!=height_||outputLayers_!=uint32_t(cascades?(soft?20:18):probes?ScreenProbeLayout(width,height,soft).layers():soft?15:13);Resize(width,height,soft,probes,false,cascades);
+        Wait();bool changed=width!=width_||height!=height_||outputLayers_!=uint32_t(cascades?CascadeLayers(width,height,soft):probes?ScreenProbeLayout(width,height,soft).layers():soft?15:13);Resize(width,height,soft,probes,false,cascades);
         if(changed) {
             Begin();VkImageMemoryBarrier release{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
             release.oldLayout=VK_IMAGE_LAYOUT_UNDEFINED;release.newLayout=VK_IMAGE_LAYOUT_GENERAL;
@@ -314,7 +325,7 @@ private:
     uint32_t timestampBits_=0;
     double timestampPeriod_=0;
     glm::ivec4 timingConfig_{-1};
-    std::array<bool,TimingCount> timingUsed_{};bool cascadeTwoBounceTiming_=false;
+    std::array<bool,TimingCount> timingUsed_{};bool cascadeTwoBounceTiming_=false,cascadeCacheValid_=false;
     std::array<RayTimingWindow,TimingCount> timingWindows_;
     void Stamp(int phase,bool end){
         if(!timingEnabled_||!queryPool_)return;
@@ -653,7 +664,7 @@ private:
 
         InitializeShaderCaches(bindings);
     }
-    inline static constexpr std::array<const char*,28> ShaderNames{"RayReflection.spv","RayIndirect.spv","RayTransmission.spv","RayReflectionBasic.spv","RayIndirectBasic.spv","RayReflectionClassic.spv","RayIndirectClassic.spv","RaySoftShadows.spv","RayProbeResolve.spv","RayProbeResolveBasic.spv","RayProbeResolveClassic.spv","RayProbeIndirect.spv","RayProbeIndirectBasic.spv","RayProbeIndirectClassic.spv","RayWorldUpdate.spv","RayProbeClassify.spv","RayProbeArgs.spv","RayProbeFallback.spv","RayProbeFallbackBasic.spv","RayProbeFallbackClassic.spv","RayProbeCascadeTrace.spv","RayProbeCascadeMergeFar.spv","RayProbeCascadeMergeNear.spv","RayProbeCascadeIntegrate.spv","RayProbeCascadeResolve.spv","RayProbeCascadeBounceTrace.spv","RayProbeCascadeBounceIntegrate.spv","RayProbeCascadeBounceResolve.spv"};
+    inline static constexpr std::array<const char*,29> ShaderNames{"RayReflection.spv","RayIndirect.spv","RayTransmission.spv","RayReflectionBasic.spv","RayIndirectBasic.spv","RayReflectionClassic.spv","RayIndirectClassic.spv","RaySoftShadows.spv","RayProbeResolve.spv","RayProbeResolveBasic.spv","RayProbeResolveClassic.spv","RayProbeIndirect.spv","RayProbeIndirectBasic.spv","RayProbeIndirectClassic.spv","RayWorldUpdate.spv","RayProbeClassify.spv","RayProbeArgs.spv","RayProbeFallback.spv","RayProbeFallbackBasic.spv","RayProbeFallbackClassic.spv","RayProbeCascadeTrace.spv","RayProbeCascadeMergeFar.spv","RayProbeCascadeMergeNear.spv","RayProbeCascadeIntegrate.spv","RayProbeCascadeResolve.spv","RayProbeCascadeBounceTrace.spv","RayProbeCascadeBounceIntegrate.spv","RayProbeCascadeBounceResolve.spv","RayProbeCascadePrepare.spv"};
     struct CachedShader {std::filesystem::path file,cacheFile;std::vector<uint32_t> code;std::string error;};
     std::filesystem::path ResolveShaderFile(const char* name)const{
         auto file=ShaderAssets::rayBinary(shaderPath_,name);std::error_code error;
@@ -710,7 +721,7 @@ private:
         bool saved=false;
         const int basePasses=transmission&&!basic?3:2;
         const int queuePass=basePasses+(soft?1:0)+(probes?2:0);
-        std::vector<int> requested;for(int pass=0;pass<queuePass+(probes&&queue?3:0);++pass){if(cascades&&pass==1)continue;int i=pass==queuePass?15:pass==queuePass+1?16:pass==queuePass+2?(classic?19:basic?18:17):pass==basePasses+(soft?1:0)+1?14:pass==basePasses+(soft?1:0)?(classic?10:basic?9:8):pass==basePasses?7:pass==1&&probes?(classic?13:basic?12:11):(classic?5:basic?3:0)+pass;requested.push_back(i);}if(cascades)for(int i=20;i<28;++i)requested.push_back(i);for(int i:requested){if(pipelines_[i])continue;
+        std::vector<int> requested;for(int pass=0;pass<queuePass+(probes&&queue?3:0);++pass){if(cascades&&pass==1)continue;int i=pass==queuePass?15:pass==queuePass+1?16:pass==queuePass+2?(classic?19:basic?18:17):pass==basePasses+(soft?1:0)+1?14:pass==basePasses+(soft?1:0)?(classic?10:basic?9:8):pass==basePasses?7:pass==1&&probes?(classic?13:basic?12:11):(classic?5:basic?3:0)+pass;requested.push_back(i);}if(cascades)for(int i=20;i<29;++i)requested.push_back(i);for(int i:requested){if(pipelines_[i])continue;
             const auto& shader=cachedShaders_[i];if(shader.code.empty())throw std::runtime_error(shader.error);
             const auto& code=shader.code;const auto size=code.size()*sizeof(uint32_t);
             VkShaderModuleCreateInfo moduleInfo{ VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO }; moduleInfo.codeSize = size; moduleInfo.pCode = code.data();
@@ -775,6 +786,7 @@ private:
         sharedHandles_.clear();
         outputView_ = VK_NULL_HANDLE; outputImage_ = VK_NULL_HANDLE; outputMemory_ = VK_NULL_HANDLE; handedOff_ = false;
     }
+    static uint32_t CascadeLayers(int width,int height,bool soft){const int capacity=width*height;const auto layers=[&](int count){return (count+capacity-1)/capacity;};return (soft?15:13)+layers(131072)+layers(65536)+layers(32768)+2*layers(18432)+layers(2336);}
     void Resize(int width, int height,bool soft,bool probes=false,bool queue=false,bool cascades=false) {
         // Header: counters [0..13], normal dispatch [8..10], overflow
         // dispatch [16..18]; packed pixel payload starts at word 24.
@@ -782,14 +794,14 @@ private:
         if(queueBytes>storageLimit_)throw std::runtime_error("GI fallback queue exceeds Vulkan storage limit");
         if(probeQueue_.size<queueBytes){Release(probeQueue_);probeQueue_=Allocate(queueBytes,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT,true);}
 
-        const uint32_t layers=cascades?(soft?20:18):probes?ScreenProbeLayout(width,height,soft).layers():soft?15:13;
+        const uint32_t layers=cascades?CascadeLayers(width,height,soft):probes?ScreenProbeLayout(width,height,soft).layers():soft?15:13;
         if (width == width_ && height == height_ && outputLayers_==layers)return;
         
         // GL errors persist across unrelated renderer calls and scene switches.
         // Record them before this boundary instead of attributing them to import.
         for(GLenum error;(error=glGetError())!=GL_NO_ERROR;)
             std::cerr<<"OpenGL error before shared image setup: "<<GlErrorCode(error)<<'\n';
-        glFinish(); Check(vkDeviceWaitIdle(device_), "resize hardware targets"); ReleaseOutput();
+        glFinish(); Check(vkDeviceWaitIdle(device_), "resize hardware targets"); ReleaseOutput();cascadeCacheValid_=false;
         CheckGlInterop("shared image cleanup");
         for (auto& b : history_) { Release(b); b = Allocate(16, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT); }
         VkExternalMemoryImageCreateInfo external{ VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO }; external.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT;
@@ -837,14 +849,14 @@ private:
     VkDescriptorSetLayout descriptorLayout_ = VK_NULL_HANDLE;
     VkPipelineLayout pipelineLayout_ = VK_NULL_HANDLE;
     VkPhysicalDeviceProperties cacheDevice_{};
-    std::array<VkPipelineCache,28> pipelineCaches_{};
-    std::array<CachedShader,28> cachedShaders_;
+    std::array<VkPipelineCache,29> pipelineCaches_{};
+    std::array<CachedShader,29> cachedShaders_;
     std::unique_ptr<RayPipelineCacheStore> cacheStore_;
     std::set<std::string> currentCacheNames_,persistedCacheNames_;
     std::filesystem::path legacyCachePath_;
     VkDescriptorPool descriptorPool_ = VK_NULL_HANDLE;
     VkDescriptorSet descriptorSet_ = VK_NULL_HANDLE;
-    std::future<void> pipelineBuild_;std::array<VkPipeline, 28> pipelines_{};
+    std::future<void> pipelineBuild_;std::array<VkPipeline, 29> pipelines_{};
     std::map<int, Mesh> meshes_;
     Structure top_;
     Buffer probeQueue_,worldCache_,textureData_,triangles_, instances_, instanceData_, scratch_, parameters_, history_[2];

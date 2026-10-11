@@ -11,9 +11,9 @@ end
 
 function on_start()
     local white = {0.78, 0.78, 0.75}
-    local floor = {0.68, 0.67, 0.64}
-    local blue = {0.055, 0.16, 0.72}
-    local green = {0.12, 0.58, 0.10}
+    local floor = {0.78, 0.78, 0.75}
+    local blue = {0.12, 0.25, 0.92}
+    local green = {0.20, 0.88, 0.16}
     local red = {0.68, 0.10, 0.065}
     structure("大厅·地板", {0, -0.2, 0}, {24.8, 0.4, 40.8}, floor)
     structure("大厅·蓝色反弹墙", {-12.2, 4.5, 0}, {0.4, 9, 40.8}, blue)
@@ -44,7 +44,7 @@ function on_start()
     }))
     assert(scene.set_name(scene.light(), "侧窗与天窗太阳"))
     assert(scene.set_light(scene.light(), {
-        azimuth = 100, elevation = 12,
+        azimuth = 75, elevation = 12,
         color = {1, 0.97, 0.92}, intensity = 10, angular_diameter = 0.53,
     }))
 end

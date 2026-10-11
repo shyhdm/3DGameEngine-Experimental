@@ -90,7 +90,8 @@ public:
             auto& parameters=settings.rayParameters;
             ImGui::SliderFloat("分辨率",&parameters.resolution,.25f,1.f,"%.2fx",ImGuiSliderFlags_AlwaysClamp);
             ImGui::SliderInt("采样",&parameters.samples,1,32,"%d",ImGuiSliderFlags_AlwaysClamp);
-            if(ImGui::IsItemHovered())ImGui::SetTooltip("间接光采样数量；增加可减少噪点，同时增加开销。");
+            if(ImGui::IsItemHovered())ImGui::SetTooltip("用于玻璃透射及保留的间接光路径。");
+            if(parameters.screenProbeGI||parameters.radianceCascades){ImGui::SliderInt(parameters.radianceCascades?"GI 回退采样":"GI 路径采样",&parameters.giSamples,1,32,"%d",ImGuiSliderFlags_AlwaysClamp);if(ImGui::IsItemHovered())ImGui::SetTooltip(parameters.radianceCascades?"表面附近没有可见的世界空间探针时，用于回退追踪的新路径数。":"用于普通PBR材质场景的间接光。包含玻璃等特殊材质时使用原采样设置。");}
             ImGui::SliderInt("反弹",&parameters.bounces,1,4,"%d",ImGuiSliderFlags_AlwaysClamp);
             if(ImGui::IsItemHovered())ImGui::SetTooltip("反射、玻璃透射和间接光的最大路径次数。");
             ImGui::Checkbox("降噪",&parameters.denoise);
@@ -99,7 +100,7 @@ public:
             if(ImGui::IsItemHovered())ImGui::SetTooltip("普通粗糙非金属表面复用间接光，减少反射追踪；光滑、金属与特殊材质保留精确反射。宽泛反射是近似值，可关闭对比。");
             ImGui::BeginDisabled(!hardware);
             ImGui::Checkbox("辐射级联 GI（实验）",&parameters.radianceCascades);
-            if(ImGui::IsItemHovered())ImGui::SetTooltip("硬件屏幕表面三层辐射级联；反弹次数至少为 2 时增加第二次漫反射，复用当前屏幕内表面的单次反弹光照。屏幕外表面仍为单次反弹，不含玻璃间接光。第二次反弹会增加追踪开销。");
+            if(ImGui::IsItemHovered())ImGui::SetTooltip("世界空间三层辐射级联，包含屏幕外探针和遮挡检查；反弹次数至少为2时增加第二次漫反射。静止时复用结果，光照、材质或几何改变时重算。粗网格会损失细小光照细节，不包含玻璃焦散。");
             ImGui::EndDisabled();
             ImGui::BeginDisabled(hardware&&parameters.radianceCascades);
             ImGui::Checkbox("屏幕探针间接光",&parameters.screenProbeGI);
