@@ -192,7 +192,8 @@ public:
             }
             staticShadowState_=std::move(fixed);dynamicShadowState_=std::move(moving);hadDynamicShadow_=hasMoving;shadowValid_=true;
         }
-        const bool hdr=bloom_.begin(width,height,!settings.wireframe&&((settings.bloom.enabled&&settings.bloom.strength>0)||(settings.lensFlare.enabled&&settings.lensFlare.strength>0)),settings.lensFlare.enabled&&settings.lensFlare.strength>0);
+        const bool probeLodDebug=usesPbr()&&settings.rayTracing&&settings.rayParameters.radianceCascades&&settings.rayParameters.probeLodDebug;
+        const bool hdr=bloom_.begin(width,height,!probeLodDebug&&!settings.wireframe&&((settings.bloom.enabled&&settings.bloom.strength>0)||(settings.lensFlare.enabled&&settings.lensFlare.strength>0)),settings.lensFlare.enabled&&settings.lensFlare.strength>0);
         struct BloomGuard{BloomEffect& effect;~BloomGuard(){effect.cancel();}} bloomGuard{bloom_};
         material_.set("hdrOutput",hdr);
         glViewport(0,0,width,height);
@@ -200,7 +201,7 @@ public:
         glClearColor(background.x,background.y,background.z,1);
         glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);bloom_.clearEmission();
         const auto viewProjection=(*scene_.camera()).projection(static_cast<float>(width)/static_cast<float>(height))*(*scene_.camera()).view();
-        auto fogSettings=settings.volumetricFog;fogSettings.enabled=fogSettings.enabled&&!settings.wireframe;
+        auto fogSettings=settings.volumetricFog;fogSettings.enabled=fogSettings.enabled&&!settings.wireframe&&!probeLodDebug;
         const bool fogLocalShadows=fogSettings.enabled&&!punctualLights.empty();
         if(fogLocalShadows)renderPunctualShadows(punctualLights,cubeStyle,preview);
         material_.set("hasPunctualShadowMap",false);
@@ -269,7 +270,7 @@ public:
             else{punctualShadows_.bindTexture();material_.set("hasPunctualShadowMap",true);}
         }
         drawBodies(viewProjection,"Lit",cubeStyle,preview);
-        if(!scatterDraws_.empty()&&settings.depthTest&&settings.depthWrite) {
+        if(!probeLodDebug&&!scatterDraws_.empty()&&settings.depthTest&&settings.depthWrite) {
             bloom_.emissionOutput(false);
             subsurface_.apply(width,height,scene_.camera()->projection(float(width)/height),settings.lighting().exposureEV,hdr,[&]{
                 for(const auto& draw:scatterDraws_){materialTextures_.apply(material_,*draw.settings,draw.color,true);material_.set("thicknessScale",std::max({glm::length(glm::vec3(draw.matrix[0])),glm::length(glm::vec3(draw.matrix[1])),glm::length(glm::vec3(draw.matrix[2]))}));if(draw.settings->doubleSided)glDisable(GL_CULL_FACE);else if(settings.cullBackFaces)glEnable(GL_CULL_FACE);glFrontFace(glm::determinant(glm::mat3(draw.matrix))<0?GL_CW:GL_CCW);DrawCalls::Scope scope(DrawCalls::Stage::Scene,"Scatter",draw.object->name,draw.meshName,draw.object->id());captureScatterThickness(*draw.mesh,draw.matrix,viewProjection,draw.style);graphics_.DrawMesh(*draw.mesh,material_,draw.matrix,viewProjection,"Scatter",draw.style);}

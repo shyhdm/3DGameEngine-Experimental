@@ -17,6 +17,11 @@ struct RayTracingSettings {
     bool denoise=true,reuse=true;
     bool hardware=true;
     bool radianceCascades=false;
+    bool spatialProbeLod=false;
+    bool probeLodDebug=false;
+    float probeLodPixels=64.f;
+    int cascadeCount=3,gatherCascade=0;
+    float cascadeDistanceMultiplier=1.f,probeStepMultiplier=1.f;
     bool screenProbeGI=true;
     bool worldSpaceGI=true;
     bool roughReflectionReuse=true;

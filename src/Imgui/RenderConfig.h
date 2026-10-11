@@ -88,28 +88,56 @@ public:
         if(settings.rayTracing&&!rayStatus.empty())ImGui::TextWrapped("%s",rayStatus.c_str());
         if(settings.rayTracing&&ImGui::TreeNode("光追参数")) {
             auto& parameters=settings.rayParameters;
-            ImGui::SliderFloat("分辨率",&parameters.resolution,.25f,1.f,"%.2fx",ImGuiSliderFlags_AlwaysClamp);
+            const char* giNames[]={"屏幕探针","辐射级联"};
+            int giMode=parameters.radianceCascades?1:0;
+            parameters.screenProbeGI=!parameters.radianceCascades;
+            if(ImGui::BeginCombo("全局光照",giNames[giMode])){
+                for(int mode=0;mode<2;++mode){
+                    ImGui::BeginDisabled(mode==1&&!hardware);
+                    if(ImGui::Selectable(giNames[mode],giMode==mode)){parameters.radianceCascades=mode==1;parameters.screenProbeGI=mode==0;}
+                    if(mode==1&&ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))ImGui::SetTooltip("世界空间辐射级联，需要硬件光线追踪支持。");
+                    if(giMode==mode)ImGui::SetItemDefaultFocus();
+                    ImGui::EndDisabled();
+                }
+                ImGui::EndCombo();
+            }
+            ImGui::SliderFloat("光追分辨率",&parameters.resolution,.25f,1.f,"%.2fx",ImGuiSliderFlags_AlwaysClamp);
             ImGui::SliderInt("采样",&parameters.samples,1,32,"%d",ImGuiSliderFlags_AlwaysClamp);
             if(ImGui::IsItemHovered())ImGui::SetTooltip("用于玻璃透射及保留的间接光路径。");
-            if(parameters.screenProbeGI||parameters.radianceCascades){ImGui::SliderInt(parameters.radianceCascades?"GI 回退采样":"GI 路径采样",&parameters.giSamples,1,32,"%d",ImGuiSliderFlags_AlwaysClamp);if(ImGui::IsItemHovered())ImGui::SetTooltip(parameters.radianceCascades?"表面附近没有可见的世界空间探针时，用于回退追踪的新路径数。":"用于普通PBR材质场景的间接光。包含玻璃等特殊材质时使用原采样设置。");}
+            if(parameters.screenProbeGI||parameters.radianceCascades){ImGui::SliderInt(parameters.radianceCascades?"回退采样":"间接光采样",&parameters.giSamples,1,32,"%d",ImGuiSliderFlags_AlwaysClamp);if(ImGui::IsItemHovered())ImGui::SetTooltip(parameters.radianceCascades?"表面附近没有可见的世界空间探针时，用于回退追踪的新路径数。":"用于普通PBR材质场景的间接光。包含玻璃等特殊材质时使用原采样设置。");}
             ImGui::SliderInt("反弹",&parameters.bounces,1,4,"%d",ImGuiSliderFlags_AlwaysClamp);
-            if(ImGui::IsItemHovered())ImGui::SetTooltip("反射、玻璃透射和间接光的最大路径次数。");
+            if(ImGui::IsItemHovered())ImGui::SetTooltip(parameters.radianceCascades?"玻璃等路径最多4次反弹；辐射级联目前为1次漫反射反弹，设置2及以上启用第2次，不会继续增加级联反弹。":"反射、玻璃透射和间接光的最大路径次数。");
             ImGui::Checkbox("降噪",&parameters.denoise);
             ImGui::Checkbox("光照复用",&parameters.reuse);
             ImGui::Checkbox("粗糙反射复用",&parameters.roughReflectionReuse);
             if(ImGui::IsItemHovered())ImGui::SetTooltip("普通粗糙非金属表面复用间接光，减少反射追踪；光滑、金属与特殊材质保留精确反射。宽泛反射是近似值，可关闭对比。");
-            ImGui::BeginDisabled(!hardware);
-            ImGui::Checkbox("辐射级联 GI（实验）",&parameters.radianceCascades);
-            if(ImGui::IsItemHovered())ImGui::SetTooltip("世界空间三层辐射级联，包含屏幕外探针和遮挡检查；反弹次数至少为2时增加第二次漫反射。静止时复用结果，光照、材质或几何改变时重算。粗网格会损失细小光照细节，不包含玻璃焦散。");
-            ImGui::EndDisabled();
-            ImGui::BeginDisabled(hardware&&parameters.radianceCascades);
-            ImGui::Checkbox("屏幕探针间接光",&parameters.screenProbeGI);
-            ImGui::BeginDisabled(!parameters.screenProbeGI||!parameters.reuse);
+            if(parameters.radianceCascades){
+                ImGui::BeginDisabled(!hardware);
+                ImGui::Checkbox("空间分辨率 LOD",&parameters.spatialProbeLod);
+                ImGui::Checkbox("LOD 彩色图块调试",&parameters.probeLodDebug);
+                static int pendingCascadeCount=3;
+                static bool editingCascadeCount=false;
+                if(!editingCascadeCount)pendingCascadeCount=parameters.cascadeCount;
+                bool cascadeCountChanged=ImGui::SliderInt("级联层数",&pendingCascadeCount,1,7,"%d",ImGuiSliderFlags_AlwaysClamp);
+                editingCascadeCount=ImGui::IsItemActive();
+                if(ImGui::IsItemDeactivatedAfterEdit()||(cascadeCountChanged&&!editingCascadeCount))parameters.cascadeCount=pendingCascadeCount;
+                parameters.gatherCascade=std::clamp(parameters.gatherCascade,0,parameters.cascadeCount-1);
+                ImGui::SliderInt("重建层级",&parameters.gatherCascade,0,parameters.cascadeCount-1,"%d",ImGuiSliderFlags_AlwaysClamp);
+                if(ImGui::IsItemHovered())ImGui::SetTooltip("选择输出间接光的级联层：0为最细层，较高层更粗；空间分辨率LOD只在第0层重建时使用。");
+                ImGui::SliderFloat("距离倍率",&parameters.cascadeDistanceMultiplier,.05f,4.f,"%.3f",ImGuiSliderFlags_AlwaysClamp);
+                if(ImGui::IsItemHovered())ImGui::SetTooltip("缩放级联追踪的距离区间，不改变探针间距；最后一层仍负责远距离光照。");
+                ImGui::BeginDisabled(!parameters.spatialProbeLod);
+                ImGui::SliderFloat("探针间距倍率",&parameters.probeStepMultiplier,.25f,4.f,"%.3f",ImGuiSliderFlags_AlwaysClamp);
+                if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))ImGui::SetTooltip("世界空间探针间距倍率：小于1更密，大于1更疏；用于空间分辨率LOD。");
+                ImGui::EndDisabled();
+                ImGui::EndDisabled();
+            }
+            if(!parameters.radianceCascades&&parameters.screenProbeGI){
+            ImGui::BeginDisabled(!parameters.reuse);
             ImGui::Checkbox("世界空间光照缓存",&parameters.worldSpaceGI);
             if(ImGui::IsItemHovered())ImGui::SetTooltip("相机移动后复用有效的表面间接光；场景或光照变化时重新更新。");
             ImGui::EndDisabled();
-            if(ImGui::IsItemHovered())ImGui::SetTooltip("共享间接光探针，保留渲染分辨率；不可靠的几何边缘单独追踪。实验功能，可能损失细小光照变化。");
-            ImGui::EndDisabled();
+            }
             ImGui::TreePop();
         }
         if(settings.rayTracing) {

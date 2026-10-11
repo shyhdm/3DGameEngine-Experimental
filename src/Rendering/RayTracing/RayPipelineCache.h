@@ -48,7 +48,7 @@ public:
 // One driver cache per shader + layout + device version. Save by replacement,
 // then prune obsolete entries; never modify the file currently being read.
 class RayPipelineCacheStore {
-    std::filesystem::path directory_;
+    std::filesystem::path directory_,legacyDirectory_;
     std::filesystem::file_time_type cleanupCutoff_=std::filesystem::file_time_type::clock::now();
     static constexpr std::array<unsigned char,8> Magic{'3','D','R','T','C','A','C','1'};
     static constexpr size_t HeaderSize=48;
@@ -64,11 +64,17 @@ public:
     static constexpr size_t Limit=256u*1024u*1024u;
     RayPipelineCacheStore(const std::filesystem::path& root,const std::filesystem::path& shaders){
         std::error_code error;auto canonical=std::filesystem::weakly_canonical(shaders,error);if(error)canonical=std::filesystem::absolute(shaders);
-        auto utf8=canonical.lexically_normal().generic_u8string();std::string name(reinterpret_cast<const char*>(utf8.data()),utf8.size());
-        // Windows paths are case-insensitive. Scope prevents test/other project
-        // caches from pruning the production project's cache files.
-        std::transform(name.begin(),name.end(),name.begin(),[](unsigned char c){return c>='A'&&c<='Z'?char(c+'a'-'A'):char(c);});
-        RayCacheFingerprint hash;hash.text(name);directory_=root/hash.key().substr(0,32);
+        const auto scope=[&](const std::filesystem::path& location){auto utf8=location.lexically_normal().generic_u8string();std::string name(reinterpret_cast<const char*>(utf8.data()),utf8.size());std::transform(name.begin(),name.end(),name.begin(),[](unsigned char c){return c>='A'&&c<='Z'?char(c+'a'-'A'):char(c);});RayCacheFingerprint hash;hash.text(name);return root/hash.key().substr(0,32);};
+        legacyDirectory_=scope(canonical);
+        auto shared=canonical;
+        for(auto ancestor=canonical.parent_path();!ancestor.empty();ancestor=ancestor.parent_path()){
+            const auto source=ancestor/"Assets"/"Shaders";
+            const auto relative=canonical.lexically_relative(ancestor);
+            const bool outputCopy=!relative.empty()&&*relative.begin()=="out"&&canonical.filename()=="Shaders"&&canonical.parent_path().filename()=="Assets"&&canonical.parent_path().parent_path().filename()=="bin";
+            if((canonical==source||outputCopy)&&std::filesystem::is_regular_file(ancestor/"CMakeLists.txt",error)&&std::filesystem::is_directory(source,error)){shared=source;break;}
+            if(ancestor==ancestor.root_path())break;
+        }
+        directory_=scope(shared);
     }
     std::filesystem::path path(const std::string& stem,const std::string& version)const{
         const auto name=stem+"-"+version+".pipelinecache";if(!ownedName(name))throw std::runtime_error("Invalid ray pipeline cache name");return directory_/name;
@@ -76,6 +82,7 @@ public:
     std::vector<unsigned char> load(const std::filesystem::path& path)const{
         if(path.parent_path()!=directory_||!ownedName(path.filename().string()))return {};
         HANDLE file=CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+        if(file==INVALID_HANDLE_VALUE&&legacyDirectory_!=directory_){const auto legacy=legacyDirectory_/path.filename();file=CreateFileW(legacy.c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);}
         if(file==INVALID_HANDLE_VALUE)return {};
         LARGE_INTEGER length{};if(!GetFileSizeEx(file,&length)||length.QuadPart<static_cast<LONGLONG>(HeaderSize)||length.QuadPart>static_cast<LONGLONG>(Limit+HeaderSize)){CloseHandle(file);return {};}
         std::vector<unsigned char> bytes(static_cast<size_t>(length.QuadPart));DWORD read=0;

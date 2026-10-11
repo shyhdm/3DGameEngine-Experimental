@@ -271,6 +271,24 @@ uniform float environmentMaxLod = 7.0;
 uniform bool hasRayReflections=false;
 uniform bool hasRayRoughReflectionReuse=false;
 uniform sampler2DArray rayReflectionImage;
+uniform bool showProbeLodPatches=false;
+uniform vec3 probeLodLow,probeLodExtent;
+uniform float probeLodFocal,probeLodTarget;
+uniform int probeCascadeCount;
+vec3 ProbeLodPatchColor(vec3 position){
+    ivec3 size=textureSize(rayReflectionImage,0);ivec3 cell;int level=31;
+    if(probeLodFocal>0.0){float base=max(max(max(probeLodExtent.x,probeLodExtent.y),probeLodExtent.z)/4096.0,.0001);level=3;
+        for(int lod=20;lod>=3;--lod){float step=base*exp2(float(lod));vec3 center=probeLodLow+(floor((position-probeLodLow)/step)+.5)*step;
+            if(step*probeLodFocal<=probeLodTarget*max(length(center-cameraPosition),.001)){level=lod;break;}}
+        cell=ivec3(floor((position-probeLodLow)/(base*exp2(float(level)))));
+        uint h=uint(cell.x)*73856093u^uint(cell.y)*19349663u^uint(cell.z)*83492791u^uint(level)*2654435761u;h^=h>>16;h*=2246822519u;h^=h>>13;
+        int metaCount=18432;for(int j=1;j<probeCascadeCount;++j){ivec3 g=max(ivec3(16,8,16)>>j,ivec3(1));metaCount+=g.x*g.y*g.z;}int metaLayers=(metaCount+size.x*size.y-1)/(size.x*size.y),keyLayer=size.z-metaLayers-(16384+size.x*size.y-1)/(size.x*size.y);bool allocated=false;
+        for(uint i=0u;i<8u;++i){int slot=int((h&2047u)*8u+i);vec4 key=texelFetch(rayReflectionImage,ivec3(slot%size.x,(slot/size.x)%size.y,keyLayer+slot/(size.x*size.y)),0);if(int(key.w)==level+1&&all(equal(ivec3(key.xyz),cell))){allocated=true;break;}}
+        if(!allocated)return vec3(.18);
+    }else cell=clamp(ivec3(floor((position-probeLodLow)/max(probeLodExtent,vec3(.01))*vec3(16,8,16))),ivec3(0),ivec3(15,7,15));
+    uint hash=uint(cell.x)*73856093u^uint(cell.y)*19349663u^uint(cell.z)*83492791u^uint(level)*2654435761u;hash^=hash>>16;hash*=2246822519u;hash^=hash>>13;
+    return .2+.75*vec3(hash&255u,(hash>>8)&255u,(hash>>16)&255u)/255.0;
+}
 uniform int raySurfaceLayer;
 uniform vec2 rayViewport;
 uniform float rayPixelScale;
@@ -779,12 +797,15 @@ void main()
 #if defined(PASS_SCATTERDEPTH)
     outputColor=vec4(0);return;
 #endif
+#if !defined(PASS_RAYINPUTS) && !defined(PASS_SCATTER) && !defined(PASS_SCATTERDEPTH)
+    if(hasRayReflections&&showProbeLodPatches){flareEmission=vec4(0);outputColor=vec4(ProbeLodPatchColor(i.worldPosition),1);return;}
+#endif
     vec3 albedo=SrgbToLinear(clamp(materialColor*i.tint,0.0,1.0))*SrgbToLinear(baseSample.rgb)*i.vertexColor.rgb;
     if(hasCaustics&&!unlit&&transmission<=.001){float metal=clamp(metallic*(hasMetallicTexture?texture(metallicTexture,MapUV(2))[clamp(metallicChannel,0,3)]:1.0),0.0,1.0);causticResponse=albedo*(1.0-metal)/3.141592654;}
     vec3 emission=SrgbToLinear(clamp(emissiveColor,0.0,1.0))*max(emissiveStrength,0.0);if(hasEmissiveTexture)emission*=SrgbToLinear(texture(emissiveTexture,MapUV(5)).rgb);
 #if !defined(PASS_RAYINPUTS)
 #if !defined(PASS_RAYINPUTS) && !defined(PASS_SCATTER) && !defined(PASS_SCATTERDEPTH)
-    flareEmission=vec4(min(emission*exp2(exposureEV),vec3(60000)),alphaMode==2?alpha:1.0);
+    flareEmission=vec4(0,0,0,alphaMode==2?alpha:1.0);
 #endif
     if(unlit){outputColor=vec4(DisplayColor(albedo+emission),alphaMode==2?alpha:1.0);return;}
 #endif
