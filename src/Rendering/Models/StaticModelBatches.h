@@ -43,13 +43,16 @@ public:
             return index<renderer.materialSlots.size()?renderer.materialSlots[index]:MaterialSlot{part.material,part.color,renderer.surface};
         };
 
-        std::vector<Bounds> bounds(source->parts.size());
-        Bounds modelBounds;
-        for(std::size_t i=0;i<source->parts.size();++i) {
-            const auto& part=source->parts[i];
-            for(const auto& vertex:part.mesh->vertices)bounds[i].include(glm::vec3(part.transform*glm::vec4(vertex.position,1)));
-            modelBounds.include(bounds[i]);
+        if(entry.source==source){next.bounds=entry.bounds;next.modelBounds=entry.modelBounds;}
+        else {
+            next.bounds.resize(source->parts.size());
+            for(std::size_t i=0;i<source->parts.size();++i){
+                const auto& part=source->parts[i];
+                for(const auto& vertex:part.mesh->vertices)next.bounds[i].include(glm::vec3(part.transform*glm::vec4(vertex.position,1)));
+                next.modelBounds.include(next.bounds[i]);
+            }
         }
+        const auto& bounds=next.bounds;const auto& modelBounds=next.modelBounds;
         const auto extent=modelBounds.high-modelBounds.low;
         const float longest=std::max({extent.x,extent.y,extent.z,.0001f});
         glm::vec3 cellSize=glm::max(extent,glm::vec3(longest*.001f));
@@ -81,11 +84,13 @@ public:
         for(const auto& bucket:buckets) {
             Group group{bucket.parts.front(),bucket.parts.size(),{}};
             if(group.count==1)group.mesh=source->parts[group.first].mesh;
+            else if(entry.source==source&&entry.baked.contains(bucket.parts))group.mesh=entry.baked.at(bucket.parts);
             else {
                 auto combined=std::make_shared<ModelData>();
                 for(const auto index:bucket.parts)append(*combined,source->parts[index]);
                 group.mesh=std::move(combined);
             }
+            if(group.count>1)next.baked.emplace(bucket.parts,group.mesh);
             next.groups.push_back(std::move(group));
         }
         entry=std::move(next);
@@ -131,6 +136,8 @@ private:
         std::vector<MaterialSlot> slots;
         glm::vec2 surface{0};
         std::vector<Group> groups;
+        std::vector<Bounds> bounds;Bounds modelBounds;
+        std::map<std::vector<std::size_t>,std::shared_ptr<const ModelData>> baked;
     };
     std::map<Object::Id,Entry> entries_;
     std::set<Object::Id> seen_;

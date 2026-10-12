@@ -100,7 +100,10 @@ public:
             std::vector<glm::vec4> packed(triangles.begin()+range.first*16,triangles.begin()+(range.first+range.second)*16);
             auto& cached=geometryCache_[key];
             auto& existing=meshes_[key];existing.first=range.first;
-            if(cached==packed)continue;
+            bool positionsChanged=cached.size()!=packed.size()||!existing.structure.handle;
+            if(!positionsChanged)for(std::size_t i=0;i<packed.size();i+=16)for(int c=0;c<3;++c)
+                if(glm::vec3(cached[i+c])!=glm::vec3(packed[i+c])){positionsChanged=true;break;}
+            if(!positionsChanged){cached=std::move(packed);continue;}
             const bool refit=existing.structure.handle && cached.size()==packed.size();
             cached=std::move(packed);
             std::vector<glm::vec4> vertices;

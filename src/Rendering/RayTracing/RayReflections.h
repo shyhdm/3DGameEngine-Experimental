@@ -21,7 +21,7 @@
 namespace engine {
 class RayReflections final {
 public:
-    struct Entry {const Mesh* mesh;glm::mat4 matrix;glm::vec3 color;float metallic,roughness;const MaterialSettings* settings;const Texture* baseTexture;std::array<const Texture*,materialMapCount> maps{};glm::vec2 classicSurface{.25f,32};};
+    struct Entry {const Mesh* mesh;glm::mat4 matrix;glm::vec3 color;float metallic,roughness;const MaterialSettings* settings;const Texture* baseTexture;std::array<const Texture*,materialMapCount> maps{};glm::vec2 classicSurface{.25f,32};std::uint64_t owner=0;};
     static auto materialMaps(const MaterialSettings& m,MaterialTextures& cache){std::array<const Texture*,materialMapCount> result{};const std::array<const std::filesystem::path*,6> paths{&m.texture,&m.normalTexture,&m.metallicTexture,&m.roughnessTexture,&m.aoTexture,&m.emissiveTexture};for(std::size_t i=0;i<materialMapCount;++i){const auto& path=i<6?*paths[i]:m.extraTextures[i-6];if(m.images[i])result[i]=&cache.get(m.images[i]);else if(!path.empty())result[i]=&cache.get(path);}return result;}
     explicit RayReflections(const std::filesystem::path& path):path_(path),denoise_(path/"RayTracing"/"Denoise"/"RayDenoise.glsl",{"Temporal","Filter","TemporalOpaque","FilterOpaque"}){
         gl::GenBuffers(5,buffers_.data());glGenTextures(5,bufferTextures_.data());gl::GenFramebuffers(1,&framebuffer_);glGenTextures(1,&depth_);gl::GenVertexArrays(1,&vao_);
@@ -143,7 +143,7 @@ public:
             texels_[94]=glm::floatBitsToUint(glm::vec4(extent,target));
             lodChanged=vp!=previousVP_;
         }
-        const bool cascadeHardRefresh=sceneChanged_||geometryDirty_||texturesDirty_||environmentDirty_||!historyValid_||previousSun_!=sun||previousRadiance_!=radiance||previousEnvironmentStrength_!=environmentStrength;
+        const bool cascadeHardRefresh=sceneChanged_||geometryDirty_||materialDirty_||texturesDirty_||environmentDirty_||!historyValid_||previousSun_!=sun||previousRadiance_!=radiance||previousEnvironmentStrength_!=environmentStrength;
         if(oldMaterials!=materials_.size()||previousRadiance_!=radiance||previousEnvironmentStrength_!=environmentStrength)resetHistory();
         else if(previousSun_!=sun)resetLightingHistory(glm::distance(previousSun_,sun)<=.1f);
         previousSun_=sun;previousRadiance_=radiance;previousEnvironmentStrength_=environmentStrength;
@@ -166,15 +166,21 @@ public:
 #endif
         if(texturesDirty_){uploadTextures();texturesDirty_=false;}
         else {gl::BindBuffer(0x8C2A,buffers_[4]);gl::BufferSubData(0x8C2A,0,(environmentDirty_?environmentTexels_:96)*sizeof(glm::uvec4),texels_.data());if(samplingTableDirty_||samplingEnvironmentDirty_)gl::BufferSubData(0x8C2A,samplingOffset_*sizeof(glm::uvec4),(samplingTableDirty_?samplingCapacity_:1536)*sizeof(glm::uvec4),texels_.data()+samplingOffset_);}
+        if(!materialUpdates_.empty()){
+            gl::BindBuffer(0x8C2A,buffers_[4]);
+            for(auto [offset,count]:materialUpdates_)gl::BufferSubData(0x8C2A,offset*sizeof(glm::uvec4),count*sizeof(glm::uvec4),texels_.data()+offset);
+        }
         GLuint image=0;
 #if defined(ENGINE_VULKAN_RT)
         if(hardwareSelected_&&hardware_)try{
             if(hardwareTexturesDirty_){hardware_->SetTextures(texels_);hardwareTexturesDirty_=false;}
             else {hardware_->SetTextureHeader(texels_.data(),96);if(environmentDirty_)hardware_->SetTextureRange(0,texels_.data(),environmentTexels_);if(samplingTableDirty_||samplingEnvironmentDirty_)hardware_->SetTextureRange(samplingOffset_,texels_.data()+samplingOffset_,samplingTableDirty_?samplingCapacity_:1536);}
+            for(auto [offset,count]:materialUpdates_)hardware_->SetTextureRange(offset,texels_.data()+offset,count);
             if(hardwareGeometryDirty_){hardware_->SetGeometry(triangles_,ranges_,hardwareChangedRoots_);hardwareGeometryDirty_=false;hardwareChangedRoots_.clear();}
             image=hardware_->Inputs(width,height,softShadows_,next.screenProbeGI,next.radianceCascades,next.cascadeCount);
         }catch(const std::exception& e){std::cerr<<"Ray query fallback: "<<e.what()<<'\n';hardwareError_=e.what();hardware_.reset();hardwareSelected_=false;reflectionAllocated_=false;image_=0;}
 #endif
+        materialUpdates_.clear();materialDirty_=false;
         environmentDirty_=samplingEnvironmentDirty_=samplingTableDirty_=false;geometryDirty_=false;diagnostics_.prepared(prepareBegin);
         if(!image){updateSoftwareInstances();if(!softwareImage_)glGenTextures(1,&softwareImage_);image=softwareImage_;gl::ActiveTexture(gl::Texture0+31);glBindTexture(0x8C1A,image);
             if(width!=width_||height!=height_||!softwareAllocated_||softwareLayers_!=(next.screenProbeGI?ScreenProbeLayout(width,height,softShadows_).layers():softShadows_?15:13)){softwareLayers_=next.screenProbeGI?ScreenProbeLayout(width,height,softShadows_).layers():softShadows_?15:13;gl::TexImage3D(0x8C1A,0,0x8814,width,height,softwareLayers_,0,GL_RGBA,GL_FLOAT,nullptr);softwareAllocated_=true;}
@@ -406,7 +412,7 @@ private:
     }
     void upload(int slot,const std::vector<glm::vec4>& data){GLint maximum=0;glGetIntegerv(0x8C2B,&maximum);if(data.size()>static_cast<std::size_t>(maximum))throw std::runtime_error("Ray geometry exceeds OpenGL texture buffer limits");gl::BindBuffer(0x8C2A,buffers_[slot]);gl::BufferData(0x8C2A,static_cast<std::ptrdiff_t>(data.size()*sizeof(glm::vec4)),data.data(),0x88E8);gl::ActiveTexture(gl::Texture0+slot);glBindTexture(0x8C2A,bufferTextures_[slot]);gl::TexBuffer(0x8C2A,0x8814,buffers_[slot]);}
     void resetMaterialCache(){
-        texels_.resize(environmentTexels_);samplingOffset_=samplingCapacity_=0;samplingTableDirty_=false;textureOffsets_.clear();materials_.clear();texturesDirty_=true;
+        texels_.resize(environmentTexels_);samplingOffset_=samplingCapacity_=0;samplingTableDirty_=false;textureOffsets_.clear();materials_.clear();materialUpdates_.clear();materialDirty_=false;texturesDirty_=true;
         geometry_.clear();nodes_.clear();triangles_.clear();ranges_.clear();instanceCache_.clear();instances_.clear();top_.clear();
         geometryDirty_=softwareInstancesDirty_=true;changedRoots_.clear();resetHistory();
 #if defined(ENGINE_VULKAN_RT)
@@ -414,34 +420,48 @@ private:
 #endif
     }
     void pruneMaterialCache(const std::vector<Entry>& entries){
-        std::set<std::tuple<GLuint,int,int>> active;
-        std::set<std::pair<const MaterialSettings*,std::array<const Texture*,materialMapCount>>> activeMaterials;
+        std::set<GLuint> active;
         for(const auto& e:entries){
-            if(!e.settings)continue;auto maps=e.maps;if(!maps[0])maps[0]=e.baseTexture;activeMaterials.emplace(e.settings,maps);
-            for(std::size_t i=0;i<materialMapCount;++i)if(maps[i])active.emplace(maps[i]->id(),e.settings->mappings[i].wrapS,e.settings->mappings[i].wrapT);
-            if(e.baseTexture)active.emplace(e.baseTexture->id(),e.settings->mappings[0].wrapS,e.settings->mappings[0].wrapT);
+            if(!e.settings)continue;auto maps=e.maps;if(!maps[0])maps[0]=e.baseTexture;
+            for(std::size_t i=0;i<materialMapCount;++i)if(maps[i])active.emplace(maps[i]->id());
+            if(e.baseTexture)active.emplace(e.baseTexture->id());
         }
-        bool stale=materials_.size()>std::max(std::size_t(128),activeMaterials.size()*4);
-        for(const auto& [key,offset]:textureOffsets_)if(!active.contains(key)){stale=true;break;}
+        bool stale=materials_.size()>std::max(std::size_t(128),entries.size()*4);
+        // Compact retired records only after substantial churn, not on a texture edit.
+        stale|=textureOffsets_.size()>std::max(std::size_t(128),active.size()*4);
         if(stale)resetMaterialCache();
     }
     void update(const std::vector<Entry>& entries){
-        bool dirty=false,layoutDirty=triangles_.empty();changedRoots_.clear();std::vector<std::tuple<std::uint64_t,float,float,float,float,float,GLuint,std::array<float,17>>> keys;
+        bool dirty=false,layoutDirty=triangles_.empty();changedRoots_.clear();std::vector<std::pair<std::uintptr_t,int>> keys;
         // Repeated instances can reference the same material and geometry.
         // These caches live only for this update, so edits and animation always
         // get checked again on the next frame.
-        std::map<std::pair<const MaterialSettings*,std::array<const Texture*,materialMapCount>>,int> frameMaterials;
+        std::map<std::tuple<const MaterialSettings*,std::uint64_t,std::size_t>,int> frameMaterials;std::size_t fallbackIdentity=0;
         std::map<decltype(keys)::value_type,std::pair<const Mesh*,const MaterialSettings*>,KeyLess> verifiedGeometry;
         for(const auto& e:entries){const auto& m=*e.settings;const auto& mapping=m.mappings[0];
             auto maps=e.maps;if(!maps[0])maps[0]=e.baseTexture;
-            const auto materialKey=std::pair{e.settings,maps};auto cachedMaterial=frameMaterials.find(materialKey);
-            const int materialOffset=cachedMaterial!=frameMaterials.end()?cachedMaterial->second:frameMaterials.emplace(materialKey,material(m,maps)).first->second;
-            const std::array<float,17> properties{float(mapping.uv),float(mapping.wrapS),float(mapping.wrapT),mapping.offset.x,mapping.offset.y,mapping.scale.x,mapping.scale.y,mapping.rotation,m.tiling.x,m.tiling.y,float(m.unlit),m.emissiveColor.x,m.emissiveColor.y,m.emissiveColor.z,m.emissiveStrength,float(mapping.magFilter),float(materialOffset)};
-            auto key=std::tuple{e.mesh->geometryRevision(),e.color.x,e.color.y,e.color.z,e.metallic,e.roughness,e.baseTexture?e.baseTexture->id():0u,properties};keys.push_back(key);
+            // Preview callers without an owner still keep independently editable records.
+            const auto fallback=e.owner?0:++fallbackIdentity;
+            const auto materialKey=std::tuple{e.settings,e.owner,fallback};auto cachedMaterial=frameMaterials.find(materialKey);
+            const int materialOffset=cachedMaterial!=frameMaterials.end()?cachedMaterial->second:frameMaterials.emplace(materialKey,material(e,maps,fallback)).first->second;
+            auto key=std::pair{reinterpret_cast<std::uintptr_t>(e.mesh),materialOffset};keys.push_back(key);
             const auto identity=std::pair{e.mesh,e.settings};
             if(auto checked=verifiedGeometry.find(key);checked!=verifiedGeometry.end()&&checked->second==identity)continue;
             verifiedGeometry.insert_or_assign(key,identity);auto& g=geometry_[key];
-            if(g.revision==e.mesh->geometryRevision()&&g.pose==e.mesh->poseRevision()&&g.metal==e.metallic&&g.rough==e.roughness&&g.material.renderEquivalent(m))continue;
+            if(g.revision==e.mesh->geometryRevision()&&g.pose==e.mesh->poseRevision()){
+                // Editable values live in a stable material record, not in the BVH key.
+                if(!g.material.renderEquivalent(m)){
+                    const auto emission=linear(m.emissiveColor)*m.emissiveStrength;
+                    const bool emits=glm::dot(emission,glm::vec3(.2126f,.7152f,.0722f))>0.f;
+                    if(emits!=!g.emissiveTriangles.empty()){
+                        g.emissiveTriangles.clear();
+                        if(emits)for(uint32_t triangle=0;triangle<g.packed.size()/16;++triangle)g.emissiveTriangles.push_back(triangle);
+                    }
+                    g.material=m;
+                }
+                continue;
+            }
+            const auto previousNodes=g.nodes.size(),previousPacked=g.packed.size();
             dirty=true;layoutDirty|=g.revision==0;changedRoots_.push_back(g.root);g.revision=e.mesh->geometryRevision();g.pose=e.mesh->poseRevision();g.color=e.color;g.metal=e.metallic;g.rough=e.roughness;g.material=m;g.bounds={};g.triangles.clear();
             auto vertices=e.mesh->vertices();auto indices=e.mesh->indices();auto palette=e.mesh->jointPalette();std::vector<Vertex> posed(vertices.begin(),vertices.end());
             if(!palette.empty())for(auto& v:posed){glm::mat4 skin{0};for(int j=0;j<4;++j)if(v.weights[j]>0&&std::size_t(v.joints[j])<palette.size())skin+=palette[std::size_t(v.joints[j])]*v.weights[j];v.position=glm::vec3(skin*glm::vec4(v.position,1));v.normal=glm::normalize(glm::transpose(glm::inverse(glm::mat3(skin)))*v.normal);}
@@ -463,6 +483,7 @@ private:
                 const double power=double(glm::dot(glm::vec3(emission),glm::vec3(.2126f,.7152f,.0722f)));
                 if(std::isfinite(power)&&power>0)g.emissiveTriangles.push_back(triangle);
             }
+            layoutDirty|=previousNodes!=g.nodes.size()||previousPacked!=g.packed.size();
             std::vector<Triangle>().swap(g.triangles);
 
         }
@@ -507,7 +528,7 @@ private:
         upload(2,instances_);upload(3,top_);softwareInstancesDirty_=false;
     }
     int texture(const Texture* source,const MaterialMapping& mapping){
-        if(!source)return -1;auto key=std::tuple{source->id(),mapping.wrapS,mapping.wrapT};if(auto it=textureOffsets_.find(key);it!=textureOffsets_.end())return it->second;
+        if(!source)return -1;auto key=source->id();if(auto it=textureOffsets_.find(key);it!=textureOffsets_.end())return it->second;
         int level=0,width=source->width(),height=source->height();while(width>1024||height>1024){++level;width=std::max(1,width/2);height=std::max(1,height/2);}
         std::size_t required=0;for(int w=width,h=height;;w=std::max(1,w/2),h=std::max(1,h/2)){required+=1+(std::size_t(w)*h+3)/4;if(w==1&&h==1)break;}
         if(texels_.size()+required>16777216)throw std::runtime_error("Active ray texture table exceeds addressing limits");
@@ -522,34 +543,50 @@ private:
         glBindTexture(GL_TEXTURE_2D,binding);
         textureOffsets_[key]=offset;texturesDirty_=true;return offset;
     }
-    struct RayMaterial {MaterialSettings settings;std::array<const Texture*,materialMapCount> maps;int offset;};
+    // Addresses remain stable across numerical, mapping and texture edits.
+    struct RayMaterial {MaterialSettings settings;std::array<const Texture*,materialMapCount> maps;int offset;const MaterialSettings* identity;std::uint64_t owner;std::size_t fallback;glm::vec3 color;float metal,rough;std::array<int,materialMapCount> curves;};
     std::vector<RayMaterial> materials_;
+    static constexpr int materialRecordSize=12+materialMapCount*3+2;
+    std::vector<std::pair<int,int>> materialUpdates_;bool materialDirty_=false;
     std::size_t environmentTexels_=96;bool environmentLoaded_=false,environmentDirty_=false,samplingEnvironmentDirty_=false;std::uint64_t environmentRevision_=0;
     void appendFloat(glm::vec4 value){texels_.push_back(glm::floatBitsToUint(value));texturesDirty_=true;}
-    int material(const MaterialSettings& m,const std::array<const Texture*,materialMapCount>& maps){
-        for(const auto& item:materials_)if(item.maps==maps&&item.settings.renderEquivalent(m))return item.offset;
+    int material(const Entry& e,const std::array<const Texture*,materialMapCount>& maps,std::size_t fallback){
+        const auto& m=*e.settings;
+        RayMaterial* existing=nullptr;
+        for(auto& item:materials_)if(item.identity==&m&&item.owner==e.owner&&item.fallback==fallback){existing=&item;break;}
+        if(existing&&existing->maps==maps&&existing->settings.renderEquivalent(m)&&existing->color==e.color&&existing->metal==e.metallic&&existing->rough==e.roughness)return existing->offset;
         std::array<int,materialMapCount> offsets{};for(std::size_t i=0;i<materialMapCount;++i)offsets[i]=texture(maps[i],m.mappings[i]);
         std::array<int,materialMapCount> curves{};curves.fill(-1);
         for(std::size_t i=0;i<materialMapCount;++i)if(const auto& a=m.mappings[i].animation;a&&!a->times.empty()){
+            if(existing&&existing->settings.mappings[i].animation==a){curves[i]=existing->curves[i];continue;}
             curves[i]=int(texels_.size());appendFloat(glm::vec4(float(a->times.size()),a->times.back(),0,0));
             for(std::size_t j=0;j<a->times.size();++j)appendFloat(glm::vec4(a->times[j],a->values[j],0,0));
         }
-        const int offset=int(texels_.size());
-        appendFloat({m.clearcoat,m.clearcoatRoughness,m.clearcoatNormalScale,m.normalScale});
-        appendFloat(glm::vec4(m.sheenColor,m.sheenRoughness));appendFloat(glm::vec4(m.specularColor,m.specularFactor));
-        appendFloat({m.anisotropy,m.anisotropyRotation,m.iridescence,m.iridescenceIor});
-        appendFloat({m.iridescenceThicknessMin,m.iridescenceThicknessMax,m.transmission,m.ior});
-        appendFloat(glm::vec4(m.attenuationColor,m.attenuationDistance));
-        appendFloat({m.thickness,m.dispersion,m.diffuseTransmission,m.retroreflection});
-        appendFloat(glm::vec4(m.diffuseTransmissionColor,m.aoStrength));
-        appendFloat({m.opacity,m.alphaCutoff,float(m.alphaMode),float(m.doubleSided)});
-        appendFloat({m.volumeScatter,m.scatterAnisotropy,float(m.metallicChannel),float(m.roughnessChannel)});
-        appendFloat(glm::vec4(m.multiscatterColor,float(m.unlit)));appendFloat(glm::vec4(linear(m.emissiveColor)*m.emissiveStrength,m.diffuse));
+        const int offset=existing?existing->offset:int(texels_.size());
+        if(!existing){texels_.resize(texels_.size()+materialRecordSize);texturesDirty_=true;}
+        int cursor=offset;const auto write=[&](glm::vec4 value){texels_[cursor++]=glm::floatBitsToUint(value);};
+        write({m.clearcoat,m.clearcoatRoughness,m.clearcoatNormalScale,m.normalScale});
+        write(glm::vec4(m.sheenColor,m.sheenRoughness));write(glm::vec4(m.specularColor,m.specularFactor));
+        write({m.anisotropy,m.anisotropyRotation,m.iridescence,m.iridescenceIor});
+        write({m.iridescenceThicknessMin,m.iridescenceThicknessMax,m.transmission,m.ior});
+        write(glm::vec4(m.attenuationColor,m.attenuationDistance));
+        write({m.thickness,m.dispersion,m.diffuseTransmission,m.retroreflection});
+        write(glm::vec4(m.diffuseTransmissionColor,m.aoStrength));
+        write({m.opacity,m.alphaCutoff,float(m.alphaMode),float(m.doubleSided)});
+        write({m.volumeScatter,m.scatterAnisotropy,float(m.metallicChannel),float(m.roughnessChannel)});
+        write(glm::vec4(m.multiscatterColor,float(m.unlit)));write(glm::vec4(linear(m.emissiveColor)*m.emissiveStrength,m.diffuse));
         for(std::size_t i=0;i<materialMapCount;++i){const auto& mapping=m.mappings[i];
-            appendFloat({float(offsets[i]),float(mapping.uv),mapping.magFilter==GL_NEAREST?0.f:1.f,mapping.rotation});
-            appendFloat(glm::vec4(mapping.scale*m.tiling,mapping.offset));appendFloat({float(curves[i]),i==0?m.ambient:0.f,0,0});
+            write({float(offsets[i]),float(mapping.uv),mapping.magFilter==GL_NEAREST?0.f:1.f,mapping.rotation});
+            write(glm::vec4(mapping.scale*m.tiling,mapping.offset));write({float(curves[i]),i==0?m.ambient:0.f,float(mapping.wrapS),float(mapping.wrapT)});
         }
-        materials_.push_back({m,maps,offset});return offset;
+        write(glm::vec4(linear(e.color),e.metallic));write({e.roughness,0,0,0});
+        if(existing){
+            *existing={m,maps,offset,&m,e.owner,fallback,e.color,e.metallic,e.roughness,curves};
+            materialUpdates_.emplace_back(offset,materialRecordSize);
+            if(!materialDirty_)resetLightingHistory(false);
+            materialDirty_=true;
+        }else materials_.push_back({m,maps,offset,&m,e.owner,fallback,e.color,e.metallic,e.roughness,curves});
+        return offset;
     }
     int readHdr(std::ifstream& stream,int width,int levels,int faces,int channels){
         const int offset=int(texels_.size());texels_.push_back(glm::uvec4(width,width,faces,levels));
@@ -575,14 +612,14 @@ private:
     bool neeGiActive_=false;
     std::size_t samplingOffset_=0,samplingCapacity_=0;bool samplingTableDirty_=false;
     void updateLightSampling(){
-        if(environmentDirty_&&samplingOffset_&&!sceneChanged_&&!geometryDirty_&&!texturesDirty_){
+        if(environmentDirty_&&samplingOffset_&&!sceneChanged_&&!geometryDirty_&&!materialDirty_&&!texturesDirty_){
             const int environment=int(texels_[0].z);int envSize=int(texels_[environment].x),envBase=environment+1;while(envSize>16){envBase+=envSize*envSize*6;envSize/=2;}
             std::array<double,1536> weights{};double total=0;
             for(int f=0;f<6;++f)for(int y=0;y<16;++y)for(int x=0;x<16;++x){int i=f*256+y*16+x;auto c=glm::uintBitsToFloat(texels_[envBase+f*envSize*envSize+(y*envSize/16)*envSize+x*envSize/16]);double u=(x+.5)/8.-1,v=(y+.5)/8.-1;weights[i]=std::max(double(glm::dot(glm::vec3(c),glm::vec3(.2126f,.7152f,.0722f))),1e-8)/std::pow(1+u*u+v*v,1.5);total+=weights[i];}
             double sum=0;float previous=0;for(int i=0;i<1536;++i){sum+=weights[i];float cdf=i==1535?1.f:float(sum/total);texels_[samplingOffset_+i]=glm::floatBitsToUint(glm::vec4(cdf,cdf-previous,0,0));previous=cdf;}
             environmentSamplingAverage_=float(total/(64*4*3.141592653589793));samplingEnvironmentDirty_=true;
         }
-        if(sceneChanged_||geometryDirty_||texturesDirty_||!samplingOffset_){
+        if(sceneChanged_||geometryDirty_||materialDirty_||texturesDirty_||!samplingOffset_){
             std::vector<glm::vec4> payload(1537,glm::vec4(0));
             const int environment=int(texels_[0].z);int envSize=int(texels_[environment].x),envBase=environment+1;
             while(envSize>16){envBase+=envSize*envSize*6;envSize/=2;}
@@ -657,8 +694,8 @@ private:
     }
 
     void uploadTextures(){GLint maximum=0;glGetIntegerv(0x8C2B,&maximum);if(texels_.size()>std::size_t(maximum))throw std::runtime_error("Ray textures exceed buffer limits");gl::BindBuffer(0x8C2A,buffers_[4]);gl::BufferData(0x8C2A,texels_.size()*sizeof(glm::uvec4),texels_.data(),gl::StaticDraw);gl::ActiveTexture(gl::Texture0+4);glBindTexture(0x8C2A,bufferTextures_[4]);gl::TexBuffer(0x8C2A,0x8D70,buffers_[4]);}
-    std::vector<glm::uvec4> texels_=std::vector<glm::uvec4>(96,glm::uvec4(0));std::map<std::tuple<GLuint,int,int>,int> textureOffsets_;bool texturesDirty_=true;
-    struct KeyLess{bool operator()(const std::tuple<std::uint64_t,float,float,float,float,float,GLuint,std::array<float,17>>& a,const std::tuple<std::uint64_t,float,float,float,float,float,GLuint,std::array<float,17>>& b)const{return a<b;}};
+    std::vector<glm::uvec4> texels_=std::vector<glm::uvec4>(96,glm::uvec4(0));std::map<GLuint,int> textureOffsets_;bool texturesDirty_=true;
+    struct KeyLess{bool operator()(const std::pair<std::uintptr_t,int>& a,const std::pair<std::uintptr_t,int>& b)const{return a<b;}};
     GLuint motionTexture_=0;int motionCount_=0;
     std::string hardwareError_;
     std::filesystem::path path_;    bool transmissionActive_=false,classicActive_=false;
@@ -670,7 +707,7 @@ private:
     std::unique_ptr<Shader> shader_,basicShader_,classicShader_,probeShader_,basicProbeShader_,classicProbeShader_;Shader denoise_;std::array<GLuint,5> buffers_{},bufferTextures_{};GLuint framebuffer_=0,depth_=0,vao_=0,softwareImage_=0,image_=0;int width_=0,height_=0,softwareLayers_=0;bool ready_=false,geometryDirty_=true,softwareAllocated_=false,reflectionAllocated_=false;
     std::array<GLuint,5> reflectionTargets_{};std::array<GLuint,2> filterImages_{},historyImages_{};int currentBank_=0;glm::mat4 previousVP_{1};glm::vec3 previousSun_{0},previousRadiance_{0};float previousEnvironmentStrength_=-1;int frameIndex_=0,historyFrames_=0;bool denoiseHistoryValid_=false;int lightingRefreshFrames_=0;bool historyValid_=false,sceneChanged_=false,probeHistoryValid_=false;std::size_t previousPose_=0,probeLodSignature_=0;RayProbeUpdates probeUpdates_;RayWorldCache worldCache_;std::uint32_t worldEpoch_=1;
     std::vector<InstanceCache> instanceCache_;bool softwareInstancesDirty_=true;
-    std::map<std::tuple<std::uint64_t,float,float,float,float,float,GLuint,std::array<float,17>>,Geometry,KeyLess> geometry_;std::vector<glm::vec4> nodes_,triangles_,instances_,top_;std::map<int,std::pair<uint32_t,uint32_t>> ranges_;std::vector<int> changedRoots_;
+    std::map<std::pair<std::uintptr_t,int>,Geometry,KeyLess> geometry_;std::vector<glm::vec4> nodes_,triangles_,instances_,top_;std::map<int,std::pair<uint32_t,uint32_t>> ranges_;std::vector<int> changedRoots_;
 #if defined(ENGINE_VULKAN_RT)
     bool hardwareTexturesDirty_=true,hardwareGeometryDirty_=true;
     std::vector<int> hardwareChangedRoots_;

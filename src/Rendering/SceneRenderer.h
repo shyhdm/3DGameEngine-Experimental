@@ -259,7 +259,7 @@ public:
                     
                     const auto color=part?(slot?slot->color:part->color)*renderer.color:renderer.color;
                     const Texture* base=m.images[0]?&materialTextures_.get(m.images[0]):m.texture.empty()?nullptr:&materialTextures_.get(m.texture);
-                    entries.push_back({&mesh,matrix,color,m.metallic,m.roughness,&m,base,RayReflections::materialMaps(m,materialTextures_),slot?slot->surface:renderer.surface});
+                    entries.push_back({&mesh,matrix,color,m.metallic,m.roughness,&m,base,RayReflections::materialMaps(m,materialTextures_),slot?slot->surface:renderer.surface,object.id()});
                 });
             };
             for(const auto& object:scene_.objects())collectRay(*object);if(preview)collectRay(*preview);

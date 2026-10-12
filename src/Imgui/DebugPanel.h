@@ -72,7 +72,9 @@ public:
     std::string combinedDebugText(const Scene* scene,const char* physics,double fps,int width,int height)const {
         std::string text=commonHeader(scene,fps,width,height)+"\n\n物理\n"+(physics?physics:"");
         text+="\n\n光线追踪\n";
-        text+=renderSettings_.rayTracing&&scene?scene->rayTracingDebugText():"光线追踪关闭";
+        const auto rayText=renderSettings_.rayTracing&&scene?scene->rayTracingDebugText():std::string("光线追踪关闭");
+        if(renderSettings_.rayTracing&&renderSettings_.rayParameters.radianceCascades)text+=rcRateSummary(rayText)+"\n";
+        text+=rayText;
         if(scene){const auto fog=scene->volumetricFogStatus();if(!fog.empty())text+="\n"+fog;}
         text+="\n\n系统资源（整个系统／显卡）\n";
         const auto snapshot=resources_.Read();for(std::size_t i=0;i<snapshot.size();++i)text+=SystemResourceMonitor::Format(i,snapshot[i])+"\n";
@@ -138,7 +140,11 @@ public:
         textY+=fontSize;
         Debuger::DrawText(std::string("Physics ")+(physics.gpuPhysics()?"GPU":"CPU")+" | CPU wall AVG / P95 / MAX ms (overlap)",{origin.x,textY},fontSize);textY+=fontSize;
         drawLines(physicalLines);
-        Debuger::DrawText("RayTracing | AVG / P95 / MAX ms | CPU includes waits | GPU async",{origin.x,textY},fontSize);textY+=fontSize;
+        draw->AddText(font,fontSize,{origin.x,textY},IM_COL32(255,255,255,255),"RayTracing | AVG / P95 / MAX ms | CPU includes waits | GPU async");textY+=fontSize;
+        if(renderSettings_.rayTracing&&parameters.radianceCascades){
+            const auto rates=rcRateSummary(rayText);
+            draw->AddText(font,fontSize,{origin.x,textY},IM_COL32(255,180,60,255),rates.c_str());textY+=fontSize;
+        }
         drawLines(lightingLines);
         // Keep the original compact graph dimensions, immediately below text.
         const float plotY=textY;
@@ -271,6 +277,25 @@ private:
             if(field.starts_with(prefix)){result.emplace_back(std::string(label)+std::string(field.substr(prefix.size())));return;}
             start=end+1;
         }
+    }
+    static std::string rcRateSummary(const std::string& text){
+        const double fallback=averageField(text,"RC GI fallback: ");double shared=-1;
+        std::vector<std::string> fields;addField(fields,text,"RC resolve evaluations:","");
+        if(!fields.empty()){
+            const auto& field=fields.front();const char* begin=field.data();const char* end=begin+field.size();
+            while(begin<end&&*begin==' ')++begin;
+            std::uint64_t evaluations=0,visible=0;const auto first=std::from_chars(begin,end,evaluations);
+            const auto slash=field.find('/');
+            if(first.ec==std::errc{}&&slash!=std::string::npos){
+                begin=field.data()+slash+1;while(begin<end&&*begin==' ')++begin;
+                const auto second=std::from_chars(begin,end,visible);
+                if(second.ec==std::errc{}&&visible>0&&evaluations<=visible)shared=100.0*double(visible-evaluations)/double(visible);
+            }
+        }
+        char fallbackText[32],sharedText[32],line[160];
+        if(fallback>=0)std::snprintf(fallbackText,sizeof(fallbackText),"%.2f%%",fallback);else std::snprintf(fallbackText,sizeof(fallbackText),"N/A");
+        if(shared>=0)std::snprintf(sharedText,sizeof(sharedText),"%.2f%%",shared);else std::snprintf(sharedText,sizeof(sharedText),"N/A");
+        std::snprintf(line,sizeof(line),"GI fallback rate %s | RC sharing rate %s",fallbackText,sharedText);return line;
     }
     static double averageField(const std::string& text,std::string_view prefix){
         std::vector<std::string> fields;addField(fields,text,prefix,"");if(fields.empty())return -1;
