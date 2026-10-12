@@ -634,6 +634,22 @@ vec3 resampledDiffuse(ivec2 pixel,ivec2 size,Hit primary,Surface surface,vec3 ge
     }
     return selectedColor*weight;
 }
+uint directVisibility(vec3 position,vec3 geometric){
+    // The dedicated soft-shadow pass replaces these bits for area lights.
+    // Keep hard visibility for all lights that do not run a soft query.
+    bool softPass=dataFloat(69).z>13.5;
+    float sunVisible=softPass&&dataFloat(3).x>0.0?1.0:rayVisibility(position,geometric,SafeNormalize(sun.xyz),10000.0);
+    uint visibility=uint(clamp(sunVisible,0.0,1.0)*255.0+.5)<<16;
+    RAY_LOOP for(int i=0;i<min(int(textureAt(0).x),16);++i){
+        vec4 light=dataFloat(4+i*4),kind=dataFloat(7+i*4);
+        vec3 delta=light.xyz-position;float distance=length(delta);
+        bool within=light.w<=0.0||distance<light.w;
+        bool cone=kind.y<1.5||dot(-SafeNormalize(delta),dataFloat(6+i*4).xyz)>dataFloat(6+i*4).w;
+        bool softLight=softPass&&kind.z>0.0&&within&&cone;
+        if(softLight||rayVisibility(position,geometric,SafeNormalize(delta),distance)>.5)visibility|=1u<<uint(i);
+    }
+    return visibility;
+}
 void evaluateRays(ivec2 pixel,ivec2 size,out vec4 reflected,out vec4 lighting,out vec4 transmitted,out vec4 reservoir,out vec4 reservoirWeight){
     reflected=vec4(0);lighting=vec4(0);transmitted=vec4(0);reservoir=vec4(0);reservoirWeight=vec4(0);
     vec4 position=inputAt(pixel,0);if(position.a<=0.0)return;
@@ -643,6 +659,17 @@ void evaluateRays(ivec2 pixel,ivec2 size,out vec4 reflected,out vec4 lighting,ou
     if((flags&1u)==0u)return;
 #endif
     randomState=uint(pixel.x)+uint(pixel.y)*uint(size.x)+uint(frameNumber())*9781u+1u;
+#if defined(PASS_REFLECTION)
+    // The compositor already replaces these broad dielectric reflections with
+    // current GI. Skip primary material recovery as well, but keep each pixel's
+    // direct-light visibility; other materials follow the full tracing path.
+    vec3 roughGeometric=inputAt(pixel,2).xyz;
+    if(dataFloat(95).z>.5&&(flags&4u)!=0u&&inputAt(pixel,1).w>=.75&&dot(roughGeometric,roughGeometric)>.5){
+        reflected=vec4(0,0,0,1);
+        lighting.a=float(directVisibility(position.xyz,SafeNormalize(roughGeometric)));
+        return;
+    }
+#endif
     vec3 cameraRay=SafeNormalize(position.xyz-eye.xyz);
     // Rasterization already chose the visible surface. Recover its material
     // locally so culled geometry between the camera and this pixel cannot mask it.
@@ -681,20 +708,7 @@ void evaluateRays(ivec2 pixel,ivec2 size,out vec4 reflected,out vec4 lighting,ou
         reflection=dot(ray,geometric)>0.0?tracePath(origin+ray*epsilon,ray,footprint,1.0,vec3(1),0.0,-1,s.r<=.045&&s.aniso<=0.0,true):environmentRadiance(reflect(-V,s.N),s.r);
     }
     reflected=vec4(reflection,1);
-    // The dedicated soft-shadow pass replaces these bits for area lights.
-    // Keep hard visibility for all lights that do not run a soft query.
-    bool softPass=dataFloat(69).z>13.5;
-    float sunVisible=softPass&&dataFloat(3).x>0.0?1.0:rayVisibility(position.xyz,geometric,SafeNormalize(sun.xyz),10000.0);
-    uint visibility=uint(clamp(sunVisible,0.0,1.0)*255.0+.5)<<16;
-    RAY_LOOP for(int i=0;i<min(int(textureAt(0).x),16);++i){
-        vec4 light=dataFloat(4+i*4),kind=dataFloat(7+i*4);
-        vec3 delta=light.xyz-position.xyz;float distance=length(delta);
-        bool within=light.w<=0.0||distance<light.w;
-        bool cone=kind.y<1.5||dot(-SafeNormalize(delta),dataFloat(6+i*4).xyz)>dataFloat(6+i*4).w;
-        bool softLight=softPass&&kind.z>0.0&&within&&cone;
-        if(softLight||rayVisibility(position.xyz,geometric,SafeNormalize(delta),distance)>.5)visibility|=1u<<uint(i);
-    }
-    lighting.a=float(visibility);
+    lighting.a=float(directVisibility(position.xyz,geometric));
 #endif
 }
 void main(){

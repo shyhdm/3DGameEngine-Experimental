@@ -30,7 +30,7 @@ int main(int argc,char** argv)try{
         for(;type<memoryProps.memoryTypeCount;++type)if((req.memoryTypeBits&(1u<<type))&&(memoryProps.memoryTypes[type].propertyFlags&(VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT))==(VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT))break;
         require(type<memoryProps.memoryTypeCount,"coherent memory required");VkMemoryAllocateInfo alloc{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};alloc.allocationSize=req.size;alloc.memoryTypeIndex=type;
         check(vkAllocateMemory(device,&alloc,nullptr,&b.memory));check(vkBindBufferMemory(device,b.buffer,b.memory,0));check(vkMapMemory(device,b.memory,0,size,0,&b.mapped));std::memset(b.mapped,0,size);return b;};
-    constexpr int cases=13;auto output=allocate(cases*3*64*4*sizeof(float));auto stats=allocate(cases*80*sizeof(uint32_t));
+    constexpr int cases=15;auto output=allocate(cases*3*64*4*sizeof(float));auto stats=allocate(cases*80*sizeof(uint32_t));
     std::array<VkDescriptorSetLayoutBinding,2> bindings{};for(int i=0;i<2;++i)bindings[i]={uint32_t(i),VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr};
     VkDescriptorSetLayoutCreateInfo layoutInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};layoutInfo.bindingCount=2;layoutInfo.pBindings=bindings.data();VkDescriptorSetLayout layout;check(vkCreateDescriptorSetLayout(device,&layoutInfo,nullptr,&layout));
     VkPipelineLayoutCreateInfo pipelineLayoutInfo{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};pipelineLayoutInfo.setLayoutCount=1;pipelineLayoutInfo.pSetLayouts=&layout;VkPipelineLayout pipelineLayout;check(vkCreatePipelineLayout(device,&pipelineLayoutInfo,nullptr,&pipelineLayout));
@@ -47,11 +47,11 @@ int main(int argc,char** argv)try{
     VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER};barrier.srcAccessMask=VK_ACCESS_SHADER_WRITE_BIT;barrier.dstAccessMask=VK_ACCESS_HOST_READ_BIT;vkCmdPipelineBarrier(command,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_HOST_BIT,0,1,&barrier,0,nullptr,0,nullptr);check(vkEndCommandBuffer(command));
     VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};submit.commandBufferCount=1;submit.pCommandBuffers=&command;check(vkQueueSubmit(queue,1,&submit,VK_NULL_HANDLE));check(vkQueueWaitIdle(queue));
     auto* counts=static_cast<uint32_t*>(stats.mapped);auto* values=static_cast<float*>(output.mapped);
-    const char* names[]={"LOD disabled","2x2 flat","4x4 flat","4x4 fallback","object boundary","depth boundary","normal boundary","partial viewport","thin background hole","near field","spacing multiplier 4","spacing multiplier .25","empty viewport"};
-    std::array<int,cases> expected{64,16,4,4,22,22,22,-1,-1,64,4,64,0};
+    const char* names[]={"LOD disabled","2x2 flat","4x4 flat","4x4 fallback","object boundary","depth boundary","normal boundary","partial viewport","thin background hole","near field","spacing multiplier 4","spacing multiplier .25","empty viewport","normal-mapped supported SH","normal-mapped fallback"};
+    std::array<int,cases> expected{64,16,4,4,22,22,22,-1,-1,64,4,64,0,4,36};
     for(int test=0;test<cases;++test){auto* c=counts+test*80;int width=test==7?7:8,height=test==7?5:8;int visible=test==12?0:width*height-(test==8?1:0);
         require(c[0]==uint32_t(visible),"visible count mismatch");if(expected[test]>=0)require(c[68]==uint32_t(expected[test]),"evaluation count mismatch");
-        require(c[68]+c[70]+c[71]==c[0],"shared/evaluation accounting mismatch");require(c[69]==(test==3?4u:0u),"fallback executed per pixel instead of per representative");require(c[1]==(test==3?64u:0u),"fallback coverage mismatch");
+        require(c[68]+c[70]+c[71]==c[0],"shared/evaluation accounting mismatch");require(c[69]==(test==3?4u:test==14?36u:0u),"fallback executed per pixel instead of per representative");require(c[1]==(test==3||test==14?64u:0u),"fallback coverage mismatch");
         for(int y=0;y<height;++y)for(int x=0;x<width;++x){auto* value=values+(test*3*64+y*8+x)*4;
             require(std::isfinite(value[0])&&std::isfinite(value[1])&&std::isfinite(value[2]),"nonfinite output");require(value[3]==float(y*8+x),"per-pixel direct visibility was overwritten");
             if(test==12||(test==8&&x==1&&y==1))continue;

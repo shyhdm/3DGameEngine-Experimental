@@ -63,11 +63,11 @@ vec4 inputAt(ivec2 p,int layer){
     if(scenario()==5&&p.x==3)depth+=1.0;
     vec3 n=scenario()==6&&p.x==3?vec3(1,0,0):vec3(0,0,1);
     if(layer==0)return vec4(vec2(p)*.01,depth,valid?1:0);
-    if(layer==1)return vec4(n,.5);
+    if(layer==1)return vec4((scenario()==13||scenario()==14)&&(p.x%2==0)?vec3(1,0,0):n,.5);
     if(layer==2)return vec4(n,scenario()==4&&p.x==3?17:1);
     return vec4(0,0,0,float(p.x+p.y*8));
 }
-vec3 rcIrradiance(vec3 position,vec3 normal,bool first,out float support){support=scenario()==3?0:1;return position;}
+vec3 rcIrradiance(vec3 position,vec3 normal,bool first,out float support){support=scenario()==3||scenario()==14?0:1;return position;}
 vec3 rcFallback(ivec2 p,int bounces){return inputAt(p,0).xyz;}
 void rcTestStore(int ignored,ivec3 address,vec4 value){int layer=address.z==4?0:address.z==6?1:2;results[(scenario()*3+layer)*64+address.y*8+address.x]=value;}
 #define imageStore rcTestStore
@@ -112,7 +112,7 @@ for name,body in [('args',args),('trace',trace),('integrate',integrate+'\natomic
 cpp=(repo/'Tools/RadianceCascadeLodTest.cpp').read_text(encoding='utf-8')
 cpp=cpp.replace('require(argc==2,"shader path required");','require(argc==4,"three shader paths required");')
 cpp=cpp.replace('info.usage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;', 'info.usage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;')
-cpp=cpp.replace('constexpr int cases=13;auto output=allocate(cases*3*64*4*sizeof(float));auto stats=allocate(cases*80*sizeof(uint32_t));','''std::array<uint32_t,7> countsInput{1025,17,1,0,2,3,3};
+cpp=cpp.replace('constexpr int cases=15;auto output=allocate(cases*3*64*4*sizeof(float));auto stats=allocate(cases*80*sizeof(uint32_t));','''std::array<uint32_t,7> countsInput{1025,17,1,0,2,3,3};
     uint32_t totalDirections=0,totalSlots=0;std::array<uint32_t,7> offsets{},slotOffsets{};
     for(int level=0;level<7;++level){offsets[level]=totalDirections;slotOffsets[level]=totalSlots;uint32_t slots=std::max(1u,countsInput[level]*2),side=8u<<level;totalDirections+=slots*side*side;totalSlots+=slots;}
     auto output=allocate(VkDeviceSize(totalDirections)*16);auto stats=allocate(VkDeviceSize(256+totalSlots)*4);

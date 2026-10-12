@@ -207,7 +207,9 @@ int rcResolveRate(vec3 position){
     if(dataFloat(93).w<=0.0)return 1;
     // Scene-relative near range, scaled by the same user-controlled spacing
     // as the world grid. Doubling spacing can move a region from 1x to 2x to 4x.
-    float nearRange=max(max(max(rcExtent().x,rcExtent().y),rcExtent().z)*.25,.001);
+    // The longest hall dimension must not keep the whole room in the near
+    // tier. Use its narrowest dimension; preserve a half-unit near field.
+    float nearRange=max(min(min(rcExtent().x,rcExtent().y),rcExtent().z)*.25,.5);
     float budget=length(position-eye.xyz)/nearRange*(dataFloat(94).w/64.0);
     return budget>=4.0?4:budget>=2.0?2:1;
 }
@@ -218,7 +220,7 @@ bool rcUniformBlock(ivec2 corner,int size){
     float tolerance=max(.0002,length(position.xyz-eye.xyz)/max(dataFloat(93).w,1.0)*.35);
     for(int y=0;y<size;++y)for(int x=0;x<size;++x){int other=(corner.y+y)*8+corner.x+x;
         if(rcPositions[other].a<=0.0||rcRates[other]<uint(size)||rcFaces[other].w!=face.w)return false;
-        if(dot(rcNormals[other].xyz,normal.xyz)<.995||abs(rcNormals[other].w-normal.w)>.02||dot(rcFaces[other].xyz,face.xyz)<.999)return false;
+        if(dot(rcFaces[other].xyz,face.xyz)<.999)return false;
         vec3 delta=rcPositions[other].xyz-position.xyz;
         if(abs(dot(face.xyz,delta))>tolerance||abs(dot(rcFaces[other].xyz,delta))>tolerance)return false;
     }
@@ -367,21 +369,34 @@ void main(){
     // Only the representative traces visibility or fallback paths. All lanes,
     // including partial viewport groups, must participate in the barriers.
     if(owner==lane){
-        if(position.a>0.0){value=rcIrradiance(position.xyz,SafeNormalize(rcFaces[lane].xyz),false,probeSupport);if(probeSupport<.0001){fallback=1.0;value=rcFallback(pixel,material.y>0.0?2:1);}}
+        if(position.a>0.0){value=rcIrradiance(position.xyz,SafeNormalize(rcFaces[lane].xyz),false,probeSupport);if(probeSupport<.0001)fallback=1.0;}
         if(any(isnan(value))||any(isinf(value)))value=vec3(0);
         rcResults[lane]=vec4(value,probeSupport);rcFallbacks[lane]=uint(fallback);
     }
     barrier();
     value=rcResults[owner].rgb;probeSupport=rcResults[owner].a;fallback=float(rcFallbacks[owner]);
+    // Supported SH reconstruction depends on geometric normals, not material
+    // roughness or normal maps. Fallback paths do use those shading guides.
+    bool ownFallback=owner!=lane&&fallback>.5&&position.a>0.0&&
+        (dot(rcNormals[lane].xyz,rcNormals[owner].xyz)<.995||abs(rcNormals[lane].w-rcNormals[owner].w)>.02);
+    bool evaluated=owner==lane||ownFallback;
+    // Keep one fallback call site to avoid duplicating the large tracing path.
+    if(evaluated&&position.a>0.0&&fallback>.5){
+        value=rcFallback(pixel,material.y>0.0?2:1);
+        if(any(isnan(value))||any(isinf(value)))value=vec3(0);
+        if(owner==lane)rcResults[lane]=vec4(value,probeSupport);
+    }
+    barrier();
+    if(!ownFallback)value=rcResults[owner].rgb;
     if(validPixel){imageStore(surfaces,ivec3(pixel,4),vec4(max(value,vec3(0)),visibility));imageStore(surfaces,ivec3(pixel,layerIndex(6)),vec4(0));imageStore(surfaces,ivec3(pixel,layerIndex(7)),vec4(0,1,fallback,probeSupport));}
     if(material.w>0.0){
         if(lane==0u){rcVisibleCount=0u;rcFallbackCount=0u;rcEvaluationCount=0u;rcFallbackEvaluationCount=0u;rcShared2Count=0u;rcShared4Count=0u;}barrier();
         if(position.a>0.0){
             atomicAdd(rcVisibleCount,1u);if(fallback>0.5)atomicAdd(rcFallbackCount,1u);
-            if(owner==lane){atomicAdd(rcEvaluationCount,1u);if(fallback>0.5)atomicAdd(rcFallbackEvaluationCount,1u);}
+            if(evaluated){atomicAdd(rcEvaluationCount,1u);if(fallback>0.5)atomicAdd(rcFallbackEvaluationCount,1u);}
             // 4x4 representatives have odd coordinates; 2x2 representatives
             // are even. Unshared pixels are excluded by checking their owner.
-            if(owner!=lane){ivec2 representative=ivec2(int(owner)%8,int(owner)/8);if((representative.x&1)!=0)atomicAdd(rcShared4Count,1u);else atomicAdd(rcShared2Count,1u);}
+            if(!evaluated){ivec2 representative=ivec2(int(owner)%8,int(owner)/8);if((representative.x&1)!=0)atomicAdd(rcShared4Count,1u);else atomicAdd(rcShared2Count,1u);}
         }barrier();
         if(lane==0u){
             atomicAdd(sparseWords[rcStatsOffset()],rcVisibleCount);atomicAdd(sparseWords[rcStatsOffset()+1],rcFallbackCount);
