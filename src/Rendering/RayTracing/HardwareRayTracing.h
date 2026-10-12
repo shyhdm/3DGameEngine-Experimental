@@ -120,7 +120,7 @@ public:
         }
 
     }
-    void SetTextures(const std::vector<glm::uvec4>& texels){Wait();if(texels.size()*sizeof(glm::uvec4)>storageLimit_)throw std::runtime_error("Ray textures exceed Vulkan storage limits");Release(textureData_);textureData_=Allocate(texels.size()*sizeof(glm::uvec4),VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,true);std::memcpy(textureData_.mapped,texels.data(),static_cast<size_t>(textureData_.size));}
+    void SetTextures(const std::vector<glm::uvec4>& texels){Wait();if(texels.size()*sizeof(glm::uvec4)>storageLimit_)throw std::runtime_error("Ray textures exceed Vulkan storage limits");const auto bytes=texels.size()*sizeof(glm::uvec4);if(textureData_.size<bytes){Release(textureData_);textureData_=Allocate(bytes,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,true);}std::memcpy(textureData_.mapped,texels.data(),bytes);}
     void SetTextureRange(std::size_t offset,const glm::uvec4* data,std::size_t count){Wait();if(!textureData_.mapped||offset>textureData_.size/sizeof(glm::uvec4)||count>textureData_.size/sizeof(glm::uvec4)-offset)throw std::runtime_error("Ray texture update exceeds allocated range");std::memcpy(static_cast<glm::uvec4*>(textureData_.mapped)+offset,data,count*sizeof(glm::uvec4));}
     void SetTextureHeader(const glm::uvec4* data,std::size_t count){Wait();if(textureData_.mapped&&count*sizeof(glm::uvec4)<=textureData_.size)std::memcpy(textureData_.mapped,data,count*sizeof(glm::uvec4));}
     // Vulkan pipeline compilation does not need the OpenGL context. Keep the

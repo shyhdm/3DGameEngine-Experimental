@@ -165,17 +165,17 @@ public:
         hardwareGeometryDirty_|=geometryDirty_;
 #endif
         if(texturesDirty_){uploadTextures();texturesDirty_=false;}
-        else {gl::BindBuffer(0x8C2A,buffers_[4]);gl::BufferSubData(0x8C2A,0,(environmentDirty_?environmentTexels_:96)*sizeof(glm::uvec4),texels_.data());if(samplingEnvironmentDirty_)gl::BufferSubData(0x8C2A,samplingOffset_*sizeof(glm::uvec4),1536*sizeof(glm::uvec4),texels_.data()+samplingOffset_);}
+        else {gl::BindBuffer(0x8C2A,buffers_[4]);gl::BufferSubData(0x8C2A,0,(environmentDirty_?environmentTexels_:96)*sizeof(glm::uvec4),texels_.data());if(samplingTableDirty_||samplingEnvironmentDirty_)gl::BufferSubData(0x8C2A,samplingOffset_*sizeof(glm::uvec4),(samplingTableDirty_?samplingCapacity_:1536)*sizeof(glm::uvec4),texels_.data()+samplingOffset_);}
         GLuint image=0;
 #if defined(ENGINE_VULKAN_RT)
         if(hardwareSelected_&&hardware_)try{
             if(hardwareTexturesDirty_){hardware_->SetTextures(texels_);hardwareTexturesDirty_=false;}
-            else {hardware_->SetTextureHeader(texels_.data(),96);if(environmentDirty_)hardware_->SetTextureRange(0,texels_.data(),environmentTexels_);if(samplingEnvironmentDirty_)hardware_->SetTextureRange(samplingOffset_,texels_.data()+samplingOffset_,1536);}
+            else {hardware_->SetTextureHeader(texels_.data(),96);if(environmentDirty_)hardware_->SetTextureRange(0,texels_.data(),environmentTexels_);if(samplingTableDirty_||samplingEnvironmentDirty_)hardware_->SetTextureRange(samplingOffset_,texels_.data()+samplingOffset_,samplingTableDirty_?samplingCapacity_:1536);}
             if(hardwareGeometryDirty_){hardware_->SetGeometry(triangles_,ranges_,hardwareChangedRoots_);hardwareGeometryDirty_=false;hardwareChangedRoots_.clear();}
             image=hardware_->Inputs(width,height,softShadows_,next.screenProbeGI,next.radianceCascades,next.cascadeCount);
         }catch(const std::exception& e){std::cerr<<"Ray query fallback: "<<e.what()<<'\n';hardwareError_=e.what();hardware_.reset();hardwareSelected_=false;reflectionAllocated_=false;image_=0;}
 #endif
-        environmentDirty_=samplingEnvironmentDirty_=false;geometryDirty_=false;diagnostics_.prepared(prepareBegin);
+        environmentDirty_=samplingEnvironmentDirty_=samplingTableDirty_=false;geometryDirty_=false;diagnostics_.prepared(prepareBegin);
         if(!image){updateSoftwareInstances();if(!softwareImage_)glGenTextures(1,&softwareImage_);image=softwareImage_;gl::ActiveTexture(gl::Texture0+31);glBindTexture(0x8C1A,image);
             if(width!=width_||height!=height_||!softwareAllocated_||softwareLayers_!=(next.screenProbeGI?ScreenProbeLayout(width,height,softShadows_).layers():softShadows_?15:13)){softwareLayers_=next.screenProbeGI?ScreenProbeLayout(width,height,softShadows_).layers():softShadows_?15:13;gl::TexImage3D(0x8C1A,0,0x8814,width,height,softwareLayers_,0,GL_RGBA,GL_FLOAT,nullptr);softwareAllocated_=true;}
             glTexParameteri(0x8C1A,GL_TEXTURE_MIN_FILTER,GL_NEAREST);glTexParameteri(0x8C1A,GL_TEXTURE_MAG_FILTER,GL_NEAREST);}
@@ -386,7 +386,7 @@ private:
     struct Bounds{glm::vec3 low{FLT_MAX},high{-FLT_MAX};void add(glm::vec3 p){low=glm::min(low,p);high=glm::max(high,p);}void add(const Bounds& b){add(b.low);add(b.high);}};
     struct InstanceCache {glm::mat4 matrix{1};glm::vec2 classic{0};int root=-1;Bounds local,world;};
     using Triangle=std::array<glm::vec4,16>;
-    struct Geometry{std::uint64_t revision=0,pose=0;glm::vec3 color{0};float metal=-1,rough=-1;MaterialSettings material;std::vector<Triangle> triangles;std::vector<glm::vec4> nodes,packed;Bounds bounds;int root=0;};
+    struct Geometry{std::uint64_t revision=0,pose=0;glm::vec3 color{0};float metal=-1,rough=-1;MaterialSettings material;std::vector<Triangle> triangles;std::vector<glm::vec4> nodes,packed;std::vector<uint32_t> emissiveTriangles;Bounds bounds;int root=0;};
     struct State{
         GLint drawFramebuffer=0,readFramebuffer=0,viewport[4]{},scissorBox[4]{},program=0,vao=0,active=0,arrayBuffer=0,cullMode=0,front=0,depthFunc=0;
         GLint textures[10][2]{},samplers[10]{},array31=0,texture31=0,sampler31=0;
@@ -406,7 +406,7 @@ private:
     }
     void upload(int slot,const std::vector<glm::vec4>& data){GLint maximum=0;glGetIntegerv(0x8C2B,&maximum);if(data.size()>static_cast<std::size_t>(maximum))throw std::runtime_error("Ray geometry exceeds OpenGL texture buffer limits");gl::BindBuffer(0x8C2A,buffers_[slot]);gl::BufferData(0x8C2A,static_cast<std::ptrdiff_t>(data.size()*sizeof(glm::vec4)),data.data(),0x88E8);gl::ActiveTexture(gl::Texture0+slot);glBindTexture(0x8C2A,bufferTextures_[slot]);gl::TexBuffer(0x8C2A,0x8814,buffers_[slot]);}
     void resetMaterialCache(){
-        texels_.resize(environmentTexels_);samplingOffset_=samplingCapacity_=0;textureOffsets_.clear();materials_.clear();texturesDirty_=true;
+        texels_.resize(environmentTexels_);samplingOffset_=samplingCapacity_=0;samplingTableDirty_=false;textureOffsets_.clear();materials_.clear();texturesDirty_=true;
         geometry_.clear();nodes_.clear();triangles_.clear();ranges_.clear();instanceCache_.clear();instances_.clear();top_.clear();
         geometryDirty_=softwareInstancesDirty_=true;changedRoots_.clear();resetHistory();
 #if defined(ENGINE_VULKAN_RT)
@@ -454,6 +454,15 @@ private:
             g.nodes.clear();std::vector<Bounds> boxes;for(const auto& t:g.triangles){Bounds b;for(int j=0;j<3;++j)b.add(glm::vec3(t[j]));boxes.push_back(b);}
             std::vector<int> order(boxes.size());std::iota(order.begin(),order.end(),0);
             std::vector<glm::vec4> saved;saved.swap(triangles_);build(g.nodes,order,boxes,0,int(order.size()),false,&g.triangles);g.packed.swap(triangles_);triangles_.swap(saved);
+            // Cache emissive triangle indices with geometry/material revisions.
+            // Rigid motion only changes their world-space area and centroid.
+            g.emissiveTriangles.clear();
+            for(uint32_t triangle=0;triangle<g.packed.size()/16;++triangle){
+                const int material=int(g.packed[triangle*16+9].w);
+                const auto emission=glm::uintBitsToFloat(texels_[material+11]);
+                const double power=double(glm::dot(glm::vec3(emission),glm::vec3(.2126f,.7152f,.0722f)));
+                if(std::isfinite(power)&&power>0)g.emissiveTriangles.push_back(triangle);
+            }
             std::vector<Triangle>().swap(g.triangles);
 
         }
@@ -564,7 +573,7 @@ private:
         if(keepDenoiser)lightingRefreshFrames_=8;
     }
     bool neeGiActive_=false;
-    std::size_t samplingOffset_=0,samplingCapacity_=0;
+    std::size_t samplingOffset_=0,samplingCapacity_=0;bool samplingTableDirty_=false;
     void updateLightSampling(){
         if(environmentDirty_&&samplingOffset_&&!sceneChanged_&&!geometryDirty_&&!texturesDirty_){
             const int environment=int(texels_[0].z);int envSize=int(texels_[environment].x),envBase=environment+1;while(envSize>16){envBase+=envSize*envSize*6;envSize/=2;}
@@ -590,7 +599,11 @@ private:
             for(std::size_t i=0;i<instances_.size()/10;++i){
                 const auto range=ranges_.at(int(instances_[i*10+4].w));if(!range.second)continue;
                 glm::mat4 model(instances_[i*10+5],instances_[i*10+6],instances_[i*10+7],instances_[i*10+8]);
-                for(uint32_t j=range.first;j<range.first+range.second;++j){
+                const int root=int(instances_[i*10+4].w);
+                const auto geometry=std::find_if(geometry_.begin(),geometry_.end(),[root](const auto& pair){return pair.second.root==root;});
+                if(geometry==geometry_.end())throw std::logic_error("Missing emissive sampling geometry");
+                for(const uint32_t localTriangle:geometry->second.emissiveTriangles){
+                    const uint32_t j=range.first+localTriangle;
                     const int m=int(triangles_[j*16+9].w);const auto emission=glm::uintBitsToFloat(texels_[m+11]);
                     double power=std::max(double(glm::dot(glm::vec3(emission),glm::vec3(.2126f,.7152f,.0722f))),0.);if(!std::isfinite(power)||power<=0)continue;
                     auto a=glm::vec3(model*glm::vec4(glm::vec3(triangles_[j*16]),1));auto b=glm::vec3(model*glm::vec4(glm::vec3(triangles_[j*16+1]),1));auto c=glm::vec3(model*glm::vec4(glm::vec3(triangles_[j*16+2]),1));
@@ -602,11 +615,11 @@ private:
             sum=0;previous=0;for(std::size_t i=0;i<emitterWeights.size();++i){sum+=emitterWeights[i];float cdf=i+1==emitterWeights.size()?1.f:float(sum/emitterSum);payload[1537+i].z=cdf;payload[1537+i].w=cdf-previous;previous=cdf;}
             if(payload.size()>samplingCapacity_){
                 samplingCapacity_=std::bit_ceil(payload.size());if(texels_.size()+samplingCapacity_>16777216)throw std::runtime_error("Active light sampling table exceeds addressing limits");
-                samplingOffset_=texels_.size();texels_.resize(texels_.size()+samplingCapacity_);
+                samplingOffset_=texels_.size();texels_.resize(texels_.size()+samplingCapacity_);texturesDirty_=true;
             }
             for(std::size_t i=0;i<payload.size();++i)texels_[samplingOffset_+i]=glm::floatBitsToUint(payload[i]);
             texels_[1].z=uint32_t(samplingOffset_+1537);texels_[1].w=uint32_t(emitterWeights.size());
-            environmentSamplingAverage_=float(envSum/(64*4*3.141592653589793));texturesDirty_=true;
+            environmentSamplingAverage_=float(envSum/(64*4*3.141592653589793));samplingTableDirty_=true;
         }
         auto control=glm::uintBitsToFloat(texels_[3]);control.y=float(samplingOffset_);control.z=environmentSamplingAverage_;control.w=1;texels_[3]=glm::floatBitsToUint(control);
     }

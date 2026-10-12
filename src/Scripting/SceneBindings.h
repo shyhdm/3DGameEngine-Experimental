@@ -22,6 +22,7 @@ public:
         bind(L,"camera",guarded<camera>);
         bind(L,"light",guarded<light>);
         bind(L,"create_camera",guarded<createCamera,true>);
+        bind(L,"create_box_collider",guarded<createBoxCollider,true>);
         bind(L,"create_light",guarded<createLight,true>);
         bind(L,"create_point_light",guarded<createPointLight,true>);
         bind(L,"create_spot_light",guarded<createSpotLight,true>);
@@ -148,6 +149,20 @@ private:
         auto* active=scene(L).light();
         for(const auto& value:scene(L).objects())if(active&&value->light.get()==active)return identifier(L,value.get());
         return identifier(L,nullptr);
+    }
+    // Static physics-only boxes do not add visible geometry or ray occluders.
+    static int createBoxCollider(lua_State* L){
+        const char* name=luaL_checkstring(L,1);
+        auto* world=scene(L).editorPhysicsWorld();
+        if(!world)throw std::runtime_error("Scene has no physics world");
+        RigidBodyDesc desc;desc.position=vector(L,2);desc.size=vector(L,5);
+        if(!std::isfinite(desc.size.x)||!std::isfinite(desc.size.y)||!std::isfinite(desc.size.z)||
+            glm::any(glm::lessThanEqual(desc.size,glm::vec3(0)))||glm::any(glm::greaterThan(desc.size,glm::vec3(1000))))
+            throw std::invalid_argument("Collider size must be finite and between 0 and 1000");
+        desc.shape=BodyShape::Box;desc.isStatic=true;desc.primitiveCollision=true;
+        auto value=std::make_unique<Object>(name);
+        value->body=std::make_unique<RigidBody>(*world,desc);
+        return identifier(L,&scene(L).addObject(std::move(value)));
     }
     static int createCamera(lua_State* L){
         const char* name=luaL_optstring(L,1,"Camera");auto value=std::make_unique<Object>(name);

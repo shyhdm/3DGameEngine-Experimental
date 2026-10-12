@@ -15,6 +15,20 @@ function on_start()
         emissiveStrength = 0,
     }))
 
+    -- 外围碰撞墙与地面边界重叠；仅参与物理，不新增可见墙体。
+    local center_x, center_z = -0.5053, -0.2811
+    local width, depth = 21.8457, 9.7468
+    local thickness, height = 0.3, 8
+    local wall_y = floor_y + height * 0.5 - 0.15
+    assert(scene.create_box_collider("城堡·西墙碰撞盒",
+        center_x - width * 0.5, wall_y, center_z, thickness, height, depth + thickness))
+    assert(scene.create_box_collider("城堡·东墙碰撞盒",
+        center_x + width * 0.5, wall_y, center_z, thickness, height, depth + thickness))
+    assert(scene.create_box_collider("城堡·北墙碰撞盒",
+        center_x, wall_y, center_z - depth * 0.5, width + thickness, height, thickness))
+    assert(scene.create_box_collider("城堡·南墙碰撞盒",
+        center_x, wall_y, center_z + depth * 0.5, width + thickness, height, thickness))
+
     local emitter = assert(scene.spawn("Cube", 0, floor_y + 0.5, 0, 1, true))
     assert(scene.set_name(emitter, "城堡·红色自发光正方体"))
     assert(scene.set_static(emitter, false))
