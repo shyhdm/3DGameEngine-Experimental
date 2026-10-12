@@ -17,7 +17,7 @@ public:
         auto prefabPath=scriptPath.parent_path()/"Prefabs.lua";
         if(!scriptPath.empty()&&!std::filesystem::exists(prefabPath))prefabPath=scriptPath.parent_path().parent_path()/"Prefabs.lua";
         if(scriptPath.empty()||!std::filesystem::exists(prefabPath))prefabPath=ShaderAssets::rootFromLighting(shaderPath).parent_path()/"Scripts"/"Prefabs.lua";
-        Prefab::load(prefabPath,prefabPath.parent_path().parent_path());
+        Prefab::ensureLoaded(prefabPath,prefabPath.parent_path().parent_path());
         physics_=std::make_unique<PhysicsWorld>(useGpu);settings_.useGpu=useGpu;
         ensureDefaults();
     }

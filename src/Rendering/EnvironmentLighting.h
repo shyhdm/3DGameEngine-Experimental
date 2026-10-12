@@ -44,12 +44,22 @@ public:
         if(!filter_){filter_=std::make_unique<Shader>(shaderPath);gl::GenFramebuffers(1,&filterFbo_);gl::GenVertexArrays(1,&filterVao_);}
         glEnable(0x884F);glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);glPolygonMode(GL_FRONT_AND_BACK,GL_FILL);glPixelStorei(GL_PACK_ALIGNMENT,1);
         gl::BindFramebuffer(gl::Framebuffer,filterFbo_);glDrawBuffer(0x8CE0);glReadBuffer(0x8CE0);gl::BindVertexArray(filterVao_);gl::BindSampler(0,0);glBindTexture(0x8513,source);filter_->use();filter_->setInt("sourceSky",0);
-        std::array<std::vector<glm::vec4>,3> next;
         const std::array<int,3> slots{0,1,3},sizes{32,128,64},levels{1,8,7};
-        for(int mode=0;mode<3;++mode){filter_->setInt("mode",mode);for(int level=0;level<levels[mode];++level){const int size=sizes[mode]>>level;glViewport(0,0,size,size);filter_->setFloat("roughness",levels[mode]==1?0.f:float(level)/float(levels[mode]-1));for(int face=0;face<6;++face){gl::FramebufferTexture2D(gl::Framebuffer,0x8CE0,0x8515+face,textures_[slots[mode]],level);if(gl::CheckFramebufferStatus(gl::Framebuffer)!=0x8CD5)throw std::runtime_error("Environment filter framebuffer incomplete");filter_->setInt("face",face);glDrawArrays(GL_TRIANGLES,0,3);const auto start=next[mode].size();next[mode].resize(start+size*size);glReadPixels(0,0,size,size,GL_RGBA,GL_FLOAT,next[mode].data()+start);}}}
-        filtered_=std::move(next);revision_=sky.revision();
+        for(int mode=0;mode<3;++mode){filter_->setInt("mode",mode);for(int level=0;level<levels[mode];++level){const int size=sizes[mode]>>level;glViewport(0,0,size,size);filter_->setFloat("roughness",levels[mode]==1?0.f:float(level)/float(levels[mode]-1));for(int face=0;face<6;++face){gl::FramebufferTexture2D(gl::Framebuffer,0x8CE0,0x8515+face,textures_[slots[mode]],level);if(gl::CheckFramebufferStatus(gl::Framebuffer)!=0x8CD5)throw std::runtime_error("Environment filter framebuffer incomplete");filter_->setInt("face",face);glDrawArrays(GL_TRIANGLES,0,3);}}}
+        revision_=sky.revision();
     }
-    const auto& filtered()const{return filtered_;}
+    const auto& filtered(){
+        if(filteredRevision_==revision_)return filtered_;
+        // Hardware/raster rendering uses GPU textures. Read CPU copies only
+        // when the ray texture table requests a changed environment, after all
+        // convolution draws have been queued (not once per rendered face).
+        GLint active,cube,pack,pbo;glGetIntegerv(0x84E0,&active);gl::ActiveTexture(gl::Texture0);glGetIntegerv(0x8514,&cube);glGetIntegerv(GL_PACK_ALIGNMENT,&pack);glGetIntegerv(0x88ED,&pbo);
+        struct Restore{std::function<void()> restore;~Restore(){restore();}} restore{[&]{gl::BindBuffer(0x88EB,pbo);glPixelStorei(GL_PACK_ALIGNMENT,pack);glBindTexture(0x8513,cube);gl::ActiveTexture(active);}};
+        gl::BindBuffer(0x88EB,0);glPixelStorei(GL_PACK_ALIGNMENT,1);
+        std::array<std::vector<glm::vec4>,3> next;const std::array<int,3> slots{0,1,3},sizes{32,128,64},levels{1,8,7};
+        for(int mode=0;mode<3;++mode){glBindTexture(0x8513,textures_[slots[mode]]);for(int level=0;level<levels[mode];++level){const int size=sizes[mode]>>level;for(int face=0;face<6;++face){const auto start=next[mode].size();next[mode].resize(start+size*size);glGetTexImage(0x8515+face,level,GL_RGBA,GL_FLOAT,next[mode].data()+start);}}}
+        filtered_=std::move(next);filteredRevision_=revision_;return filtered_;
+    }
     std::uint64_t revision()const{return revision_;}
     void configure(Material& material) const {
         material.set("hasEnvironmentMap",true);material.set("environmentIrradiance",7);material.set("environmentSpecular",8);material.set("environmentBrdf",9);material.set("environmentMaxLod",7.f);material.set("environmentCharlie",27);material.set("environmentCharlieLut",28);material.set("charlieMaxLod",6.f);
@@ -65,7 +75,7 @@ public:
     }
 private:
     std::array<GLuint,5> textures_{};
-    std::unique_ptr<Shader> filter_;GLuint filterFbo_=0,filterVao_=0;std::uint64_t revision_=0;std::array<std::vector<glm::vec4>,3> filtered_;
+    std::unique_ptr<Shader> filter_;GLuint filterFbo_=0,filterVao_=0;std::uint64_t revision_=0,filteredRevision_=0;std::array<std::vector<glm::vec4>,3> filtered_;
     void loadSheen(const std::filesystem::path& path) {
         std::ifstream file(path,std::ios::binary);std::array<std::uint32_t,5> header{};file.read(reinterpret_cast<char*>(header.data()),sizeof(header));
         if(!file||header[0]!=0x4c424953||header[1]!=1||header[2]!=64||header[3]!=7||header[4]!=128)throw std::runtime_error("Invalid sheen environment: "+path.string());

@@ -27,6 +27,8 @@
 #include <sstream>
 #include <thread>
 #include <atomic>
+#include <span>
+#include "Rendering/Mesh.h"
 
 namespace engine {
 class HardwareRayTracing {
@@ -41,8 +43,9 @@ class HardwareRayTracing {
         Buffer storage;
         VkDeviceAddress address = 0;
     };
-    struct Mesh { Structure structure; uint32_t first = 0; };
+    struct Mesh { Buffer vertices,skinBind,skinStaging,skinBones;bool bindPending=false,skinned=false;Structure structure; uint32_t first=0,skinTriangles=0;uint64_t skinRevision=0,skinPose=UINT64_MAX;VkDescriptorSet skinSet=VK_NULL_HANDLE; };
 public:
+    struct SkinEntry {int root;uint64_t revision,pose;std::span<const Vertex> vertices;std::span<const uint32_t> indices,order;std::span<const glm::mat4> palette;};
     struct Parameters {
         glm::mat4 inverseVP, viewProjection, previousVP, previousInverseVP;
         glm::vec4 eye, sun, previousEye;
@@ -61,11 +64,15 @@ public:
         if (device_) {
             glFinish(); vkDeviceWaitIdle(device_);
             ReleaseOutput();
-            for (auto& [key, mesh] : meshes_)Release(mesh.structure);
-            Release(top_); Release(scratch_); Release(instances_); Release(instanceData_); Release(triangles_); Release(parameters_); Release(textureData_);Release(worldCache_);Release(probeQueue_);
+            for (auto& [key, mesh] : meshes_){ReleaseMesh(mesh);}
+            Release(top_); Release(scratch_); Release(instances_); Release(instanceData_); Release(triangles_);Release(triangleStaging_); Release(parameters_); Release(textureData_);Release(textureStaging_);Release(worldCache_);Release(probeQueue_);Release(statsReadback_);
             for (auto& b : history_)Release(b);
             for (auto p : pipelines_)if (p)vkDestroyPipeline(device_, p, nullptr);
             for(auto cache:pipelineCaches_)if(cache)vkDestroyPipelineCache(device_,cache,nullptr);
+            if(skinPipeline_)vkDestroyPipeline(device_,skinPipeline_,nullptr);
+            if(skinLayout_)vkDestroyPipelineLayout(device_,skinLayout_,nullptr);
+            if(skinPool_)vkDestroyDescriptorPool(device_,skinPool_,nullptr);
+            if(skinDescriptors_)vkDestroyDescriptorSetLayout(device_,skinDescriptors_,nullptr);
             if (pipelineLayout_)vkDestroyPipelineLayout(device_, pipelineLayout_, nullptr);
             if (descriptorPool_)vkDestroyDescriptorPool(device_, descriptorPool_, nullptr);
             if (descriptorLayout_)vkDestroyDescriptorSetLayout(device_, descriptorLayout_, nullptr);
@@ -82,50 +89,80 @@ public:
     void ResetScene() {
         glFinish();Wait();
         Release(top_);
-        for(auto& [key,mesh]:meshes_)Release(mesh.structure);
+        for(auto& [key,mesh]:meshes_){ReleaseMesh(mesh);}
         meshes_.clear();geometryCache_.clear();previousSource_.clear();previousInstances_.clear();
-        Release(scratch_);Release(instances_);Release(instanceData_);Release(triangles_);Release(textureData_);
-        instanceCount_=0;topGeometryChanged_=true;cascadeCacheValid_=false;
+        Release(scratch_);Release(instances_);Release(instanceData_);Release(triangles_);Release(triangleStaging_);Release(textureData_);Release(textureStaging_);
+        textureCopies_.clear();skinUpdates_.clear();instanceCount_=0;topGeometryChanged_=true;cascadeCacheValid_=false;
         ResetTimings();
     }
     void SetGeometry(const std::vector<glm::vec4>& triangles, const std::map<int, std::pair<uint32_t, uint32_t>>& ranges,const std::vector<int>& changed) {
         Wait();
         if(triangles.size()*sizeof(glm::vec4)>storageLimit_)throw std::runtime_error("Ray geometry exceeds Vulkan storage limits");
         bool full=triangles_.size!=triangles.size()*sizeof(glm::vec4);
-        if(full){Release(triangles_);triangles_=Allocate(triangles.size()*sizeof(glm::vec4),VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,true);std::memcpy(triangles_.mapped,triangles.data(),static_cast<size_t>(triangles_.size));}
-        for(auto it=meshes_.begin();it!=meshes_.end();)if(!ranges.contains(it->first)){Release(it->second.structure);geometryCache_.erase(it->first);it=meshes_.erase(it);}else ++it;
-        for (const auto& [key, range] : ranges) {
-            if(!full && std::find(changed.begin(),changed.end(),key)==changed.end())continue;
-            if(!full)std::memcpy(static_cast<glm::vec4*>(triangles_.mapped)+range.first*16,triangles.data()+range.first*16,range.second*16*sizeof(glm::vec4));
-            std::vector<glm::vec4> packed(triangles.begin()+range.first*16,triangles.begin()+(range.first+range.second)*16);
-            auto& cached=geometryCache_[key];
-            auto& existing=meshes_[key];existing.first=range.first;
-            bool positionsChanged=cached.size()!=packed.size()||!existing.structure.handle;
-            if(!positionsChanged)for(std::size_t i=0;i<packed.size();i+=16)for(int c=0;c<3;++c)
-                if(glm::vec3(cached[i+c])!=glm::vec3(packed[i+c])){positionsChanged=true;break;}
-            if(!positionsChanged){cached=std::move(packed);continue;}
-            const bool refit=existing.structure.handle && cached.size()==packed.size();
-            cached=std::move(packed);
-            std::vector<glm::vec4> vertices;
-            vertices.reserve(size_t(range.second) * 3);
-            for (uint32_t i = 0; i < range.second; ++i)for (int c = 0; c < 3; ++c)vertices.push_back(triangles[(range.first + i) * 16 + c]);
-            Buffer vertex = Allocate(vertices.size() * sizeof(glm::vec4), VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, true);
-            std::memcpy(vertex.mapped, vertices.data(), static_cast<size_t>(vertex.size));
-            VkAccelerationStructureGeometryKHR geometry{ VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR };
-            geometry.geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR; geometry.flags = VK_GEOMETRY_OPAQUE_BIT_KHR;
-            auto& t = geometry.geometry.triangles; t.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR;
-            t.vertexFormat = VK_FORMAT_R32G32B32_SFLOAT; t.vertexData.deviceAddress = Address(vertex); t.vertexStride = sizeof(glm::vec4);
-            t.maxVertex = static_cast<uint32_t>(vertices.size() - 1); t.indexType = VK_INDEX_TYPE_NONE_KHR;
-            auto& mesh = meshes_[key]; mesh.first = range.first;
-            try { Build(mesh.structure, geometry, range.second, false, refit);topGeometryChanged_=true; }
-            catch (...) { Release(vertex); throw; }
-            Release(vertex);
+        if(full){Release(triangles_);Release(triangleStaging_);triangles_=Allocate(triangles.size()*sizeof(glm::vec4),VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT|VK_BUFFER_USAGE_TRANSFER_SRC_BIT);}
+        if(triangleStaging_.size<triangles_.size){Release(triangleStaging_);triangleStaging_=Allocate(triangles_.size,VK_BUFFER_USAGE_TRANSFER_SRC_BIT,true,true);}
+        std::vector<VkBufferCopy> copies;
+        if(full){std::memcpy(triangleStaging_.mapped,triangles.data(),static_cast<size_t>(triangles_.size));copies.push_back({0,0,triangles_.size});}
+        for(auto it=meshes_.begin();it!=meshes_.end();)if(!ranges.contains(it->first)){ReleaseMesh(it->second);geometryCache_.erase(it->first);it=meshes_.erase(it);}else ++it;
+        struct PendingBuild {Mesh* mesh;VkAccelerationStructureGeometryKHR geometry;uint32_t count;bool refit;};
+        std::vector<PendingBuild> builds;VkDeviceSize requiredScratch=0;
+        for(const auto& [key,range]:ranges){
+            if(!full&&std::find(changed.begin(),changed.end(),key)==changed.end())continue;
+            if(!full){const auto offset=VkDeviceSize(range.first)*16*sizeof(glm::vec4),bytes=VkDeviceSize(range.second)*16*sizeof(glm::vec4);std::memcpy(static_cast<char*>(triangleStaging_.mapped)+offset,triangles.data()+range.first*16,bytes);copies.push_back({offset,offset,bytes});}
+            auto& cached=geometryCache_[key];auto& mesh=meshes_[key];mesh.skinPose=UINT64_MAX;mesh.first=range.first;
+            const auto vertexCount=std::size_t(range.second)*3;
+            bool positionsChanged=cached.size()!=vertexCount||!mesh.structure.handle||(!mesh.vertices.mapped&&mesh.skinSet);
+            if(!positionsChanged)for(std::size_t i=0;i<range.second&&!positionsChanged;++i)for(int c=0;c<3;++c)
+                if(glm::vec3(cached[i*3+c])!=glm::vec3(triangles[(range.first+i)*16+c])){positionsChanged=true;break;}
+            if(!positionsChanged)continue;
+            const bool refit=mesh.structure.handle&&cached.size()==vertexCount;cached.resize(vertexCount);
+            for(std::size_t i=0;i<range.second;++i)for(int c=0;c<3;++c)cached[i*3+c]=triangles[(range.first+i)*16+c];
+            const auto bytes=vertexCount*sizeof(glm::vec4);
+            if(mesh.vertices.size<bytes||!mesh.vertices.mapped){Release(mesh.vertices);mesh.vertices=Allocate(bytes,VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR|VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT|VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,true);}
+            std::memcpy(mesh.vertices.mapped,cached.data(),bytes);
+            VkAccelerationStructureGeometryKHR geometry{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR};geometry.geometryType=VK_GEOMETRY_TYPE_TRIANGLES_KHR;geometry.flags=VK_GEOMETRY_OPAQUE_BIT_KHR;
+            auto& t=geometry.geometry.triangles;t.sType=VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR;t.vertexFormat=VK_FORMAT_R32G32B32_SFLOAT;t.vertexData.deviceAddress=Address(mesh.vertices);t.vertexStride=sizeof(glm::vec4);t.maxVertex=uint32_t(vertexCount-1);t.indexType=VK_INDEX_TYPE_NONE_KHR;
+            VkAccelerationStructureBuildGeometryInfoKHR info{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR};info.type=VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;info.flags=VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR|VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR;info.geometryCount=1;info.pGeometries=&geometry;
+            VkAccelerationStructureBuildSizesInfoKHR sizes{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR};getSizes_(device_,VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR,&info,&range.second,&sizes);
+            requiredScratch=std::max(requiredScratch,std::max(sizes.buildScratchSize,sizes.updateScratchSize)+scratchAlignment_);
+            builds.push_back({&mesh,geometry,range.second,refit});
         }
-
+        // Reserve scratch before recording so no recorded build references freed memory.
+        if(!builds.empty()||!copies.empty()){
+            if(scratch_.size<requiredScratch){Release(scratch_);scratch_=Allocate(requiredScratch,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT);}
+            Begin();if(!copies.empty()){Load<PFN_vkCmdCopyBuffer>("vkCmdCopyBuffer")(command_,triangleStaging_.handle,triangles_.handle,uint32_t(copies.size()),copies.data());Barrier(VK_PIPELINE_STAGE_TRANSFER_BIT,VK_ACCESS_TRANSFER_WRITE_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);}
+            for(const auto& item:builds)Build(item.mesh->structure,item.geometry,item.count,false,item.refit,true);Finish();topGeometryChanged_|=!builds.empty();
+        }
     }
-    void SetTextures(const std::vector<glm::uvec4>& texels){Wait();if(texels.size()*sizeof(glm::uvec4)>storageLimit_)throw std::runtime_error("Ray textures exceed Vulkan storage limits");const auto bytes=texels.size()*sizeof(glm::uvec4);if(textureData_.size<bytes){Release(textureData_);textureData_=Allocate(bytes,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,true);}std::memcpy(textureData_.mapped,texels.data(),bytes);}
-    void SetTextureRange(std::size_t offset,const glm::uvec4* data,std::size_t count){Wait();if(!textureData_.mapped||offset>textureData_.size/sizeof(glm::uvec4)||count>textureData_.size/sizeof(glm::uvec4)-offset)throw std::runtime_error("Ray texture update exceeds allocated range");std::memcpy(static_cast<glm::uvec4*>(textureData_.mapped)+offset,data,count*sizeof(glm::uvec4));}
-    void SetTextureHeader(const glm::uvec4* data,std::size_t count){Wait();if(textureData_.mapped&&count*sizeof(glm::uvec4)<=textureData_.size)std::memcpy(textureData_.mapped,data,count*sizeof(glm::uvec4));}
+    void SetSkinning(const std::vector<SkinEntry>& entries){
+        Wait();skinUpdates_.clear();for(auto& [root,mesh]:meshes_)mesh.skinned=false;if(entries.empty())return;EnsureSkinPipeline();
+        for(const auto& entry:entries){auto& mesh=meshes_.at(entry.root);mesh.skinned=true;const uint32_t count=uint32_t(entry.order.size());
+            const bool bindChanged=mesh.skinRevision!=entry.revision||mesh.skinTriangles!=count;
+            const auto bytes=std::size_t(count)*3*4*sizeof(glm::vec4);
+            if(mesh.skinBind.size<bytes){Release(mesh.skinBind);mesh.skinBind=Allocate(bytes,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT);}
+            if(bindChanged){if(mesh.skinStaging.size<bytes){Release(mesh.skinStaging);mesh.skinStaging=Allocate(bytes,VK_BUFFER_USAGE_TRANSFER_SRC_BIT,true,true);}mesh.bindPending=true;auto* data=static_cast<glm::vec4*>(mesh.skinStaging.mapped);for(std::size_t t=0;t<count;++t)for(int c=0;c<3;++c){const auto i=entry.order[t]*3+c;const auto& v=entry.vertices[entry.indices.empty()?i:entry.indices[i]];const auto dst=(t*3+c)*4;data[dst]=glm::vec4(v.position,1);data[dst+1]=glm::vec4(v.normal,0);data[dst+2]=v.joints;data[dst+3]=v.weights;}mesh.skinRevision=entry.revision;mesh.skinTriangles=count;}
+            if(mesh.vertices.mapped){Release(mesh.vertices);mesh.vertices=Allocate(std::size_t(count)*3*sizeof(glm::vec4),VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR|VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT|VK_BUFFER_USAGE_TRANSFER_SRC_BIT);mesh.skinPose=UINT64_MAX;}
+            const auto paletteBytes=entry.palette.size_bytes();
+            if(mesh.skinBones.size<paletteBytes){Release(mesh.skinBones);mesh.skinBones=Allocate(paletteBytes,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,true);}
+            if(!mesh.skinSet){VkDescriptorSetAllocateInfo allocate{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};allocate.descriptorPool=skinPool_;allocate.descriptorSetCount=1;allocate.pSetLayouts=&skinDescriptors_;Check(vkAllocateDescriptorSets(device_,&allocate,&mesh.skinSet),"allocate skin descriptor");}
+            if(bindChanged||mesh.skinPose!=entry.pose){std::memcpy(mesh.skinBones.mapped,entry.palette.data(),paletteBytes);mesh.skinPose=entry.pose;skinUpdates_.push_back({entry.root,uint32_t(entry.palette.size())});}
+            std::array<VkDescriptorBufferInfo,4> buffers{{{mesh.skinBind.handle,0,bytes},{mesh.skinBones.handle,0,paletteBytes},{mesh.vertices.handle,0,mesh.vertices.size},{triangles_.handle,0,triangles_.size}}};std::array<VkWriteDescriptorSet,4> writes{};
+            for(uint32_t i=0;i<4;++i){auto& write=writes[i];write.sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;write.dstSet=mesh.skinSet;write.dstBinding=i;write.descriptorCount=1;write.descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;write.pBufferInfo=&buffers[i];}vkUpdateDescriptorSets(device_,4,writes.data(),0,nullptr);
+            VkAccelerationStructureGeometryKHR geometry=SkinGeometry(mesh);ReserveScratch(geometry,count,false);
+        }
+        if(!skinUpdates_.empty())topGeometryChanged_=true;
+    }
+    void SetTextures(const std::vector<glm::uvec4>& texels){
+        Wait();const auto bytes=texels.size()*sizeof(glm::uvec4);if(bytes>storageLimit_)throw std::runtime_error("Ray textures exceed Vulkan storage limits");
+        if(textureData_.size<bytes){Release(textureData_);textureData_=Allocate(bytes,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT);}
+        if(textureStaging_.size<textureData_.size){Release(textureStaging_);textureStaging_=Allocate(textureData_.size,VK_BUFFER_USAGE_TRANSFER_SRC_BIT,true,true);}
+        std::memcpy(textureStaging_.mapped,texels.data(),bytes);textureCopies_.clear();textureCopies_.push_back({0,0,bytes});
+    }
+    void SetTextureRange(std::size_t offset,const glm::uvec4* data,std::size_t count){
+        Wait();if(!textureStaging_.mapped||offset>textureData_.size/sizeof(glm::uvec4)||count>textureData_.size/sizeof(glm::uvec4)-offset)throw std::runtime_error("Ray texture update exceeds allocated range");
+        const auto byteOffset=offset*sizeof(glm::uvec4),bytes=count*sizeof(glm::uvec4);std::memcpy(static_cast<char*>(textureStaging_.mapped)+byteOffset,data,bytes);if(bytes)textureCopies_.push_back({byteOffset,byteOffset,bytes});
+    }
+    void SetTextureHeader(const glm::uvec4* data,std::size_t count){if(textureStaging_.mapped&&count*sizeof(glm::uvec4)<=textureData_.size)SetTextureRange(0,data,count);}
     // Vulkan pipeline compilation does not need the OpenGL context. Keep the
     // editor responsive while the driver prepares a newly used material path.
     bool Prepare(bool basic,bool transmission,bool classic,bool soft,bool probes=false,bool queue=false,bool cascades=false,bool twoBounce=false,bool spatialLod=false,bool worldCache=true){
@@ -201,11 +238,26 @@ public:
             parameters.dimensions.z+int(parameters.eye.w>0)*2+int(parameters.material.x)*4+int(parameters.material.y>0)*8,
             parameters.dimensions.w+parameters.timing.w*2+int(parameters.material.x==1&&parameters.material.z>0)*4);
         if(timingConfig!=timingConfig_){ResetTimings();timingConfig_=timingConfig;}
+        if(!skinUpdates_.empty())ReserveScratch(geometry,count,true);
         Begin();
         timingUsed_.fill(false);
         if(timingEnabled_&&queryPool_)resetQueries_(command_,queryPool_,0,TimingCount*2);
         Barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_WRITE_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
         Stamp(Total,false);
+        if(!textureCopies_.empty()){
+            // Ranges can overlap (header, environment and material edits). Copy
+            // them in order with transfer dependencies, using the final staging values.
+            const auto copy=Load<PFN_vkCmdCopyBuffer>("vkCmdCopyBuffer");for(const auto& range:textureCopies_){copy(command_,textureStaging_.handle,textureData_.handle,1,&range);Barrier(VK_PIPELINE_STAGE_TRANSFER_BIT,VK_ACCESS_TRANSFER_WRITE_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_ACCESS_TRANSFER_WRITE_BIT);}
+            Barrier(VK_PIPELINE_STAGE_TRANSFER_BIT,VK_ACCESS_TRANSFER_WRITE_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_READ_BIT);textureCopies_.clear();
+        }
+        if(!skinUpdates_.empty()){
+            for(const auto& [root,joints]:skinUpdates_){auto& mesh=meshes_.at(root);if(mesh.bindPending){VkBufferCopy copy{0,0,std::size_t(mesh.skinTriangles)*3*4*sizeof(glm::vec4)};Load<PFN_vkCmdCopyBuffer>("vkCmdCopyBuffer")(command_,mesh.skinStaging.handle,mesh.skinBind.handle,1,&copy);mesh.bindPending=false;}}
+            Barrier(VK_PIPELINE_STAGE_TRANSFER_BIT,VK_ACCESS_TRANSFER_WRITE_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_READ_BIT);
+            vkCmdBindPipeline(command_,VK_PIPELINE_BIND_POINT_COMPUTE,skinPipeline_);
+            for(const auto& [root,joints]:skinUpdates_){auto& mesh=meshes_.at(root);vkCmdBindDescriptorSets(command_,VK_PIPELINE_BIND_POINT_COMPUTE,skinLayout_,0,1,&mesh.skinSet,0,nullptr);std::array<uint32_t,4> config{mesh.first,mesh.skinTriangles*3,joints,0};pushConstants_(command_,skinLayout_,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(config),config.data());vkCmdDispatch(command_,(config[1]+63)/64,1,1);}
+            Barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_WRITE_BIT,VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR|VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR|VK_ACCESS_SHADER_READ_BIT);
+            for(const auto& [root,joints]:skinUpdates_){auto& mesh=meshes_.at(root);auto geometry=SkinGeometry(mesh);Build(mesh.structure,geometry,mesh.skinTriangles,false,true,true);}skinUpdates_.clear();
+        }
         Stamp(Top,false);
         if(rebuildTop){Build(top_, geometry, count, true, update, true);
             previousInstances_.assign(descriptions,descriptions+count);topGeometryChanged_=false;}
@@ -333,7 +385,12 @@ public:
         vkCmdPipelineBarrier(command_, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr, 1, &release);
         Stamp(ReleasePhase,true);
         Stamp(Total,true);
-        if(parameters.material.x==2||(parameters.material.x==1&&parameters.material.z>0&&timingEnabled_))Barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_WRITE_BIT,VK_PIPELINE_STAGE_HOST_BIT,VK_ACCESS_HOST_READ_BIT);
+        if(parameters.material.x==2||(parameters.material.x==1&&parameters.material.z>0&&timingEnabled_)){
+            Barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_WRITE_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_ACCESS_TRANSFER_READ_BIT);
+            VkBufferCopy copy{parameters.material.x==2?VkDeviceSize(CascadeStatsOffset())*sizeof(uint32_t):0,0,parameters.material.x==2?80*sizeof(uint32_t):sizeof(queueStats_)};
+            Load<PFN_vkCmdCopyBuffer>("vkCmdCopyBuffer")(command_,probeQueue_.handle,statsReadback_.handle,1,&copy);
+            Barrier(VK_PIPELINE_STAGE_TRANSFER_BIT,VK_ACCESS_TRANSFER_WRITE_BIT,VK_PIPELINE_STAGE_HOST_BIT,VK_ACCESS_HOST_READ_BIT);
+        }
         Check(vkEndCommandBuffer(command_), "end hardware frame");
         VkPipelineStageFlags stage = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
         VkSubmitInfo submit{ VK_STRUCTURE_TYPE_SUBMIT_INFO };
@@ -396,12 +453,12 @@ private:
     std::deque<std::array<uint32_t,2>> cascadeRateWindow_;
     void CollectTimings(){
         if(cascadeStatsPending_){
-            std::memcpy(cascadeWorkStats_.data(),static_cast<const uint32_t*>(probeQueue_.mapped)+CascadeStatsOffset()+16,sizeof(cascadeWorkStats_));
-            std::memcpy(cascadeResolveStats_.data(),static_cast<const uint32_t*>(probeQueue_.mapped)+CascadeStatsOffset()+68,sizeof(cascadeResolveStats_));
-            std::memcpy(cascadeHashStats_.data(),static_cast<const uint32_t*>(probeQueue_.mapped)+CascadeStatsOffset()+2,sizeof(cascadeHashStats_));std::memcpy(cascadeStats_.data(),static_cast<const uint32_t*>(probeQueue_.mapped)+CascadeStatsOffset(),sizeof(cascadeStats_));cascadeStatsPending_=false;cascadeStatsValid_=true;
+            std::memcpy(cascadeWorkStats_.data(),static_cast<const uint32_t*>(statsReadback_.mapped)+16,sizeof(cascadeWorkStats_));
+            std::memcpy(cascadeResolveStats_.data(),static_cast<const uint32_t*>(statsReadback_.mapped)+68,sizeof(cascadeResolveStats_));
+            std::memcpy(cascadeHashStats_.data(),static_cast<const uint32_t*>(statsReadback_.mapped)+2,sizeof(cascadeHashStats_));std::memcpy(cascadeStats_.data(),static_cast<const uint32_t*>(statsReadback_.mapped),sizeof(cascadeStats_));cascadeStatsPending_=false;cascadeStatsValid_=true;
             for(int level=0;level<std::min(cascadeActiveLevels_,3);++level)if(cascadeHashStats_[level]>0||cascadeHashStats_[7+level]>CascadeSlots(level)*3/4)cascadePressure_=true;
             cascadeRateWindow_.push_back(cascadeStats_);if(cascadeRateWindow_.size()>240)cascadeRateWindow_.pop_front();}
-        if(queueStatsPending_){std::memcpy(queueStats_.data(),probeQueue_.mapped,sizeof(queueStats_));queueStatsPending_=false;queueStatsValid_=true;}
+        if(queueStatsPending_){std::memcpy(queueStats_.data(),statsReadback_.mapped,sizeof(queueStats_));queueStatsPending_=false;queueStatsValid_=true;}
         if(!timingPending_)return;
         timingPending_=false;
         const uint64_t mask=timestampBits_>=64?UINT64_MAX:(uint64_t(1)<<timestampBits_)-1;
@@ -647,7 +704,20 @@ private:
         CreatePipelines();
         std::cout << "Hardware ray tracing active: " << deviceName_ << " (Vulkan Ray Query)\n";
     }
-    Buffer Allocate(VkDeviceSize size, VkBufferUsageFlags usage, bool host = false) {
+    VkPipeline skinPipeline_=VK_NULL_HANDLE;VkPipelineLayout skinLayout_=VK_NULL_HANDLE;VkDescriptorSetLayout skinDescriptors_=VK_NULL_HANDLE;VkDescriptorPool skinPool_=VK_NULL_HANDLE;
+    std::vector<std::pair<int,uint32_t>> skinUpdates_;
+    void ReleaseMesh(Mesh& mesh){Release(mesh.structure);Release(mesh.vertices);Release(mesh.skinBind);Release(mesh.skinStaging);Release(mesh.skinBones);if(mesh.skinSet&&skinPool_)Load<PFN_vkFreeDescriptorSets>("vkFreeDescriptorSets")(device_,skinPool_,1,&mesh.skinSet);mesh.skinSet=VK_NULL_HANDLE;}
+    VkAccelerationStructureGeometryKHR SkinGeometry(const Mesh& mesh){VkAccelerationStructureGeometryKHR geometry{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR};geometry.geometryType=VK_GEOMETRY_TYPE_TRIANGLES_KHR;geometry.flags=VK_GEOMETRY_OPAQUE_BIT_KHR;auto& t=geometry.geometry.triangles;t.sType=VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR;t.vertexFormat=VK_FORMAT_R32G32B32_SFLOAT;t.vertexData.deviceAddress=Address(mesh.vertices);t.vertexStride=sizeof(glm::vec4);t.maxVertex=mesh.skinTriangles*3-1;t.indexType=VK_INDEX_TYPE_NONE_KHR;return geometry;}
+    void ReserveScratch(const VkAccelerationStructureGeometryKHR& geometry,uint32_t count,bool top){VkAccelerationStructureBuildGeometryInfoKHR info{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR};info.type=top?VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR:VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;info.flags=VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR|VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR;info.geometryCount=1;info.pGeometries=&geometry;VkAccelerationStructureBuildSizesInfoKHR sizes{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR};getSizes_(device_,VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR,&info,&count,&sizes);const auto needed=std::max(sizes.buildScratchSize,sizes.updateScratchSize)+scratchAlignment_;if(scratch_.size<needed){Release(scratch_);scratch_=Allocate(needed,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT);}}
+    void EnsureSkinPipeline(){
+        if(skinPipeline_)return;
+        std::ifstream stream(ResolveShaderFile("RaySkinning.spv"),std::ios::binary|std::ios::ate);if(!stream)throw std::runtime_error("Missing GPU skinning shader");const auto bytes=stream.tellg();if(bytes<=0||bytes%4)throw std::runtime_error("Invalid GPU skinning shader");std::vector<uint32_t> code(std::size_t(bytes)/4);stream.seekg(0);stream.read(reinterpret_cast<char*>(code.data()),bytes);
+        std::array<VkDescriptorSetLayoutBinding,4> bindings{};for(uint32_t i=0;i<4;++i)bindings[i]={i,VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr};VkDescriptorSetLayoutCreateInfo descriptors{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};descriptors.bindingCount=4;descriptors.pBindings=bindings.data();Check(vkCreateDescriptorSetLayout(device_,&descriptors,nullptr,&skinDescriptors_),"create skin descriptors");
+        VkPushConstantRange push{VK_SHADER_STAGE_COMPUTE_BIT,0,16};VkPipelineLayoutCreateInfo layout{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};layout.setLayoutCount=1;layout.pSetLayouts=&skinDescriptors_;layout.pushConstantRangeCount=1;layout.pPushConstantRanges=&push;Check(vkCreatePipelineLayout(device_,&layout,nullptr,&skinLayout_),"create skin layout");
+        VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,16384};VkDescriptorPoolCreateInfo pool{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};pool.flags=VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;pool.maxSets=4096;pool.poolSizeCount=1;pool.pPoolSizes=&size;Check(vkCreateDescriptorPool(device_,&pool,nullptr,&skinPool_),"create skin pool");
+        VkShaderModuleCreateInfo moduleInfo{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};moduleInfo.codeSize=code.size()*4;moduleInfo.pCode=code.data();VkShaderModule module=VK_NULL_HANDLE;Check(vkCreateShaderModule(device_,&moduleInfo,nullptr,&module),"create skin shader");VkComputePipelineCreateInfo pipeline{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};pipeline.layout=skinLayout_;pipeline.stage={VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};pipeline.stage.stage=VK_SHADER_STAGE_COMPUTE_BIT;pipeline.stage.module=module;pipeline.stage.pName="main";const auto result=vkCreateComputePipelines(device_,VK_NULL_HANDLE,1,&pipeline,nullptr,&skinPipeline_);vkDestroyShaderModule(device_,module,nullptr);Check(result,"create skin pipeline");
+    }
+    Buffer Allocate(VkDeviceSize size, VkBufferUsageFlags usage, bool host = false, bool preferSystemMemory = false) {
         Buffer b; b.size = size;
         VkBufferCreateInfo create{ VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO }; create.size = size; create.usage = usage;
         Check(vkCreateBuffer(device_, &create, nullptr, &b.handle), "create buffer");
@@ -658,7 +728,10 @@ private:
             uint32_t type = UINT32_MAX;
             for (uint32_t i = 0; i < memory.memoryTypeCount; ++i)if ((requirements.memoryTypeBits & (1u << i)) && (memory.memoryTypes[i].propertyFlags & required) == required) {
                 if (type == UINT32_MAX)type = i;
-                if (memory.memoryTypes[i].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) { type = i; break; }
+                // Transfer staging/readback should prefer system memory, avoiding
+                // another VRAM-sized allocation alongside the GPU-only table.
+                const bool local=(memory.memoryTypes[i].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)!=0;
+                if (local != (host && preferSystemMemory)) { type = i; break; }
             }
             if (type == UINT32_MAX)throw std::runtime_error("No suitable Vulkan memory type");
             VkMemoryAllocateFlagsInfo flags{ VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO }; flags.flags = (usage & VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT) ? VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT : 0;
@@ -915,8 +988,9 @@ private:
         // dispatch [16..18]; packed pixel payload starts at word 24.
         const VkDeviceSize queueBytes=std::max<VkDeviceSize>(96+(queue?VkDeviceSize(width)*VkDeviceSize(height)*sizeof(uint32_t):0),cascades?(CascadeStatsOffset(width,height)+80+CascadeStateOffset(width,height))*sizeof(uint32_t):96);
         if(queueBytes>storageLimit_)throw std::runtime_error("GI fallback queue exceeds Vulkan storage limit");
-        if(probeQueue_.size<queueBytes){Release(probeQueue_);probeQueue_=Allocate(queueBytes,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT,true);}
+        if(probeQueue_.size<queueBytes){Release(probeQueue_);probeQueue_=Allocate(queueBytes,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT|VK_BUFFER_USAGE_TRANSFER_SRC_BIT);}
 
+        if(!statsReadback_.handle)statsReadback_=Allocate(80*sizeof(uint32_t),VK_BUFFER_USAGE_TRANSFER_DST_BIT,true,true);
         const uint32_t layers=cascades?CascadeLayers(width,height,soft,cascadeCount):probes?ScreenProbeLayout(width,height,soft).layers():soft?15:13;
         if (width == width_ && height == height_ && outputLayers_==layers)return;
         
@@ -982,7 +1056,7 @@ private:
     std::future<void> pipelineBuild_;std::array<VkPipeline, 37> pipelines_{};
     std::map<int, Mesh> meshes_;
     Structure top_;
-    Buffer probeQueue_,worldCache_,textureData_,triangles_, instances_, instanceData_, scratch_, parameters_, history_[2];
+    Buffer textureStaging_,statsReadback_,triangleStaging_;std::vector<VkBufferCopy> textureCopies_;Buffer probeQueue_,worldCache_,textureData_,triangles_, instances_, instanceData_, scratch_, parameters_, history_[2];
     VkImage outputImage_ = VK_NULL_HANDLE;
     VkImageView outputView_ = VK_NULL_HANDLE;
     VkDeviceMemory outputMemory_ = VK_NULL_HANDLE;

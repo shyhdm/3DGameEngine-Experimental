@@ -33,9 +33,9 @@ public:
   std::vector<glm::mat4> worlds(nodes.size());std::vector<bool> done(nodes.size());
   std::function<const glm::mat4&(std::size_t)> world=[&](std::size_t i)->const glm::mat4& {if(!done.at(i)){const auto& n=nodes[i];const auto local=n.matrix?n.rest:glm::translate(glm::mat4(1),n.translation)*glm::mat4_cast(n.rotation)*glm::scale(glm::mat4(1),n.scale);worlds[i]=(n.parent<0?glm::mat4(1):world(n.parent))*local;done[i]=true;}return worlds[i];};
   for(std::size_t i=0;i<nodes.size();++i)world(i);
-  for(std::size_t i=0;i<meshes.size();++i){const auto& part=source->parts[i];if(!animatedParts[i])continue;transforms[i]=source->animationTransform*worlds.at(part.sourceNode);auto& mesh=*meshes[i];mesh.jointPalette.clear();
-   if(part.skin>=0){const auto& skin=data.skins.at(part.skin);const auto inverse=glm::inverse(worlds.at(part.sourceNode));for(std::size_t j=0;j<skin.joints.size();++j)mesh.jointPalette.push_back(inverse*worlds.at(skin.joints[j])*skin.inverseBind[j]);}
-   ++mesh.poseRevision;
+  for(std::size_t i=0;i<meshes.size();++i){const auto& part=source->parts[i];if(!animatedParts[i])continue;transforms[i]=source->animationTransform*worlds.at(part.sourceNode);auto& mesh=*meshes[i];std::vector<glm::mat4> palette;
+   if(part.skin>=0){const auto& skin=data.skins.at(part.skin);const auto inverse=glm::inverse(worlds.at(part.sourceNode));for(std::size_t j=0;j<skin.joints.size();++j)palette.push_back(inverse*worlds.at(skin.joints[j])*skin.inverseBind[j]);}
+   if(mesh.jointPalette!=palette){mesh.jointPalette=std::move(palette);++mesh.poseRevision;}
   }
   initialized_=true;return true;
  }

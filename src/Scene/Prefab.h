@@ -155,7 +155,16 @@ struct Prefab {
         for(const auto& p:draft.nodePhysics)p.validate();
         return draft;
     }
+    // Runtime saves belong to the application session, not a scene instance.
+    static void ensureLoaded(const std::filesystem::path& path,const std::filesystem::path& assets) {
+        const auto config=std::filesystem::weakly_canonical(path);
+        const auto directory=std::filesystem::weakly_canonical(assets);
+        if(config==loadedConfig_&&directory==loadedAssets_)return;
+        load(path,assets);
+    }
     static void load(const std::filesystem::path& path,const std::filesystem::path& assets) {
+        const auto config=std::filesystem::weakly_canonical(path);
+        const auto directory=std::filesystem::weakly_canonical(assets);
         auto materialPath=path.parent_path()/"Materials.lua";
         if(!std::filesystem::exists(materialPath)) materialPath=assets/"Scripts"/"Materials.lua";
         auto materials=MaterialLibrary::read(materialPath,assets);
@@ -163,7 +172,7 @@ struct Prefab {
         auto effective=merge(base,{});
         MaterialLibrary::replace(std::move(materials));
         defaults_=std::move(base); overrides_.clear(); entries()=std::move(effective);
-        assets_=assets;
+        assets_=assets;loadedConfig_=config;loadedAssets_=directory;
     }
     static void save(Prefab draft) {
         if(!defaults(draft.templateId)) throw std::runtime_error("The original prefab no longer exists.");
@@ -181,7 +190,7 @@ struct Prefab {
     }
 private:
     inline static std::vector<Prefab> defaults_,overrides_;
-    inline static std::filesystem::path assets_;
+    inline static std::filesystem::path assets_,loadedConfig_,loadedAssets_;
     static std::vector<Prefab> merge(const std::vector<Prefab>& base,const std::vector<Prefab>& overrides) {
         auto result=base;
         for(const auto& changed:overrides) {
