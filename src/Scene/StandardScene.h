@@ -106,6 +106,7 @@ public:
     void stopScript() noexcept override { script_.stop(); }
     const std::string& scriptError() const noexcept override { return script_.error(); }
     std::string volumetricFogStatus()const override{return renderer_.volumetricFogStatus();}
+    std::uint64_t triangleCount()const override{return renderer_.triangleCount();}
     bool rayTracingHardwareSupported()override{return renderer_.rayTracingHardwareSupported();}
     bool rayTracingHardwareActive()const noexcept override{return renderer_.rayTracingHardwareActive();}
     void setRayTracingDiagnostics(bool value)override{renderer_.setRayTracingDiagnostics(value);}

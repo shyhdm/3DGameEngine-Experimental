@@ -35,6 +35,7 @@ public:
     }
     void setRenderResources(const std::shared_ptr<SceneRenderResources>& resources) {if(!resources_)resources_=resources;}
     std::string volumetricFogStatus()const{return fog_.status();}
+    std::uint64_t triangleCount()const{return renderedTriangles_;}
     Shader& shader() noexcept { return shader_; }
     const Mesh& objectMesh(const Object& object) {
         if(object.meshRenderer->groundSlab) return plane_;
@@ -124,6 +125,7 @@ public:
         return "光追尚未产生画面";
     }
     void render(PhysicsWorld& physics,int width,int height,const Object* preview=nullptr) {
+        renderedTriangles_=0;
         if (width<=0 || height<=0) return;
         renderWidth_=width;renderHeight_=height;staticBatches_.beginFrame();
         DrawCalls::Scope sceneScope(DrawCalls::Stage::Scene,"Lit");
@@ -226,6 +228,7 @@ public:
                 DrawCalls::Scope objectScope(DrawCalls::Stage::Scene,"Wireframe",item.name,item.meshRenderer->modelLabel,item.id());
                 visitMeshes(item,[&](const Mesh& mesh,const glm::mat4& matrix,const ImportedPart* part){
                     if(!mesh.visible(viewProjection,matrix))return;
+                    renderedTriangles_+=std::uint64_t(mesh.indexCount()?mesh.indexCount():mesh.vertexCount())/3;
                     const auto& data=item.meshRenderer->importedModel;
                     const std::string_view name=part&&data&&part->node<data->nodes.size()?std::string_view(data->nodes[part->node].name):std::string_view(item.meshRenderer->modelLabel);
                     DrawCalls::Scope meshScope(std::nullopt,{},{},name);graphics_.DrawMesh(mesh,shader_,matrix,viewProjection);
@@ -279,6 +282,7 @@ public:
         }
         bloom_.emissionOutput(true);
         drawTransparent(viewProjection,width,height);
+        if(traced&&settings.rayParameters.showProbes)reflections_->drawProbes(viewProjection);
         material_.set("hasRayReflections",false);
         glm::vec4 flareSun{-10,-10,0,0};
         const auto solarClip=scene_.camera()->projection(float(width)/height)*scene_.camera()->view()*glm::vec4(direction,0);
@@ -357,6 +361,7 @@ private:
     OutlineEffect outline_;
     ModelLibrary models_;
     SubsurfaceEffect subsurface_;
+    std::uint64_t renderedTriangles_=0;
     VolumetricFog fog_;
     BloomEffect bloom_;
     CausticEffect caustics_;
@@ -399,6 +404,9 @@ private:
                 const bool moving=dynamicShadow(item,mesh,part)||&item==preview||(settings.alphaMode==1&&settings.mappings[0].animation);
                 if(shadow&&subset!=ShadowSubset::All&&(moving!=(subset==ShadowSubset::Dynamic)))return;
                 
+                // Count each main-view instance once, after frustum rejection.
+                // Transparent draws are queued below; preview objects are not scene objects.
+                if(pass=="Lit"&& &item!=preview)renderedTriangles_+=std::uint64_t(mesh.indexCount()?mesh.indexCount():mesh.vertexCount())/3;
                 if(!shadow&&!rayInputs&&settings.transparent(usesPbr())) {
                     const auto center=matrix*glm::vec4(mesh.center(),1);const auto camera=scene_.camera()->view()*center;
                     transparentDraws_.push_back({&item,&mesh,matrix,&settings,color,drawStyle,meshName,-camera.z});return;

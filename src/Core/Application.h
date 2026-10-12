@@ -79,10 +79,7 @@ public:
                 if(showDebug_) {
                     debugPanel_.draw(debuger_.fps(),debuger_.GetText(),imgui_,scenes_.current(),scenes_.currentName(),scenes_.activationRevision());
                     scenePanel_.draw(scenes_);
-                    if(debugPanel_.showDebugInfo()) {
-                        if(debugPanel_.showLightingDebug())debugPanel_.drawLightingDebug(scenes_.current(),debuger_.fps());
-                        else debuger_.Draw();
-                    }
+                    if(debugPanel_.showDebugInfo())debugPanel_.drawCombinedDebug(scenes_.current(),debuger_,width,height);
                 }
                 if(showDebug_ && profilerOpen_) profilerPanel_.draw(profilerOpen_,profiler_,debuger_.fps());
                 if(showDebug_&&drawCallsOpen_)drawCallsPanel_.draw(drawCallsOpen_,drawCalls_);
@@ -96,7 +93,7 @@ public:
                         scene.setDebugOptions(debugPanel_.wireframe(),debugPanel_.paused());
                         scene.setShowIcons(debugPanel_.showIcons());
                         scene.setRenderSettings(debugPanel_.renderSettings());
-                        scene.setRayTracingDiagnostics(showDebug_&&debugPanel_.showLightingDebug()&&debugPanel_.renderSettings().rayTracing);
+                        scene.setRayTracingDiagnostics(showDebug_&&debugPanel_.showDebugInfo()&&debugPanel_.renderSettings().rayTracing);
                         scene.configurePhysics(debugPanel_.physicsSettings());
                         updateSceneCamera(scene,dt);
                         scene.handleInput(input_,imgui_.capturesMouse());
@@ -122,9 +119,13 @@ public:
             // matching start-to-start FPS while retaining each frame's own steps.
             const double frameMs=milliseconds(frameEnd-frameBegin)+previousRecordMs_;
             const auto recordBegin=std::chrono::steady_clock::now();
+            double rayCpuMs=-1;
+            if(auto* scene=scenes_.current();showDebug_&&debugPanel_.showDebugInfo()&&debugPanel_.renderSettings().rayTracing){
+                const auto samples=scene->rayTracingDebugSamples();if(!samples.empty())rayCpuMs=samples.back();
+            }
             debuger_.Record(scenes_.currentName(),physics.rigid,width,height,
                 {{frameMs,milliseconds(presentBegin-frameBegin),scenes_.updateMilliseconds(),scenes_.drawMilliseconds(),
-                    milliseconds(frameEnd-presentBegin),physics.milliseconds,physics.submit,physics.fetch},physics.steps},scenes_.currentIndex(),scenes_.renderGpuMilliseconds(),
+                    milliseconds(frameEnd-presentBegin),physics.milliseconds,physics.submit,physics.fetch},physics.steps,rayCpuMs},scenes_.currentIndex(),scenes_.renderGpuMilliseconds(),
                     physics.worlds>0 && physics.gpuWorlds==physics.worlds);
             if(showDebug_ && profilerOpen_) {
                 const double update=scenes_.updateMilliseconds()/1000.0;

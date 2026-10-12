@@ -15,14 +15,15 @@ namespace engine {
 class Debuger final {
 public:
     enum Metric { Frame, Cpu, Update, DrawCpu, Present, Physics, Submit, Fetch, ParticleFetch, Upload, SoftSync, Blast, RenderWait, MetricCount };
-    struct Sample { std::array<double,MetricCount> ms{}; unsigned steps=0; };
-    void Reset() { samples.clear(); elapsed=refresh=0; copyText.clear(); sceneName.clear(); fps_=0; }
+    struct Sample { std::array<double,MetricCount> ms{}; unsigned steps=0; double rayCpuMs=-1; };
+    void Reset() { samples.clear(); graph_.clear(); elapsed=refresh=0; copyText.clear(); sceneName.clear(); fps_=0; }
     void Record(const std::string& scene,unsigned rigid,int width,int height,const Sample& sample,int sceneIndex=0,double renderGpuMs=-1,bool useGpu=false) {
         for(double value:sample.ms) if(!std::isfinite(value) || value<0) return;
         if(sample.ms[Frame]<=0) return;
         if(sceneName!=scene || width_!=width || height_!=height || gpu_!=useGpu) Reset();
         gpu_=useGpu;
         sceneName=scene; width_=width; height_=height; sceneIndex_=sceneIndex; totalRenderMs=renderGpuMs;
+        graph_.push_back({sample.ms[Frame],sample.ms[Physics],sample.rayCpuMs});if(graph_.size()>240)graph_.pop_front();
         samples.push_back(sample); elapsed+=sample.ms[Frame]; refresh+=sample.ms[Frame];
         while(samples.size()>1 && (elapsed-samples.front().ms[Frame]>=2000 || samples.size()>16384)) {
             elapsed-=samples.front().ms[Frame]; samples.pop_front();
@@ -61,31 +62,13 @@ public:
             begin=separator+1;
         }
     }
-    void Draw() const
-    {
-        const auto* viewport = ImGui::GetMainViewport();
-        float scale = ImGui::GetStyle().FontScaleDpi;
-        ImVec2 position(viewport->WorkPos.x + 8 * scale, viewport->WorkPos.y + 6 * scale);
-        auto* draw = ImGui::GetBackgroundDrawList();
-        DrawText(copyText,position,15*scale);
-        if (samples.empty()) return;
-        position.y += 17 * scale * static_cast<float>(std::count(copyText.begin(), copyText.end(), '\n') + 1);
-        const float w = 390 * scale, h = 52 * scale;
-        draw->AddRectFilled(position, ImVec2(position.x + w, position.y + h), IM_COL32(0, 0, 0, 160));
-        float budgetY = position.y + h * (1 - 16.667f / 50.f);
-        draw->AddLine(ImVec2(position.x, budgetY), ImVec2(position.x + w, budgetY), IM_COL32(100, 160, 100, 180));
-        const size_t n = std::min<size_t>(240, samples.size());
-        for (size_t i = 1; i < n; ++i)
-        {
-            const auto& a = samples[samples.size() - n + i - 1];
-            const auto& b = samples[samples.size() - n + i];
-            draw->AddLine(ImVec2(position.x + w * float(i - 1) / float(n - 1), position.y + h * (1 - float(std::min(a.ms[Frame], 50.0)) / 50)),
-                ImVec2(position.x + w * float(i) / float(n - 1), position.y + h * (1 - float(std::min(b.ms[Frame], 50.0)) / 50)),
-                b.steps ? IM_COL32(255, 180, 60, 255) : IM_COL32(90, 200, 255, 255));
-        }
-        draw->AddText(ImGui::GetFont(), 14 * scale, ImVec2(position.x, position.y + h), IM_COL32(255, 255, 255, 255),
-            "Last 240 frames | 0-50 ms | green: 16.67 ms | orange: physics");
+    struct GraphSample {double frame,physics,rayCpu;};
+    std::vector<GraphSample> graphSamples()const {
+        return {graph_.begin(),graph_.end()};
     }
+    double frameAverage()const{return samples.empty()?0:elapsed/samples.size();}
+    bool gpuPhysics()const{return gpu_;}
+
 private:
     struct Stats { double average=0,p95=0,maximum=0; size_t count=0; };
     Stats Summarize(Metric metric, int stepFilter = -1, bool perStep = false) const
@@ -156,6 +139,7 @@ private:
         AddStats("Soft upload", Upload); copyText += " | "; AddStats("Soft sync", SoftSync); copyText += " | "; AddStats("Blast", Blast); copyText += " | F1 UI";
     }
     std::deque<Sample> samples;
+    std::deque<GraphSample> graph_;
     double elapsed=0,refresh=0;
     double fps_=0;
     int width_=0,height_=0,sceneIndex_=0;

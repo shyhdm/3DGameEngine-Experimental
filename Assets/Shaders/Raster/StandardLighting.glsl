@@ -1,3 +1,51 @@
+#if defined(PASS_PROBEDEBUG)
+#if defined(VERTEX_SHADER)
+uniform sampler2DArray probeSurfaces;
+uniform mat4 probeVP;
+uniform vec2 probeSize;
+uniform int probeMode,probeGuideBank,probeAtlasX,probeAtlasY,probeAtlasLayer;
+uniform int probeMetaLayer,probeLevel,probeLevelOffset;
+flat out vec3 probeColor;
+void main(){
+    ivec2 size=ivec2(probeSize);vec3 position=vec3(0);bool valid=false;
+    if(probeMode==0){
+        ivec2 grid=(size+3)/4,cell=ivec2(gl_VertexID%grid.x,gl_VertexID/grid.x);
+        ivec2 pixel=min(cell*4+ivec2(2),size-1);
+        vec4 guide=texelFetch(probeSurfaces,ivec3(pixel,probeGuideBank*6),0);
+        vec4 radiance=texelFetch(probeSurfaces,ivec3(cell+ivec2(probeAtlasX,probeAtlasY),probeAtlasLayer),0);
+        valid=guide.w>0.0&&radiance.w>0.0;position=guide.xyz;
+        probeColor=vec3(1.0,.75,.08);gl_PointSize=3.0;
+    }else{
+        int index=gl_VertexID+probeLevelOffset;
+        ivec3 address=ivec3(index%size.x,(index/size.x)%size.y,probeMetaLayer+index/(size.x*size.y));
+        vec4 meta=texelFetch(probeSurfaces,address,0);
+        valid=meta.w>=256.0;position=meta.xyz;
+        if(probeLevel==0)probeColor=vec3(.1,1,.3);
+        else if(probeLevel==1)probeColor=vec3(.1,.65,1);
+        else if(probeLevel==2)probeColor=vec3(1,.5,.08);
+        else if(probeLevel==3)probeColor=vec3(1,.15,.5);
+        else if(probeLevel==4)probeColor=vec3(.65,.25,1);
+        else if(probeLevel==5)probeColor=vec3(.1,1,1);
+        else probeColor=vec3(1,1,.2);
+        gl_PointSize=6.0;
+    }
+    if(!valid||any(isnan(position))||any(isinf(position))){gl_Position=vec4(2,2,2,1);return;}
+    gl_Position=probeVP*vec4(position,1);
+    // Keep screen probes on their receiving surface without depth fighting.
+    gl_Position.z-=gl_Position.w*.00002;
+}
+#endif
+#if defined(FRAGMENT_SHADER)
+flat in vec3 probeColor;
+layout(location=0) out vec4 outputColor;
+layout(location=1) out vec4 flareEmission;
+void main(){
+    vec2 p=gl_PointCoord*2.0-1.0;float radius=dot(p,p);if(radius>1.0)discard;
+    outputColor=vec4(probeColor*(.55+.45*sqrt(max(1.0-radius,0.0))),1);
+    flareEmission=vec4(0);
+}
+#endif
+#else
 #if defined(PASS_RAYINPUTS)
 #define PASS_LIT
 #endif
@@ -910,3 +958,5 @@ void main()
 
 #endif
 #endif
+
+#endif // PASS_PROBEDEBUG

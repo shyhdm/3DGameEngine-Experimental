@@ -19,6 +19,7 @@ struct RayTracingSettings {
     bool radianceCascades=false;
     bool spatialProbeLod=false;
     bool probeLodDebug=false;
+    bool showProbes=false;
     float probeLodPixels=64.f;
     int cascadeCount=3,gatherCascade=0;
     float cascadeDistanceMultiplier=1.f,probeStepMultiplier=1.f;

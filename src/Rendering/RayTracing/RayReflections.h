@@ -110,7 +110,7 @@ public:
     bool render(const std::vector<Entry>& entries,int width,int height,const glm::mat4& vp,glm::vec3 eye,glm::vec3 sun,glm::vec3 radiance,const std::function<void()>& drawInputs,DrawCalls::Stage stage=DrawCalls::Stage::Scene,const std::vector<PunctualLightData>& lights={},float environmentStrength=.6f,bool classic=false,float angularDiameter=0.f,const RayTracingSettings& parameters={}){
         RayTracingDiagnostics::CpuScope cpu{&diagnostics_};
         const auto prepareBegin=diagnostics_.enabled?std::chrono::steady_clock::now():std::chrono::steady_clock::time_point{};
-        auto next=parameters;next.cascadeCount=std::clamp(next.cascadeCount,1,7);next.gatherCascade=std::clamp(next.gatherCascade,0,next.cascadeCount-1);next.cascadeDistanceMultiplier=std::isfinite(next.cascadeDistanceMultiplier)?std::clamp(next.cascadeDistanceMultiplier,.05f,4.f):1.f;next.probeStepMultiplier=std::isfinite(next.probeStepMultiplier)?std::clamp(next.probeStepMultiplier,.25f,4.f):1.f;next.probeLodPixels=64.f*next.probeStepMultiplier;next.probeLodPixels=std::isfinite(next.probeLodPixels)?std::clamp(next.probeLodPixels,16.f,256.f):64.f;next.resolution=std::isfinite(next.resolution)?std::clamp(next.resolution,.25f,1.f):1.f;next.samples=std::clamp(next.samples,1,32);next.giSamples=std::clamp(next.giSamples,1,32);next.bounces=std::clamp(next.bounces,1,4);next.radianceCascades=next.radianceCascades&&next.hardware&&!classic&&hardwareSupported()&&width*next.resolution>=96&&height*next.resolution>=96;if(next.radianceCascades){next.screenProbeGI=false;next.worldSpaceGI=false;next.giFallbackQueue=false;}if(next!=rayParameters_){resetHistory();resetDiagnostics();}rayParameters_=next;displaySize_=glm::vec2(width,height);width=std::max(1,int(std::round(width*next.resolution)));height=std::max(1,int(std::round(height*next.resolution)));texels_[68]=glm::floatBitsToUint(glm::vec4(next.samples,next.bounces,float(next.reuse),float(next.denoise)));
+        auto next=parameters;next.cascadeCount=std::clamp(next.cascadeCount,1,7);next.gatherCascade=std::clamp(next.gatherCascade,0,next.cascadeCount-1);next.cascadeDistanceMultiplier=std::isfinite(next.cascadeDistanceMultiplier)?std::clamp(next.cascadeDistanceMultiplier,.05f,4.f):1.f;next.probeStepMultiplier=std::isfinite(next.probeStepMultiplier)?std::clamp(next.probeStepMultiplier,.25f,4.f):1.f;next.probeLodPixels=64.f*next.probeStepMultiplier;next.probeLodPixels=std::isfinite(next.probeLodPixels)?std::clamp(next.probeLodPixels,16.f,256.f):64.f;next.resolution=std::isfinite(next.resolution)?std::clamp(next.resolution,.25f,1.f):1.f;next.samples=std::clamp(next.samples,1,32);next.giSamples=std::clamp(next.giSamples,1,32);next.bounces=std::clamp(next.bounces,1,4);next.radianceCascades=next.radianceCascades&&next.hardware&&!classic&&hardwareSupported()&&width*next.resolution>=96&&height*next.resolution>=96;if(next.radianceCascades){next.screenProbeGI=false;next.worldSpaceGI=false;next.giFallbackQueue=false;}auto lightingNext=next,lightingPrevious=rayParameters_;lightingNext.showProbes=lightingPrevious.showProbes=false;if(lightingNext!=lightingPrevious){resetHistory();resetDiagnostics();}rayParameters_=next;displaySize_=glm::vec2(width,height);width=std::max(1,int(std::round(width*next.resolution)));height=std::max(1,int(std::round(height*next.resolution)));texels_[68]=glm::floatBitsToUint(glm::vec4(next.samples,next.bounces,float(next.reuse),float(next.denoise)));
         const bool selected=next.hardware&&hardwareSupported();
         if(selected!=hardwareSelected_){resetHistory();reflectionAllocated_=false;diagnostics_.reset();}
         hardwareSelected_=selected;
@@ -270,6 +270,33 @@ public:
     void bindCausticScene(Shader& shader){
         updateSoftwareInstances();shader.setInt("nodes",0);shader.setInt("triangles",1);shader.setInt("instances",2);shader.setInt("topNodes",3);shader.setInt("surfaceTexels",4);shader.setBool("classicLighting",false);shader.setInt("frameIndex",frameIndex_);
         for(int i=0;i<5;++i){gl::ActiveTexture(gl::Texture0+i);gl::BindSampler(i,0);glBindTexture(0x8C2A,bufferTextures_[i]);}
+    }
+    // Read existing GI metadata on the GPU; no readback or tracing is needed.
+    void drawProbes(const glm::mat4& viewProjection){
+        if(!ready_||!image_||width_<=0||height_<=0||(!rayParameters_.screenProbeGI&&!rayParameters_.radianceCascades))return;
+        State restore;
+        if(!probeDebugShader_)probeDebugShader_=std::make_unique<Shader>(path_/"Raster"/"StandardLighting.glsl",std::initializer_list<std::string>{"ProbeDebug"});
+        struct PointState {GLboolean enabled=glIsEnabled(0x8642);~PointState(){if(!enabled)glDisable(0x8642);}} pointState;
+        glEnable(0x8642 /* PROGRAM_POINT_SIZE */);glEnable(GL_DEPTH_TEST);glDepthMask(GL_FALSE);glDisable(GL_BLEND);glDisable(GL_CULL_FACE);
+        auto& shader=*probeDebugShader_;shader.usePass("ProbeDebug");shader.setInt("probeSurfaces",31);shader.setMatrix4("probeVP",viewProjection);shader.setVector2("probeSize",{width_,height_});
+        gl::ActiveTexture(gl::Texture0+31);glBindTexture(0x8C1A,image_);gl::BindSampler(31,0);gl::BindVertexArray(vao_);
+        shader.setInt("probeGuideBank",currentBank_);shader.setInt("probeMode",rayParameters_.radianceCascades?1:0);
+        DrawCalls::Scope scope(DrawCalls::Stage::Scene,"ProbeDisplay","GI","Points");
+        if(!rayParameters_.radianceCascades){
+            ScreenProbeLayout layout(width_,height_,softShadows_);const auto address=layout.address(currentBank_,0);
+            shader.setInt("probeAtlasX",address.x);shader.setInt("probeAtlasY",address.y);shader.setInt("probeAtlasLayer",address.z);
+            glDrawArrays(GL_POINTS,0,layout.columns*layout.rows);return;
+        }
+        // Same sparse slot capacities and metadata packing as the RC shader.
+        const int capacity=width_*height_,levels=rayParameters_.cascadeCount;
+        int base=16384;while(base<(capacity+7)/8&&base<524288)base*=2;
+        const auto slots=[&](int level){return std::max(base>>(2*level),8);};
+        const auto layers=[&](int entries){return (entries+capacity-1)/capacity;};
+        int reserved=0,offset=softShadows_?15:13;
+        for(int level=0;level<levels;++level){reserved+=slots(level);const int side=8<<level;offset+=layers(slots(level)*side*side);}
+        const int metaLayer=offset+2*layers(reserved*9)+layers(reserved);
+        shader.setInt("probeMetaLayer",metaLayer);
+        int first=0;for(int level=levels-1;level>=0;--level){first=0;for(int i=0;i<level;++i)first+=slots(i);shader.setInt("probeLevel",level);shader.setInt("probeLevelOffset",first);glDrawArrays(GL_POINTS,0,slots(level));}
     }
     GLuint causticGuides()const{return image_;}
     int causticBank()const{return currentBank_;}
@@ -626,6 +653,7 @@ private:
     bool hardwareSelected_=false;
     RayTracingSettings rayParameters_{};glm::vec2 displaySize_{1};
     bool softShadows_=false,shadowValid_=false;float previousAngularDiameter_=-1;int shadowWidth_=0,shadowHeight_=0;std::array<GLuint,2> shadowHistory_{},shadowFilter_{};std::unique_ptr<Shader> shadowTrace_,shadowDenoise_;
+    std::unique_ptr<Shader> probeDebugShader_;
     std::unique_ptr<Shader> shader_,basicShader_,classicShader_,probeShader_,basicProbeShader_,classicProbeShader_;Shader denoise_;std::array<GLuint,5> buffers_{},bufferTextures_{};GLuint framebuffer_=0,depth_=0,vao_=0,softwareImage_=0,image_=0;int width_=0,height_=0,softwareLayers_=0;bool ready_=false,geometryDirty_=true,softwareAllocated_=false,reflectionAllocated_=false;
     std::array<GLuint,5> reflectionTargets_{};std::array<GLuint,2> filterImages_{},historyImages_{};int currentBank_=0;glm::mat4 previousVP_{1};glm::vec3 previousSun_{0},previousRadiance_{0};float previousEnvironmentStrength_=-1;int frameIndex_=0,historyFrames_=0;bool denoiseHistoryValid_=false;int lightingRefreshFrames_=0;bool historyValid_=false,sceneChanged_=false,probeHistoryValid_=false;std::size_t previousPose_=0,probeLodSignature_=0;RayProbeUpdates probeUpdates_;RayWorldCache worldCache_;std::uint32_t worldEpoch_=1;
     std::vector<InstanceCache> instanceCache_;bool softwareInstancesDirty_=true;

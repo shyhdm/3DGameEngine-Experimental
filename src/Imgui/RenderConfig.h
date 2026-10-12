@@ -94,13 +94,18 @@ public:
             if(ImGui::BeginCombo("全局光照",giNames[giMode])){
                 for(int mode=0;mode<2;++mode){
                     ImGui::BeginDisabled(mode==1&&!hardware);
-                    if(ImGui::Selectable(giNames[mode],giMode==mode)){parameters.radianceCascades=mode==1;parameters.screenProbeGI=mode==0;}
+                    if(ImGui::Selectable(giNames[mode],giMode==mode)){
+                        if(mode==1&&giMode!=mode)parameters.spatialProbeLod=true;
+                        parameters.radianceCascades=mode==1;parameters.screenProbeGI=mode==0;
+                    }
                     if(mode==1&&ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))ImGui::SetTooltip("世界空间辐射级联，需要硬件光线追踪支持。");
                     if(giMode==mode)ImGui::SetItemDefaultFocus();
                     ImGui::EndDisabled();
                 }
                 ImGui::EndCombo();
             }
+            ImGui::Checkbox("显示探针",&parameters.showProbes);
+            if(ImGui::IsItemHovered())ImGui::SetTooltip("显示实际GI探针位置：屏幕探针为黄色小点，辐射级联按层级着色；被物体遮挡的探针不显示。");
             ImGui::SliderFloat("光追分辨率",&parameters.resolution,.25f,1.f,"%.2fx",ImGuiSliderFlags_AlwaysClamp);
             ImGui::SliderInt("采样",&parameters.samples,1,32,"%d",ImGuiSliderFlags_AlwaysClamp);
             if(ImGui::IsItemHovered())ImGui::SetTooltip("用于玻璃透射及保留的间接光路径。");

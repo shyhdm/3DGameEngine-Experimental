@@ -91,7 +91,7 @@ set_target_properties(3DGameEngineDemo PROPERTIES
     OUTPUT_NAME 3DGameEngine
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 if(MSVC)
-    target_compile_options(3DGameEngineDemo PRIVATE /W4 /permissive- /utf-8)
+    target_compile_options(3DGameEngineDemo PRIVATE /W4 /permissive- /utf-8 /bigobj)
 else()
     target_compile_options(3DGameEngineDemo PRIVATE -Wall -Wextra -Wpedantic)
 endif()
