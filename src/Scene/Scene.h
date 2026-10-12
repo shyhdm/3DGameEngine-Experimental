@@ -2,6 +2,7 @@
 #include "Rendering/Graphics/RenderCommon.h"
 #include "Physics/PhysicsWorld.h"
 #include "Scene/Object.h"
+#include "Rendering/SceneRenderResources.h"
 #include <filesystem>
 #include <string_view>
 
@@ -20,6 +21,8 @@ public:
     void setMouseOptions(const MouseOptions& options) noexcept { mouseOptions_=options; }
     const MouseOptions& mouseOptions() const noexcept { return mouseOptions_; }
     virtual ~Scene() = default;
+    virtual void setRenderResources(const std::shared_ptr<SceneRenderResources>&) {}
+    virtual void releaseRenderSceneResources() {}
     virtual PhysicsWorld* editorPhysicsWorld() noexcept {return nullptr;}
     virtual std::pair<Object::Id,Object::Id> editorDefaults() const noexcept {return {};}
     virtual void restoreEditorDefaults(std::pair<Object::Id,Object::Id>) noexcept {}

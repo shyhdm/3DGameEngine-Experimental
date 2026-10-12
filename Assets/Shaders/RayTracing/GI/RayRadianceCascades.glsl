@@ -20,6 +20,15 @@ vec4 rcMeta(int probe,int level){return imageLoad(surfaces,rcAddress(rcMetaLayer
 layout(std430,set=0,binding=7) buffer SparseProbeRequests {uint sparseWords[];};
 int rcStateOffset(){int n=0;for(int level=0;level<7;++level)n+=rcCount(level);return n;}
 int rcStatsOffset(){return 2*rcStateOffset();}
+// Queue header after the existing statistics: counts [16..22], indirect
+// trace/integrate arguments [24..65], reconstruction counters [68..71].
+int rcWorkCount(int level){return int(sparseWords[rcStatsOffset()+16+level]);}
+int rcWorkOffset(int level){return rcStatsOffset()+80+rcMetaIndex(0,level);}
+int rcWorkProbe(int item,int level){return int(sparseWords[rcWorkOffset(level)+item]);}
+#if defined(PASS_PROBECASCADETRACE) || defined(PASS_PROBECASCADEBOUNCETRACE) || defined(PASS_PROBECASCADEMERGEFAR) || defined(PASS_PROBECASCADEMERGENEAR) || defined(PASS_PROBECASCADEINTEGRATE) || defined(PASS_PROBECASCADEBOUNCEINTEGRATE)
+#define RC_COMPACT_DISPATCH 1
+layout(push_constant) uniform CascadeDispatch {int dispatchLevel;};
+#endif
 bool rcComplete(int probe,int level){return sparseWords[rcStateOffset()+rcMetaIndex(probe,level)]!=0u;}
 float rcFineBase(){return max(max(max(rcExtent().x,rcExtent().y),rcExtent().z)/4096.0,.0001);}
 float rcDesiredLod(vec3 position){
@@ -191,7 +200,34 @@ int rcEmitterSH(vec3 origin,inout vec3 coefficients[9]){
     return exhaustive?samples*points:samples;
 }
 #if defined(PASS_PROBECASCADERESOLVE) || defined(PASS_PROBECASCADEBOUNCERESOLVE)
-shared uint rcVisibleCount,rcFallbackCount;
+shared uint rcVisibleCount,rcFallbackCount,rcEvaluationCount,rcFallbackEvaluationCount,rcShared2Count,rcShared4Count;
+shared vec4 rcPositions[64],rcNormals[64],rcFaces[64],rcResults[64];
+shared uint rcOwners[64],rcRates[64],rcFallbacks[64];
+int rcResolveRate(vec3 position){
+    if(dataFloat(93).w<=0.0)return 1;
+    // Scene-relative near range, scaled by the same user-controlled spacing
+    // as the world grid. Doubling spacing can move a region from 1x to 2x to 4x.
+    float nearRange=max(max(max(rcExtent().x,rcExtent().y),rcExtent().z)*.25,.001);
+    float budget=length(position-eye.xyz)/nearRange*(dataFloat(94).w/64.0);
+    return budget>=4.0?4:budget>=2.0?2:1;
+}
+bool rcUniformBlock(ivec2 corner,int size){
+    ivec2 representative=corner+ivec2((size-1)/2);int first=representative.y*8+representative.x;
+    vec4 position=rcPositions[first],normal=rcNormals[first],face=rcFaces[first];
+    if(position.a<=0.0)return false;
+    float tolerance=max(.0002,length(position.xyz-eye.xyz)/max(dataFloat(93).w,1.0)*.35);
+    for(int y=0;y<size;++y)for(int x=0;x<size;++x){int other=(corner.y+y)*8+corner.x+x;
+        if(rcPositions[other].a<=0.0||rcRates[other]<uint(size)||rcFaces[other].w!=face.w)return false;
+        if(dot(rcNormals[other].xyz,normal.xyz)<.995||abs(rcNormals[other].w-normal.w)>.02||dot(rcFaces[other].xyz,face.xyz)<.999)return false;
+        vec3 delta=rcPositions[other].xyz-position.xyz;
+        if(abs(dot(face.xyz,delta))>tolerance||abs(dot(rcFaces[other].xyz,delta))>tolerance)return false;
+    }
+    return true;
+}
+void rcAssignBlock(ivec2 corner,int size){
+    ivec2 representative=corner+ivec2((size-1)/2);uint owner=uint(representative.y*8+representative.x);
+    for(int y=0;y<size;++y)for(int x=0;x<size;++x){int other=(corner.y+y)*8+corner.x+x;rcOwners[other]=owner;}
+}
 #endif
 #if defined(PASS_PROBECASCADEINTEGRATE) || defined(PASS_PROBECASCADEBOUNCEINTEGRATE)
 // One workgroup per probe. Every lane reaches the reduction barriers.
@@ -199,11 +235,17 @@ shared vec3 rcPartialSH[64*9];
 #endif
 void main(){
     ivec2 pixel=ivec2(gl_GlobalInvocationID.xy);
-#if !defined(PASS_PROBECASCADERESOLVE) && !defined(PASS_PROBECASCADEBOUNCERESOLVE) && !defined(PASS_PROBECASCADEINTEGRATE) && !defined(PASS_PROBECASCADEBOUNCEINTEGRATE)
+#if !defined(PASS_PROBECASCADERESOLVE) && !defined(PASS_PROBECASCADEBOUNCERESOLVE) && !defined(RC_COMPACT_DISPATCH) && !defined(PASS_PROBECASCADEARGS)
     if(pixel.x>=dimensions.x)return;
 #endif
     int index=pixel.y*dimensions.x+pixel.x;
-#if defined(PASS_PROBECASCREQUEST)
+#if defined(PASS_PROBECASCADEARGS)
+    int level=int(gl_GlobalInvocationID.x);if(level>=rcLevels()||gl_GlobalInvocationID.y!=0u)return;
+    uint count=uint(rcWorkCount(level)),groups=count*uint(rcSide(level)*rcSide(level)/64);
+    int args=rcStatsOffset()+24+level*6;
+    sparseWords[args]=min(groups,1024u);sparseWords[args+1]=(groups+1023u)/1024u;sparseWords[args+2]=1u;
+    sparseWords[args+3]=min(count,1024u);sparseWords[args+4]=(count+1023u)/1024u;sparseWords[args+5]=1u;
+#elif defined(PASS_PROBECASCREQUEST)
     int cascade=int(gl_GlobalInvocationID.z);if(cascade>=rcLevels())return;
     if(cascade==0){
         if(pixel.y>=dimensions.y)return;
@@ -251,11 +293,13 @@ void main(){
     }
     imageStore(surfaces,rcAddress(rcMetaLayer(),slot),vec4(origin,interior?0:256+mask+512*lod));
     if(interior)sparseWords[rcStateOffset()+slot]=1u;
+    else {uint item=atomicAdd(sparseWords[rcStatsOffset()+16+level],1u);sparseWords[rcWorkOffset(level)+int(item)]=uint(index);}
 #elif defined(PASS_PROBECASCADETRACE) || defined(PASS_PROBECASCADEBOUNCETRACE)
-    int level=int(gl_GlobalInvocationID.z);
-#if defined(PASS_PROBECASCADEBOUNCETRACE)
-#endif
-    if(level>=rcLevels()||index>=rcEntries(level))return;int side=rcSide(level),probe=index/(side*side);vec4 meta=rcMeta(probe,level);randomState=rcSeed(probe,index%(side*side),level);vec4 value=vec4(0);
+    int level=dispatchLevel,side=rcSide(level),groupsPerProbe=side*side/64;
+    int group=int(gl_WorkGroupID.y)*1024+int(gl_WorkGroupID.x),item=group/groupsPerProbe;
+    if(item>=rcWorkCount(level))return;
+    int probe=rcWorkProbe(item,level),direction=(group%groupsPerProbe)*64+int(gl_LocalInvocationIndex);
+    index=probe*side*side+direction;vec4 meta=rcMeta(probe,level);randomState=rcSeed(probe,direction,level);vec4 value=vec4(0);
     if(meta.w<256.0||rcComplete(probe,level))return;
     {
 #if defined(PASS_PROBECASCADEBOUNCETRACE)
@@ -266,13 +310,17 @@ void main(){
     }
     imageStore(surfaces,rcAddress(rcOffset(level),index),value);
 #elif defined(PASS_PROBECASCADEMERGEFAR) || defined(PASS_PROBECASCADEMERGENEAR)
-    int level=int(gl_GlobalInvocationID.z);if(level>=rcLevels()-1)return;
-    if(index>=rcEntries(level))return;int side=rcSide(level),probe=index/(side*side);if(rcMeta(probe,level).w<256.0||rcComplete(probe,level))return;vec4 near=imageLoad(surfaces,rcAddress(rcOffset(level),index));
+    int level=dispatchLevel;if(level>=rcLevels()-1)return;
+    int side=rcSide(level),groupsPerProbe=side*side/64,group=int(gl_WorkGroupID.y)*1024+int(gl_WorkGroupID.x),item=group/groupsPerProbe;
+    if(item>=rcWorkCount(level))return;
+    int probe=rcWorkProbe(item,level);index=probe*side*side+(group%groupsPerProbe)*64+int(gl_LocalInvocationIndex);
+    if(rcMeta(probe,level).w<256.0||rcComplete(probe,level))return;vec4 near=imageLoad(surfaces,rcAddress(rcOffset(level),index));
     if(near.a>0.0){randomState=rcSeed(probe,index%(side*side),level);vec4 far=rcParent(probe,index%(side*side),level);near=vec4(near.rgb+near.a*far.rgb,near.a*far.a);}
     imageStore(surfaces,rcAddress(rcOffset(level),index),near);
 #elif defined(PASS_PROBECASCADEINTEGRATE) || defined(PASS_PROBECASCADEBOUNCEINTEGRATE)
-    int level=int(gl_WorkGroupID.z),probe=int(gl_WorkGroupID.x)+int(gl_WorkGroupID.y)*1024;
-    if(level>=rcLevels()||probe>=rcCount(level))return;
+    int level=dispatchLevel,item=int(gl_WorkGroupID.x)+int(gl_WorkGroupID.y)*1024;
+    if(item>=rcWorkCount(level))return;
+    int probe=rcWorkProbe(item,level);
     int lane=int(gl_LocalInvocationIndex),side=rcSide(level),directions=side*side;
     vec3 coefficients[9];for(int k=0;k<9;++k)coefficients[k]=vec3(0);
     bool validProbe=rcMeta(probe,level).w>=256.0;
@@ -302,14 +350,44 @@ void main(){
     if(material.y<=0.0||level!=rcGather())sparseWords[rcStateOffset()+rcMetaIndex(probe,level)]=1u;
 #endif
 #else
-    bool validPixel=all(lessThan(pixel,dimensions.xy));vec4 position=validPixel?inputAt(pixel,0):vec4(0);float visibility=validPixel?inputAt(pixel,4).a:0.0;vec3 value=vec3(0);float probeSupport=0.0,fallback=0.0;
-    if(position.a>0.0){float support;value=rcIrradiance(position.xyz,SafeNormalize(inputAt(pixel,2).xyz),false,support);probeSupport=support;if(support<.0001){fallback=1.0;value=rcFallback(pixel,material.y>0.0?2:1);}}
-    if(any(isnan(value))||any(isinf(value)))value=vec3(0);
+    bool validPixel=all(lessThan(pixel,dimensions.xy));vec4 position=validPixel?inputAt(pixel,0):vec4(0);float visibility=validPixel?inputAt(pixel,4).a:0.0;
+    uint lane=gl_LocalInvocationIndex;ivec2 local=ivec2(gl_LocalInvocationID.xy);
+    rcPositions[lane]=position;rcNormals[lane]=validPixel?inputAt(pixel,1):vec4(0);rcFaces[lane]=validPixel?inputAt(pixel,2):vec4(0);
+    rcRates[lane]=position.a>0.0?uint(rcResolveRate(position.xyz)):1u;rcOwners[lane]=lane;
+    barrier();
+    if((local.x&3)==0&&(local.y&3)==0&&rcUniformBlock(local,4))rcAssignBlock(local,4);
+    barrier();
+    if((local.x&1)==0&&(local.y&1)==0){
+        bool unassigned=true;
+        for(int y=0;y<2;++y)for(int x=0;x<2;++x){uint other=uint((local.y+y)*8+local.x+x);if(rcOwners[other]!=other)unassigned=false;}
+        if(unassigned&&rcUniformBlock(local,2))rcAssignBlock(local,2);
+    }
+    barrier();
+    uint owner=rcOwners[lane];vec3 value=vec3(0);float probeSupport=0.0,fallback=0.0;
+    // Only the representative traces visibility or fallback paths. All lanes,
+    // including partial viewport groups, must participate in the barriers.
+    if(owner==lane){
+        if(position.a>0.0){value=rcIrradiance(position.xyz,SafeNormalize(rcFaces[lane].xyz),false,probeSupport);if(probeSupport<.0001){fallback=1.0;value=rcFallback(pixel,material.y>0.0?2:1);}}
+        if(any(isnan(value))||any(isinf(value)))value=vec3(0);
+        rcResults[lane]=vec4(value,probeSupport);rcFallbacks[lane]=uint(fallback);
+    }
+    barrier();
+    value=rcResults[owner].rgb;probeSupport=rcResults[owner].a;fallback=float(rcFallbacks[owner]);
     if(validPixel){imageStore(surfaces,ivec3(pixel,4),vec4(max(value,vec3(0)),visibility));imageStore(surfaces,ivec3(pixel,layerIndex(6)),vec4(0));imageStore(surfaces,ivec3(pixel,layerIndex(7)),vec4(0,1,fallback,probeSupport));}
     if(material.w>0.0){
-        if(gl_LocalInvocationIndex==0u){rcVisibleCount=0u;rcFallbackCount=0u;}barrier();
-        if(position.a>0.0){atomicAdd(rcVisibleCount,1u);if(fallback>0.5)atomicAdd(rcFallbackCount,1u);}barrier();
-        if(gl_LocalInvocationIndex==0u){atomicAdd(sparseWords[rcStatsOffset()],rcVisibleCount);atomicAdd(sparseWords[rcStatsOffset()+1],rcFallbackCount);}
+        if(lane==0u){rcVisibleCount=0u;rcFallbackCount=0u;rcEvaluationCount=0u;rcFallbackEvaluationCount=0u;rcShared2Count=0u;rcShared4Count=0u;}barrier();
+        if(position.a>0.0){
+            atomicAdd(rcVisibleCount,1u);if(fallback>0.5)atomicAdd(rcFallbackCount,1u);
+            if(owner==lane){atomicAdd(rcEvaluationCount,1u);if(fallback>0.5)atomicAdd(rcFallbackEvaluationCount,1u);}
+            // 4x4 representatives have odd coordinates; 2x2 representatives
+            // are even. Unshared pixels are excluded by checking their owner.
+            if(owner!=lane){ivec2 representative=ivec2(int(owner)%8,int(owner)/8);if((representative.x&1)!=0)atomicAdd(rcShared4Count,1u);else atomicAdd(rcShared2Count,1u);}
+        }barrier();
+        if(lane==0u){
+            atomicAdd(sparseWords[rcStatsOffset()],rcVisibleCount);atomicAdd(sparseWords[rcStatsOffset()+1],rcFallbackCount);
+            atomicAdd(sparseWords[rcStatsOffset()+68],rcEvaluationCount);atomicAdd(sparseWords[rcStatsOffset()+69],rcFallbackEvaluationCount);
+            atomicAdd(sparseWords[rcStatsOffset()+70],rcShared2Count);atomicAdd(sparseWords[rcStatsOffset()+71],rcShared4Count);
+        }
     }
 #endif
 }

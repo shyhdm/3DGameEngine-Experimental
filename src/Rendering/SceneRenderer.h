@@ -25,14 +25,15 @@
 namespace engine {
 class SceneRenderer final {
 public:
-    SceneRenderer(Scene& scene,const std::filesystem::path& shaderPath)
-        :scene_(scene),shader_(shaderPath,{"Lit","LitBasic","LitBasicPunctual","LitClassic","LitClassicPunctual","Shadow","Wireframe","Scatter","ScatterDepth","RayInputs"}),cube_(Mesh::cube()),plane_(ground()),environment_(ShaderAssets::rootFromLighting(shaderPath).parent_path()/"Environments"/"kiara_1_dawn.ibl"),skybox_(ShaderAssets::rootFromLighting(shaderPath)/"Environment"/"Skybox.glsl"),material_(shader_),outline_(shaderPath),subsurface_(ShaderAssets::rootFromLighting(shaderPath)/"PostProcess"/"Subsurface.glsl"),fog_(ShaderAssets::rootFromLighting(shaderPath)/"Environment"/"VolumetricFog.comp"),bloom_(ShaderAssets::rootFromLighting(shaderPath)/"PostProcess"/"Bloom.glsl") {
+    SceneRenderer(Scene& scene,const std::filesystem::path& shaderPath,std::shared_ptr<SceneRenderResources> resources={})
+        :scene_(scene),resources_(std::move(resources)),shaderOwner_(acquireLighting(resources_,shaderPath)),shader_(*shaderOwner_),cube_(Mesh::cube()),plane_(ground()),environmentOwner_(acquireEnvironment(resources_,shaderPath)),environment_(*environmentOwner_),skyboxOwner_(acquireSkybox(resources_,shaderPath)),skybox_(*skyboxOwner_),material_(shader_),outline_(shaderPath),subsurface_(ShaderAssets::rootFromLighting(shaderPath)/"PostProcess"/"Subsurface.glsl"),fog_(ShaderAssets::rootFromLighting(shaderPath)/"Environment"/"VolumetricFog.comp"),bloom_(ShaderAssets::rootFromLighting(shaderPath)/"PostProcess"/"Bloom.glsl") {
         rayShaderPath_=ShaderAssets::rootFromLighting(shaderPath);
         environment_.configure(material_);
         material_.set("hasShadowMap",true);material_.set("shadowMap",1);
         material_.set("shadowBias",.0002f);material_.set("shadowStrength",.85f);
         material_.set("shadowFilterRadius",2);
     }
+    void setRenderResources(const std::shared_ptr<SceneRenderResources>& resources) {if(!resources_)resources_=resources;}
     std::string volumetricFogStatus()const{return fog_.status();}
     Shader& shader() noexcept { return shader_; }
     const Mesh& objectMesh(const Object& object) {
@@ -90,7 +91,7 @@ public:
         if(!usesPbr())return false;
         if(!reflections_&&!rayCapabilityChecked_) {
             rayCapabilityChecked_=true;
-            try{reflections_=std::make_unique<RayReflections>(rayShaderPath_);}
+            try{ensureRayTracing();}
             catch(const std::exception& e){rayError_=e.what();}
         }
         return reflections_&&reflections_->hardwareSupported();
@@ -243,7 +244,7 @@ public:
         bool traced=false;
         if(usesPbr()&&settings.rayTracing&&!rayFailed_&&settings.depthTest&&settings.depthWrite) {
           try {
-            if(!reflections_)reflections_=std::make_unique<RayReflections>(rayShaderPath_);
+            if(!reflections_)ensureRayTracing();
             reflections_->setDiagnosticsEnabled(rayDiagnostics_);
             std::vector<RayReflections::Entry> entries;
             const auto collectRay=[&](const Object& object){if(!object.meshRenderer)return;
@@ -301,13 +302,45 @@ private:
         DrawCalls::Scope scope(DrawCalls::Stage::Outline,preview?"Placement":"Selection",object->name,object->meshRenderer->modelLabel,object->id());
         outline_.DrawGroup(meshes,*scene_.camera(),width,height);
     }
+    static std::shared_ptr<Shader> acquireLighting(const std::shared_ptr<SceneRenderResources>& resources,const std::filesystem::path& path) {
+        if(resources&&resources->lighting&&resources->lightingPath==path)return resources->lighting;
+        auto shader=std::make_shared<Shader>(path,std::initializer_list<std::string>{"Lit","LitBasic","LitBasicPunctual","LitClassic","LitClassicPunctual","Shadow","Wireframe","Scatter","ScatterDepth","RayInputs"});
+        if(resources&&!resources->lighting){resources->lightingPath=path;resources->lighting=shader;}
+        return shader;
+    }
+    static std::shared_ptr<EnvironmentLighting> acquireEnvironment(const std::shared_ptr<SceneRenderResources>& resources,const std::filesystem::path& path) {
+        const auto root=ShaderAssets::rootFromLighting(path);
+        if(resources&&resources->environment&&resources->environmentPath==root)return resources->environment;
+        auto environment=std::make_shared<EnvironmentLighting>(root.parent_path()/"Environments"/"kiara_1_dawn.ibl");
+        if(resources&&!resources->environment){resources->environmentPath=root;resources->environment=environment;}
+        return environment;
+    }
+    static std::shared_ptr<SkyboxRenderer> acquireSkybox(const std::shared_ptr<SceneRenderResources>& resources,const std::filesystem::path& path) {
+        const auto root=ShaderAssets::rootFromLighting(path);
+        if(resources&&resources->skybox&&resources->environmentPath==root)return resources->skybox;
+        auto skybox=std::make_shared<SkyboxRenderer>(root/"Environment"/"Skybox.glsl");
+        if(resources&&!resources->skybox&&resources->environmentPath==root)resources->skybox=skybox;
+        return skybox;
+    }
+    void ensureRayTracing() {
+        if(reflections_)return;
+        if(resources_&&resources_->rayTracing&&resources_->rayTracingPath==rayShaderPath_)reflections_=resources_->rayTracing;
+        else {
+            reflections_=std::make_shared<RayReflections>(rayShaderPath_);
+            if(resources_&&!resources_->rayTracing){resources_->rayTracingPath=rayShaderPath_;resources_->rayTracing=reflections_;}
+        }
+    }
     Scene& scene_;
-    Shader shader_;
+    std::shared_ptr<SceneRenderResources> resources_;
+    std::shared_ptr<Shader> shaderOwner_;
+    Shader& shader_;
     Mesh cube_,plane_;
-    EnvironmentLighting environment_;
-    SkyboxRenderer skybox_;
+    std::shared_ptr<EnvironmentLighting> environmentOwner_;
+    EnvironmentLighting& environment_;
+    std::shared_ptr<SkyboxRenderer> skyboxOwner_;
+    SkyboxRenderer& skybox_;
     bool usesPbr()const{return scene_.renderSettings().lightingModel==LightingModel::CookTorranceGGX;}
-    bool causticFailed_=false;bool rayFailed_=false;std::string rayError_;std::filesystem::path rayShaderPath_;bool rayDiagnostics_=false;bool rayCapabilityChecked_=false;std::unique_ptr<RayReflections> reflections_;
+    bool causticFailed_=false;bool rayFailed_=false;std::string rayError_;std::filesystem::path rayShaderPath_;bool rayDiagnostics_=false;bool rayCapabilityChecked_=false;std::shared_ptr<RayReflections> reflections_;
     MaterialTextures materialTextures_;
     TransmissionBuffer transmissionBuffer_;
     struct TransparentDraw {const Object* object;const Mesh* mesh;glm::mat4 matrix;const MaterialSettings* settings;glm::vec3 color;DrawStyle style;std::string_view meshName;float depth;};

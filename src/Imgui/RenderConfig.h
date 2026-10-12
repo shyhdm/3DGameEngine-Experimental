@@ -128,7 +128,7 @@ public:
                 if(ImGui::IsItemHovered())ImGui::SetTooltip("缩放级联追踪的距离区间，不改变探针间距；最后一层仍负责远距离光照。");
                 ImGui::BeginDisabled(!parameters.spatialProbeLod);
                 ImGui::SliderFloat("探针间距倍率",&parameters.probeStepMultiplier,.25f,4.f,"%.3f",ImGuiSliderFlags_AlwaysClamp);
-                if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))ImGui::SetTooltip("世界空间探针间距倍率：小于1更密，大于1更疏；用于空间分辨率LOD。");
+                if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))ImGui::SetTooltip("世界空间探针间距倍率：小于1更密，大于1更疏。启用空间LOD后，远处平坦区域按2×2或4×4像素共享GI重建及回退；深度、法线和对象边界保持精细计算。");
                 ImGui::EndDisabled();
                 ImGui::EndDisabled();
             }

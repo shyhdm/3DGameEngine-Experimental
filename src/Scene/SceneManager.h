@@ -75,6 +75,7 @@ private:
 class SceneManager final {
 public:
     SceneManager() = default;
+    const std::shared_ptr<SceneRenderResources>& renderResources() const noexcept { return renderResources_; }
     ~SceneManager() { busy_=true; deactivate(); scenes_.clear(); }
     SceneManager(const SceneManager&) = delete;
     SceneManager& operator=(const SceneManager&) = delete;
@@ -86,6 +87,7 @@ public:
         if (name.empty()) throw std::invalid_argument("Scene name must not be empty.");
         if (scenes_.contains(name)||factories_.contains(name)) throw std::invalid_argument("Scene already registered: "+name);
         auto scene=std::make_unique<T>(std::forward<Args>(args)...);
+        scene->setRenderResources(renderResources_);
         auto& result=*scene;
         scenes_.emplace(name,std::move(scene));
         return result;
@@ -147,11 +149,12 @@ public:
             const bool reload=std::exchange(pendingReload_,false);
             if (next!=currentName_||reload) {
                 const auto previousName=currentName_;
+                if(current_)current_->releaseRenderSceneResources();
                 deactivate();
                 if(factories_.contains(previousName)){glFinish();gl::UseProgram(0);scenes_.erase(previousName);}
                 Scene* scene=realize(next);
                 try { scene->onEnter(); }
-                catch (...) { scene->onExit();if(factories_.contains(next)){glFinish();gl::UseProgram(0);scenes_.erase(next);}throw; }
+                catch (...) { scene->releaseRenderSceneResources();scene->onExit();if(factories_.contains(next)){glFinish();gl::UseProgram(0);scenes_.erase(next);}throw; }
                 current_=scene;
                 currentName_=std::move(next);++activationRevision_;
             }
@@ -185,9 +188,11 @@ public:
         deactivate();
         pending_.clear();pendingReload_=false;
         factories_.clear();scenes_.clear();
+        renderResources_=std::make_shared<SceneRenderResources>();
         busy_=false;
     }
 private:
+    std::shared_ptr<SceneRenderResources> renderResources_=std::make_shared<SceneRenderResources>();
     std::map<std::string,std::unique_ptr<Scene>> scenes_;
     std::map<std::string,std::function<std::unique_ptr<Scene>()>> factories_;
     Scene* realize(const std::string& name) {
@@ -196,6 +201,7 @@ private:
         if(factory==factories_.end())throw std::out_of_range("Unknown scene: "+name);
         auto scene=factory->second();
         if(!scene)throw std::runtime_error("Scene factory returned no scene: "+name);
+        scene->setRenderResources(renderResources_);
         auto* result=scene.get();scenes_.emplace(name,std::move(scene));return result;
     }
     Scene* current_=nullptr;

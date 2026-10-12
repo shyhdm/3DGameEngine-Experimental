@@ -12,8 +12,8 @@ namespace engine {
 // 通用可运行场景：默认相机和灯光，场景内容及游戏逻辑由 Lua 创建。
 class StandardScene : public Scene {
 public:
-    explicit StandardScene(const std::filesystem::path& shaderPath,const std::filesystem::path& scriptPath={},bool useGpu=true)
-        :renderer_(*this,shaderPath),interaction_(*this),placement_(*this,renderer_),scriptPath_(scriptPath) {
+    explicit StandardScene(const std::filesystem::path& shaderPath,const std::filesystem::path& scriptPath={},bool useGpu=true,std::shared_ptr<SceneRenderResources> resources={})
+        :renderer_(*this,shaderPath,std::move(resources)),interaction_(*this),placement_(*this,renderer_),scriptPath_(scriptPath) {
         auto prefabPath=scriptPath.parent_path()/"Prefabs.lua";
         if(!scriptPath.empty()&&!std::filesystem::exists(prefabPath))prefabPath=scriptPath.parent_path().parent_path()/"Prefabs.lua";
         if(scriptPath.empty()||!std::filesystem::exists(prefabPath))prefabPath=ShaderAssets::rootFromLighting(shaderPath).parent_path()/"Scripts"/"Prefabs.lua";
@@ -21,6 +21,8 @@ public:
         physics_=std::make_unique<PhysicsWorld>(useGpu);settings_.useGpu=useGpu;
         ensureDefaults();
     }
+    void setRenderResources(const std::shared_ptr<SceneRenderResources>& resources) override {renderer_.setRenderResources(resources);}
+    void releaseRenderSceneResources() override {renderer_.resetRayTracingScene();}
     ~StandardScene() override { onExit();objects_.clear(); }
     void onEnter() override { if(!loadScript({}))throw std::runtime_error(script_.error()); }
     void onExit() noexcept override {
