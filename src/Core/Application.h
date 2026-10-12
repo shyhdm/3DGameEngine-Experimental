@@ -114,6 +114,7 @@ public:
             window_.swapBuffers();
             const auto frameEnd=std::chrono::steady_clock::now();
             const auto physics=PhysicsWorld::CurrentFrameTiming();
+
             const auto milliseconds=[](auto duration) { return std::chrono::duration<double,std::milli>(duration).count(); };
             // Include the preceding sampling overhead in the next frame's total,
             // matching start-to-start FPS while retaining each frame's own steps.

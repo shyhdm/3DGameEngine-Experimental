@@ -82,7 +82,7 @@ public:
         const auto* viewport=ImGui::GetMainViewport();const float scale=ImGui::GetStyle().FontScaleDpi;
         const ImVec2 origin{viewport->WorkPos.x+8*scale,viewport->WorkPos.y+6*scale};
         const float availableWidth=std::max(1.f,viewport->WorkSize.x-16*scale);
-        const float availableHeight=std::max(1.f,viewport->WorkSize.y*.5f-6*scale);
+        const float availableHeight=std::max(1.f,viewport->WorkSize.y-6*scale);
         auto* draw=ImGui::GetBackgroundDrawList();auto* font=ImGui::GetFont();
         float fontSize=14*scale;
         auto header=commonHeader(scene,physics.fps(),width,height);
@@ -109,43 +109,23 @@ public:
         const auto& parameters=renderSettings_.rayParameters;
         std::string mode=parameters.radianceCascades?"RC":"Screen probes";
         if(parameters.radianceCascades)mode+=" | LOD "+std::string(parameters.spatialProbeLod?"ON":"OFF")+" | Levels "+std::to_string(parameters.cascadeCount);
-        lighting.push_back(renderSettings_.rayTracing?mode+" | "+(scene&&scene->rayTracingHardwareActive()?"Hardware":"Software / preparing"):"Ray tracing OFF");
+        lighting=debugFields(renderSettings_.rayTracing?mode+" | "+(scene&&scene->rayTracingHardwareActive()?"Hardware":"Software / preparing"):"Ray tracing OFF",false);
         if(renderSettings_.rayTracing&&scene){
             auto fields=debugFields(rayText,false);lighting.insert(lighting.end(),fields.begin(),fields.end());
-            const auto status=scene->rayTracingStatus();if(!status.empty())lighting.insert(lighting.begin()+1,status);
+            const auto status=scene->rayTracingStatus();if(!status.empty()){auto statusFields=debugFields(status,false);lighting.insert(lighting.end(),statusFields.begin(),statusFields.end());}
         }
         if(scene){const auto fog=scene->volumetricFogStatus();if(!fog.empty())lighting.push_back(fog);}
         const float dockSpace=std::min(availableWidth,panelPosition_.x>origin.x+availableWidth*.5f?panelPosition_.x-origin.x-8*scale:availableWidth);
         const float graphWidth=std::min(390*scale,dockSpace);
-        const float plotHeight=std::min(52*scale,availableHeight*.18f);
-        const float legendHeight=16*scale,graphHeight=plotHeight+legendHeight;
-        const float bodyBudget=std::max(0.f,availableHeight-headerHeight-graphHeight);
-        std::vector<std::string> physicalLines,lightingLines;
-        float columnWidth=std::min(dockSpace,780*scale);int columns=1;bool fitted=false;
-        // Use adjacent compact columns only when the full text would exceed
-        // half the viewport. No measured fields are discarded or shortened.
-        for(int candidate=1;candidate<=2&&!fitted;++candidate){
-            if(candidate==2&&dockSpace<600*scale)break;
-            columns=candidate;columnWidth=std::min(780*scale,(dockSpace-(columns-1)*12*scale)/columns);
-            for(fontSize=14*scale;fontSize>=11*scale;fontSize-=scale){
-                physicalLines=compactLines(physical,columnWidth,fontSize);
-                lightingLines=compactLines(lighting,columnWidth,fontSize);
-                const auto rows=(physicalLines.size()+columns-1)/columns+(lightingLines.size()+columns-1)/columns+3;
-                if(fontSize*float(rows)<=bodyBudget){fitted=true;break;}
-            }
-            if(!fitted)fontSize=11*scale;
-        }
-        if(!fitted){physicalLines=compactLines(physical,columnWidth,fontSize);lightingLines=compactLines(lighting,columnWidth,fontSize);}
-        const float bodyWidth=columnWidth*columns+(columns-1)*12*scale;
+        const float plotHeight=52*scale;
+        const auto physicalLines=fixedPhysicsLines(physical);
+        const auto lightingLines=fixedLightingLines(lighting);
+        // Fixed font and vertical order, independent of diagnostic row count.
         float textY=origin.y+headerHeight;
-        const float bodyLimit=textY+bodyBudget;
-        const float bodyBottom=bodyLimit-(fitted?0:fontSize);
-        draw->PushClipRect({origin.x,textY},{origin.x+bodyWidth,bodyBottom},true);
         const auto drawLines=[&](const std::vector<std::string>& lines){
-            const auto rows=(lines.size()+columns-1)/columns;
-            for(std::size_t i=0;i<lines.size();++i){const auto column=i/rows,row=i%rows;
-                Debuger::DrawText(lines[i],{origin.x+float(column)*(columnWidth+12*scale),textY+float(row)*fontSize},fontSize);}
-            textY+=float(rows)*fontSize;
+            for(const auto& line:lines){
+                Debuger::DrawText(line,{origin.x,textY},fontSize);textY+=fontSize;
+            }
         };
         float summaryX=origin.x;
         const char* summaryLabels[]={"PhysX CPU/step","Draw CPU/frame","RTX CPU","RTX GPU"};
@@ -156,18 +136,12 @@ public:
             draw->AddText(font,fontSize,{summaryX,textY},summaryColors[i],label);summaryX+=font->CalcTextSizeA(fontSize,FLT_MAX,0,label).x;
         }
         textY+=fontSize;
-        const float physicalTop=textY,physicalBottom=fitted?bodyBottom:physicalTop+(bodyBottom-physicalTop)*.4f;
-        if(!fitted)draw->PushClipRect({origin.x,physicalTop},{origin.x+bodyWidth,physicalBottom},true);
         Debuger::DrawText(std::string("Physics ")+(physics.gpuPhysics()?"GPU":"CPU")+" | CPU wall AVG / P95 / MAX ms (overlap)",{origin.x,textY},fontSize);textY+=fontSize;
         drawLines(physicalLines);
-        if(!fitted){draw->PopClipRect();textY=physicalBottom;draw->PushClipRect({origin.x,textY},{origin.x+bodyWidth,bodyBottom},true);}
         Debuger::DrawText("RayTracing | AVG / P95 / MAX ms | CPU includes waits | GPU async",{origin.x,textY},fontSize);textY+=fontSize;
         drawLines(lightingLines);
-        if(!fitted)draw->PopClipRect();
-        draw->PopClipRect();
-        if(!fitted){Debuger::DrawText("Window too small: copy full debug information",{origin.x,bodyBottom},fontSize);textY=bodyLimit;}
         // Keep the original compact graph dimensions, immediately below text.
-        const float plotY=std::min(textY,bodyBottom);
+        const float plotY=textY;
         draw->AddRectFilled({origin.x,plotY},{origin.x+graphWidth,plotY+plotHeight},IM_COL32(0,0,0,150));
         draw->AddLine({origin.x,plotY+plotHeight*(1-16.667f/50)},{origin.x+graphWidth,plotY+plotHeight*(1-16.667f/50)},IM_COL32(100,180,100,220));
         float legendX=origin.x;const float legendSize=fontSize;
@@ -333,23 +307,65 @@ private:
         }
         draw->PopClipRect();return bounds;
     }
-    static std::vector<std::string> compactLines(const std::vector<std::string>& fields,float width,float size){
-        std::vector<std::string> lines;auto* font=ImGui::GetFont();std::string line;
+    // Keep the default window's original row groups; no text-width wrapping.
+    static void appendDebugField(std::string& line,const std::string& field){
+        if(!line.empty())line+=" | ";line+=field;
+    }
+    static std::vector<std::string> fixedPhysicsLines(const std::vector<std::string>& fields){
+        std::array<std::string,8> rows;std::vector<std::string> extra;
         for(const auto& field:fields){
-            auto combined=line.empty()?field:line+" | "+field;
-            if(font->CalcTextSizeA(size,FLT_MAX,0,combined.c_str()).x<=width){line=std::move(combined);continue;}
-            if(!line.empty()){lines.push_back(std::move(line));line.clear();}
-            // Wrap long queue/RC diagnostics at word boundaries, retaining all values.
-            std::size_t start=0;
-            while(start<field.size()){
-                auto end=field.find(' ',start);if(end==std::string::npos)end=field.size();const auto word=field.substr(start,end-start);
-                auto next=line.empty()?word:line+" "+word;
-                if(!line.empty()&&font->CalcTextSizeA(size,FLT_MAX,0,next.c_str()).x>width){lines.push_back(std::move(line));line=word;}
-                else line=std::move(next);
-                start=end+1;
-            }
+            const std::string_view f=field;int row=-1;
+            if(f.starts_with("Rigid ")||f.starts_with("Soft ")||f.starts_with("Water ")||f.starts_with("Frame ")||f.starts_with(">"))row=0;
+            if(f.starts_with("Blast "))row=f.find("Chunks")!=f.npos?0:7;
+            if(f.starts_with("Frame with step")||f.starts_with("without step")||f.starts_with("CPU before Present")||f.starts_with("Present "))row=1;
+            if(f.starts_with("Scene update")||f.starts_with("Scene+Flow draw CPU")||f.starts_with("PhysX scene/step"))row=2;
+            if(f.starts_with("Particle GPU draw")||f.starts_with("excludes CUDA")||f.starts_with("PhysX ")||f.starts_with("Render "))row=3;
+            if(f.starts_with("PhysX scene/step"))row=2;
+            if(f.starts_with("Pre-PhysX")||f.starts_with("Water GPU passes")||f.starts_with("Sand GPU")||f.starts_with("Shade "))row=4;
+            if(f.starts_with("Steps/s")||f.starts_with("Sim/wall")||f.starts_with("Submit/step")||f.starts_with("Fetch/step"))row=5;
+            if(f.starts_with("Particle fetch/step")||f.starts_with("Soft upload")||f.starts_with("Soft sync"))row=6;
+            if(f.starts_with("F1 UI")||f.starts_with("Window "))row=7;
+            if(row>=0)appendDebugField(rows[row],field);else extra.push_back(field);
         }
-        if(!line.empty())lines.push_back(std::move(line));return lines;
+        std::vector<std::string> lines;
+        for(auto& row:rows)if(!row.empty())lines.push_back(std::move(row));
+        lines.insert(lines.end(),extra.begin(),extra.end());return lines;
+    }
+    static std::vector<std::string> fixedLightingLines(const std::vector<std::string>& fields){
+        // These are the reference screenshot's rows, not width-based wrapping.
+        const std::vector<std::vector<std::string_view>> groups={
+            {"Screen probes","RC","LOD ","Levels ","Hardware","Software / preparing","Ray tracing OFF","RayTracing ON","Scale ","Samples ","Bounces ","Denoise ON","Denoise OFF","Reuse ","Trace ","Instances "},
+            {"BVH triangles","Window ","RayTracing CPU","Prepare CPU","Inputs "},
+            {"HardwareTrace ","Indirect ","Denoise ","CPU includes","GPU timings"},
+            {"HardwareTrace includes","Vulkan GPU total","TLAS update"},
+            {"Image acquire","Reflection ","GI gather/trace","GI resolve/fallback "},
+            {"World cache update","Transmission ","SoftShadow ","Image release","GI classify"},
+            {"GI queue arguments","GI queued fallback"},
+            {"GI queue last completed"},
+            {"GI resolve/fallback includes"},
+            {"Vulkan total includes","Denoise:"},
+            {"GI NEE","New paths ","RC world probes","Fallback paths ","Rough reflection GI reuse:","GI:"},
+            {"Fog "}
+        };
+        std::vector<bool> used(fields.size(),false);std::vector<std::string> lines;
+        for(std::size_t row=0;row<groups.size();++row){
+            // Additional RC diagnostics remain complete, immediately above notes.
+            if(row==8)for(std::size_t i=0;i<fields.size();++i)
+                if(!used[i]&&fields[i].starts_with("RC ")){lines.push_back(fields[i]);used[i]=true;}
+            std::string line;
+            for(const auto prefix:groups[row])for(std::size_t i=0;i<fields.size();++i){
+                if(used[i]||!fields[i].starts_with(prefix))continue;
+                // Avoid treating the CPU synchronization note as a GPU scope.
+                if(prefix=="HardwareTrace "&&fields[i].starts_with("HardwareTrace includes"))continue;
+                if(prefix=="Hardware"&&fields[i]!="Hardware")continue;
+                if(prefix=="GI resolve/fallback "&&fields[i].starts_with("GI resolve/fallback includes"))continue;
+                if(prefix=="RC"&&fields[i]!="RC")continue;
+                appendDebugField(line,fields[i]);used[i]=true;
+            }
+            if(!line.empty())lines.push_back(std::move(line));
+        }
+        for(std::size_t i=0;i<fields.size();++i)if(!used[i])lines.push_back(fields[i]);
+        return lines;
     }
 };
 } // namespace engine
