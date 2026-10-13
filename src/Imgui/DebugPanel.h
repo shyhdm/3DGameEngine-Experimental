@@ -13,7 +13,6 @@
 #include <cfloat>
 #include <charconv>
 #include <string>
-#include <tuple>
 
 namespace engine {
 class DebugPanel final {
@@ -35,33 +34,19 @@ public:
             hardwareCapability_=scene&&scene->rayTracingHardwareSupported();
             return *hardwareCapability_;
         };
-        const auto before=captureSettings(imgui);
-        EditorState::SceneData sceneBefore;
+        const bool previousGpu=physicsSettings_.useGpu;
         debugSceneName_=sceneName;
         drawPanel(fps,debugText,imgui,scene,sceneName);
         settingsPanel_.draw(imgui,renderSettings_,physicsSettings_,hardwareSupported,scene?scene->rayTracingStatus():std::string{},detectHardware);
         mouseTools_.draw(panelPosition_);
         prefabs_.drawPreview(renderSettings_);
         prefabs_.drop(scene);
-        // Compute-mode changes rebuild the world; include that lifecycle change in this edit.
-        if(scene&&before.physics.useGpu!=physicsSettings_.useGpu){sceneBefore=EditorState::scene(*scene);scene->configurePhysics(physicsSettings_);}
-        const auto after=captureSettings(imgui);
-        const auto sceneAfter=scene&&before.physics.useGpu!=physicsSettings_.useGpu?EditorState::scene(*scene):EditorState::SceneData{};
-        const bool worldChanged=scene&&before.physics.useGpu!=after.physics.useGpu;
-        using Worlds=std::pair<EditorState::SceneData,EditorState::SceneData>;
-        const auto worlds=worldChanged?std::make_shared<Worlds>(sceneBefore,sceneAfter):nullptr;
-        if(!sameSettings(before,after))EditorHistory::record("panel-settings",before,after,[this,&imgui,scene,worlds,originalGpu=before.physics.useGpu](const Settings& s){
-            const bool rebuild=physicsSettings_.useGpu!=s.physics.useGpu;
-            paused_=s.paused;showDebugInfo_=s.debug;showIcons_=s.icons;renderSettings_=s.render;physicsSettings_=s.physics;
-            mouseTools_.restore(s.mouse,s.tool);imgui.setEditorStyle(s.style);EditorConfig::selectedTheme=s.theme;
-            if(rebuild&&scene) {
-                scene->configurePhysics(physicsSettings_);
-                // World configuration runs the script and allocates fresh IDs; replace those defaults with the checkpoint.
-                if(worlds)EditorState::restoreScene(*scene,s.physics.useGpu==originalGpu?worlds->first:worlds->second);
-            }
-        },0);
-
-        if(worldChanged)history_.resetSceneTracking();
+        // Settings are session preferences, not scene edits. A compute-mode
+        // switch rebuilds the world, so invalidate history tied to its old objects.
+        if(scene&&previousGpu!=physicsSettings_.useGpu){
+            scene->configurePhysics(physicsSettings_);
+            if(previousGpu!=physicsSettings_.useGpu){history_.clear();history_.resetSceneTracking();}
+        }
         history_.endFrame();
     }
     [[nodiscard]] bool wireframe() const noexcept { return physicsSettings_.collisionGrid; }
@@ -172,23 +157,6 @@ private:
     EditorHistory history_;
     std::uint64_t historyActivationRevision_=0;
     std::uint64_t namedScene_=0;
-    struct Settings {
-        bool paused,debug,icons;RenderSettings render;PhysicsSettings physics;
-        Scene::MouseOptions mouse;Scene::MouseTool tool;ImGuiStyle style;int theme;
-    };
-    Settings captureSettings(const ImGuiSystem& imgui) const {return {paused_,showDebugInfo_,showIcons_,renderSettings_,physicsSettings_,mouseTools_.options(),mouseTools_.selected(),imgui.editorStyle(),EditorConfig::selectedTheme};}
-    static bool sameSettings(const Settings& a,const Settings& b) {
-        const auto values=[](const Settings& s) {
-            const auto& r=s.render;const auto& p=s.physics;const auto& m=s.mouse;const auto& t=s.style;
-            return std::tuple{s.paused,s.debug,s.icons,int(r.lightingModel),r.blinnPhong.exposureEV,r.blinnPhong.environmentStrength,r.cookTorranceGGX.exposureEV,r.cookTorranceGGX.environmentStrength,
-                r.volumetricFog.enabled,r.volumetricFog.density,r.volumetricFog.anisotropy,r.volumetricFog.distance,r.volumetricFog.heightFalloff,r.volumetricFog.baseHeight,r.volumetricFog.albedo,r.skybox,r.rayTracing,r.rayParameters.resolution,r.rayParameters.samples,r.rayParameters.bounces,r.rayParameters.denoise,r.rayParameters.reuse,r.rayParameters.hardware,r.rayParameters.radianceCascades,r.rayParameters.screenProbeGI,r.rayParameters.worldSpaceGI,r.rayParameters.roughReflectionReuse,r.wireframe,r.depthTest,r.depthWrite,r.cullBackFaces,r.lineWidth,r.background,p.collisionGrid,p.useGpu,p.middleLaunch,p.softIterations,p.softResolution,p.softSelfCollision,p.projectile,p.launchSpeed,p.launchSize,p.launchMass,
-                m.localSpace,m.dragStrength,m.dragDamping,m.dragForceLimit,int(s.tool),s.theme,t.FontSizeBase,t.WindowRounding,t.ChildRounding,t.PopupRounding,t.FrameRounding,t.ScrollbarRounding,t.GrabRounding,
-                t.WindowBorderSize,t.ChildBorderSize,t.PopupBorderSize,t.FrameBorderSize,t.WindowPadding.x,t.WindowPadding.y,t.FramePadding.x,t.FramePadding.y,t.ItemSpacing.x,t.ItemSpacing.y,t.ItemInnerSpacing.x,t.ItemInnerSpacing.y,t.IndentSpacing,t.ScrollbarSize,t.GrabMinSize};
-        };
-        if(values(a)!=values(b)||a.render.rayParameters.showProbes!=b.render.rayParameters.showProbes)return false;
-        for(int i=0;i<ImGuiCol_COUNT;++i){const auto& x=a.style.Colors[i];const auto& y=b.style.Colors[i];if(x.x!=y.x||x.y!=y.y||x.z!=y.z||x.w!=y.w)return false;}
-        return true;
-    }
     SettingsPanel settingsPanel_;
     PrefabPanel prefabs_;
     MouseTools mouseTools_;

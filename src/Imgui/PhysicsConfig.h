@@ -25,7 +25,7 @@ public:
         if(!settings.error.empty()) ImGui::TextWrapped("%s",settings.error.c_str());
         if(ImGui::TreeNode("发射")) {
             ImGui::Checkbox("中键发射",&settings.middleLaunch);
-            ImGui::Combo("发射物",&settings.projectile,"方块\0平面\0球体\0圆柱\0圆锥\0胶囊\0圆环\0");
+            ImGui::Combo("发射物",&settings.projectile,"方块\0平面\0球体\0圆柱\0圆锥\0胶囊\0圆环\0三棱柱\0");
             ImGui::DragFloat("速度",&settings.launchSpeed,0.25f,0.0f,100.0f,"%.3f",ImGuiSliderFlags_AlwaysClamp);
             ImGui::DragFloat("发射大小",&settings.launchSize,0.05f,0.1f,10.0f,"%.3f",ImGuiSliderFlags_AlwaysClamp);
             ImGui::DragFloat("质量 (kg)",&settings.launchMass,0.05f,0.01f,10000.0f,"%.3f",ImGuiSliderFlags_AlwaysClamp);

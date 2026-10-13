@@ -41,7 +41,7 @@ public:
         }
         if(draft.value.mode==CollisionMode::Primitive&&body.hasPrimitiveCollision()) {
             int shape=static_cast<int>(body.collisionShape());
-            if(EditWidgets::Combo("基础碰撞体",&shape,"方盒\0球体\0平面\0圆柱\0圆锥\0胶囊\0圆环\0"))try{body.SetCollisionShape(static_cast<BodyShape>(shape));draft.error.clear();}catch(const std::exception& e){draft.error=e.what();}
+            if(EditWidgets::Combo("基础碰撞体",&shape,"方盒\0球体\0平面\0圆柱\0圆锥\0胶囊\0圆环\0三棱柱\0"))try{body.SetCollisionShape(static_cast<BodyShape>(shape));draft.error.clear();}catch(const std::exception& e){draft.error=e.what();}
         }
         if(scene&&owner&&!(before==draft.value)) {
             EditorHistory::record("collision-draft:"+std::to_string(owner)+":"+std::to_string(node),before,draft.value,[scene,owner,node](CollisionSettings value){

@@ -98,6 +98,9 @@ float rcEnd(int level,int lod){return 100;}
 vec3 rcDirection(int direction,int level){return vec3(direction,level,0);}
 vec4 rcInterval(vec3 origin,vec3 direction,float a,float b){return vec4(direction.x+1,origin.x+1,origin.y+1,1);}
 int rcOffset(int level){return level;}
+int rcTraceOffset(int level){return level;}
+void rcStartRecording(vec3 origin){}
+void rcSaveGroupDependencies(int probe,int level){}
 ivec3 rcAddress(int layer,int index){return ivec3(index,layer,0);}
 void rcTestStore(int ignored,ivec3 address,vec4 value){results[sparseWords[72+address.y]+address.x]=value;}
 #define imageStore rcTestStore

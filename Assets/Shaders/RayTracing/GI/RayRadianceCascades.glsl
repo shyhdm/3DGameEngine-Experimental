@@ -30,6 +30,57 @@ int rcWorkProbe(int item,int level){return int(sparseWords[rcWorkOffset(level)+i
 layout(push_constant) uniform CascadeDispatch {int dispatchLevel;};
 #endif
 bool rcComplete(int probe,int level){return sparseWords[rcStateOffset()+rcMetaIndex(probe,level)]!=0u;}
+
+// Dependency envelopes contain the ray segments actually queried, clipped at
+// their first accepted hit, plus all reused donors. Ordered floats permit
+// atomic min/max for negative as well as positive world coordinates.
+uint rcOrdered(float value){uint bits=floatBitsToUint(value);return (bits&0x80000000u)!=0u?~bits:bits^0x80000000u;}
+float rcUnordered(uint value){return uintBitsToFloat((value&0x80000000u)!=0u?value^0x80000000u:~value);}
+int rcDependencyOffset(int probe,int level){return rcStatsOffset()+80+rcStateOffset()+rcMetaIndex(probe,level)*6;}
+vec3 rcDependencyLow(int probe,int level){int offset=rcDependencyOffset(probe,level);return vec3(rcUnordered(sparseWords[offset]),rcUnordered(sparseWords[offset+1]),rcUnordered(sparseWords[offset+2]));}
+vec3 rcDependencyHigh(int probe,int level){int offset=rcDependencyOffset(probe,level)+3;return vec3(rcUnordered(sparseWords[offset]),rcUnordered(sparseWords[offset+1]),rcUnordered(sparseWords[offset+2]));}
+void rcIncludeDependencies(int probe,int level){
+    if(rcRecordingDependencies){rcTraceLow=min(rcTraceLow,rcDependencyLow(probe,level));rcTraceHigh=max(rcTraceHigh,rcDependencyHigh(probe,level));}
+}
+// Freeze first-bounce dependencies before parallel second-bounce sampling.
+// Readers must not race atomic expansion of their donors' final envelopes.
+void rcFreezeDependencies(int probe,int level){int offset=rcDependencyOffset(probe,level);for(int i=0;i<6;++i)sparseWords[offset+6*rcStateOffset()+i]=sparseWords[offset+i];}
+void rcIncludeIrradianceDependencies(int probe,int level){
+    if(rcRecordingDependencies){
+        int offset=rcDependencyOffset(probe,level)+6*rcStateOffset();
+        vec3 low=vec3(rcUnordered(sparseWords[offset]),rcUnordered(sparseWords[offset+1]),rcUnordered(sparseWords[offset+2]));
+        vec3 high=vec3(rcUnordered(sparseWords[offset+3]),rcUnordered(sparseWords[offset+4]),rcUnordered(sparseWords[offset+5]));
+        rcTraceLow=min(rcTraceLow,low);rcTraceHigh=max(rcTraceHigh,high);
+    }
+}
+void rcStartRecording(vec3 origin){rcRecordingDependencies=true;rcTraceLow=origin;rcTraceHigh=origin;}
+void rcResetDependencies(int probe,int level,vec3 origin){int offset=rcDependencyOffset(probe,level);for(int axis=0;axis<3;++axis){sparseWords[offset+axis]=rcOrdered(origin[axis]);sparseWords[offset+axis+3]=rcOrdered(origin[axis]);}}
+void rcSaveDependencies(int probe,int level,vec3 low,vec3 high){int offset=rcDependencyOffset(probe,level);for(int axis=0;axis<3;++axis){atomicMin(sparseWords[offset+axis],rcOrdered(low[axis]));atomicMax(sparseWords[offset+axis+3],rcOrdered(high[axis]));}}
+bool rcDependenciesDirty(int probe,int level){
+    vec3 low=rcDependencyLow(probe,level),high=rcDependencyHigh(probe,level);
+    for(int i=0;i<clamp(int(dataFloat(70).x),0,12);++i){
+        vec3 changedLow=dataFloat(71+i*2).xyz,changedHigh=dataFloat(72+i*2).xyz;
+        if(all(lessThanEqual(low,changedHigh))&&all(greaterThanEqual(high,changedLow)))return true;
+    }
+    return false;
+}
+int rcBounceOffset(){int capacity=dimensions.x*dimensions.y;return rcMetaLayer()+(rcReservedCount()+capacity-1)/capacity;}
+int rcTraceOffset(int level){
+#if defined(PASS_PROBECASCADEBOUNCETRACE) || defined(PASS_PROBECASCADEBOUNCEINTEGRATE)
+    return rcBounceOffset();
+#else
+    return rcOffset(level);
+#endif
+}
+#if defined(PASS_PROBECASCADETRACE) || defined(PASS_PROBECASCADEBOUNCETRACE) || defined(PASS_PROBECASCADEMERGEFAR) || defined(PASS_PROBECASCADEMERGENEAR)
+shared vec3 rcGroupLow[64],rcGroupHigh[64];
+void rcSaveGroupDependencies(int probe,int level){
+    int lane=int(gl_LocalInvocationIndex);rcGroupLow[lane]=rcTraceLow;rcGroupHigh[lane]=rcTraceHigh;barrier();
+    for(int stride=32;stride>0;stride>>=1){if(lane<stride){rcGroupLow[lane]=min(rcGroupLow[lane],rcGroupLow[lane+stride]);rcGroupHigh[lane]=max(rcGroupHigh[lane],rcGroupHigh[lane+stride]);}barrier();}
+    if(lane==0)rcSaveDependencies(probe,level,rcGroupLow[0],rcGroupHigh[0]);
+}
+#endif
+
 float rcFineBase(){return max(max(max(rcExtent().x,rcExtent().y),rcExtent().z)/4096.0,.0001);}
 float rcDesiredLod(vec3 position){
     if(dataFloat(93).w<=0.0)return 8.0;
@@ -94,6 +145,7 @@ vec3 rcIrradiance(vec3 position,vec3 normal,bool first,out float support){
             vec4 meta=rcMeta(probe,cascade);if(meta.w<256.0||dot(meta.xyz-origin,normal)<=0.0)continue;
             float weight=(x==0?1.0-blend.x:blend.x)*(y==0?1.0-blend.y:blend.y)*(z==0?1.0-blend.z:blend.z);
             if(weight<.0001||!rcVisible(origin,meta.xyz))continue;
+            rcIncludeIrradianceDependencies(probe,cascade);
             vec3 value=vec3(0);
             for(int k=0;k<9;++k)value+=imageLoad(surfaces,rcAddress(layer,rcMetaIndex(probe,cascade)*9+k)).rgb*rcBasis(k,normal)*(k==0?1.0:k<4?2.0/3.0:.25);
             sum+=max(value,vec3(0))*weight;available+=weight;
@@ -145,6 +197,7 @@ vec4 rcParent(int probe,int direction,int level){
         RAY_LOOP for(int dy=0;dy<2;++dy)for(int dx=0;dx<2;++dx){int child=(direction/side*2+dy)*parentSide+direction%side*2+dx;vec4 interval=imageLoad(surfaces,rcAddress(rcOffset(parent),donor*parentSide*parentSide+child));float valid=step(0.0,interval.a);angular+=interval*(valid*.25);angularSupport+=valid*.25;}
         // Normalize once across all valid angular and spatial weights; a donor
         // with only one valid direction must weigh less than a complete donor.
+        if(angularSupport>0.0&&weight>0.0)rcIncludeDependencies(donor,parent);
         sum+=angular*weight;total+=weight*angularSupport;
     }
     // All visible donor intervals blocked their own prefixes: keep the
@@ -281,10 +334,14 @@ void main(){
     int slot=rcMetaIndex(index,level);uint key=sparseWords[slot];
     if(key==0xffffffffu){imageStore(surfaces,rcAddress(rcKeyLayer(),slot),vec4(0));imageStore(surfaces,rcAddress(rcMetaLayer(),slot),vec4(0));return;}
     atomicAdd(sparseWords[rcStatsOffset()+9+level],1u);
-    if(rcComplete(index,level))return;
+    if(rcComplete(index,level)){
+        if(!rcDependenciesDirty(index,level))return;
+        sparseWords[rcStateOffset()+slot]=0u;
+    }
     ivec3 c=rcKeyCell(key);int lod=int(key>>27);float step=rcFineStep(lod);
     imageStore(surfaces,rcAddress(rcKeyLayer(),slot),vec4(c,float(lod+1)));
     vec3 origin=rcLow()+(vec3(c)+.5)*step;float closest=10000.0;bool interior=false;
+    rcResetDependencies(index,level,origin);rcStartRecording(origin);
     for(int axis=0;axis<6;++axis){vec3 direction=vec3(0);direction[axis/2]=(axis&1)==0?1.0:-1.0;
         Hit hit;if(trace(origin,direction,step*1.732,hit)&&hit.t<closest){RaySurface surface=loadSurface(hit,origin,direction,.0001);closest=hit.t;interior=!surface.front&&!surface.doubleSided;}}
     int mask=0;
@@ -293,6 +350,7 @@ void main(){
         RAY_LOOP for(int z=0;z<2;++z)for(int y=0;y<2;++y)for(int x=0;x<2;++x){ivec3 p=base+ivec3(x,y,z);
             if(rcFind(p,lod+1,level+1)>=0&&rcVisible(origin,rcLow()+(vec3(p)+.5)*parentStep))mask|=1<<((z*2+y)*2+x);}
     }
+    rcSaveDependencies(index,level,rcTraceLow,rcTraceHigh);rcRecordingDependencies=false;
     imageStore(surfaces,rcAddress(rcMetaLayer(),slot),vec4(origin,interior?0:256+mask+512*lod));
     if(interior)sparseWords[rcStateOffset()+slot]=1u;
     else {uint item=atomicAdd(sparseWords[rcStatsOffset()+16+level],1u);sparseWords[rcWorkOffset(level)+int(item)]=uint(index);}
@@ -303,6 +361,7 @@ void main(){
     int probe=rcWorkProbe(item,level),direction=(group%groupsPerProbe)*64+int(gl_LocalInvocationIndex);
     index=probe*side*side+direction;vec4 meta=rcMeta(probe,level);randomState=rcSeed(probe,direction,level);vec4 value=vec4(0);
     if(meta.w<256.0||rcComplete(probe,level))return;
+    rcStartRecording(meta.xyz);
     {
 #if defined(PASS_PROBECASCADEBOUNCETRACE)
         value=rcInterval(meta.xyz,rcDirection(index%(side*side),level),0.0,10000.0);
@@ -310,15 +369,18 @@ void main(){
         value=rcInterval(meta.xyz,rcDirection(index%(side*side),level),rcBegin(level,rcProbeLod(meta)),rcEnd(level,rcProbeLod(meta)));
 #endif
     }
-    imageStore(surfaces,rcAddress(rcOffset(level),index),value);
+    imageStore(surfaces,rcAddress(rcTraceOffset(level),index),value);
+    rcSaveGroupDependencies(probe,level);
 #elif defined(PASS_PROBECASCADEMERGEFAR) || defined(PASS_PROBECASCADEMERGENEAR)
     int level=dispatchLevel;if(level>=rcLevels()-1)return;
     int side=rcSide(level),groupsPerProbe=side*side/64,group=int(gl_WorkGroupID.y)*1024+int(gl_WorkGroupID.x),item=group/groupsPerProbe;
     if(item>=rcWorkCount(level))return;
     int probe=rcWorkProbe(item,level);index=probe*side*side+(group%groupsPerProbe)*64+int(gl_LocalInvocationIndex);
     if(rcMeta(probe,level).w<256.0||rcComplete(probe,level))return;vec4 near=imageLoad(surfaces,rcAddress(rcOffset(level),index));
+    rcStartRecording(rcMeta(probe,level).xyz);
     if(near.a>0.0){randomState=rcSeed(probe,index%(side*side),level);vec4 far=rcParent(probe,index%(side*side),level);near=vec4(near.rgb+near.a*far.rgb,near.a*far.a);}
     imageStore(surfaces,rcAddress(rcOffset(level),index),near);
+    rcSaveGroupDependencies(probe,level);
 #elif defined(PASS_PROBECASCADEINTEGRATE) || defined(PASS_PROBECASCADEBOUNCEINTEGRATE)
     int level=dispatchLevel,item=int(gl_WorkGroupID.x)+int(gl_WorkGroupID.y)*1024;
     if(item>=rcWorkCount(level))return;
@@ -329,14 +391,17 @@ void main(){
     // All lanes in this workgroup share the same probe. Empty groups can exit
     // before the reduction barriers; their SH is never read by reconstruction.
     if(!validProbe||rcComplete(probe,level))return;
-    RAY_LOOP for(int i=lane;validProbe&&i<directions;i+=64){vec3 radiance=imageLoad(surfaces,rcAddress(rcOffset(level),probe*directions+i)).rgb,direction=rcDirection(i,level);for(int k=0;k<9;++k)coefficients[k]+=radiance*rcBasis(k,direction)*(4.0*M_PI/float(directions));}
+    RAY_LOOP for(int i=lane;validProbe&&i<directions;i+=64){vec3 radiance=imageLoad(surfaces,rcAddress(rcTraceOffset(level),probe*directions+i)).rgb,direction=rcDirection(i,level);for(int k=0;k<9;++k)coefficients[k]+=radiance*rcBasis(k,direction)*(4.0*M_PI/float(directions));}
     for(int k=0;k<9;++k)rcPartialSH[lane*9+k]=coefficients[k];
     barrier();
     for(int stride=32;stride>0;stride>>=1){if(lane<stride)for(int k=0;k<9;++k)rcPartialSH[lane*9+k]+=rcPartialSH[(lane+stride)*9+k];barrier();}
     if(lane!=0)return;
     for(int k=0;k<9;++k)coefficients[k]=rcPartialSH[k];
 #if !defined(PASS_PROBECASCADEBOUNCEINTEGRATE)
-    vec4 meta=rcMeta(probe,level);int emitterSamples=meta.w>=256.0?rcEmitterSH(meta.xyz,coefficients):0;
+    vec4 meta=rcMeta(probe,level);rcStartRecording(meta.xyz);
+    int emitterSamples=meta.w>=256.0?rcEmitterSH(meta.xyz,coefficients):0;
+    rcSaveDependencies(probe,level,rcTraceLow,rcTraceHigh);rcRecordingDependencies=false;
+    rcFreezeDependencies(probe,level);
 #endif
     for(int k=0;k<9;++k){int shIndex=rcMetaIndex(probe,level)*9+k;vec3 value=coefficients[k];
 #if defined(PASS_PROBECASCADEBOUNCEINTEGRATE)

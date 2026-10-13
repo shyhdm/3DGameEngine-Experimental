@@ -1,5 +1,6 @@
 #pragma once
 #include "Scene/Scene.h"
+#include "Editor/EditorHistory.h"
 #include "Editor/SceneObjectGizmos.h"
 #include "Tools/TranslationGizmo.h"
 #include "Tools/RotationScaleGizmo.h"
@@ -8,56 +9,58 @@ namespace engine {
 class SceneInteraction final {
 public:
     explicit SceneInteraction(Scene& scene):scene_(scene){}
-    bool active() const noexcept { return gizmo_.active()||transformGizmo_.active(); }
-    void clear() noexcept {finishMove();picker_.Clear();leftWasDown_=true;}
+    bool active() const noexcept { return gizmo_.active()||transformGizmo_.active()||picker_.IsDragging(); }
+    void clear() noexcept {finishMove();finishDrag();picker_.Clear();leftWasDown_=true;}
     void forget(const Object& object) noexcept {
         if(movingId_==object.id()||object.camera)finishMove();
+        if(dragBefore_.objects.contains(object.id()))finishDrag();
         if(object.body)picker_.Forget(object.body->GetActor());
         if(object.assembly)for(const auto& part:object.assembly->parts())picker_.Forget(part.body->GetActor());
     }
     void handleInput(const Input& input,bool mouseBlocked,PhysicsWorld& physics) {
-        if(!scene_.camera()) { finishMove();picker_.ReleaseDrag();return; }
+        if(!scene_.camera()) { finishMove();finishDrag();return; }
         const auto& options=scene_.mouseOptions();
         picker_.Configure(options.dragStrength,options.dragDamping,options.dragForceLimit);
         gizmo_.clearHover();transformGizmo_.clearHover();
         if(scene_.mouseTool()==Scene::MouseTool::Drag || !scene_.toolsVisible() || (movingId_&&scene_.mouseTool()!=activeTool_)) finishMove();
         const auto revision=input.focusRevision();
         const bool leftDown=input.mouseDown(GLFW_MOUSE_BUTTON_LEFT);
-        if(scene_.paused()!=wasPaused_) { picker_.ReleaseDrag(); wasPaused_=scene_.paused(); }
+        if(scene_.paused()!=wasPaused_) { finishDrag(); wasPaused_=scene_.paused(); }
         if(revision!=focusRevision_ || !input.focused()) {
             focusRevision_=revision;
-            finishMove(); picker_.ReleaseDrag(); leftWasDown_=true;
+            finishMove(); finishDrag(); leftWasDown_=true;
             return;
         }
         if(mouseBlocked) {
             finishMove();
-            picker_.ReleaseDrag(); leftWasDown_=true;
+            finishDrag(); leftWasDown_=true;
             return;
         }
         if(input.mouseDown(GLFW_MOUSE_BUTTON_RIGHT)) {
-            finishMove(); picker_.ReleaseDrag(); leftWasDown_=true; return;
+            finishMove(); finishDrag(); leftWasDown_=true; return;
         }
         int width=0,height=0; glfwGetWindowSize(glfwGetCurrentContext(),&width,&height);
         const auto mouse=input.mousePosition();
         if(leftDown&&!leftWasDown_&&!active()) {
             if(auto* object=SceneObjectGizmos::pick(scene_,{mouse.x,mouse.y},{width,height},ImGui::GetStyle().FontScaleDpi)) {
-                picker_.ReleaseDrag();scene_.selectObject(object);leftWasDown_=true;return;
+                finishDrag();scene_.selectObject(object);leftWasDown_=true;return;
             }
         }
         glm::vec3 direction{0};
         const bool valid=MousePicker::MakeRay((*scene_.camera()),mouse.x,mouse.y,width,height,direction);
         if(scene_.mouseTool()!=Scene::MouseTool::Drag && scene_.toolsVisible()) {
-            picker_.ReleaseDrag();
+            finishDrag();
             if(scene_.mouseTool()==Scene::MouseTool::Move)handleMoveTool(input,valid,direction,width,height,physics);
             else handleTransformTool(input,valid,direction,width,height,physics);
             leftWasDown_=leftDown;
             return;
         }
-        if(!leftDown || !valid) picker_.ReleaseDrag();
+        if(!leftDown || !valid) finishDrag();
         if(leftDown && !leftWasDown_ && valid) {
             picker_.Begin(physics,(*scene_.camera()).position,direction);
             scene_.selectActor(picker_.GetSelected());
-            if(scene_.paused()) picker_.ReleaseDrag();
+            if(picker_.IsDragging())if(auto* object=scene_.selectedObject())dragBefore_=EditorHistory::captureInteraction(scene_,*object);
+            if(scene_.paused()) finishDrag();
         }
         if(leftDown && valid) picker_.Move((*scene_.camera()).position,direction);
         leftWasDown_=leftDown;
@@ -88,6 +91,13 @@ private:
     Scene::MouseTool activeTool_=Scene::MouseTool::Move;
     Object::Id movingId_=0;
     MousePicker picker_;
+    EditorState::SceneData moveBefore_,dragBefore_;
+    void finishDrag() noexcept {
+        picker_.ReleaseDrag();
+        auto before=std::move(dragBefore_);dragBefore_={};
+        try{EditorHistory::finishInteraction(scene_,std::move(before));}
+        catch(const std::exception& e){std::fprintf(stderr,"Drag history: %s\n",e.what());}
+    }
     bool leftWasDown_=false,wasPaused_=false;
     unsigned focusRevision_=0;
     void finishMove(bool cancel=false) noexcept {
@@ -96,7 +106,10 @@ private:
             try {if(cancel){if(transformGizmo_.active())object->setTransform(originalTransform_);else move(*object,gizmo_.original());}if(object->assembly)object->assembly->sync();}catch(...){}
             if(object->body)object->body->EndEditorMove();object->forEachCollisionBody([](RigidBody& body){body.EndEditorMove();});
         }
+        auto before=std::move(moveBefore_);moveBefore_={};
         movingId_=0; gizmo_.reset();transformGizmo_.reset();
+        if(!cancel)try{EditorHistory::finishInteraction(scene_,std::move(before));}
+        catch(const std::exception& e){std::fprintf(stderr,"Transform history: %s\n",e.what());}
     }
     glm::mat3 moveBasis(const Object& object) const {
         if(gizmo_.active()) return gizmo_.basis();
@@ -128,7 +141,7 @@ private:
         if(!down||leftWasDown_||!valid)return;
         if(object&&editable(*object)&&scalable(*object)&&handle>=0&&transformGizmo_.begin(handle,shape,moveBasis(*object),m,scene_.camera()->position,ray,scene_.mouseTool()==Scene::MouseTool::Rotate)) {
             movingId_=object->id();activeTool_=scene_.mouseTool();originalTransform_=object->transform();
-            beginMove(*object);return;
+            moveBefore_=EditorHistory::captureInteraction(scene_,*object);beginMove(*object);return;
         }
         physx::PxRaycastBuffer hit;const auto origin=scene_.camera()->position;scene_.Scene::selectObject(nullptr);
         if(physics.GetScene().raycast({origin.x,origin.y,origin.z},{ray.x,ray.y,ray.z},scene_.camera()->farPlane,hit)&&hit.hasBlock){scene_.selectActor(hit.block.actor);if(auto* selected=scene_.selectedObject();selected&&selected->assembly)scene_.Scene::selectObject(selected);}
@@ -155,7 +168,7 @@ private:
         if(!down || leftWasDown_ || !valid) return;
         if(object && editable(*object) && handle!=TranslationGizmo::None &&
            gizmo_.begin(handle,object->transform().position,(*scene_.camera()).position,ray,moveBasis(*object))) {
-            movingId_=object->id();activeTool_=Scene::MouseTool::Move;beginMove(*object);return;
+            movingId_=object->id();activeTool_=Scene::MouseTool::Move;moveBefore_=EditorHistory::captureInteraction(scene_,*object);beginMove(*object);return;
         }
         // Move mode selects both static and dynamic objects, without creating a physics joint.
         physx::PxRaycastBuffer hit;

@@ -49,6 +49,18 @@ struct Context {
     Errors errors;
     Owner<physx::PxFoundation> foundation;
     Owner<physx::PxPhysics> physics;
+    std::mutex cudaMutex;
+    Owner<physx::PxCudaContextManager> cuda;
+    physx::PxCudaContextManager* gpuContext(){
+        std::lock_guard lock(cudaMutex);
+        if(!cuda){
+            physx::PxCudaContextManagerDesc desc;
+            Owner<physx::PxCudaContextManager> next(PxCreateCudaContextManager(*foundation,desc,PxGetProfilerCallback()));
+            if(!next||!next->contextIsValid())throw std::runtime_error("PhysX GPU initialization failed. Check the NVIDIA driver and PhysXGpu_64.dll beside the executable.");
+            cuda=std::move(next);
+        }
+        return cuda.get();
+    }
     Context() {
         foundation.reset(Require(PxCreateFoundation(PX_PHYSICS_VERSION,allocator,errors)));
         physics.reset(Require(PxCreatePhysics(PX_PHYSICS_VERSION,*foundation,physx::PxTolerancesScale{},false,nullptr)));
@@ -112,7 +124,6 @@ struct WorldState {
     std::shared_ptr<Context> context=Context::Shared();
     std::unique_ptr<CollisionLibrary> collisions=std::make_unique<CollisionLibrary>(*context->physics);
     Dispatcher dispatcher;
-    Owner<physx::PxCudaContextManager> cuda;
     Owner<physx::PxScene> scene;
     explicit WorldState(bool useGpu) {
         physx::PxSceneDesc desc(context->physics->getTolerancesScale());
@@ -122,11 +133,9 @@ struct WorldState {
         desc.flags|=physx::PxSceneFlag::eENABLE_CCD;
         desc.solverType=physx::PxSolverType::eTGS;
         if(useGpu) {
-            physx::PxCudaContextManagerDesc cudaDesc;
-            cuda.reset(PxCreateCudaContextManager(*context->foundation,cudaDesc,PxGetProfilerCallback()));
-            if(!cuda || !cuda->contextIsValid())
-                throw std::runtime_error("PhysX GPU initialization failed. Check the NVIDIA driver and PhysXGpu_64.dll beside the executable.");
-            desc.cudaContextManager=cuda.get();
+            // Keep CUDA modules/context alive across scene replacements. Each
+            // world owns its PxScene; the shared foundation owns the GPU context.
+            desc.cudaContextManager=context->gpuContext();
             desc.flags|=physx::PxSceneFlag::eENABLE_GPU_DYNAMICS|physx::PxSceneFlag::eENABLE_PCM;
             desc.broadPhaseType=physx::PxBroadPhaseType::eGPU;
         }

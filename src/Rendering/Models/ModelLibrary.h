@@ -8,7 +8,7 @@
 namespace engine {
 
 
-enum class ModelType { Box, Plane, Sphere, Cylinder, Cone, Capsule, Torus, Imported, Count };
+enum class ModelType { Box, Plane, Sphere, Cylinder, Cone, Capsule, Torus, TriangularPrism, Imported, Count };
 
 class ModelBuilder
 {
@@ -27,6 +27,7 @@ public:
         case ModelType::Cone: return Lathe({ {0,-0.5f,0,-1}, {0.5f,-0.5f,0,-1}, {0.5f,-0.5f,0.89442719f,0.44721360f}, {0,0.5f,0.89442719f,0.44721360f} }, segments);
         case ModelType::Capsule: return Capsule(segments, rings);
         case ModelType::Torus: return Torus(segments, rings);
+        case ModelType::TriangularPrism: return TriangularPrism();
         default: throw std::invalid_argument("Unknown model type.");
         }
     }
@@ -63,6 +64,29 @@ private:
         {
             glm::vec3 u = std::abs(normal.y) > 0.5f ? glm::vec3(1, 0, 0) : glm::cross(glm::vec3(0, 1, 0), normal);
             Face(data, normal * 0.5f, u * 0.5f, glm::cross(normal, u) * 0.5f, normal);
+        }
+        return data;
+    }
+
+    // Equilateral triangular base in XZ, extruded along Y; default edge 1, height 1 (matching Cylinder).
+    // Separate vertices per face keep the five faces flat for glass refraction.
+    static ModelData TriangularPrism()
+    {
+        ModelData data;
+        constexpr float baseDepth=.8660254037844386f; // sqrt(3)/2 for a unit edge.
+        const glm::vec3 corners[]={{-.5f,0,-baseDepth*.5f},{0,0,baseDepth*.5f},{.5f,0,-baseDepth*.5f}};
+        for (unsigned int i=0;i<3;++i) {
+            const auto a=corners[i], b=corners[(i+1)%3];
+            const glm::vec3 height{0,.5f,0};
+            Face(data,(a+b)*.5f,(b-a)*.5f,height,glm::normalize(glm::cross(b-a,height)));
+        }
+        for (float y : {-.5f,.5f}) {
+            const auto first=static_cast<unsigned int>(data.vertices.size());
+            const glm::vec3 normal{0,y>0?1.f:-1.f,0};
+            for (const auto& corner:corners)
+                VertexAt(data,{corner.x,y,corner.z},normal,corner.x+.5f,corner.z/baseDepth+.5f);
+            if (y>0) Triangle(data,first,first+1,first+2);
+            else Triangle(data,first,first+2,first+1);
         }
         return data;
     }

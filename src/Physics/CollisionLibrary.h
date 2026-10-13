@@ -41,7 +41,7 @@
 
 // 缓存单位尺寸的凸包。同一个物理世界内共享，不能比 PxPhysics 活得更久。
 namespace engine {
-enum class BodyShape { Box, Sphere, Plane, Cylinder, Cone, Capsule, Torus, ConvexMesh };
+enum class BodyShape { Box, Sphere, Plane, Cylinder, Cone, Capsule, Torus, TriangularPrism, ConvexMesh };
 class CollisionLibrary
 {
 public:
@@ -73,6 +73,7 @@ public:
             break;
         case BodyShape::Cylinder:
         case BodyShape::Cone:
+        case BodyShape::TriangularPrism:
             Add(actor, PxConvexMeshGeometry(Get(type), PxMeshScale(PxVec3(scale.x, scale.y, scale.z))), material); break;
         case BodyShape::ConvexMesh:
             Add(actor,PxConvexMeshGeometry(GetImported(vertices,maxVertices,buildGPUData),PxMeshScale(PxVec3(scale.x,scale.y,scale.z))),material); break;
@@ -191,7 +192,7 @@ private:
     }
 
     physx::PxPhysics& physics;
-    std::array<std::unique_ptr<CollisionMesh>,3> meshes;
+    std::array<std::unique_ptr<CollisionMesh>,4> meshes;
     struct ImportedMesh {
         std::vector<glm::vec3> vertices;
         physx::PxU16 maxVertices;
@@ -245,10 +246,19 @@ private:
     physx::PxConvexMesh* Get(BodyShape type)
     {
         using namespace physx;
-        std::size_t index = type == BodyShape::Cylinder ? 0 : type == BodyShape::Cone ? 1 : 2;
+        std::size_t index = type == BodyShape::Cylinder ? 0 : type == BodyShape::Cone ? 1 : type == BodyShape::TriangularPrism ? 3 : 2;
         if (meshes[index]) return meshes[index]->Get();
         std::vector<glm::vec3> points;
-        if (type == BodyShape::Torus)
+        if (type == BodyShape::TriangularPrism)
+        {
+            constexpr float baseDepth=.8660254037844386f;
+            for (float y : {-.5f,.5f}) {
+                points.emplace_back(-.5f,y,-baseDepth*.5f);
+                points.emplace_back(0,y,baseDepth*.5f);
+                points.emplace_back(.5f,y,-baseDepth*.5f);
+            }
+        }
+        else if (type == BodyShape::Torus)
         {
             // 一段环管的凸包，两端各 16 点；16 段共享同一个网格。
             for (int end : {-1, 1})

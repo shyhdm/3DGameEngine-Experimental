@@ -330,7 +330,7 @@ uniform sampler2DArray rayReflectionImage;
 uniform bool showProbeLodPatches=false;
 uniform vec3 probeLodLow,probeLodExtent;
 uniform float probeLodFocal,probeLodTarget;
-uniform int probeCascadeCount,probeGatherCascade;
+uniform int probeCascadeCount,probeGatherCascade,probeKeyLayer;
 vec3 ProbeLodPatchColor(vec3 position){
     ivec3 size=textureSize(rayReflectionImage,0);
     float base=max(max(max(probeLodExtent.x,probeLodExtent.y),probeLodExtent.z)/4096.0,.0001);
@@ -341,7 +341,8 @@ vec3 ProbeLodPatchColor(vec3 position){
     int targetCapacity=max(16384,(size.x*size.y+7)/8);uint rounded=uint(targetCapacity-1);rounded|=rounded>>1;rounded|=rounded>>2;rounded|=rounded>>4;rounded|=rounded>>8;rounded|=rounded>>16;int baseCapacity=min(int(rounded+1u),524288);
     int metaCount=0,offset=0,slots=max(baseCapacity>>(2*probeGatherCascade),8);
     for(int j=0;j<probeCascadeCount;++j){int n=max(baseCapacity>>(2*j),8);metaCount+=n;if(j<probeGatherCascade)offset+=n;}
-    int keyLayers=(metaCount+size.x*size.y-1)/(size.x*size.y),keyLayer=size.z-2*keyLayers;bool allocated=false;
+    // The bounce interval atlas follows metadata; keys are not at the image tail.
+    int keyLayer=probeKeyLayer;bool allocated=false;
     for(int i=0;i<min(slots,1024);++i){int slot=offset+int((h+uint(i))&uint(slots-1));vec4 key=texelFetch(rayReflectionImage,ivec3(slot%size.x,(slot/size.x)%size.y,keyLayer+slot/(size.x*size.y)),0);if(key.w==0.0)break;if(int(key.w)==level+1&&all(equal(ivec3(key.xyz),cell))){allocated=true;break;}}
     if(!allocated)return vec3(.18);
     uint hash=uint(cell.x)*73856093u^uint(cell.y)*19349663u^uint(cell.z)*83492791u^uint(level)*2654435761u;hash^=hash>>16;hash*=2246822519u;hash^=hash>>13;

@@ -15,6 +15,14 @@ public:
         current_=this;frame_.clear();touched_.clear();initialIds_.clear();
         if(scene){selectionBefore_=selection(*scene);for(const auto& o:scene->objects())initialIds_.push_back(o->id());std::sort(initialIds_.begin(),initialIds_.end());}
         startActive_=ImGui::GetActiveID();
+        // Viewport input runs after the panel. Commit completed gestures before
+        // processing shortcuts or new panel edits on the following frame.
+        auto pending=std::move(pending_);pending_.clear();
+        for(auto& edit:pending)if(scene&&edit.identity==identity){
+            recordScene(*scene,edit.before,edit.after);
+            for(auto& change:frame_)change.isolated=true;
+            endFrame();current_=this;
+        }
     }
     void shortcuts(bool blocked=false,int nativeCommand=-1) {
         constexpr auto flags=ImGuiInputFlags_RouteGlobal|ImGuiInputFlags_RouteOverActive|ImGuiInputFlags_RouteOverFocused;
@@ -57,6 +65,20 @@ public:
             mergeId_=0;
         }
         frame_.clear();current_=nullptr;
+    }
+    static EditorState::SceneData captureInteraction(Scene& scene,Object& object){
+        auto result=EditorState::selection(scene);
+        result.objects.emplace(object.id(),EditorState::object(object,indexOf(scene,object.id())));
+        return result;
+    }
+    static void finishInteraction(Scene& scene,EditorState::SceneData before){
+        if(before.objects.empty())return;
+        const auto id=before.objects.begin()->first;
+        if(auto* object=scene.findObject(id)){
+            auto after=captureInteraction(scene,*object);
+            if(before.objects.at(id).key!=after.objects.at(id).key)
+                pending_.push_back({scene.editorIdentity(),std::move(before),std::move(after)});
+        }
     }
     class ObjectEdit final {
     public:
@@ -109,9 +131,11 @@ public:
     bool canRedo()const{return cursor_<entries_.size();}
     bool undo(){return apply(false);}
     bool redo(){return apply(true);}
-    void clear(){entries_.clear();frame_.clear();cursor_=0;mergeId_=0;error_.clear();}
+    void clear(){entries_.clear();frame_.clear();pending_.clear();cursor_=0;mergeId_=0;error_.clear();}
     const std::string& error()const{return error_;}
 private:
+    struct PendingInteraction {std::uint64_t identity;EditorState::SceneData before,after;};
+    inline static std::vector<PendingInteraction> pending_;
     inline static EditorHistory* current_=nullptr;
     inline static Object* editing_=nullptr;
     inline static std::function<void()> valueCapture_;

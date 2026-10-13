@@ -82,6 +82,7 @@ public:
         case ModelType::Cone: return "Cone";
         case ModelType::Capsule: return "Capsule";
         case ModelType::Torus: return "Torus";
+        case ModelType::TriangularPrism: return "TriangularPrism";
         case ModelType::Imported: return "Imported";
         default: return "Unknown";
         }

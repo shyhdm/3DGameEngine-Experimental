@@ -42,6 +42,12 @@ return {
     },
 
     {
+        name = "TriangularPrism",
+        model = "TriangularPrism", collision = "TriangularPrism",
+        color = {0.20, 0.55, 0.80}, specular = 0.50, shininess = 64,
+    },
+
+    {
         name = "Suzanne",
         model = "Models/Suzanne.obj", collision = "ConvexMesh",
         maxVertices = 64,

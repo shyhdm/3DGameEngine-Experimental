@@ -35,6 +35,7 @@ public:
         bind(L,"set_static",guarded<setStatic,true>);
         bind(L,"forward",guarded<forward>);
         bind(L,"set_mass",guarded<mass,true>);
+        bind(L,"set_physics",guarded<setPhysics,true>);
         bind(L,"set_material",guarded<material,true>);
         bind(L,"set_camera",guarded<setCamera,true>);
         bind(L,"set_light",guarded<setLight,true>);
@@ -213,6 +214,19 @@ private:
         const auto value=id(L);const float mass=static_cast<float>(luaL_checknumber(L,2));
         auto* item=scene(L).findObject(value);if(!item||!item->body)throw std::runtime_error("Rigid body is unavailable.");
         item->body->SetMass(mass);return success(L);
+    }
+    static int setPhysics(lua_State* L){
+        luaL_checktype(L,2,LUA_TTABLE);auto& item=object(L);
+        if(!item.body)throw std::runtime_error("Rigid body is unavailable.");
+        const auto current=item.body->GetProperties();
+        const float stat=numberField(L,"static_friction",current.staticFriction,0,10);
+        const float dyn=numberField(L,"dynamic_friction",current.dynamicFriction,0,10);
+        const float bounce=numberField(L,"restitution",current.restitution,0,1);
+        const float linear=numberField(L,"linear_damping",current.linearDamping,0,100);
+        const float angular=numberField(L,"angular_damping",current.angularDamping,0,100);
+        item.body->SetMaterial(stat,dyn,bounce);
+        if(!current.isStatic)item.body->SetDamping(linear,angular);
+        return success(L);
     }
     static int material(lua_State* L){
         const auto value=id(L);const char* name=luaL_checkstring(L,2);

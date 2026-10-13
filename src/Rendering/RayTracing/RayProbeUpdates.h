@@ -5,8 +5,8 @@
 #include <vector>
 
 namespace engine {
-// Bounded transient world-space dirty regions. The shader also refreshes remote
-// receivers within four frames because visibility changes are not purely local.
+// Bounded transient world-space dirty regions. Cached probes compare their
+// recorded ray and donor dependencies instead of globally accelerating refresh.
 class RayProbeUpdates final {
 public:
     static constexpr int maxRegions=12,refreshFrames=4;

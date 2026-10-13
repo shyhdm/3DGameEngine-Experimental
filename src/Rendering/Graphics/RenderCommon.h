@@ -32,7 +32,7 @@ struct RayTracingSettings {
 // Probe banks are tiled into the existing shared image. Keep this layout in
 // sync with probeAddress() in RayProbeGI.glsl, including tiny viewports.
 struct ScreenProbeLayout {
-    static constexpr int spacing=4,components=4,banks=2;
+    static constexpr int spacing=4,components=6,banks=2;
     int columns,rows,tileColumns,tileRows,baseLayer;
     ScreenProbeLayout(int width,int height,bool soft):
         columns((width+spacing-1)/spacing),rows((height+spacing-1)/spacing),

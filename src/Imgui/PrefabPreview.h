@@ -17,7 +17,7 @@ public:
         draft_=prefab;draft_.initializeParameters();selectedNode_=-1;open_=true;center_=true;refresh_=true;error_.clear();
         yaw_=.6f;pitch_=.3f;zoom_=1;collisionJobs_.clear();
     }
-    void draw(LightingModel lighting=LightingModel::CookTorranceGGX,float exposureEV=0.76f,float environmentStrength=0.60f,bool rayTracing=false,const RayTracingSettings& rayParameters={}) {
+    void draw(LightingModel lighting=LightingModel::CookTorranceGGX,float exposureEV=0.76f,float environmentStrength=0.60f,bool rayTracing=false,const RayTracingSettings& rayParameters={},const CausticSettings& caustics={},const BloomSettings& bloom={false}) {
         if(!open_)return;
         if(refresh_)refresh();
         std::optional<Prefab> before;
@@ -81,9 +81,9 @@ public:
                             }
                             try {
                                 const auto scale=ImGui::GetIO().DisplayFramebufferScale;
-                                const RenderState state{std::clamp(static_cast<int>(size.x*scale.x),64,2048),std::clamp(static_cast<int>(size.y*scale.y),64,2048),yaw_,pitch_,zoom_,lighting,exposureEV,environmentStrength,showGround_,wireframe_,showCollision_,!ImGui::IsAnyItemActive(),collisionOnly_,rayTracing,rayParameters};
+                                const RenderState state{std::clamp(static_cast<int>(size.x*scale.x),64,2048),std::clamp(static_cast<int>(size.y*scale.y),64,2048),yaw_,pitch_,zoom_,lighting,exposureEV,environmentStrength,showGround_,wireframe_,showCollision_,!ImGui::IsAnyItemActive(),collisionOnly_,rayTracing,rayParameters,caustics,bloom};
                                 if(renderDirty_||!rendered_||*rendered_!=state||renderer_->collisionPending()||(rayTracing&&!wireframe_&&!collisionOnly_&&renderer_->rayTracingPending())||animatedMaterial(lighting)) {
-                                    renderer_->render(draft_,std::get<0>(state),std::get<1>(state),yaw_,pitch_,zoom_,lighting,exposureEV,environmentStrength,showGround_,wireframe_,showCollision_,!ImGui::IsAnyItemActive(),collisionOnly_,rayTracing,rayParameters);
+                                    renderer_->render(draft_,std::get<0>(state),std::get<1>(state),yaw_,pitch_,zoom_,lighting,exposureEV,environmentStrength,showGround_,wireframe_,showCollision_,!ImGui::IsAnyItemActive(),collisionOnly_,rayTracing,rayParameters,caustics,bloom);
                                     rendered_=state;renderDirty_=false;
                                 }
                                 const auto texture=renderer_->texture();
@@ -101,9 +101,9 @@ public:
                     EditWidgets::InputText("名称",&draft_.name);
                     EditWidgets::InputText("模型资源",&draft_.modelName);
                     if(ImGui::IsItemDeactivatedAfterEdit()) refresh_=true;
-                    int modelIndex=draft_.model==ModelType::Imported?7:static_cast<int>(draft_.model);
-                    if(EditWidgets::Combo("模型类型",&modelIndex,"方块\0平面\0球体\0圆柱\0圆锥\0胶囊\0圆环\0导入模型\0")) {
-                        if(modelIndex<7){draft_.modelName=Object::ModelName(static_cast<ModelType>(modelIndex));refresh_=true;}
+                    int modelIndex=draft_.model==ModelType::Imported?static_cast<int>(ModelType::Imported):static_cast<int>(draft_.model);
+                    if(EditWidgets::Combo("模型类型",&modelIndex,"方块\0平面\0球体\0圆柱\0圆锥\0胶囊\0圆环\0三棱柱\0导入模型\0")) {
+                        if(modelIndex<static_cast<int>(ModelType::Imported)){draft_.modelName=Object::ModelName(static_cast<ModelType>(modelIndex));refresh_=true;}
                         else {draft_.model=ModelType::Imported;draft_.modelName="Models/";refresh_=false;error_.clear();}
                     }
                     const bool assembly=draft_.imported&&!draft_.imported->parts.empty();
@@ -147,7 +147,7 @@ public:
                         collisionOptions(draft_.physics.collision,-1);
                         if(!draft_.imported && draft_.physics.collision.mode==CollisionMode::Primitive) {
                         int collision=static_cast<int>(draft_.collision);
-                        if(EditWidgets::Combo("基础碰撞体",&collision,"方盒\0球体\0平面\0圆柱\0圆锥\0胶囊\0圆环\0"))draft_.collision=static_cast<BodyShape>(collision);
+                        if(EditWidgets::Combo("基础碰撞体",&collision,"方盒\0球体\0平面\0圆柱\0圆锥\0胶囊\0圆环\0三棱柱\0"))draft_.collision=static_cast<BodyShape>(collision);
                         }
                         draft_.maxVertices=static_cast<physx::PxU16>(draft_.physics.collision.maxVertices);
                         MaterialEditor::draw(draft_.material,draft_.color,draft_.surface,lighting==LightingModel::CookTorranceGGX);
@@ -209,7 +209,7 @@ private:
             else ImGui::TextUnformatted("正在生成碰撞网格…");
         }catch(const std::exception& e){error_=e.what();}
     }
-    using RenderState=std::tuple<int,int,float,float,float,LightingModel,float,float,bool,bool,bool,bool,bool,bool,RayTracingSettings>;
+    using RenderState=std::tuple<int,int,float,float,float,LightingModel,float,float,bool,bool,bool,bool,bool,bool,RayTracingSettings,CausticSettings,BloomSettings>;
     std::optional<RenderState> rendered_;
     void previewAnimationControls() {
         if(!renderer_||!renderer_->animationPose())return;

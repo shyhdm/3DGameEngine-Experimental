@@ -1,6 +1,8 @@
 #pragma once
 #include "Rendering/ShaderAssets.h"
 #include "Rendering/Effects/SubsurfaceEffect.h"
+#include "Rendering/Effects/CausticEffect.h"
+#include "Rendering/Effects/BloomEffect.h"
 #include "Rendering/Effects/ScatterThickness.h"
 #include "Scene/Prefab.h"
 #include "Rendering/Graphics/Graphics.h"
@@ -18,7 +20,7 @@ class PrefabPreviewRenderer final {
 public:
     explicit PrefabPreviewRenderer(const std::filesystem::path& assets)
         :shader_(ShaderAssets::lighting(assets/"Shaders"),{"Lit","LitBasic","LitBasicPunctual","LitClassic","LitClassicPunctual","Shadow","Wireframe","Scatter","ScatterDepth","RayInputs"}),environment_(assets/"Environments"/"kiara_1_dawn.ibl"),
-         subsurface_(assets/"Shaders/PostProcess/Subsurface.glsl"),floor_(Mesh::plane(.5f)),shadow_(1024),material_(shader_),floorMaterial_(shader_),rayShaderPath_(assets/"Shaders") {
+         subsurface_(assets/"Shaders/PostProcess/Subsurface.glsl"),bloom_(assets/"Shaders/PostProcess/Bloom.glsl"),floor_(Mesh::plane(.5f)),shadow_(1024),material_(shader_),floorMaterial_(shader_),rayShaderPath_(assets/"Shaders") {
         for(auto* material:{&material_,&floorMaterial_}) {
             environment_.configure(*material);
             for(const auto* flag:{"hasNormalTexture","hasMetallicTexture","hasRoughnessTexture","hasAoTexture","hasEmissiveTexture"}) material->set(flag,false);
@@ -39,7 +41,7 @@ public:
     PrefabPreviewRenderer(const PrefabPreviewRenderer&)=delete;
     PrefabPreviewRenderer& operator=(const PrefabPreviewRenderer&)=delete;
     void setModel(const Prefab& prefab) {
-        if(reflections_)reflections_->resetHistory();rayFailed_=false;
+        if(reflections_)reflections_->resetHistory();rayFailed_=false;caustics_.reset();causticFailed_=false;
         auto data=prefab.imported?*prefab.imported:ModelBuilder::Create(prefab.model);
         parts_=data.parts;animationPose_=data.animation?std::make_shared<AnimationPose>(prefab.imported):nullptr;animationSettings_={};collisionPreview_.reset();
         tickAnimation(0);
@@ -66,7 +68,7 @@ public:
     }
     AnimationPose* animationPose(){return animationPose_.get();}
     AnimatorSettings& animationSettings(){return animationSettings_;}
-    GLuint render(const Prefab& prefab,int width,int height,float yaw,float pitch,float zoom,LightingModel lighting=LightingModel::CookTorranceGGX,float exposureEV=0.76f,float environmentStrength=0.60f,bool showGround=true,bool wireframe=false,bool showCollision=false,bool allowCollisionChanges=true,bool collisionOnly=false,bool rayTracing=false,const RayTracingSettings& rayParameters={}) {
+    GLuint render(const Prefab& prefab,int width,int height,float yaw,float pitch,float zoom,LightingModel lighting=LightingModel::CookTorranceGGX,float exposureEV=0.76f,float environmentStrength=0.60f,bool showGround=true,bool wireframe=false,bool showCollision=false,bool allowCollisionChanges=true,bool collisionOnly=false,bool rayTracing=false,const RayTracingSettings& rayParameters={},const CausticSettings& causticSettings={},const BloomSettings& bloomSettings={false}) {
         if(!mesh_) setModel(prefab);
         const bool pbr=lighting==LightingModel::CookTorranceGGX;
         if(pbr_!=pbr)materialTextures_.apply(floorMaterial_,floorSettings_,glm::vec3(1),pbr);
@@ -91,6 +93,8 @@ public:
             glm::lookAtRH(center_+light*radius_*10.f,center_,glm::vec3{0,1,0});
         for(auto* material:{&material_,&floorMaterial_}) {material->set("exposureEV",exposureEV);material->set("environmentStrength",environmentStrength);material->set("lightingModel",static_cast<int>(lighting));material->set("lightSpaceMatrix",lightSpace);material->set("cameraPosition",camera.position);}
         material_.set("hasRayReflections",false);floorMaterial_.set("hasRayReflections",false);
+        material_.set("hasCaustics",false);floorMaterial_.set("hasCaustics",false);
+        if(!causticSettings.enabled)causticFailed_=false;
         if(!rayTracing){rayFailed_=false;if(reflections_)reflections_->resetHistory();}
         material_.set("hasSceneColor",false);floorMaterial_.set("hasSceneColor",false);
         const auto lights=prefab.imported?importedPunctualLights(*prefab.imported,glm::scale(glm::translate(glm::mat4(1),previewOffset()),prefab.initialScale)):std::vector<PunctualLightData>{};
@@ -106,7 +110,12 @@ public:
          glDisable(GL_CULL_FACE);glFrontFace(GL_CCW);
          if(showGround) {DrawCalls::Scope groundScope(std::nullopt,"Shadow","PreviewGround","Plane");graphics_.DrawMesh(floor_,floorMaterial_,floorModel,glm::mat4{1},"Shadow",groundStyle);}}
         gl::BindFramebuffer(gl::Framebuffer,framebuffer_);glViewport(0,0,width_,height_);
-        glClearColor(.16f,.18f,.21f,1);glClearDepth(1);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+        const bool lodDebug=pbr_&&rayTracing&&rayParameters.radianceCascades&&rayParameters.probeLodDebug;
+        const bool hdr=bloom_.begin(width_,height_,!wireframe&&!onlyCollision&&!lodDebug&&bloomSettings.enabled&&bloomSettings.strength>0);
+        struct BloomGuard {BloomEffect& effect;~BloomGuard(){effect.cancel();}} bloomGuard{bloom_};
+        material_.set("hdrOutput",hdr);floorMaterial_.set("hdrOutput",hdr);
+        const auto background=hdr?BloomEffect::inverseDisplay({.16f,.18f,.21f}):glm::vec3(.16f,.18f,.21f);
+        glClearColor(background.x,background.y,background.z,1);glClearDepth(1);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
         glDisable(GL_CULL_FACE);glFrontFace(GL_CCW);shadow_.bindTexture(1);if(pbr_)environment_.bind();
         const auto vp=camera.projection(aspect)*glm::lookAtRH(camera.position,referenceCenter_,orbitUp);
         if(rayTracing&&!wireframe&&!onlyCollision&&!rayFailed_) {
@@ -130,7 +139,16 @@ public:
                 if(reflections_->render(entries,width_,height_,vp,camera.position,light,glm::vec3(1),[&]{
                     if(showGround)graphics_.DrawMesh(floor_,floorMaterial_,floorModel,vp,"RayInputs",groundStyle);
                     drawModel(prefab,vp,"RayInputs",objectStyle);
-                },DrawCalls::Stage::Preview,lights,environmentStrength,!pbr_,0.f,rayParameters)){reflections_->bind(material_);reflections_->bind(floorMaterial_);}
+                },DrawCalls::Stage::Preview,lights,environmentStrength,!pbr_,0.f,rayParameters,
+                    causticSettings.enabled&&!causticFailed_&&pbr_&&caustics_.ready()?std::clamp(causticSettings.strength,0.f,1.f):0.f,causticSettings.maxDistance)){
+                    reflections_->bind(material_);reflections_->bind(floorMaterial_);
+                    if(causticSettings.enabled&&!causticFailed_&&pbr_&&causticSettings.strength>0){
+                        try{
+                            caustics_.prepare(rayShaderPath_,entries,*reflections_,width_,height_,vp,light,glm::vec3(1),causticSettings);
+                            caustics_.bind(material_);caustics_.bind(floorMaterial_);
+                        }catch(const std::exception& e){causticFailed_=true;std::cerr<<"Preview glass caustics unavailable: "<<e.what()<<'\n';}
+                    }
+                }
             }catch(const std::exception& e){rayFailed_=true;material_.set("hasRayReflections",false);floorMaterial_.set("hasRayReflections",false);std::cerr<<"Preview ray reflections unavailable: "<<e.what()<<'\n';}
         }
         glPolygonMode(GL_FRONT_AND_BACK,wireframe?GL_LINE:GL_FILL);
@@ -143,11 +161,13 @@ public:
                 const auto active=[](const MaterialSettings& m){return m.volumeScatter>0&&m.thickness>0&&!m.unlit&&m.metallic<1&&!m.transparent();};
                 bool scatter=parts_.empty()?active(prefab.material):false;
                 for(std::size_t i=0;i<parts_.size();++i)scatter|=active(i<prefab.materialSlots.size()?prefab.materialSlots[i].material:parts_[i].material);
-                if(scatter)subsurface_.apply(width_,height_,camera.projection(aspect),exposureEV,[&]{drawModel(prefab,vp,"Scatter",objectStyle);});
+                if(scatter)subsurface_.apply(width_,height_,camera.projection(aspect),exposureEV,hdr,[&]{drawModel(prefab,vp,"Scatter",objectStyle);});
             }
             if(!wireframe)drawTransparent(prefab,vp,glm::lookAtRH(camera.position,referenceCenter_,orbitUp),objectStyle);
             material_.set("hasRayReflections",false);floorMaterial_.set("hasRayReflections",false);
         }
+        if(hdr){LensFlareSettings flare;flare.enabled=false;bloom_.finish(bloomSettings,flare,glm::vec4(0),glm::vec3(0));}
+        material_.set("hdrOutput",false);floorMaterial_.set("hdrOutput",false);
         collisionPreview_.update(prefab,allowCollisionChanges);
         if(showCollision)collisionPreview_.draw(vp*glm::translate(glm::mat4{1},previewOffset()));
         return color_;
@@ -157,6 +177,9 @@ private:
     std::shared_ptr<AnimationPose> animationPose_;AnimatorSettings animationSettings_;
     TransmissionBuffer transmissionBuffer_;
     SubsurfaceEffect subsurface_;
+    CausticEffect caustics_;
+    BloomEffect bloom_;
+    bool causticFailed_=false;
     ScatterThickness scatterThickness_;
     std::vector<ImportedPart> parts_;
     ModelLibrary models_;

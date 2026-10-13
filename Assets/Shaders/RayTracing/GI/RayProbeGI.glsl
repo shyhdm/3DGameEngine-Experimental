@@ -56,7 +56,7 @@ layout(local_size_x=8,local_size_y=8) in;
 layout(set=0,binding=0) uniform accelerationStructureEXT sceneAcceleration;
 layout(std430,set=0,binding=1) readonly buffer Triangles {vec4 triangleData[];};
 layout(std430,set=0,binding=4) readonly buffer TextureData {uvec4 textureData[];};
-struct WorldEntry {vec4 position,normal,radiance;uvec4 metadata;};
+struct WorldEntry {vec4 position,normal,radiance;uvec4 metadata;vec4 dependencyLow,dependencyHigh;};
 layout(std430,set=0,binding=5) readonly buffer WorldCache {WorldEntry worldEntries[];};
 layout(std430,set=0,binding=2) readonly buffer Instances {vec4 instanceData[];};
 layout(rgba32f,set=0,binding=3) uniform image2DArray surfaces;
@@ -90,6 +90,9 @@ uniform bool reuseValid,classicLighting;
 uniform vec4 eye,sun,previousEye;
 uniform vec2 viewport;
 layout(location=0) out vec4 outputColor;layout(location=1) out vec4 outputLighting;layout(location=2) out vec4 outputTransmission;layout(location=3) out vec4 outputReservoir;layout(location=4) out vec4 outputReservoirWeight;
+#if defined(PASS_INDIRECT) && defined(ENABLE_NEE_GI)
+layout(location=5) out vec4 outputDependencyLow;layout(location=6) out vec4 outputDependencyHigh;
+#endif
 uniform int frameIndex;
 int frameNumber(){return frameIndex;}
 bool canReuse(){return reuseValid;}
@@ -409,7 +412,21 @@ RaySurface loadSurface(Hit hit,vec3 origin,vec3 ray,float footprint){int p=hit.t
     result.alpha=clamp(alpha.x*baseMap.a*vertexAlpha(hit),0.0,1.0);result.alphaCutoff=alpha.y;result.alphaMode=alpha.z;result.doubleSided=alpha.w>.5;result.unlit=scatterColor.w>.5;vec3 emission=dataFloat(m+11).rgb;result.emission=any(greaterThan(emission,vec3(0)))?emission*linearColor(mapSample(hit,5,footprint,ray).rgb):vec3(0);result.attenuation=atten.rgb;result.attenuationDistance=atten.w;result.ior=max(trans.w,1.0);result.thickness=volume.x>0.0&&(s.trans>0.0||s.scatterWeight>0.0)?volume.x*mapSample(hit,17,footprint,ray).g:volume.x;result.dispersion=volume.y;result.ao=mix(1.0,mapSample(hit,4,footprint,ray).r,diffuse.w);return result;
 }
 #endif
-bool trace(vec3 origin,vec3 ray,float limit,out Hit hit){float traveled=0.0;RAY_LOOP for(int skip=0;skip<32;++skip){Hit candidate;if(traveled>=limit||!rawTrace(origin+ray*traveled,ray,limit-traveled,candidate))return false;int m=materialIndex(candidate);vec4 alpha=dataFloat(m+8);if(alpha.z<.5){hit=candidate;hit.t+=traveled;return true;}float coverage=alpha.x*mapSample(candidate,0,0.0001,ray).a*vertexAlpha(candidate);bool accept=!(alpha.z>0.5&&alpha.z<1.5&&coverage<alpha.y)&&!(alpha.z>1.5&&coverage<=.001);if(accept){hit=candidate;hit.t+=traveled;return true;}traveled+=candidate.t+.0002;}return false;}
+#if defined(ENABLE_NEE_GI) || defined(ENABLE_RC_NEE)
+bool rcRecordingDependencies=false;
+vec3 rcTraceLow,rcTraceHigh;
+void rcRecordSegment(vec3 origin,vec3 end){
+    if(rcRecordingDependencies){rcTraceLow=min(rcTraceLow,min(origin,end));rcTraceHigh=max(rcTraceHigh,max(origin,end));}
+}
+#endif
+bool traceAccepted(vec3 origin,vec3 ray,float limit,out Hit hit){float traveled=0.0;RAY_LOOP for(int skip=0;skip<32;++skip){Hit candidate;if(traveled>=limit||!rawTrace(origin+ray*traveled,ray,limit-traveled,candidate))return false;int m=materialIndex(candidate);vec4 alpha=dataFloat(m+8);if(alpha.z<.5){hit=candidate;hit.t+=traveled;return true;}float coverage=alpha.x*mapSample(candidate,0,0.0001,ray).a*vertexAlpha(candidate);bool accept=!(alpha.z>0.5&&alpha.z<1.5&&coverage<alpha.y)&&!(alpha.z>1.5&&coverage<=.001);if(accept){hit=candidate;hit.t+=traveled;return true;}traveled+=candidate.t+.0002;}return false;}
+bool trace(vec3 origin,vec3 ray,float limit,out Hit hit){
+    bool found=traceAccepted(origin,ray,limit,hit);
+#if defined(ENABLE_NEE_GI) || defined(ENABLE_RC_NEE)
+    rcRecordSegment(origin,origin+ray*(found?hit.t:limit));
+#endif
+    return found;
+}
 bool trace(vec3 origin,vec3 ray,out Hit hit){return trace(origin,ray,10000.0,hit);}
 float rayVisibilityPolicy(vec3 position,vec3 normal,vec3 direction,float distance,float glassSunBlend){
     vec3 origin=position+normal*max(.0002,length(position)*.000004);float traveled=0.0,visibility=1.0;bool glassSeen=false;
@@ -627,7 +644,7 @@ vec3 resampledDiffuse(ivec2 pixel,ivec2 size,Hit primary,Surface surface,vec3 ge
 const int probeSpacing=4;
 ivec2 probeAnchor(ivec2 cell,ivec2 size){return min(cell*probeSpacing+ivec2(probeSpacing/2),size-1);}
 bool isProbe(ivec2 p,ivec2 size){return all(equal(p,probeAnchor(p/probeSpacing,size)));}
-// Four components per bank: radiance/age, reservoir, weights and update statistics.
+// Six components: radiance, reservoir, weights, statistics and dependency bounds.
 ivec3 probeAddress(ivec2 p,int bank,int component){
 #if defined(HARDWARE_RAY_QUERY)
     ivec2 size=dimensions.xy;
@@ -635,7 +652,7 @@ ivec3 probeAddress(ivec2 p,int bank,int component){
     ivec2 size=ivec2(viewport);
 #endif
     ivec2 grid=(size+probeSpacing-1)/probeSpacing,tiles=size/grid;
-    int capacity=tiles.x*tiles.y,slot=bank*4+component,tile=slot%capacity;
+    int capacity=tiles.x*tiles.y,slot=bank*6+component,tile=slot%capacity;
     return ivec3(p/probeSpacing+ivec2(tile%tiles.x,tile/tiles.x)*grid,int(dataFloat(69).z)+slot/capacity);
 }
 vec4 probeAt(ivec2 p,int bank,int component){
@@ -645,6 +662,27 @@ vec4 probeAt(ivec2 p,int bank,int component){
     return texelFetch(surfaces,probeAddress(p,bank,component),0);
 #endif
 }
+
+bool probeEnvelopeDirty(vec4 low,vec4 high){
+    if(low.w<.5||high.w<.5||any(isnan(low))||any(isnan(high))||any(isinf(low))||any(isinf(high))||any(greaterThan(low.xyz,high.xyz)))return true;
+    for(int i=0;i<clamp(int(dataFloat(70).x),0,12);++i)
+        if(all(lessThanEqual(low.xyz,dataFloat(72+i*2).xyz))&&all(greaterThanEqual(high.xyz,dataFloat(71+i*2).xyz)))return true;
+    return false;
+}
+void probeIncludeEnvelope(vec4 low,vec4 high){
+#if defined(ENABLE_NEE_GI) || defined(ENABLE_RC_NEE)
+    if(rcRecordingDependencies&&low.w>.5&&high.w>.5){rcTraceLow=min(rcTraceLow,low.xyz);rcTraceHigh=max(rcTraceHigh,high.xyz);}
+#endif
+}
+void worldEnvelope(uint slot,out vec4 low,out vec4 high){
+#if defined(HARDWARE_RAY_QUERY)
+    low=worldEntries[slot].dependencyLow;high=worldEntries[slot].dependencyHigh;
+#else
+    ivec2 address=ivec2(int(slot&255u),int(slot>>8u));
+    low=texelFetch(worldCache,ivec3(address,3),0);high=texelFetch(worldCache,ivec3(address,4),0);
+#endif
+}
+
 vec4 probeGeometric(ivec2 p,bool old){
     int layer=(old?1-surfaceBank():surfaceBank())*6+2;
 #if defined(HARDWARE_RAY_QUERY)
@@ -689,12 +727,14 @@ bool worldProbe(ivec2 p,out vec4 color,out vec4 statistics){
  oldPosition=texelFetch(worldCache,ivec3(address,0),0);oldNormal=texelFetch(worldCache,ivec3(address,1),0);oldColor=texelFetch(worldCache,ivec3(address,2),0);oldKey=uint(oldColor.w+.5);oldAge=4;
 #endif
  float elapsed=float(frameNumber())-oldPosition.w;
- if(oldKey!=surfaceKey||oldPosition.w<=0||oldNormal.w!=dataFloat(95).y||elapsed<0||elapsed>(dataFloat(70).y>.5?4.0:64.0)||distance(oldPosition.xyz,position.xyz)>.06||dot(oldNormal.xyz,normal.xyz)<.995||abs(dot(normal.xyz,oldPosition.xyz-position.xyz))>.0025||oldColor.w<1)return false;
+ if(oldKey!=surfaceKey||oldPosition.w<=0||oldNormal.w!=dataFloat(95).y||elapsed<0||elapsed>64.0||distance(oldPosition.xyz,position.xyz)>.06||dot(oldNormal.xyz,normal.xyz)<.995||abs(dot(normal.xyz,oldPosition.xyz-position.xyz))>.0025||oldColor.w<1)return false;
+ vec4 dependencyLow,dependencyHigh;worldEnvelope(slot,dependencyLow,dependencyHigh);if(probeEnvelopeDirty(dependencyLow,dependencyHigh))return false;
+ probeIncludeEnvelope(dependencyLow,dependencyHigh);
  color=vec4(oldColor.rgb,max(oldAge,4.0));float l=dot(max(color.rgb,vec3(0)),vec3(.2126,.7152,.0722));statistics=vec4(l,0,oldPosition.w,4);return true;
 }
 vec3 cachedDiffuseTail(RaySurface surface,vec3 ray){
 #if defined(PASS_INDIRECT) || defined(PASS_PROBERESOLVE)
-    if(classicMode()||!canReuse()||dataFloat(95).x<.5||dataFloat(69).y<.5||dataFloat(70).y>.5||surface.s.metal>=.95||surface.s.trans>0.0||surface.s.dt>0.0||probeDirty(surface.position))return vec3(0);
+    if(classicMode()||!canReuse()||dataFloat(95).x<.5||dataFloat(69).y<.5||surface.s.metal>=.95||surface.s.trans>0.0||surface.s.dt>0.0||probeDirty(surface.position))return vec3(0);
     vec4 clip=previousVP*vec4(surface.position,1);
     if(clip.w<=0.0)return vec3(0);
     vec2 uv=clip.xy/clip.w*.5+.5;
@@ -716,6 +756,8 @@ vec3 cachedDiffuseTail(RaySurface surface,vec3 ray){
 #endif
     float elapsed=float(frameNumber())-oldPosition.w;
     if(oldKey!=key||oldNormal.w!=dataFloat(95).y||age<4.0||elapsed<0.0||elapsed>16.0||distance(oldPosition.xyz,surface.position)>.06||dot(oldNormal.xyz,surface.s.N)<.995||abs(dot(surface.geometric,oldPosition.xyz-surface.position))>.0025||any(isnan(radiance))||any(isinf(radiance)))return vec3(0);
+    vec4 dependencyLow,dependencyHigh;worldEnvelope(slot,dependencyLow,dependencyHigh);if(probeEnvelopeDirty(dependencyLow,dependencyHigh))return vec3(0);
+    probeIncludeEnvelope(dependencyLow,dependencyHigh);
     vec3 F=classicMode()?vec3(clamp(surface.s.classicSpec,0.0,1.0)):Fresnel(surface.s,max(dot(surface.s.N,-ray),0.0));
     vec3 diffuse=classicMode()?surface.s.base*surface.s.classicDiffuse:(1.0-F)*(1.0-surface.s.metal)*surface.s.base;
     return max(radiance.rgb,vec3(0))*diffuse;
@@ -734,6 +776,9 @@ bool reprojectProbe(ivec2 p,ivec2 size,out vec4 color,out vec4 candidate,out vec
         ivec2 c=cell+ivec2(x,y);if(any(lessThan(c,ivec2(0)))||any(greaterThanEqual(c,(size+probeSpacing-1)/probeSpacing)))continue;
         ivec2 q=probeAnchor(c,size);vec4 old=probeAt(q,1-surfaceBank(),0);if(old.a<=0.0)continue;
         float w=probeCompatibility(p,q,true,size)*(x==0?1.0-blend.x:blend.x)*(y==0?1.0-blend.y:blend.y);
+        if(w<=0.0)continue;
+        vec4 low=probeAt(q,1-surfaceBank(),4),high=probeAt(q,1-surfaceBank(),5);
+        probeIncludeEnvelope(low,high);if(probeEnvelopeDirty(low,high))return false;
         color+=old*w;total+=w;if(w>best){best=w;candidate=probeAt(q,1-surfaceBank(),1);weights=probeAt(q,1-surfaceBank(),2);statistics=probeAt(q,1-surfaceBank(),3);}
     }
     if(total<.2)return false;color/=total;return true;
@@ -790,7 +835,6 @@ void evaluateRays(ivec2 pixel,ivec2 size,out vec4 reflected,out vec4 lighting,ou
         bool worldValid=!valid&&worldProbe(pixel,cached,statistics);
         if(worldValid){valid=true;candidate=vec4(0);weights=vec4(0,-1,0,0);}
         int interval=probeUpdateInterval(statistics);
-        if(dataFloat(70).y>.5)interval=4;
         ivec2 cell=pixel/probeSpacing;
         uint hash=uint(cell.x)*73856093u^uint(cell.y)*19349663u;
         int phase=int(hash&uint(interval-1));
@@ -952,6 +996,9 @@ void main(){
 #if defined(PASS_SOFTSHADOWS)
     vec4 first,second;evaluateShadows(pixel,size,first,second);imageStore(surfaces,ivec3(pixel,13),first);imageStore(surfaces,ivec3(pixel,14),second);return;
 #endif
+#if defined(PASS_INDIRECT) && defined(ENABLE_NEE_GI)
+    if(probeMode()){rcRecordingDependencies=true;rcTraceLow=inputAt(pixel,0).xyz;rcTraceHigh=rcTraceLow;}
+#endif
     vec4 reflected,lighting,transmitted,reservoir,weights;evaluateRays(pixel,size,reflected,lighting,transmitted,reservoir,weights);
 #if defined(PASS_INDIRECT)
     if(probeMode()){
@@ -960,6 +1007,11 @@ void main(){
             imageStore(surfaces,probeAddress(pixel,surfaceBank(),1),reservoir);
             imageStore(surfaces,probeAddress(pixel,surfaceBank(),2),weights);
             imageStore(surfaces,probeAddress(pixel,surfaceBank(),3),reflected);
+#if defined(ENABLE_NEE_GI)
+            float valid=inputAt(pixel,0).a>0.0&&lighting.a>0.0?1.0:0.0;
+            imageStore(surfaces,probeAddress(pixel,surfaceBank(),4),vec4(rcTraceLow,valid));
+            imageStore(surfaces,probeAddress(pixel,surfaceBank(),5),vec4(rcTraceHigh,valid));
+#endif
         }
         return;
     }
@@ -979,7 +1031,14 @@ void main(){
 #if defined(PASS_INDIRECT)
     if(probeMode())pixel=probeAnchor(pixel,size);
 #endif
+#if defined(PASS_INDIRECT) && defined(ENABLE_NEE_GI)
+    if(probeMode()){rcRecordingDependencies=true;rcTraceLow=inputAt(pixel,0).xyz;rcTraceHigh=rcTraceLow;}
+#endif
     evaluateRays(pixel,size,outputColor,outputLighting,outputTransmission,outputReservoir,outputReservoirWeight);
+#if defined(PASS_INDIRECT) && defined(ENABLE_NEE_GI)
+    float valid=probeMode()&&inputAt(pixel,0).a>0.0&&outputLighting.a>0.0?1.0:0.0;
+    outputDependencyLow=vec4(rcTraceLow,valid);outputDependencyHigh=vec4(rcTraceHigh,valid);
+#endif
 #endif
 }
 

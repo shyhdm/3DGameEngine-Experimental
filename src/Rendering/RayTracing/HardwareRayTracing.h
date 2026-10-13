@@ -201,7 +201,7 @@ public:
     GLuint Draw(const std::vector<glm::vec4>& source, const Parameters& parameters,bool spatialLod=false) {
         Wait();cascadeTwoBounceTiming_=false;if(parameters.material.x!=2)cascadeCacheValid_=false;
         if(!Prepare(parameters.dimensions.w!=0,parameters.dimensions.z!=0,parameters.timing.w!=0,parameters.eye.w>0,parameters.material.x==1,parameters.material.x==1&&parameters.material.z>0,parameters.material.x==2,parameters.material.x==2&&parameters.material.y>0,spatialLod,parameters.material.y>0))throw std::logic_error("Ray pipelines are not ready.");
-        Resize(parameters.dimensions.x, parameters.dimensions.y,parameters.eye.w>0,parameters.material.x==1,parameters.material.x==1&&parameters.material.z>0,parameters.material.x==2,std::clamp(int(parameters.sun.w),1,7));
+        Resize(parameters.dimensions.x, parameters.dimensions.y,parameters.eye.w>0,parameters.material.x==1,parameters.material.x==1&&parameters.material.z>0,parameters.material.x==2,std::clamp(int(parameters.sun.w),1,7),parameters.material.y>0);
         const uint32_t count = static_cast<uint32_t>(source.size() / 10);
         const bool update = count == instanceCount_ && top_.handle;
         if (count != instanceCount_) {
@@ -296,10 +296,10 @@ public:
                     const int levels=std::clamp(int(parameters.sun.w),1,7);
                     const uint32_t dx=(width_+7)/8;
                     auto rows=[&](uint32_t entries){return ((entries+width_-1)/width_+7)/8;};
-                    // Retain completed world tiles for camera-only changes. A nonzero
-                    // gather level shares its interval bank with bounce tracing,
-                    // so rebuilding is required before that bank feeds children.
-                    const bool rebuild=parameters.material.z>1.f||!cascadeCacheValid_||cascadePressure_||(parameters.material.y>0.f&&parameters.previousEye.w>0.f);
+                    // Keep completed tiles for camera and bounded geometry edits.
+                    // Prepare queues only tiles whose recorded dependencies changed;
+                    // second-bounce intervals have a separate bank.
+                    const bool rebuild=parameters.material.z>1.f||!cascadeCacheValid_||cascadePressure_;
                     if(rebuild){
                         fillBuffer_(command_,probeQueue_.handle,0,CascadeStateOffset()*sizeof(uint32_t),0xffffffffu);
                         fillBuffer_(command_,probeQueue_.handle,CascadeStateOffset()*sizeof(uint32_t),CascadeStateOffset()*sizeof(uint32_t),0);
@@ -409,8 +409,8 @@ public:
         glSignalSemaphore_(glGlReady_, 0, nullptr, 1, &sharedTexture_, &layout); glFlush(); handedOff_ = true;
     }
     bool Dedicated()const noexcept{return dedicated_;}
-    GLuint Inputs(int width,int height,bool soft=false,bool probes=false,bool cascades=false,int cascadeCount=3) {
-        Wait();bool changed=width!=width_||height!=height_||outputLayers_!=uint32_t(cascades?CascadeLayers(width,height,soft,cascadeCount):probes?ScreenProbeLayout(width,height,soft).layers():soft?15:13);Resize(width,height,soft,probes,false,cascades,cascadeCount);
+    GLuint Inputs(int width,int height,bool soft=false,bool probes=false,bool cascades=false,int cascadeCount=3,bool twoBounce=false) {
+        Wait();bool changed=width!=width_||height!=height_||outputLayers_!=uint32_t(cascades?CascadeLayers(width,height,soft,cascadeCount,twoBounce):probes?ScreenProbeLayout(width,height,soft).layers():soft?15:13);Resize(width,height,soft,probes,false,cascades,cascadeCount,twoBounce);
         if(changed) {
             Begin();VkImageMemoryBarrier release{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
             release.oldLayout=VK_IMAGE_LAYOUT_UNDEFINED;release.newLayout=VK_IMAGE_LAYOUT_GENERAL;
@@ -701,7 +701,7 @@ private:
         VkFenceCreateInfo fence{ VK_STRUCTURE_TYPE_FENCE_CREATE_INFO }; Check(vkCreateFence(device_, &fence, nullptr, &fence_), "create fence");
         pushConstants_=Load<PFN_vkCmdPushConstants>("vkCmdPushConstants");dispatchBase_=Load<PFN_vkCmdDispatchBase>("vkCmdDispatchBase");fillBuffer_=Load<PFN_vkCmdFillBuffer>("vkCmdFillBuffer");dispatchIndirect_=Load<PFN_vkCmdDispatchIndirect>("vkCmdDispatchIndirect");
         parameters_ = Allocate(sizeof(Parameters), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, true);
-        worldCache_=Allocate(65536*64,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,true);std::memset(worldCache_.mapped,0,size_t(worldCache_.size));
+        worldCache_=Allocate(65536*96,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,true);std::memset(worldCache_.mapped,0,size_t(worldCache_.size));
         CreatePipelines();
         std::cout << "Hardware ray tracing active: " << deviceName_ << " (Vulkan Ray Query)\n";
     }
@@ -990,21 +990,21 @@ private:
     static uint32_t CascadeStatsOffset(int width,int height){return 2*CascadeStateOffset(width,height);}
     uint32_t CascadeStatsOffset()const{return CascadeStatsOffset(width_,height_);}
     uint32_t CascadeEntries(int level)const{return CascadeSlots(level)*(8u<<level)*(8u<<level);}
-    static uint32_t CascadeLayers(int width,int height,bool soft,int count){
+    static uint32_t CascadeLayers(int width,int height,bool soft,int count,bool twoBounce){
         const uint32_t capacity=width*height;const auto layers=[&](uint32_t n){return (n+capacity-1)/capacity;};
-        uint32_t total=0,result=soft?15:13;
-        for(int level=0;level<count;++level){uint32_t slots=CascadeSlots(level,width,height);total+=slots;result+=layers(slots*(8u<<level)*(8u<<level));}
-        return result+2*layers(total*9)+2*layers(total);
+        uint32_t total=0,result=soft?15:13,bounceEntries=0;
+        for(int level=0;level<count;++level){uint32_t slots=CascadeSlots(level,width,height);total+=slots;const uint32_t entries=slots*(8u<<level)*(8u<<level);result+=layers(entries);bounceEntries=std::max(bounceEntries,entries);}
+        return result+2*layers(total*9)+2*layers(total)+(twoBounce?layers(bounceEntries):0);
     }
-    void Resize(int width,int height,bool soft,bool probes=false,bool queue=false,bool cascades=false,int cascadeCount=3) {
+    void Resize(int width,int height,bool soft,bool probes=false,bool queue=false,bool cascades=false,int cascadeCount=3,bool twoBounce=false) {
         // Header: counters [0..13], normal dispatch [8..10], overflow
         // dispatch [16..18]; packed pixel payload starts at word 24.
-        const VkDeviceSize queueBytes=std::max<VkDeviceSize>(96+(queue?VkDeviceSize(width)*VkDeviceSize(height)*sizeof(uint32_t):0),cascades?(CascadeStatsOffset(width,height)+80+CascadeStateOffset(width,height))*sizeof(uint32_t):96);
+        const VkDeviceSize queueBytes=std::max<VkDeviceSize>(96+(queue?VkDeviceSize(width)*VkDeviceSize(height)*sizeof(uint32_t):0),cascades?(CascadeStatsOffset(width,height)+80+13*CascadeStateOffset(width,height))*sizeof(uint32_t):96);
         if(queueBytes>storageLimit_)throw std::runtime_error("GI fallback queue exceeds Vulkan storage limit");
         if(probeQueue_.size<queueBytes){Release(probeQueue_);probeQueue_=Allocate(queueBytes,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT|VK_BUFFER_USAGE_TRANSFER_SRC_BIT);}
 
         if(!statsReadback_.handle)statsReadback_=Allocate(80*sizeof(uint32_t),VK_BUFFER_USAGE_TRANSFER_DST_BIT,true,true);
-        const uint32_t layers=cascades?CascadeLayers(width,height,soft,cascadeCount):probes?ScreenProbeLayout(width,height,soft).layers():soft?15:13;
+        const uint32_t layers=cascades?CascadeLayers(width,height,soft,cascadeCount,twoBounce):probes?ScreenProbeLayout(width,height,soft).layers():soft?15:13;
         if (width == width_ && height == height_ && outputLayers_==layers)return;
         
         // GL errors persist across unrelated renderer calls and scene switches.

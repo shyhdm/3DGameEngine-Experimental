@@ -135,9 +135,9 @@ struct Prefab {
     }
     static Prefab prepare(Prefab draft) {
         if(draft.model==ModelType::Imported || draft.modelName!=Object::ModelName(draft.model)) {
-            const char* names[]={"Cube","Plane","Sphere","Cylinder","Cone","Capsule","Torus"};
+            const char* names[]={"Cube","Plane","Sphere","Cylinder","Cone","Capsule","Torus","TriangularPrism"};
             bool primitive=false;
-            for(int i=0;i<7;++i) if(draft.modelName==names[i]) {draft.model=static_cast<ModelType>(i);draft.imported.reset();primitive=true;break;}
+            for(int i=0;i<static_cast<int>(std::size(names));++i) if(draft.modelName==names[i]) {draft.model=static_cast<ModelType>(i);draft.imported.reset();primitive=true;break;}
             if(!primitive) {
                 auto path=std::filesystem::u8path(draft.modelName);
                 auto extension=path.extension().string();
@@ -214,7 +214,7 @@ private:
         const auto text=path.generic_u8string();return {reinterpret_cast<const char*>(text.data()),text.size()};
     }
     static std::string serialize(const std::vector<Prefab>& values) {
-        const char* shapes[]={"Box","Sphere","Plane","Cylinder","Cone","Capsule","Torus","ConvexMesh"};
+        const char* shapes[]={"Box","Sphere","Plane","Cylinder","Cone","Capsule","Torus","TriangularPrism","ConvexMesh"};
         std::ostringstream out;out.imbue(std::locale::classic());out<<std::setprecision(9)<<"-- Runtime prefab values.\nreturn {\n";
         for(const auto& p:values) {
             const auto shape=static_cast<std::size_t>(p.collision);
@@ -304,9 +304,9 @@ private:
             try {
                 entry.modelName=string(L,"model");
                 const auto shape=string(L,"collision");
-                const char* names[]={"Cube","Plane","Sphere","Cylinder","Cone","Capsule","Torus"};
+                const char* names[]={"Cube","Plane","Sphere","Cylinder","Cone","Capsule","Torus","TriangularPrism"};
                 bool primitive=false;
-                for(int i=0;i<7;++i) if(entry.modelName==names[i]) {entry.model=static_cast<ModelType>(i);primitive=true;break;}
+                for(int i=0;i<static_cast<int>(std::size(names));++i) if(entry.modelName==names[i]) {entry.model=static_cast<ModelType>(i);primitive=true;break;}
                 if(!primitive) {
                     auto modelPath=std::filesystem::u8path(entry.modelName);
                     auto extension=modelPath.extension().string();
@@ -318,7 +318,7 @@ private:
                     entry.imported=data; entry.model=ModelType::Imported;
                 }
                 const std::pair<const char*,BodyShape> shapes[]={{"Box",BodyShape::Box},{"Plane",BodyShape::Plane},{"Sphere",BodyShape::Sphere},
-                    {"Cylinder",BodyShape::Cylinder},{"Cone",BodyShape::Cone},{"Capsule",BodyShape::Capsule},{"Torus",BodyShape::Torus},{"ConvexMesh",BodyShape::ConvexMesh}};
+                    {"Cylinder",BodyShape::Cylinder},{"Cone",BodyShape::Cone},{"Capsule",BodyShape::Capsule},{"Torus",BodyShape::Torus},{"TriangularPrism",BodyShape::TriangularPrism},{"ConvexMesh",BodyShape::ConvexMesh}};
                 bool known=false;
                 for(const auto& [label,type]:shapes) if(shape==label) {entry.collision=type;known=true;break;}
                 if(!known) throw std::runtime_error("Unknown collision shape: "+shape);
