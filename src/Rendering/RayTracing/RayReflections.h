@@ -7,6 +7,7 @@
 #include "Rendering/MaterialLibrary.h"
 #include "Rendering/Lights/PunctualLight.h"
 #include <fstream>
+#include <glm/gtc/packing.hpp>
 #include <functional>
 #include <cfloat>
 #include <bit>
@@ -107,17 +108,19 @@ public:
         &&false
 #endif
         ;}
-    bool render(const std::vector<Entry>& entries,int width,int height,const glm::mat4& vp,glm::vec3 eye,glm::vec3 sun,glm::vec3 radiance,const std::function<void()>& drawInputs,DrawCalls::Stage stage=DrawCalls::Stage::Scene,const std::vector<PunctualLightData>& lights={},float environmentStrength=.6f,bool classic=false,float angularDiameter=0.f,const RayTracingSettings& parameters={}){
+    bool render(const std::vector<Entry>& entries,int width,int height,const glm::mat4& vp,glm::vec3 eye,glm::vec3 sun,glm::vec3 radiance,const std::function<void()>& drawInputs,DrawCalls::Stage stage=DrawCalls::Stage::Scene,const std::vector<PunctualLightData>& lights={},float environmentStrength=.6f,bool classic=false,float angularDiameter=0.f,const RayTracingSettings& parameters={},float photonSunBlend=0.f,float photonMaxDistance=1.5f){
         RayTracingDiagnostics::CpuScope cpu{&diagnostics_};
         const auto prepareBegin=diagnostics_.enabled?std::chrono::steady_clock::now():std::chrono::steady_clock::time_point{};
         auto next=parameters;next.cascadeCount=std::clamp(next.cascadeCount,1,7);next.gatherCascade=std::clamp(next.gatherCascade,0,next.cascadeCount-1);next.cascadeDistanceMultiplier=std::isfinite(next.cascadeDistanceMultiplier)?std::clamp(next.cascadeDistanceMultiplier,.05f,4.f):1.f;next.probeStepMultiplier=std::isfinite(next.probeStepMultiplier)?std::clamp(next.probeStepMultiplier,.25f,4.f):1.f;next.probeLodPixels=64.f*next.probeStepMultiplier;next.probeLodPixels=std::isfinite(next.probeLodPixels)?std::clamp(next.probeLodPixels,16.f,256.f):64.f;next.resolution=std::isfinite(next.resolution)?std::clamp(next.resolution,.25f,1.f):1.f;next.samples=std::clamp(next.samples,1,32);next.giSamples=std::clamp(next.giSamples,1,32);next.bounces=std::clamp(next.bounces,1,4);next.radianceCascades=next.radianceCascades&&next.hardware&&!classic&&hardwareSupported()&&width*next.resolution>=96&&height*next.resolution>=96;if(next.radianceCascades){next.screenProbeGI=false;next.worldSpaceGI=false;next.giFallbackQueue=false;}auto lightingNext=next,lightingPrevious=rayParameters_;lightingNext.showProbes=lightingPrevious.showProbes=false;if(lightingNext!=lightingPrevious){resetHistory();resetDiagnostics();}rayParameters_=next;displaySize_=glm::vec2(width,height);width=std::max(1,int(std::round(width*next.resolution)));height=std::max(1,int(std::round(height*next.resolution)));texels_[68]=glm::floatBitsToUint(glm::vec4(next.samples,next.bounces,float(next.reuse),float(next.denoise)));
         const bool selected=next.hardware&&hardwareSupported();
         if(selected!=hardwareSelected_){resetHistory();reflectionAllocated_=false;diagnostics_.reset();}
         hardwareSelected_=selected;
+        photonSunBlend=std::clamp(photonSunBlend,0.f,1.f);photonMaxDistance=std::clamp(photonMaxDistance,.1f,10.f);
+        if(photonSunBlend!=photonSunBlend_||photonMaxDistance!=photonMaxDistance_){shadowValid_=false;photonSunBlend_=photonSunBlend;photonMaxDistance_=photonMaxDistance;}
         ready_=false;if(entries.empty())return false;State restore;currentBank_=frameIndex_&1;const bool traceTransmission=!classic&&std::any_of(entries.begin(),entries.end(),[](const Entry& e){return e.settings&&e.settings->transmission>0.0f&&!e.settings->unlit;});
         if(classicActive_!=classic){classicActive_=classic;resetHistory();diagnostics_.reset();}
         if(transmissionActive_!=traceTransmission){transmissionActive_=traceTransmission;resetHistory();}
-        const bool basicScene=classic||std::none_of(entries.begin(),entries.end(),[](const Entry& e){return e.settings&&e.settings->advanced();});
+        const bool basicScene=classic||std::all_of(entries.begin(),entries.end(),[this](const Entry& e){return !e.settings||(hardwareSelected_?basicRayMaterial(*e.settings):!e.settings->advanced());});
 #if defined(ENGINE_VULKAN_RT)
         if(hardwareSelected_&&hardware_){
             const bool soft=angularDiameter>0||std::any_of(lights.begin(),lights.end(),[](const auto& light){return light.radius>0;});
@@ -151,7 +154,7 @@ public:
         const bool localUpdate=probeUpdates_.update(entries,frameIndex_,sceneChanged_);
         if(!localUpdate||geometryDirty_||gpuPoseChanged_||animatedMaterial)++worldEpoch_;
         probeHistoryValid_=historyValid_&&localUpdate&&!geometryDirty_&&!gpuPoseChanged_&&!animatedMaterial;
-        texels_[70]=glm::floatBitsToUint(glm::vec4(float(probeUpdates_.regions().size()),float(probeUpdates_.fastRefresh(frameIndex_)),next.cascadeDistanceMultiplier,0));
+        texels_[70]=glm::floatBitsToUint(glm::vec4(float(probeUpdates_.regions().size()),float(probeUpdates_.fastRefresh(frameIndex_)),next.cascadeDistanceMultiplier,0));texels_[70].w=glm::packHalf2x16(glm::vec2(photonSunBlend,photonMaxDistance));
         for(std::size_t i=0;i<probeUpdates_.regions().size();++i){
             const auto& region=probeUpdates_.regions()[i];
             texels_[71+i*2]=glm::floatBitsToUint(glm::vec4(region.low,0));
@@ -363,9 +366,10 @@ private:
             gl::ActiveTexture(gl::Texture0+8);glBindTexture(0x8C1A,input);denoise_.setInt("stepWidth",1<<iteration);denoise_.setBool("firstPass",iteration==0);
             {DrawCalls::Scope scope(stage,"RayDenoise","World","Fullscreen");glDrawArrays(GL_TRIANGLES,0,3);}input=target;
             // SVGF feedback: the first spatial estimate stabilizes next frame's
-            // diffuse history. Keep unfiltered moments and current validity;
+            // diffuse and transmission histories. Keep original moments;
             // later wide filters never feed back and accumulate blur.
-            if(iteration==0){glReadBuffer(outputs[1]);gl::ActiveTexture(gl::Texture0+7);glBindTexture(0x8C1A,currentHistory);gl::CopyTexSubImage3D(0x8C1A,0,0,0,1,0,0,width_,height_);}
+            if(iteration==0){glReadBuffer(outputs[1]);gl::ActiveTexture(gl::Texture0+7);glBindTexture(0x8C1A,currentHistory);gl::CopyTexSubImage3D(0x8C1A,0,0,0,1,0,0,width_,height_);
+                if(transmissionActive_){glReadBuffer(outputs[2]);gl::CopyTexSubImage3D(0x8C1A,0,0,0,2,0,0,width_,height_);}}
         }
         glDisable(GL_SCISSOR_TEST);
         gl::ActiveTexture(gl::Texture0+31);glBindTexture(0x8C1A,image_);for(int i=0;i<(transmissionActive_?3:2);++i){glReadBuffer(outputs[i]);gl::CopyTexSubImage3D(0x8C1A,0,0,0,i+3,0,0,width_,height_);}
@@ -396,6 +400,21 @@ private:
     struct InstanceCache {glm::mat4 matrix{1};glm::vec2 classic{0};int root=-1;Bounds local,world;};
     using Triangle=std::array<glm::vec4,16>;
     struct Geometry{std::uint64_t revision=0,pose=0;glm::vec3 color{0};float metal=-1,rough=-1;MaterialSettings material;std::vector<Triangle> triangles;std::vector<glm::vec4> nodes,packed;std::vector<uint32_t> emissiveTriangles,triangleOrder;Bounds bounds;std::vector<Bounds> boneBounds;bool gpuPose=false;uint64_t cpuPose=UINT64_MAX;int root=0;};
+    // CNI Eq. 8. Compute once at geometry creation; weld position/normal
+    // pairs across OBJ/UV duplicates while preserving intentional hard edges.
+    static bool basicRayMaterial(const MaterialSettings& material){
+        for(std::size_t slot=6;slot<materialMapCount;++slot)if(material.images[slot]||!material.extraTextures[slot-6].empty())return false;
+        return material.clearcoat<=0&&material.sheenColor==glm::vec3(0)&&material.specularFactor==1&&material.specularColor==glm::vec3(1)&&material.anisotropy<=0&&material.iridescence<=0&&material.diffuseTransmission<=0&&material.retroreflection<=0&&material.volumeScatter<=0;
+    }
+    static std::vector<float> consistentNormalAngles(std::span<const Vertex> vertices,std::span<const uint32_t> indices){
+        using Key=std::array<float,6>;std::map<Key,float> minimum;
+        const auto key=[](const Vertex& v){return Key{v.position.x,v.position.y,v.position.z,v.normal.x,v.normal.y,v.normal.z};};
+        const auto count=indices.empty()?vertices.size():indices.size();
+        for(std::size_t i=0;i+2<count;i+=3){const auto& a=vertices[indices.empty()?i:indices[i]];const auto& b=vertices[indices.empty()?i+1:indices[i+1]];const auto& c=vertices[indices.empty()?i+2:indices[i+2]];
+            auto normal=glm::cross(b.position-a.position,c.position-a.position);if(glm::dot(normal,normal)<1e-16f)continue;normal=glm::normalize(normal);
+            for(const auto* v:{&a,&b,&c}){const auto cosine=std::clamp(glm::dot(glm::normalize(v->normal),normal),0.f,1.f);auto [entry,inserted]=minimum.try_emplace(key(*v),cosine);if(!inserted)entry->second=std::min(entry->second,cosine);}}
+        std::vector<float> angles(vertices.size());for(std::size_t i=0;i<vertices.size();++i){const auto entry=minimum.find(key(vertices[i]));if(entry==minimum.end())continue;const float cosine=entry->second;angles[i]=std::acos(cosine)*(1.f+.03632f*(1.f-cosine)*(1.f-cosine));}return angles;
+    }
     static void refitCpuPose(Geometry& g,const Mesh& mesh){
         const auto vertices=mesh.vertices();const auto indices=mesh.indices();
         const auto palette=mesh.jointPalette();std::vector<Vertex> posed(vertices.begin(),vertices.end());
@@ -524,11 +543,13 @@ private:
             cpuSkin=!hardwareSelected_;
 #endif
             if(cpuSkin&&!palette.empty())for(auto& v:posed){glm::mat4 skin{0};for(int j=0;j<4;++j)if(v.weights[j]>0&&std::size_t(v.joints[j])<palette.size())skin+=palette[std::size_t(v.joints[j])]*v.weights[j];v.position=glm::vec3(skin*glm::vec4(v.position,1));v.normal=glm::normalize(glm::transpose(glm::inverse(glm::mat3(skin)))*v.normal);}
+            const auto normalAngles=palette.empty()?consistentNormalAngles(posed,indices):std::vector<float>(posed.size(),0.f);
             const int textureOffset=texture(e.baseTexture,mapping);
             const auto uv=[&](const Vertex& v){auto value=mapping.uv==1?v.texCoord1:mapping.uv==2?v.texCoord2:v.texCoord;value*=m.tiling*mapping.scale;float c=std::cos(mapping.rotation),sn=std::sin(mapping.rotation);return glm::vec2(c*value.x-sn*value.y,sn*value.x+c*value.y)+mapping.offset;};
             auto count=indices.empty()?posed.size():indices.size();for(std::size_t i=0;i<count;i+=3){Triangle t{};for(int j=0;j<3;++j){const auto& v=posed[indices.empty()?i+j:indices[i+j]];t[j]=glm::vec4(v.position,j==0?e.metallic:j==1?e.roughness:0);t[j+3]=glm::vec4(v.normal,0);g.bounds.add(v.position);auto coord=uv(v);if(j==0){t[7].x=coord.x;t[7].y=coord.y;}else if(j==1){t[7].z=coord.x;t[7].w=coord.y;}else{t[8].x=coord.x;t[8].y=coord.y;}}for(int j=0;j<3;++j){const auto& v=posed[indices.empty()?i+j:indices[i+j]];const auto c=glm::clamp(glm::vec3(v.color),glm::vec3(0),glm::vec3(1));const auto rgb=std::uint32_t(std::round(c.x*255))|(std::uint32_t(std::round(c.y*255))<<8)|(std::uint32_t(std::round(c.z*255))<<16);t[j+2].w=float(rgb);}t[6]=glm::vec4(linear(e.color),float(textureOffset));t[8].z=m.unlit?1.f:0.f;t[8].w=mapping.magFilter==GL_NEAREST?0.f:1.f;t[9]=glm::vec4(linear(m.emissiveColor)*m.emissiveStrength,m.diffuse);t[9].w=float(materialOffset);
                 for(int j=0;j<3;++j){const auto& vertex=posed[indices.empty()?i+j:indices[i+j]];const std::array<glm::vec2,3> coords{vertex.texCoord,vertex.texCoord1,vertex.texCoord2};for(int uv=0;uv<3;++uv){int component=(uv*3+j)*2;int record=10+component/4;int channel=component%4;t[record][channel]=coords[uv].x;t[record][channel+1]=coords[uv].y;}}
                 t[14].z=posed[indices.empty()?i:indices[i]].color.a;t[14].w=posed[indices.empty()?i+1:indices[i+1]].color.a;t[15].w=posed[indices.empty()?i+2:indices[i+2]].color.a;
+                for(int j=0;j<3;++j)t[15][j]=normalAngles[indices.empty()?i+j:indices[i+j]]; // spare xyz, alpha stays in w
                 g.triangles.push_back(t);}
             g.nodes.clear();g.triangleOrder.clear();std::vector<Bounds> boxes;for(const auto& t:g.triangles){Bounds b;for(int j=0;j<3;++j)b.add(glm::vec3(t[j]));boxes.push_back(b);}
             std::vector<int> order(boxes.size());std::iota(order.begin(),order.end(),0);
@@ -766,7 +787,7 @@ private:
     struct KeyLess{bool operator()(const std::pair<std::uintptr_t,int>& a,const std::pair<std::uintptr_t,int>& b)const{return a<b;}};
     GLuint motionTexture_=0;int motionCount_=0;
     std::string hardwareError_;
-    std::filesystem::path path_;    bool transmissionActive_=false,classicActive_=false;
+    float photonSunBlend_=0.f,photonMaxDistance_=1.5f;std::filesystem::path path_;    bool transmissionActive_=false,classicActive_=false;
     RayTracingDiagnostics diagnostics_;
     bool hardwareSelected_=false;
     RayTracingSettings rayParameters_{};glm::vec2 displaySize_{1};

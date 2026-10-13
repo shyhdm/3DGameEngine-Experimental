@@ -5,8 +5,8 @@ namespace engine {
 struct PrefabPhysics {
     bool isStatic=false;
     CollisionSettings collision;
-    float density=10,mass=0,staticFriction=.6f,dynamicFriction=.5f,restitution=.15f;
-    float linearDamping=0,angularDamping=.2f;
+    float density=PhysicsDefaults::density,mass=0,staticFriction=PhysicsDefaults::staticFriction,dynamicFriction=PhysicsDefaults::dynamicFriction,restitution=PhysicsDefaults::restitution;
+    float linearDamping=PhysicsDefaults::linearDamping,angularDamping=PhysicsDefaults::angularDamping;
     glm::vec3 velocity{0},angularVelocity{0};
     float lowerDegrees=-100,upperDegrees=0;
     void validate() const {

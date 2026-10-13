@@ -264,7 +264,7 @@ public:
             };
             for(const auto& object:scene_.objects())collectRay(*object);if(preview)collectRay(*preview);
             reflections_->setEnvironment(environment_.filtered(),environment_.revision());
-            if(reflections_->render(entries,width,height,viewProjection,cameraPosition,direction,radiance,[&]{drawBodies(viewProjection,"RayInputs",cubeStyle,preview);},DrawCalls::Stage::Scene,scenePunctualLights(scene_),settings.lighting().environmentStrength,!usesPbr(),source?source->angularDiameter:0.f,settings.rayParameters)){traced=true;rayMotion_.commit();reflections_->bind(material_);
+            if(reflections_->render(entries,width,height,viewProjection,cameraPosition,direction,radiance,[&]{drawBodies(viewProjection,"RayInputs",cubeStyle,preview);},DrawCalls::Stage::Scene,scenePunctualLights(scene_),settings.lighting().environmentStrength,!usesPbr(),source?source->angularDiameter:0.f,settings.rayParameters,settings.caustics.enabled&&!causticFailed_&&usesPbr()&&caustics_.ready()?std::clamp(settings.caustics.strength,0.f,1.f):0.f,settings.caustics.maxDistance)){traced=true;rayMotion_.commit();reflections_->bind(material_);
                 if(settings.caustics.enabled&&!causticFailed_&&usesPbr()&&settings.caustics.strength>0){try{caustics_.prepare(rayShaderPath_,entries,*reflections_,width,height,viewProjection,direction,radiance,settings.caustics);caustics_.bind(material_);}catch(const std::exception& e){causticFailed_=true;material_.set("hasCaustics",false);std::cerr<<"Glass caustics unavailable: "<<e.what()<<char(10);}}
             }
           }catch(const std::exception& e){rayFailed_=true;rayError_=e.what();std::cerr<<"Ray reflections unavailable: "<<e.what()<<char(10);material_.set("hasRayReflections",false);}

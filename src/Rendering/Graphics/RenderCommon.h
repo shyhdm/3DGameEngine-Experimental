@@ -65,8 +65,9 @@ struct LensFlareSettings {
 };
 struct CausticSettings {
     bool enabled=false;
-    int photonResolution=512;
-    float radius=.08f,strength=1.f;
+    int photonResolution=128;
+    // Retain the saved radius field for compatibility; PDS smoothing s=radius/.035*2.
+    float radius=.0875f,strength=1.f,maxDistance=1.5f;
     bool operator==(const CausticSettings&)const=default;
 };
 struct RenderSettings {

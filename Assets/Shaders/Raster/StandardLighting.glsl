@@ -274,6 +274,14 @@ uniform float scatterExtent=1.0;
 uniform float volumeScatter=0.0,scatterAnisotropy=0.0;
 uniform vec3 multiscatterColor=vec3(0);
 uniform float transmission=0.0,ior=1.5,thickness=0.0,attenuationDistance=0.0,dispersion=0.0,diffuseTransmission=0.0,retroreflection=0.0;
+float SpectralIor(float nd,float dispersionValue,int channel){
+    if(channel<0||dispersionValue<=0.0)return max(nd,1.0);
+    // Two-term Cauchy law, calibrated by dispersionValue = 20 / Abbe number.
+    const float lambdaF=.48613,lambdaD=.58756,lambdaC=.65627;
+    float wavelength=channel==0?lambdaC:(channel==1?lambdaD:lambdaF);
+    float coefficientB=(nd-1.0)*dispersionValue*.05/(1.0/(lambdaF*lambdaF)-1.0/(lambdaC*lambdaC));
+    return max(1.0,nd+coefficientB*(1.0/(wavelength*wavelength)-1.0/(lambdaD*lambdaD)));
+}
 uniform sampler2D sceneColor,sceneDepth,environmentCharlieLut;
 uniform samplerCube environmentCharlie;
 uniform float charlieMaxLod=6.0,thicknessScale=1.0;
@@ -506,7 +514,7 @@ vec3 DisplayColor(vec3 radiance)
     #if defined(PASS_RAYINPUTS)
     return max(radiance,vec3(0));
 #endif
-    if(hasCaustics)radiance+=causticResponse*texelFetch(causticImage,ivec2(gl_FragCoord.xy),0).rgb;
+    if(hasCaustics)radiance+=causticResponse*max(texelFetch(causticImage,ivec2(gl_FragCoord.xy),0).rgb,vec3(0));
     vec4 fog=FogAtSurface();radiance=radiance*fog.a+fog.rgb;
     vec3 exposed=max(radiance,vec3(0.0))*exp2(clamp(exposureEV,-6.0,6.0));
     if(hdrOutput)return min(exposed,vec3(60000.0));
@@ -746,9 +754,16 @@ vec3 EvaluatePunctual(Surface s,vec3 V,vec3 L)
     }
 #endif
     float sheenMax=max(max(s.sheen.r,s.sheen.g),s.sheen.b);
-    if(sheenMax>0.0){float energy=max(texture(environmentCharlieLut,vec2(nv,s.sheenR)).r,texture(environmentCharlieLut,vec2(nl,s.sheenR)).r);result*=max(1.0-sheenMax*energy,0.0);result+=s.sheen*CharlieDistribution(max(dot(s.N,H),0.0),s.sheenR)*SheenVisibility(nl,nv,s.sheenR)*nl;}
+    if(sheenMax>0.0){float energy=max(texture(environmentCharlieLut,vec2(nv,s.sheenR)).b,texture(environmentCharlieLut,vec2(nl,s.sheenR)).r);result*=max(1.0-sheenMax*energy,0.0);result+=s.sheen*CharlieDistribution(max(dot(s.N,H),0.0),s.sheenR)*SheenVisibility(nl,nv,s.sheenR)*nl;}
     if(s.coat>0.0){float cnv=max(dot(s.C,V),0.0),cnl=max(dot(s.C,L),0.0),cnh=max(dot(s.C,H),0.0);float a2=pow(s.coatR,4.0),denom=cnh*cnh*(a2-1.0)+1.0;float Fc=F_Schlick(0.04,cnv);float spec=a2/max(M_PI*denom*denom,0.000000000001)*GeometryGGX(cnv,a2)*GeometryGGX(cnl,a2)/max(4.0*cnv*cnl,0.000001);result=result*(1.0-s.coat*Fc)+vec3(s.coat*Fc*spec*cnl);}
     return result;
+}
+void CausticReceiver(Surface s,vec3 V,vec3 L){
+    if(!hasCaustics||s.trans>.001){causticResponse=vec3(0);return;}
+    vec3 F=Fresnel(s,max(dot(V,SafeNormalize(V+L)),0.0));
+    causticResponse=(1.0-F)*(1.0-s.metal)*(1.0-s.trans)*s.base*(1.0-s.dt)/M_PI;
+    causticResponse*=1.0-s.scatterWeight;
+    causticResponse*=1.0-s.coat*F_Schlick(.04,max(dot(s.C,V),0.0));
 }
 void GetPunctualLight(int index,out vec3 L,out vec3 radiance)
 {
@@ -833,7 +848,7 @@ vec3 EnvironmentSurface(Surface s,vec3 V,float ao)
     vec3 tracedDiffuse=diffuse;if(RaySurfaceValid()){vec3 irradiance=hasEnvironmentMap?texture(environmentIrradiance,s.N).rgb:EnvironmentColor(s.N.y);tracedDiffuse=diffuse/max(irradiance,vec3(.00001))*RayLighting().rgb;}else tracedDiffuse*=max(environmentStrength,0.0);
     vec3 result=hasRayReflections?(tracedDiffuse+specular)*ao:(diffuse+reflected*(f0*brdf.x+vec3(s.specWeight)*brdf.y))*max(environmentStrength,0.0)*ao;
     float sheenMax=max(max(s.sheen.r,s.sheen.g),s.sheen.b);
-    if(sheenMax>0.0){float energy=texture(environmentCharlieLut,vec2(nv,s.sheenR)).r;vec3 sheenRadiance=hasEnvironmentMap?textureLod(environmentCharlie,reflect(-V,s.N),s.sheenR*charlieMaxLod).rgb:EnvironmentColor(s.N.y);result=result*max(1.0-sheenMax*energy,0.0)+sheenRadiance*s.sheen*energy*max(environmentStrength,0.0)*ao;}
+    if(sheenMax>0.0){float energy=texture(environmentCharlieLut,vec2(nv,s.sheenR)).b;vec3 sheenRadiance=hasEnvironmentMap?textureLod(environmentCharlie,reflect(-V,s.N),s.sheenR*charlieMaxLod).rgb:EnvironmentColor(s.N.y);result=result*max(1.0-sheenMax*energy,0.0)+sheenRadiance*s.sheen*energy*max(environmentStrength,0.0)*ao;}
     return result;
 }
 void main()
@@ -897,7 +912,7 @@ void main()
     vec3 color=EnvironmentLight(N,V,albedo,f0,metal,r)*ao;
     Surface s;s.base=albedo;s.N=N;s.C=N;s.T=vec3(1,0,0);s.B=vec3(0,1,0);s.f0=f0;s.sheen=vec3(0);s.diffuseColor=vec3(1);
     s.metal=metal;s.r=r;s.coat=0.0;s.coatR=0.1;s.sheenR=0.5;s.aniso=0.0;s.film=0.0;s.filmThickness=0.0;s.trans=0.0;s.dt=0.0;s.retro=0.0;s.specWeight=1.0;s.scatterWeight=0.0;s.scatterOpticalDepth=0.0;
-    color+=(1.0-shadow)*EvaluatePunctual(s,V,L)*max(lightColor,vec3(0));
+    CausticReceiver(s,V,L);color+=(1.0-shadow)*EvaluatePunctual(s,V,L)*max(lightColor,vec3(0));
 #if defined(PASS_LITBASICPUNCTUAL)
     color+=PunctualLighting(s,V);
 #endif
@@ -943,10 +958,10 @@ void main()
     scattered*=FogAtSurface().a*s.scatterWeight*(1.0-s.coat*F_Schlick(0.04,nv));
     outputColor=vec4(max(scattered,vec3(0)),max(attenuationDistance>0?attenuationDistance:0.1,0.001)*max(thicknessScale,0.001));return;
 #endif
-    vec3 color=EnvironmentSurface(s,V,ao)+(1.0-shadow)*EvaluatePunctual(s,V,L)*max(lightColor,vec3(0));
+    CausticReceiver(s,V,L);vec3 color=EnvironmentSurface(s,V,ao)+(1.0-shadow)*EvaluatePunctual(s,V,L)*max(lightColor,vec3(0));
     color+=PunctualLighting(s,V);
     if(s.scatterWeight>0.0)color+=(backVisibility-(1.0-shadow))*ScatterBackLight(s,V,L)*max(lightColor,vec3(0))*s.scatterWeight*(1.0-s.coat*F_Schlick(0.04,max(dot(s.C,V),0.0)));
-    if(s.trans>0.0){float volumeThickness=thickness*(hasMap[17]?texture(thicknessTexture,MapUV(17)).g:1.0)*thicknessScale;vec3 refracted=refract(-V,N,1.0/max(ior,1.0));float path=volumeThickness/max(abs(dot(refracted,N)),0.1);vec3 transmitted;if(dispersion>0.0){float spread=(max(ior,1.0)-1.0)*dispersion*0.025;vec3 r=TransmissionSample(N,V,s.r,max(ior-spread,1.0),path);vec3 g=TransmissionSample(N,V,s.r,ior,path);vec3 b=TransmissionSample(N,V,s.r,ior+spread,path);transmitted=vec3(r.r,g.g,b.b);}else transmitted=TransmissionSample(N,V,s.r,ior,path);vec3 weight=(1.0-Fresnel(s,max(dot(N,V),0.0)))*(1.0-s.metal)*s.trans*(1.0-s.scatterWeight);float coatF=F_Schlick(0.04,max(dot(s.C,V),0.0));color+=(RaySurfaceValid()?transmitted:Absorption(transmitted,path))*albedo*weight*(1.0-s.coat*coatF);}
+    if(s.trans>0.0){float volumeThickness=thickness*(hasMap[17]?texture(thicknessTexture,MapUV(17)).g:1.0)*thicknessScale;vec3 refracted=refract(-V,N,1.0/max(ior,1.0));float path=volumeThickness/max(abs(dot(refracted,N)),0.1);vec3 transmitted;if(dispersion>0.0){vec3 r=TransmissionSample(N,V,s.r,SpectralIor(ior,dispersion,0),path);vec3 g=TransmissionSample(N,V,s.r,SpectralIor(ior,dispersion,1),path);vec3 b=TransmissionSample(N,V,s.r,SpectralIor(ior,dispersion,2),path);transmitted=vec3(r.r,g.g,b.b);}else transmitted=TransmissionSample(N,V,s.r,ior,path);vec3 weight=(1.0-Fresnel(s,max(dot(N,V),0.0)))*(1.0-s.metal)*s.trans*(1.0-s.scatterWeight);float coatF=F_Schlick(0.04,max(dot(s.C,V),0.0));color+=(RaySurfaceValid()?transmitted:Absorption(transmitted,path))*albedo*weight*(1.0-s.coat*coatF);}
     color+=emission*(1.0-s.coat*F_Schlick(0.04,max(dot(s.C,V),0.0)));
     // The clearcoat contribution to IBL is layered over the base and transmission.
     if(s.coat>0.0){float F=F_Schlick(0.04,max(dot(s.C,V),0.0));vec3 baseEnvironment=EnvironmentSurface(s,V,ao);color-=baseEnvironment*s.coat*F;color+=ClearcoatEnvironment(s.C,V,s.coatR)*s.coat*ao;}

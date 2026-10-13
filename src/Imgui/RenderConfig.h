@@ -150,7 +150,11 @@ public:
             if(ImGui::IsItemHovered())ImGui::SetTooltip("太阳穿过光滑玻璃后聚集到表面的光照；需要开启光线追踪并使用 PBR 光照。");
             if(settings.caustics.enabled&&ImGui::TreeNode("焦散参数")){
                 ImGui::SliderInt("光子分辨率",&settings.caustics.photonResolution,64,512,"%d",ImGuiSliderFlags_AlwaysClamp);
-                ImGui::SliderFloat("覆盖半径",&settings.caustics.radius,.02f,.5f,"%.3f",ImGuiSliderFlags_AlwaysClamp);
+                float smoothing=settings.caustics.radius/.035f*2.f;
+                if(ImGui::SliderFloat("焦散平滑度",&smoothing,.005f/.035f*2.f,.5f/.035f*2.f,"%.2f",ImGuiSliderFlags_AlwaysClamp))settings.caustics.radius=smoothing*.035f*.5f;
+                if(ImGui::IsItemHovered())ImGui::SetTooltip("调整光束椭圆的覆盖范围，默认 2。增大可减少颗粒，但会模糊细节；不改变光子的总能量。");
+                ImGui::SliderFloat("焦散作用距离",&settings.caustics.maxDistance,.1f,10.f,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+                if(ImGui::IsItemHovered())ImGui::SetTooltip("限制光离开玻璃后到接收面的距离（世界单位），边缘渐隐。减小可让焦散集中在玻璃附近。");
                 ImGui::SliderFloat("强度",&settings.caustics.strength,0,2,"%.2f",ImGuiSliderFlags_AlwaysClamp);
                 ImGui::TreePop();
             }

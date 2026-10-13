@@ -30,7 +30,7 @@ public:
             glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
             glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,gl::ClampToEdge);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,gl::ClampToEdge);
             if(file.peek()!=std::char_traits<char>::eof())throw std::runtime_error("Unexpected environment payload.");
-            loadSheen(path.parent_path()/(path.stem().string()+".sheen.ibl"));
+            loadSheen(path.parent_path()/(path.stem().string()+".sheen.ibl"),data);
         }catch(...){glDeleteTextures(5,textures_.data());textures_={};throw;}
     }
     ~EnvironmentLighting(){glDeleteTextures(5,textures_.data());if(filterFbo_)gl::DeleteFramebuffers(1,&filterFbo_);if(filterVao_)gl::DeleteVertexArrays(1,&filterVao_);}
@@ -62,7 +62,7 @@ public:
     }
     std::uint64_t revision()const{return revision_;}
     void configure(Material& material) const {
-        material.set("hasEnvironmentMap",true);material.set("environmentIrradiance",7);material.set("environmentSpecular",8);material.set("environmentBrdf",9);material.set("environmentMaxLod",7.f);material.set("environmentCharlie",27);material.set("environmentCharlieLut",28);material.set("charlieMaxLod",6.f);
+        material.set("hasEnvironmentMap",true);material.set("environmentIrradiance",7);material.set("environmentSpecular",8);material.set("environmentBrdf",9);material.set("environmentMaxLod",7.f);material.set("environmentCharlie",27);material.set("environmentCharlieLut",9);material.set("charlieMaxLod",6.f);
     }
     void bind() const {
         GLint active=0;glGetIntegerv(0x84E0,&active);
@@ -70,18 +70,21 @@ public:
         gl::ActiveTexture(gl::Texture0+8);glBindTexture(0x8513,textures_[1]);gl::BindSampler(8,0);
         gl::ActiveTexture(gl::Texture0+9);glBindTexture(GL_TEXTURE_2D,textures_[2]);gl::BindSampler(9,0);
         gl::ActiveTexture(gl::Texture0+27);glBindTexture(0x8513,textures_[3]);gl::BindSampler(27,0);
-        gl::ActiveTexture(gl::Texture0+28);glBindTexture(GL_TEXTURE_2D,textures_[4]);gl::BindSampler(28,0);gl::ActiveTexture(active);
+        gl::ActiveTexture(active);
         glEnable(0x884F); // Seamless filtering across cubemap faces (OpenGL 3.3).
     }
 private:
     std::array<GLuint,5> textures_{};
     std::unique_ptr<Shader> filter_;GLuint filterFbo_=0,filterVao_=0;std::uint64_t revision_=0,filteredRevision_=0;std::array<std::vector<glm::vec4>,3> filtered_;
-    void loadSheen(const std::filesystem::path& path) {
+    void loadSheen(const std::filesystem::path& path,const std::vector<float>& specularBrdf) {
         std::ifstream file(path,std::ios::binary);std::array<std::uint32_t,5> header{};file.read(reinterpret_cast<char*>(header.data()),sizeof(header));
         if(!file||header[0]!=0x4c424953||header[1]!=1||header[2]!=64||header[3]!=7||header[4]!=128)throw std::runtime_error("Invalid sheen environment: "+path.string());
         const auto read=[&](std::size_t count){std::vector<float> data(count);file.read(reinterpret_cast<char*>(data.data()),count*sizeof(float));if(!file)throw std::runtime_error("Truncated sheen environment.");for(float x:data)if(!std::isfinite(x)||x<0)throw std::runtime_error("Invalid sheen radiance.");return data;};
         glBindTexture(0x8513,textures_[3]);for(int level=0;level<7;++level){const int size=64>>level;for(int face=0;face<6;++face){auto data=read(size*size*3);glTexImage2D(0x8515+face,level,0x881B,size,size,0,GL_RGB,GL_FLOAT,data.data());}}cubeParameters(true);glTexParameteri(0x8513,0x813D,6);
-        auto data=read(128*128*2);glBindTexture(GL_TEXTURE_2D,textures_[4]);glTexImage2D(GL_TEXTURE_2D,0,0x822F,128,128,0,0x8227,GL_FLOAT,data.data());glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,gl::ClampToEdge);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,gl::ClampToEdge);
+        auto data=read(128*128*2);std::vector<glm::vec4> combined(128*128);
+        for(std::size_t i=0;i<combined.size();++i)combined[i]={specularBrdf[i*2],specularBrdf[i*2+1],data[i*2],data[i*2+1]};
+        // RG: GGX, BA: Charlie. Keep caustic texture unit 28 independent.
+        glBindTexture(GL_TEXTURE_2D,textures_[2]);glTexImage2D(GL_TEXTURE_2D,0,0x881A,128,128,0,GL_RGBA,GL_FLOAT,combined.data());glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,gl::ClampToEdge);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,gl::ClampToEdge);
         if(file.peek()!=std::char_traits<char>::eof())throw std::runtime_error("Unexpected sheen payload.");
     }
     static void cubeParameters(bool mipmaps){glTexParameteri(0x8513,GL_TEXTURE_MIN_FILTER,mipmaps?GL_LINEAR_MIPMAP_LINEAR:GL_LINEAR);glTexParameteri(0x8513,GL_TEXTURE_MAG_FILTER,GL_LINEAR);for(auto wrap:{GL_TEXTURE_WRAP_S,GL_TEXTURE_WRAP_T,0x8072})glTexParameteri(0x8513,wrap,gl::ClampToEdge);}

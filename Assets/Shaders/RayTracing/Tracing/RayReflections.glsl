@@ -1,3 +1,4 @@
+#extension GL_ARB_shading_language_packing : enable
 #if defined(PASS_REFLECTIONCLASSIC)
 #define BASIC_PBR 1
 #define CLASSIC_RAYS 1
@@ -103,9 +104,9 @@ void meshTrace(int index,vec3 o,vec3 d,inout Hit h){
         if(high.w<0){if(count<62){stack[count++]=int(low.w);stack[count++]=int(-high.w-1.0);}continue;}
         RAY_LOOP for(int t=int(low.w);t<int(low.w+high.w);++t){int p=t*16;vec3 a=triangleAt(p).xyz,b=triangleAt(p+1).xyz,c=triangleAt(p+2).xyz;
             vec3 e=b-a,f=c-a,q=cross(ray,f);float det=dot(e,q);if(abs(det)<0.00000001)continue;
-            vec3 delta=origin-a;float u=dot(delta,q)/det;if(u<0||u>1)continue;vec3 r=cross(delta,e);float v=dot(ray,r)/det;
-            float distance=dot(f,r)/det;if(v<0||u+v>1||distance<=0.0001||distance>=h.t)continue;
-            h.t=distance;h.instanceIndex=index;h.triangleIndex=t;h.bary=vec2(u,v);
+            vec3 delta=origin-a;float u=dot(delta,q)/det;if(u<-.000001||u>1.000001)continue;vec3 r=cross(delta,e);float v=dot(ray,r)/det;
+            float distance=dot(f,r)/det;if(v<-.000001||u+v>1.000001||distance<=0.0001||distance>=h.t)continue;
+            h.t=distance;h.instanceIndex=index;h.triangleIndex=t;h.bary=max(vec2(u,v),vec2(0));h.bary/=max(1.0,h.bary.x+h.bary.y);
         }
     }
 }
@@ -375,7 +376,11 @@ RaySurface loadSurface(Hit hit,vec3 origin,vec3 ray,float footprint){
     if(classicMode()){s.metal=0.0;s.r=clamp(pow(2.0/(s.classicExponent+2.0),.25),.04,1.0);s.f0=vec3(clamp(s.classicSpec,0.0,1.0));s.trans=0.0;s.aniso=0.0;}
     result.s=s;result.alpha=clamp(alpha.x*baseMap.a*vertexAlpha(hit),0.0,1.0);result.alphaCutoff=alpha.y;result.alphaMode=alpha.z;result.doubleSided=alpha.w>.5;
     result.unlit=dataFloat(m+10).w>.5;vec3 emission=dataFloat(m+11).rgb;result.emission=any(greaterThan(emission,vec3(0)))?emission*linearColor(mapSample(hit,5,footprint,ray).rgb):vec3(0);
-    result.attenuation=vec3(1);result.attenuationDistance=0.0;result.ior=1.5;result.thickness=0.0;result.dispersion=0.0;result.ao=mix(1.0,mapSample(hit,4,footprint,ray).r,diffuse.w);return result;
+    // Plain dielectric glass is supported without the complete layered BSDF.
+    // Extra material textures/lobes still select the full path in the renderer.
+    vec4 trans=dataFloat(m+4),atten=dataFloat(m+5),volume=dataFloat(m+6);
+    result.s.trans=classicMode()?0.0:clamp(trans.z,0.0,1.0);
+    result.attenuation=atten.rgb;result.attenuationDistance=atten.w;result.ior=max(trans.w,1.0);result.thickness=volume.x;result.dispersion=volume.y;result.ao=mix(1.0,mapSample(hit,4,footprint,ray).r,diffuse.w);return result;
 }
 #else
 RaySurface loadSurface(Hit hit,vec3 origin,vec3 ray,float footprint){int p=hit.triangleIndex*16,m=materialIndex(hit);float u=hit.bary.x,v=hit.bary.y;int instance=hit.instanceIndex*10;mat3 normalMatrix=transpose(mat3(instanceInverse(hit.instanceIndex)));mat3 model=mat3(mat4(instanceAt(instance+5),instanceAt(instance+6),instanceAt(instance+7),instanceAt(instance+8)));
@@ -397,13 +402,67 @@ RaySurface loadSurface(Hit hit,vec3 origin,vec3 ray,float footprint){int p=hit.t
 #endif
 bool trace(vec3 origin,vec3 ray,float limit,out Hit hit){float traveled=0.0;RAY_LOOP for(int skip=0;skip<32;++skip){Hit candidate;if(traveled>=limit||!rawTrace(origin+ray*traveled,ray,limit-traveled,candidate))return false;int m=materialIndex(candidate);vec4 alpha=dataFloat(m+8);if(alpha.z<.5){hit=candidate;hit.t+=traveled;return true;}float coverage=alpha.x*mapSample(candidate,0,0.0001,ray).a*vertexAlpha(candidate);bool accept=!(alpha.z>0.5&&alpha.z<1.5&&coverage<alpha.y)&&!(alpha.z>1.5&&coverage<=.001);if(accept){hit=candidate;hit.t+=traveled;return true;}traveled+=candidate.t+.0002;}return false;}
 bool trace(vec3 origin,vec3 ray,out Hit hit){return trace(origin,ray,10000.0,hit);}
-float rayVisibility(vec3 position,vec3 normal,vec3 direction,float distance){vec3 origin=position+normal*max(.0002,length(position)*.000004);float traveled=0.0,visibility=1.0;RAY_LOOP for(int skip=0;skip<12;++skip){Hit hit;if(!trace(origin+direction*traveled,direction,min(10000.0,distance-traveled),hit)||hit.t+traveled>=distance)return visibility;int m=materialIndex(hit);vec4 alpha=dataFloat(m+8);float transmission=classicMode()?0.0:dataFloat(m+4).z*mapSample(hit,16,.0002,direction).r;if(transmission<=.001&&alpha.z<1.5)return 0.0;float opacity=alpha.x*mapSample(hit,0,.0002,direction).a*vertexAlpha(hit);visibility*=max(transmission,1.0-opacity);if(visibility<.001)return 0.0;traveled+=hit.t+.0002;}return visibility;}
-vec3 surfaceEnvironment(RaySurface surface,vec3 V){Surface s=surface.s;if(classicMode())return s.base*cubeSample(int(textureAt(0).y),s.N,0.0)*s.classicAmbient*dataFloat(2).x+environmentRadiance(reflect(-V,s.N),s.r)*s.classicSpec;float nv=max(dot(s.N,V),0.0);vec3 F=Fresnel(s,nv),diffuse=(1.0-F)*(1.0-s.metal)*(1.0-s.trans)*s.base*(1.0-s.dt)*cubeSample(int(textureAt(0).y),s.N,0.0)*dataFloat(2).x;
-    vec3 direction=reflect(-V,s.N);if(s.aniso>0.0){vec3 bent=SafeNormalize(cross(cross(s.B,V),s.B));direction=reflect(-V,SafeNormalize(mix(bent,s.N,pow(1.0-s.aniso*(1.0-s.r),4.0))));}if(s.retro>0.0)direction=SafeNormalize(mix(direction,V,s.retro));vec2 brdf=brdfSample(int(textureAt(0).w),vec2(nv,s.r));vec3 result=(diffuse+environmentRadiance(direction,s.r)*(s.f0*brdf.x+vec3(s.specWeight)*brdf.y))*surface.ao;
-    if(s.coat>0.0){vec2 coatBrdf=brdfSample(int(textureAt(0).w),vec2(max(dot(s.C,V),0.0),s.coatR));float f=F_Schlick(.04,max(dot(s.C,V),0.0));result=result*(1.0-s.coat*f)+environmentRadiance(reflect(-V,s.C),s.coatR)*s.coat*(.04*coatBrdf.x+coatBrdf.y);}
-    if(max(max(s.sheen.r,s.sheen.g),s.sheen.b)>0.0){float energy=brdfSample(int(textureAt(1).y),vec2(nv,s.sheenR)).r;result=result*max(1.0-max(max(s.sheen.r,s.sheen.g),s.sheen.b)*energy,0.0)+cubeSample(int(textureAt(1).x),reflect(-V,s.N),s.sheenR)*dataFloat(2).x*s.sheen*energy;}
+float rayVisibilityPolicy(vec3 position,vec3 normal,vec3 direction,float distance,float glassSunBlend){
+    vec3 origin=position+normal*max(.0002,length(position)*.000004);float traveled=0.0,visibility=1.0;bool glassSeen=false;
+    RAY_LOOP for(int skip=0;skip<12;++skip){
+        Hit hit;if(!trace(origin+direction*traveled,direction,min(10000.0,distance-traveled),hit)||hit.t+traveled>=distance)return visibility;
+        int m=materialIndex(hit);vec4 alpha=dataFloat(m+8);
+        float transmission=classicMode()?0.0:dataFloat(m+4).z*mapSample(hit,16,.0002,direction).r;
+        if(transmission<=.001&&alpha.z<1.5)return 0.0;
+        // Forward photons own sunlight that has crossed supported smooth glass.
+        // Only the primary sun shadow query changes; sky, local lights and
+        // secondary reflection/transmission shading keep their previous policy.
+        if(glassSunBlend>0.0&&!glassSeen&&transmission>.001&&alpha.z<1.5&&dataFloat(m+10).w<.5&&dataFloat(m+76).x<=.12){
+            float roughness=clamp(dataFloat(m+76).x*mapSample(hit,3,.0002,direction)[clamp(int(dataFloat(m+9).w),0,3)],.04,1.0);
+            if(roughness<=.12){float range=max(unpackHalf2x16(textureAt(70).w).y,.1);float support=1.0-smoothstep(range*.65,range,hit.t+traveled);visibility*=1.0-glassSunBlend*support;glassSeen=true;if(visibility<.001)return 0.0;}
+        }
+        float opacity=alpha.x*mapSample(hit,0,.0002,direction).a*vertexAlpha(hit);
+        visibility*=max(transmission,1.0-opacity);if(visibility<.001)return 0.0;traveled+=hit.t+.0002;
+    }
+    return visibility;
+}
+float rayVisibility(vec3 position,vec3 normal,vec3 direction,float distance){return rayVisibilityPolicy(position,normal,direction,distance,0.0);}
+vec2 shadowDisk();
+mat3 basis(vec3 n);
+float primarySunVisibility(vec3 position,vec3 normal,vec3 direction){
+    float slope=dataFloat(3).x;if(slope>0.0){vec2 disk=shadowDisk()*slope;direction=SafeNormalize(direction+basis(direction)*vec3(disk,0));}
+    return rayVisibilityPolicy(position,normal,direction,10000.0,clamp(unpackHalf2x16(textureAt(70).w).x,0.0,1.0));
+}
+
+vec3 cosineDirection(vec3 n);
+float surfaceSkyVisibility(RaySurface surface,vec3 direction){
+    // A shading-normal lobe below the geometric surface cannot see the sky.
+    if(dot(direction,surface.geometric)<=0.0)return 0.0;
+    return rayVisibility(surface.position,surface.geometric,direction,10000.0);
+}
+float diffuseSkyVisibility(RaySurface surface){
+    float visibility=0.0;
+    RAY_LOOP for(int i=0;i<4;++i)visibility+=surfaceSkyVisibility(surface,cosineDirection(surface.s.N));
+    return visibility*.25;
+}
+vec3 surfaceEnvironment(RaySurface surface,vec3 V){
+    Surface s=surface.s;
+    vec3 reflection=reflect(-V,s.N);
+    if(classicMode())return s.base*cubeSample(int(textureAt(0).y),s.N,0.0)*s.classicAmbient*dataFloat(2).x*diffuseSkyVisibility(surface)+environmentRadiance(reflection,s.r)*s.classicSpec*surfaceSkyVisibility(surface,reflection);
+    float nv=max(dot(s.N,V),0.0);
+    vec3 F=Fresnel(s,nv),diffuse=(1.0-F)*(1.0-s.metal)*(1.0-s.trans)*s.base*(1.0-s.dt)*cubeSample(int(textureAt(0).y),s.N,0.0)*dataFloat(2).x;
+    if(any(greaterThan(diffuse,vec3(0))))diffuse*=diffuseSkyVisibility(surface);
+    vec3 direction=reflection;
+    if(s.aniso>0.0){vec3 bent=SafeNormalize(cross(cross(s.B,V),s.B));direction=reflect(-V,SafeNormalize(mix(bent,s.N,pow(1.0-s.aniso*(1.0-s.r),4.0))));}
+    if(s.retro>0.0)direction=SafeNormalize(mix(direction,V,s.retro));
+    vec2 brdf=brdfSample(int(textureAt(0).w),vec2(nv,s.r));
+    vec3 result=(diffuse+environmentRadiance(direction,s.r)*surfaceSkyVisibility(surface,direction)*(s.f0*brdf.x+vec3(s.specWeight)*brdf.y))*surface.ao;
+    if(s.coat>0.0){
+        vec3 coatDirection=reflect(-V,s.C);vec2 coatBrdf=brdfSample(int(textureAt(0).w),vec2(max(dot(s.C,V),0.0),s.coatR));float f=F_Schlick(.04,max(dot(s.C,V),0.0));
+        result=result*(1.0-s.coat*f)+environmentRadiance(coatDirection,s.coatR)*surfaceSkyVisibility(surface,coatDirection)*s.coat*(.04*coatBrdf.x+coatBrdf.y);
+    }
+    if(max(max(s.sheen.r,s.sheen.g),s.sheen.b)>0.0){
+        float energy=brdfSample(int(textureAt(1).y),vec2(nv,s.sheenR)).r;
+        result=result*max(1.0-max(max(s.sheen.r,s.sheen.g),s.sheen.b)*energy,0.0)+cubeSample(int(textureAt(1).x),reflection,s.sheenR)*surfaceSkyVisibility(surface,reflection)*dataFloat(2).x*s.sheen*energy;
+    }
     return result;
 }
+
 float sunVisibility(vec3 position,vec3 normal,vec3 direction);
 float localVisibility(vec3 position,vec3 normal,int index);
 vec3 shadeSurface(RaySurface surface,vec3 ray,bool specularEnvironment){if(surface.unlit)return surface.s.base+surface.emission;Surface s=surface.s;vec3 V=-ray,L=SafeNormalize(sun.xyz);vec3 result=vec3(0);vec3 sunContribution=EvaluatePunctual(s,V,L)*previousEye.rgb;if(any(greaterThan(sunContribution,vec3(0))))result=sunContribution*sunVisibility(surface.position,surface.geometric,L);
@@ -426,7 +485,62 @@ vec3 roughDirection(Surface s,vec3 V){
     y=(1.0-blend)*sqrt(max(1.0-x*x,0.0))+blend*y;vec3 nh=x*t1+y*t2+sqrt(max(1.0-x*x-y*y,0.0))*vh;
     vec3 h=frame*SafeNormalize(vec3(at*nh.x,ab*nh.y,max(nh.z,0.0)));return reflect(-V,h);
 }
+float SpectralIor(float nd,float dispersionValue,int channel){
+    if(channel<0||dispersionValue<=0.0)return max(nd,1.0);
+    // Two-term Cauchy law, calibrated by dispersionValue = 20 / Abbe number.
+    const float lambdaF=.48613,lambdaD=.58756,lambdaC=.65627;
+    float wavelength=channel==0?lambdaC:(channel==1?lambdaD:lambdaF);
+    float coefficientB=(nd-1.0)*dispersionValue*.05/(1.0/(lambdaF*lambdaF)-1.0/(lambdaC*lambdaC));
+    return max(1.0,nd+coefficientB*(1.0/(wavelength*wavelength)-1.0/(lambdaD*lambdaD)));
+}
 vec3 SafeRefract(vec3 ray,vec3 normal,float eta){float cosine=clamp(dot(-ray,normal),-1.0,1.0);float k=1.0-eta*eta*max(1.0-cosine*cosine,0.0);if(k<0.0)return vec3(0);return SafeNormalize(eta*ray+(eta*cosine-sqrt(max(k,0.0)))*normal);}
+// Reshetov, Soupikov, Mark 2010, Consistent Normal Interpolation, Eq. 8.
+// Alpha is the conservatively biased maximum vertex/adjacent-face angle.
+vec3 ConsistentNormal(vec3 n,vec3 view,float alpha){
+    if(alpha<1e-6)return n; // exact planar limit, stable even at grazing incidence
+    alpha=clamp(alpha,0.0,1.570796326);float a=alpha*(2.0/M_PI);
+    float q=(1.0-a)*(1.0-a)/(1.0+2.0*(1.0-2.0/M_PI)*alpha);
+    float b=clamp(dot(view,n),-.999999,1.0),g=1.0+q*(b-1.0);
+    float rho=sqrt(max(q*(1.0+g)/max(1.0+b,1e-6),0.0));
+    vec3 reflected=(g+rho*b)*n-rho*view;
+    return SafeNormalize(view+reflected);
+}
+vec3 ConsistentGlassNormal(Hit hit,vec3 n,vec3 geometric,vec3 incident){
+    float alpha=dot(triangleAt(hit.triangleIndex*16+15).xyz,vec3(1.0-hit.bary.x-hit.bary.y,hit.bary));
+    float cosine=clamp(dot(n,geometric),0.0,1.0);
+    if(alpha<1e-6&&cosine>.999999)return n;
+    if(alpha>1e-6){
+        int i=hit.instanceIndex*10;mat3 model=mat3(mat4(instanceAt(i+5),instanceAt(i+6),instanceAt(i+7),instanceAt(i+8)));
+        vec3 scales=vec3(length(model[0]),length(model[1]),length(model[2]));
+        float condition=max(scales.x,max(scales.y,scales.z))/max(min(scales.x,min(scales.y,scales.z)),1e-8);
+        // No trigonometry is needed for the usual uniform-scale static mesh.
+        if(condition>1.00001)alpha=2.0*atan(condition*tan(min(alpha,1.570796326)*.5));
+    }
+    // Deforming meshes use a current geometric bound; perturbed normals add
+    // their deviation conservatively to the cached mesh bound.
+    if(alpha<1e-6||hasMap(hit,1)){
+        float deviation=acos(cosine);
+        alpha=max(alpha,deviation*(1.0+.03632*sq(1.0-cosine)));
+    }
+    return ConsistentNormal(n,-incident,alpha);
+}
+// Preserve true total internal reflection. If a shading normal puts a nonzero
+// transmitted direction on the incident geometric side, find the nearest legal
+// normal on the arc to the geometric normal. Only inconsistent rays pay for it.
+vec3 GlassRefract(vec3 incident,inout vec3 normal,vec3 geometric,float eta){
+    vec3 transmitted=SafeRefract(incident,normal,eta);
+    if(dot(transmitted,transmitted)<1e-12||dot(transmitted,geometric)<-1e-6)return transmitted;
+    vec3 original=normal;float low=0.0,high=1.0;
+    for(int attempt=0;attempt<8;++attempt){float middle=(low+high)*.5;vec3 candidate=SafeNormalize(mix(original,geometric,middle));
+        vec3 direction=SafeRefract(incident,candidate,eta);
+        if(dot(direction,direction)>1e-12&&dot(direction,geometric)<-1e-6)high=middle;else low=middle;}
+    normal=SafeNormalize(mix(original,geometric,high));return SafeRefract(incident,normal,eta);
+}
+vec3 GlassRayOrigin(vec3 position,vec3 geometric,vec3 direction){
+    float epsilon=max(.0002,length(position)*.000004);
+    return position+geometric*(dot(direction,geometric)<0.0?-epsilon:epsilon)+direction*.0001;
+}
+
 // Sample the projected emitter disk. A zero size follows the original hard ray.
 vec2 shadowDisk(){float r=sqrt(randomFloat()),a=2.0*M_PI*randomFloat();return vec2(cos(a),sin(a))*r;}
 float sunVisibility(vec3 position,vec3 normal,vec3 direction){float slope=dataFloat(3).x;if(slope>0.0){vec2 disk=shadowDisk()*slope;direction=SafeNormalize(direction+basis(direction)*vec3(disk,0));}return rayVisibility(position,normal,direction,10000.0);}
@@ -463,7 +577,7 @@ void evaluateShadows(ivec2 pixel,ivec2 size,out vec4 first,out vec4 second){
     first=vec4(0);second=vec4(0);vec4 position=inputAt(pixel,0);if(position.a<=0.0)return;
     vec3 normal=SafeNormalize(inputAt(pixel,2).xyz);randomState=uint(pixel.x)+uint(pixel.y)*uint(size.x)+uint(frameNumber())*9781u+0x735a2d97u;
     uint hard=uint(inputAt(pixel,4).a);float value[18];for(int i=0;i<18;++i)value[i]=1.0;
-    value[0]=dataFloat(3).x>0.0?sunVisibility(position.xyz,normal,SafeNormalize(sun.xyz)):float(hard>>16)/255.0;
+    value[0]=dataFloat(3).x>0.0?primarySunVisibility(position.xyz,normal,SafeNormalize(sun.xyz)):float(hard>>16)/255.0;
     RAY_LOOP for(int i=0;i<min(int(textureAt(0).x),16);++i){vec4 light=dataFloat(4+i*4),kind=dataFloat(7+i*4);vec3 delta=light.xyz-position.xyz;float distance=length(delta);bool within=light.w<=0.0||distance<light.w;bool cone=kind.y<1.5||dot(-SafeNormalize(delta),dataFloat(6+i*4).xyz)>dataFloat(6+i*4).w;
         value[i+1]=kind.z>0.0&&within&&cone?localVisibility(position.xyz,normal,i):((hard&(1u<<uint(i)))!=0u?1.0:0.0);
     }
@@ -485,7 +599,7 @@ vec3 tracePathBudgetHit(vec3 origin,vec3 ray,float footprint,float initialIor,ve
         if(classicMode())kd=s.base*s.classicDiffuse;
         float pd=max(averageColor(kd),0.0),pt=max(averageColor(kt),0.0),ps=max(averageColor(ks),0.0),total=pd+pt+ps;
         if(total<.00001)break;pd/=total;pt/=total;ps/=total;float event=randomFloat();
-        if(event<pt){float target=surface.front?surface.ior:1.0;if(spectralChannel>=0&&surface.front)target=max(1.0,target+(float(spectralChannel)-1.0)*(target-1.0)*surface.dispersion*.025);
+        if(event<pt){float target=surface.front?surface.ior:1.0;if(spectralChannel>=0&&surface.front)target=SpectralIor(target,surface.dispersion,spectralChannel);
             vec3 refracted=SafeRefract(ray,s.N,currentIor/target);if(dot(refracted,refracted)<1e-12){ray=SafeNormalize(reflect(ray,s.N));throughput*=kt/max(pt,.00001);}else{ray=SafeNormalize(refracted);throughput*=kt/max(pt,.00001);currentIor=target;mediumColor=surface.front?surface.attenuation:vec3(1);mediumDistance=surface.front?surface.attenuationDistance:0.0;}
         }else if(event<pt+ps){if(coatF>0.0&&randomFloat()<coatF/max(averageColor(ks),.00001)){s.N=s.C;s.r=s.coatR;s.aniso=0.0;mat3 frame=basis(s.N);s.T=frame[0];s.B=frame[1];}
             ray=roughDirection(s,V);if(s.retro>0.0)ray=SafeNormalize(mix(ray,V,s.retro));float nv=max(dot(s.N,V),.00001),nl=max(dot(s.N,ray),0.0);float a2=pow(s.r,4.0);throughput*=ks/max(ps,.00001)*(classicMode()?1.0:GeometryGGX(nl,a2));if(nl<=0.0)break;
@@ -524,7 +638,7 @@ vec3 traceGlassTransmission(vec3 origin,vec3 ray,float footprint,float initialIo
         RAY_LOOP for(int segment=0;segment<16;++segment){
             if(budget--<=0)break;
             Hit hit;if(!trace(origin,ray,hit)){result+=throughput*environmentRadiance(ray,0.0);break;}
-            RaySurface surface=loadSurface(hit,origin,ray,footprint+hit.t*.002);Surface s=surface.s;
+            RaySurface surface=loadSurface(hit,origin,ray,footprint+hit.t*.002);if(surface.s.trans>.001&&surface.s.r<=.12&&!surface.unlit)surface.s.N=ConsistentGlassNormal(hit,surface.s.N,surface.geometric,ray);Surface s=surface.s;
             bool smoothGlass=s.trans>=.999&&s.metal<=.001&&s.r<=.12&&s.coat<=.001&&s.scatterWeight<=.001&&surface.alphaMode<1.5&&!surface.unlit;
             if(!smoothGlass){
                 int opaqueBudget=max(int(dataFloat(68).y)-1,1),samples=transmissionBranchSamples(opaqueBudget>1||dataFloat(69).z>13.5?clamp(int(dataFloat(68).x),1,32):1,throughput);vec3 incoming=vec3(0);
@@ -554,10 +668,11 @@ vec3 traceGlassTransmission(vec3 origin,vec3 ray,float footprint,float initialIo
                 }
             }
             float target=surface.front?surface.ior:1.0;
-            if(spectralChannel>=0&&surface.front)target=max(1.0,target+(float(spectralChannel)-1.0)*(target-1.0)*surface.dispersion*.025);
-            float epsilon=max(.0002,length(surface.position)*.000004),f=dielectricReflectance(clamp(dot(-ray,s.N),0.0,1.0),currentIor,target);
-            vec3 reflected=SafeNormalize(reflect(ray,s.N)),refracted=SafeRefract(ray,s.N,currentIor/target);
-            if(dot(refracted,refracted)<1e-12){ray=reflected;origin=surface.position+surface.geometric*epsilon+ray*.0001;continue;}
+            if(spectralChannel>=0&&surface.front)target=SpectralIor(target,surface.dispersion,spectralChannel);
+            vec3 refracted=GlassRefract(ray,s.N,surface.geometric,currentIor/target);
+            float f=dielectricReflectance(clamp(dot(-ray,s.N),0.0,1.0),currentIor,target);
+            vec3 reflected=SafeNormalize(reflect(ray,s.N));
+            if(dot(refracted,refracted)<1e-12){ray=reflected;origin=GlassRayOrigin(surface.position,surface.geometric,ray);continue;}
             vec3 reflectionWeight=throughput*f;
             float reflectionContribution=max(reflectionWeight.r,max(reflectionWeight.g,reflectionWeight.b));
             bool scheduleReflection=count<4&&reflectionContribution>.0005;
@@ -567,12 +682,12 @@ vec3 traceGlassTransmission(vec3 origin,vec3 ray,float footprint,float initialIo
                 if(scheduleReflection)reflectionWeight/=survival;
             }
             if(scheduleReflection){
-                pendingOrigin[count]=vec4(surface.position+surface.geometric*epsilon+reflected*.0001,currentIor);pendingRay[count]=vec4(reflected,mediumDistance);pendingWeight[count]=vec4(reflectionWeight,0);pendingMedium[count]=vec4(mediumColor,0);++count;
+                pendingOrigin[count]=vec4(GlassRayOrigin(surface.position,surface.geometric,reflected),currentIor);pendingRay[count]=vec4(reflected,mediumDistance);pendingWeight[count]=vec4(reflectionWeight,0);pendingMedium[count]=vec4(mediumColor,0);++count;
             }
             throughput*=(1.0-f)*(surface.front?s.base*s.trans:vec3(1));
             if(max(throughput.r,max(throughput.g,throughput.b))<.0005)break;
             ray=refracted;currentIor=target;mediumColor=surface.front?surface.attenuation:vec3(1);mediumDistance=surface.front?surface.attenuationDistance:0.0;
-            origin=surface.position-surface.geometric*epsilon+ray*.0001;
+            origin=GlassRayOrigin(surface.position,surface.geometric,ray);
         }
     }
     return max(result,vec3(0));
@@ -638,7 +753,7 @@ uint directVisibility(vec3 position,vec3 geometric){
     // The dedicated soft-shadow pass replaces these bits for area lights.
     // Keep hard visibility for all lights that do not run a soft query.
     bool softPass=dataFloat(69).z>13.5;
-    float sunVisible=softPass&&dataFloat(3).x>0.0?1.0:rayVisibility(position,geometric,SafeNormalize(sun.xyz),10000.0);
+    float sunVisible=softPass&&dataFloat(3).x>0.0?1.0:rayVisibilityPolicy(position,geometric,SafeNormalize(sun.xyz),10000.0,clamp(unpackHalf2x16(textureAt(70).w).x,0.0,1.0));
     uint visibility=uint(clamp(sunVisible,0.0,1.0)*255.0+.5)<<16;
     RAY_LOOP for(int i=0;i<min(int(textureAt(0).x),16);++i){
         vec4 light=dataFloat(4+i*4),kind=dataFloat(7+i*4);
@@ -677,6 +792,9 @@ void evaluateRays(ivec2 pixel,ivec2 size,out vec4 reflected,out vec4 lighting,ou
     Hit primary;if(!trace(primaryOrigin,cameraRay,primary))return;
     RaySurface surface=loadSurface(primary,primaryOrigin,cameraRay,.0001);if(distance(surface.position,position.xyz)>max(length(position.xyz)*.0001,.003))return;
     Surface s=surface.s;vec3 V=-cameraRay;s.N=SafeNormalize(inputAt(pixel,1).xyz);s.r=inputAt(pixel,1).w;
+#if defined(PASS_REFLECTION) || defined(PASS_TRANSMISSION)
+    if(s.trans>.001&&s.r<=.12&&!surface.unlit)s.N=ConsistentGlassNormal(primary,s.N,surface.geometric,cameraRay);
+#endif
     mat3 frame=basis(s.N);if(s.aniso<=0.0){s.T=frame[0];s.B=frame[1];}else{s.T=SafeNormalize(s.T-s.N*dot(s.N,s.T));s.B=SafeNormalize(cross(s.N,s.T));}
     vec3 geometric=SafeNormalize(inputAt(pixel,2).xyz);if(dot(geometric,geometric)<.5)geometric=surface.geometric;
     float epsilon=max(.0002,length(position.xyz)*.000004);vec3 origin=position.xyz+geometric*epsilon;
@@ -688,12 +806,12 @@ void evaluateRays(ivec2 pixel,ivec2 size,out vec4 reflected,out vec4 lighting,ou
 #elif defined(PASS_TRANSMISSION)
     if(s.trans<=0.0)return;vec3 transmission=vec3(0);int channels=surface.dispersion>0.0?3:1;uint transmissionState=randomState;
     RAY_LOOP for(int c=0;c<channels;++c){randomState=transmissionState;int channel=surface.dispersion>0.0?c:-1;
-        float ior=max(1.0,surface.ior+(channel>=0?float(channel)-1.0:0.0)*(surface.ior-1.0)*surface.dispersion*.025);
-        vec3 ray=SafeRefract(-V,s.N,surface.front?1.0/ior:ior);if(dot(ray,ray)<1e-12)continue;
+        float ior=SpectralIor(surface.ior,surface.dispersion,channel);
+        vec3 interfaceNormal=s.N;vec3 ray=GlassRefract(-V,interfaceNormal,geometric,surface.front?1.0/ior:ior);if(dot(ray,ray)<1e-12)continue;
         vec3 absorption=surface.front?surface.attenuation:vec3(1);float absorptionDistance=surface.front?surface.attenuationDistance:0.0;
         bool smoothGlass=s.trans>=.999&&s.metal<=.001&&s.r<=.12&&s.coat<=.001&&s.scatterWeight<=.001&&surface.alphaMode<1.5;
         vec3 value=vec3(0);int samples=smoothGlass?1:clamp(int(dataFloat(68).x),1,32);
-        RAY_LOOP for(int sampleIndex=0;sampleIndex<samples;++sampleIndex)value+=smoothGlass?traceGlassTransmission(position.xyz-geometric*epsilon+ray*epsilon,ray,footprint,surface.front?ior:1.0,absorption,absorptionDistance,channel):tracePath(position.xyz-geometric*epsilon+ray*epsilon,ray,footprint,surface.front?ior:1.0,absorption,absorptionDistance,channel,false,true);
+        RAY_LOOP for(int sampleIndex=0;sampleIndex<samples;++sampleIndex)value+=smoothGlass?traceGlassTransmission(GlassRayOrigin(position.xyz,geometric,ray),ray,footprint,surface.front?ior:1.0,absorption,absorptionDistance,channel):tracePath(GlassRayOrigin(position.xyz,geometric,ray),ray,footprint,surface.front?ior:1.0,absorption,absorptionDistance,channel,false,true);
         value/=float(samples);
         if(channel<0)transmission+=value;else if(channel==0)transmission.r+=value.r;else if(channel==1)transmission.g+=value.g;else transmission.b+=value.b;
     }
@@ -705,7 +823,7 @@ void evaluateRays(ivec2 pixel,ivec2 size,out vec4 reflected,out vec4 lighting,ou
     vec3 reflection=vec3(0);
     if(!sharedRoughReflection){
         vec3 ray=roughDirection(s,V);if(s.retro>0.0)ray=SafeNormalize(mix(ray,V,s.retro));
-        reflection=dot(ray,geometric)>0.0?tracePath(origin+ray*epsilon,ray,footprint,1.0,vec3(1),0.0,-1,s.r<=.045&&s.aniso<=0.0,true):environmentRadiance(reflect(-V,s.N),s.r);
+        reflection=dot(ray,geometric)>0.0?tracePath(origin+ray*epsilon,ray,footprint,1.0,vec3(1),0.0,-1,s.r<=.045&&s.aniso<=0.0,true):vec3(0);
     }
     reflected=vec4(reflection,1);
     lighting.a=float(directVisibility(position.xyz,geometric));

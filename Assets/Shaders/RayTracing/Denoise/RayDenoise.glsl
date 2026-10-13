@@ -127,8 +127,14 @@ vec4 accumulate(ivec2 p,int layer,out vec4 moments){
         // Reprojecting the same surface does not preserve a view-dependent
         // reflection/refraction when the camera moves. Smooth surfaces reset;
         // rough surfaces retain a short history to suppress stochastic noise.
-        if((layer==0||layer==2)&&(cameraMoving||surfaceMoving||signalChanged))
-            limit=min(limit,mix(1.0,8.0,smoothstep(.04,.5,normal.w)));
+        if((layer==0||layer==2)&&(cameraMoving||surfaceMoving||signalChanged)){
+            bool glass=((uint(guide(p,2).a+.5)-1u)&1u)!=0u;
+            // Only validated, slowly moving glass retains a short history.
+            // Rapid motion / geometry / signal changes react in one frame.
+            float shortHistory=glass&&!surfaceMoving&&!signalChanged&&!lightingMoving
+                ?mix(3.0,1.0,clamp(motion/3.0,0.0,1.0)):1.0;
+            limit=min(limit,mix(shortHistory,8.0,smoothstep(.04,.5,normal.w)));
+        }
         if(layer==1&&(surfaceMoving||signalChanged))limit=min(limit,8.0);
         // Match history length to observed illumination change, rather than
         // forcing the entire room to reconverge during a small light edit.
@@ -178,7 +184,8 @@ void main(){
     vec4 position=guide(p,0),normal=guide(p,1);float tolerance=toleranceAt(position.xyz);
     if(position.a<=0.0)return;
     bool filterLighting=!directCascade(p);
-    bool filterReflection=!sharedReflection(p)&&reflected.a>0.0&&normal.w>.045&&!(normal.w<.12&&stepWidth>1);
+    bool smoothGlass=((uint(guide(p,2).a+.5)-1u)&1u)!=0u&&normal.w<.12;
+    bool filterReflection=!sharedReflection(p)&&reflected.a>0.0&&(normal.w>.045||smoothGlass)&&!(normal.w<.12&&stepWidth>1);
 #if defined(NO_TRANSMISSION)
     const bool filterTransmission=false;
 #else
@@ -240,15 +247,17 @@ void main(){
         }else if(!surfaceCompatible)weight.y=0.0;
         if(!filterLighting)weight.y=0.0;
         if(!surfaceCompatible)weight.xz=vec2(0);
+        // A small, same-object neighborhood keeps glass silhouettes sharp.
+        if(smoothGlass&&(abs(x)>1||abs(y)>1||guide(q,0).a!=position.a))weight.xz=vec2(0);
         if(!filterReflection||r.a<=0.0)weight.x=0.0;
         if(!filterTransmission||t.a<=0.0)weight.z=0.0;
         sumReflection+=r.rgb*weight.x;sumLighting+=l.rgb*weight.y;sumTransmission+=t.rgb*weight.z;total+=weight;
     }
-    if(filterReflection&&total.x>0.0)reflected.rgb=sumReflection/total.x;
+    if(filterReflection&&total.x>0.0)reflected.rgb=mix(reflected.rgb,sumReflection/total.x,smoothGlass&&firstPass?min(1.0,2.0/max(mr.w,1.0)):1.0);
     // Limit spatial feedback as temporal confidence grows. Repeatedly
     // feeding a full spatial blur into converged history erodes room detail.
     if(filterLighting&&total.y>0.0)lighting.rgb=mix(lighting.rgb,sumLighting/total.y,firstPass?min(1.0,4.0/max(ml.w,1.0)):1.0);
-    if(filterTransmission&&total.z>0.0)transmitted.rgb=sumTransmission/total.z;
+    if(filterTransmission&&total.z>0.0)transmitted.rgb=mix(transmitted.rgb,sumTransmission/total.z,smoothGlass&&firstPass?min(1.0,2.0/max(mt.w,1.0)):1.0);
     // Validity and the current shadow bitmask remain unchanged.
 }
 #endif

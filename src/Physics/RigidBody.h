@@ -12,8 +12,8 @@ struct RigidBodyDesc {
     glm::quat rotation{1,0,0,0};
     // Model scale; sphere, capsule and torus require equal components.
     glm::vec3 size{1};
-    float density=10;
-    float staticFriction=0.6f,dynamicFriction=0.5f,restitution=0.15f;
+    float density=PhysicsDefaults::density;
+    float staticFriction=PhysicsDefaults::staticFriction,dynamicFriction=PhysicsDefaults::dynamicFriction,restitution=PhysicsDefaults::restitution;
     bool isStatic=false;
     std::vector<glm::vec3> collisionVertices;
     std::vector<std::uint32_t> collisionIndices;
@@ -76,7 +76,8 @@ private:
         if(auto* dynamic=actor_->is<PxRigidDynamic>()) {
             if(actor_->getNbShapes())CollisionLibrary::UpdateMass(*dynamic,desc.density);
             else {dynamic->setMass(.001f);dynamic->setMassSpaceInertiaTensor({.001f,.001f,.001f});}
-            dynamic->setAngularDamping(0.2f);
+            dynamic->setLinearDamping(PhysicsDefaults::linearDamping);
+            dynamic->setAngularDamping(PhysicsDefaults::angularDamping);
             dynamic->setRigidBodyFlag(PxRigidBodyFlag::eENABLE_CCD,true);
         }
         state_->scene->addActor(*actor_);
@@ -111,7 +112,8 @@ public:
     }
     struct Properties {
         glm::vec3 position{0},rotationDegrees{0},scale{1},velocity{0},angularVelocity{0};
-        float mass=0,staticFriction=0,dynamicFriction=0,restitution=0,linearDamping=0,angularDamping=0;
+        float mass=0,staticFriction=PhysicsDefaults::staticFriction,dynamicFriction=PhysicsDefaults::dynamicFriction,restitution=PhysicsDefaults::restitution;
+        float linearDamping=PhysicsDefaults::linearDamping,angularDamping=PhysicsDefaults::angularDamping;
         bool isStatic=true,sleeping=false;
     };
     [[nodiscard]] Properties GetProperties() const {

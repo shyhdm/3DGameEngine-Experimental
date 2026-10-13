@@ -7,6 +7,7 @@
 #include "Rendering/Graphics/RenderCommon.h"
 #include "Diagnostics/RayTracingDiagnostics.h"
 #include "RayPipelineCache.h"
+#include "RayShaderCompileHints.h"
 
 #ifndef VK_NO_PROTOTYPES
 #define VK_NO_PROTOTYPES
@@ -336,7 +337,7 @@ public:
                 vkCmdBindPipeline(command_,VK_PIPELINE_BIND_POINT_COMPUTE,cascadePipeline(24));vkCmdDispatch(command_,(width_+7)/8,(height_+7)/8,1);
                 Stamp(Resolve,true);continue;
             }
-            vkCmdBindPipeline(command_,VK_PIPELINE_BIND_POINT_COMPUTE,pipelines_[pass==passCount?7:pass==1&&parameters.material.x>0?(parameters.timing.w!=0?13:parameters.dimensions.w!=0?12:11):(parameters.timing.w!=0?5:parameters.dimensions.w!=0?3:0)+pass]);
+            vkCmdBindPipeline(command_,VK_PIPELINE_BIND_POINT_COMPUTE,pipelines_[pass==passCount?7:MainPipelineIndex(pass,parameters.dimensions.w!=0,parameters.timing.w!=0,parameters.material.x>0)]);
             const bool gather=pass==1&&parameters.material.x>0;
             const int dispatchWidth=gather?(width_+3)/4:width_,dispatchHeight=gather?(height_+3)/4:height_;
             vkCmdDispatch(command_,(dispatchWidth+7)/8,(dispatchHeight+7)/8,1);
@@ -825,7 +826,13 @@ private:
             const auto size=static_cast<std::streamoff>(file.tellg());
             if(size<=0||size%4||size>16*1024*1024){shader.error="Invalid SPIR-V: "+shader.file.string();continue;}
             shader.code.resize(static_cast<size_t>(size)/4);file.seekg(0);file.read(reinterpret_cast<char*>(shader.code.data()),size);
-            if(!file){shader.code.clear();shader.error="Cannot read "+shader.file.string();}
+            if(!file){shader.code.clear();shader.error="Cannot read "+shader.file.string();continue;}
+            // Apply before hashing: cached and newly compiled pipelines must use
+            // identical code. Other vendors/passes retain their original hints.
+            if(i==2&&cacheDevice_.vendorID==0x10de){
+                try{LimitGlassShaderInlining(shader.code);}
+                catch(const std::exception& e){shader.code.clear();shader.error=e.what();}
+            }
         }
         try{
             std::error_code error;auto temporary=std::filesystem::temp_directory_path(error);if(error)return;
@@ -863,9 +870,15 @@ private:
         if(!basic)return index;
         switch(index){case 20:return 30;case 21:return 31;case 23:return 32;case 24:return 33;case 25:return 34;case 28:return 35;default:return index;}
     }
+    static int MainPipelineIndex(int pass,bool basic,bool classic,bool probes){
+        if(pass==0)return classic?5:basic?3:0;
+        if(pass==1)return probes?(classic?13:basic?12:11):(classic?6:basic?4:1);
+        if(pass==2)return 2; // Plain glass also uses the dedicated transmission shader.
+        throw std::logic_error("Invalid main ray pass");
+    }
     static std::vector<int> RequiredPipelines(bool basic,bool transmission,bool classic,bool soft,bool probes,bool queue,bool cascades,bool twoBounce,bool spatialLod,bool worldCache){
-        std::vector<int> requested{classic?5:basic?3:0};
-        if(transmission&&!basic)requested.push_back(2);
+        std::vector<int> requested{MainPipelineIndex(0,basic,classic,probes)};
+        if(transmission&&!classic)requested.push_back(MainPipelineIndex(2,basic,classic,probes));
         if(soft)requested.push_back(7);
         if(cascades){
             for(int i:{20,21,23,24})requested.push_back(CascadePipelineIndex(i,basic));
@@ -873,7 +886,7 @@ private:
             if(twoBounce){requested.push_back(CascadePipelineIndex(25,basic));requested.push_back(26);}
             requested.push_back(29);requested.push_back(36);
         }else{
-            requested.push_back(probes?(classic?13:basic?12:11):(classic?6:basic?4:1));
+            requested.push_back(MainPipelineIndex(1,basic,classic,probes));
             if(probes){
                 requested.push_back(classic?10:basic?9:8);
                 if(worldCache)requested.push_back(14);

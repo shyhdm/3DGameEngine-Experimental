@@ -24,7 +24,7 @@ struct Prefab {
     glm::vec2 surface{.25f,32};
     MaterialSettings material;
     bool groundSlab=false,isStatic=false;
-    float density=10;
+    float density=PhysicsDefaults::density;
     physx::PxU16 maxVertices=64;
     std::shared_ptr<const ModelData> imported;
     PrefabPhysics physics;
@@ -41,7 +41,7 @@ struct Prefab {
             auto p=physics;p.density=density;const auto hinge=PrefabAssembly::hingeDescription(node,glm::vec3(1));
             p.isStatic=isStatic&&!hinge&&PrefabAssembly::fixedParentName(node).empty();
             p.collision.mode=node.collisionHulls.empty()?CollisionMode::SingleConvex:CollisionMode::Authored;
-            if(hinge){p.linearDamping=.05f;p.angularDamping=1.5f;p.lowerDegrees=hinge->lowerDegrees;p.upperDegrees=hinge->upperDegrees;}
+            if(hinge){p.lowerDegrees=hinge->lowerDegrees;p.upperDegrees=hinge->upperDegrees;}
             nodePhysics.push_back(p);
         }
         for(const auto& part:imported->parts)materialSlots.push_back({part.material,part.color,surface});
@@ -78,7 +78,7 @@ struct Prefab {
         desc.primitiveCollision=!imported;
         desc.density=density; desc.isStatic=isStatic; desc.collisionMaxVertices=maxVertices;
         if(groundSlab) {
-            desc.isStatic=true; desc.position.y-=.5f; desc.size={scale.x,1,scale.z};
+            desc.isStatic=true; desc.position.y-=PhysicsDefaults::groundThickness*.5f; desc.size={scale.x,PhysicsDefaults::groundThickness,scale.z};
         }
         const bool singleImported=imported&&!imported->parts.empty()&&imported->nodes.size()==1&&
             !PrefabAssembly::hingeDescription(imported->nodes.front(),scale)&&
@@ -322,7 +322,7 @@ private:
                 bool known=false;
                 for(const auto& [label,type]:shapes) if(shape==label) {entry.collision=type;known=true;break;}
                 if(!known) throw std::runtime_error("Unknown collision shape: "+shape);
-                entry.density=number(L,"density",10,.0001f,1e6f);
+                entry.density=number(L,"density",PhysicsDefaults::density,.0001f,1e6f);
                 lua_getfield(L,-1,"scale");
                 if(!lua_isnil(L,-1)) {
                     if(!lua_istable(L,-1)||lua_rawlen(L,-1)!=3)throw std::runtime_error("scale requires three numbers.");

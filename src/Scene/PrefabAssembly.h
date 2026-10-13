@@ -80,7 +80,7 @@ public:
             Part part;part.node=i;part.name=node.name;part.meshTransform=glm::mat4(deformation);part.body=std::make_unique<RigidBody>(world,desc);
             part.hinge=hinge;part.fixedParent=fixedParentName(node);
             part.restTransform=node.transform;part.restRotation=q;part.restHinge=hingeDescription(node,glm::vec3(1));
-            if(hinge)part.body->SetDamping(.05f,1.5f);
+            // Hinged parts share the same default damping as other rigid bodies.
             if(i<settings.size()) {
                 settings[i].validate();part.body->SetStatic(settings[i].isStatic);settings[i].apply(*part.body);
                 if(part.hinge){part.hinge->lowerDegrees=settings[i].lowerDegrees;part.hinge->upperDegrees=settings[i].upperDegrees;}

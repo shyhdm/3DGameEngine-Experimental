@@ -1,5 +1,6 @@
 #pragma once
 #include <chrono>
+#include "Physics/PhysicsDefaults.h"
 #include "Physics/CollisionLibrary.h"
 #include <PxPhysicsAPI.h>
 #include <gpu/PxGpu.h>
@@ -115,7 +116,7 @@ struct WorldState {
     Owner<physx::PxScene> scene;
     explicit WorldState(bool useGpu) {
         physx::PxSceneDesc desc(context->physics->getTolerancesScale());
-        desc.gravity={0,-9.81f,0};
+        desc.gravity={0,PhysicsDefaults::gravity,0};
         desc.cpuDispatcher=&dispatcher;
         desc.filterShader=Filter;
         desc.flags|=physx::PxSceneFlag::eENABLE_CCD;
@@ -205,7 +206,7 @@ private:
     friend class RigidBody;
     static FrameTiming& timing() noexcept { static thread_local FrameTiming value; return value; }
     std::shared_ptr<physics_detail::WorldState> state_;
-    static constexpr double step_=1.0/60.0;
+    static constexpr double step_=PhysicsDefaults::timeStep;
     double accumulator_=0;
 };
 } // namespace engine
