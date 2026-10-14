@@ -1,6 +1,7 @@
 local function structure(name, position, scale, color)
     local id = assert(scene.spawn("Cube", position[1], position[2], position[3], 1, true))
     assert(scene.set_name(id, name))
+    assert(scene.set_multi_selection_disabled(id, true))
     assert(scene.set_static(id, true))
     assert(scene.set_scale(id, scale[1], scale[2], scale[3]))
     assert(scene.set_material(id, "material.standard", {

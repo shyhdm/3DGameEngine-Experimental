@@ -10,9 +10,11 @@ local function object(prefab, name, position, scale, material, parameters, rotat
 end
 
 local function wall(name, position, scale, color, collision)
-    return object("Cube", name, position, scale, "material.standard", {
+    local id = object("Cube", name, position, scale, "material.standard", {
         color = color, metallic = 0, roughness = 0.9, emissiveStrength = 0,
     }, nil, collision)
+    assert(scene.set_multi_selection_disabled(id, true))
+    return id
 end
 
 local function glass(prefab, name, position, material, rotation)

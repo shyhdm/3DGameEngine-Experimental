@@ -74,11 +74,11 @@ function on_start()
         color = {1, 1, 1}, intensity = 0,
     }))
 
-    diffuse("Plane", "Floor", {0, 0, 0}, 1, {0.75, 0.75, 0.75}, nil, {12, 1, 10})
-    diffuse("Plane", "BackWall", {0, 3, -5}, 1, {0.75, 0.75, 0.75}, {90, 0, 0}, {12, 1, 6})
-    diffuse("Plane", "RedWall", {-6, 3, 0}, 1, {0.65, 0.035, 0.025}, {0, 0, -90}, {6, 1, 10})
-    diffuse("Plane", "GreenWall", {6, 3, 0}, 1, {0.03, 0.55, 0.08}, {0, 0, 90}, {6, 1, 10})
-    diffuse("Plane", "Ceiling", {0, 6, 0}, 1, {0.75, 0.75, 0.75}, {0, 0, 180}, {12, 1, 10})
+    assert(scene.set_multi_selection_disabled(diffuse("Plane", "Floor", {0, 0, 0}, 1, {0.75, 0.75, 0.75}, nil, {12, 1, 10}), true))
+    assert(scene.set_multi_selection_disabled(diffuse("Plane", "BackWall", {0, 3, -5}, 1, {0.75, 0.75, 0.75}, {90, 0, 0}, {12, 1, 6}), true))
+    assert(scene.set_multi_selection_disabled(diffuse("Plane", "RedWall", {-6, 3, 0}, 1, {0.65, 0.035, 0.025}, {0, 0, -90}, {6, 1, 10}), true))
+    assert(scene.set_multi_selection_disabled(diffuse("Plane", "GreenWall", {6, 3, 0}, 1, {0.03, 0.55, 0.08}, {0, 0, 90}, {6, 1, 10}), true))
+    assert(scene.set_multi_selection_disabled(diffuse("Plane", "Ceiling", {0, 6, 0}, 1, {0.75, 0.75, 0.75}, {0, 0, 180}, {12, 1, 10}), true))
 
     for _, row in ipairs(rows) do
         for column, sample in ipairs(row.items) do

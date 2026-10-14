@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 #include "Scene/Scene.h"
 #include "Scene/Prefab.h"
 #include "Tools/Input.h"
@@ -34,6 +34,7 @@ public:
         bind(L,"set_scale",guarded<setScale,true>);
         bind(L,"set_name",guarded<setName,true>);
         bind(L,"set_static",guarded<setStatic,true>);
+        bind(L,"set_multi_selection_disabled",guarded<setMultiSelectionDisabled,true>);
         bind(L,"forward",guarded<forward>);
         bind(L,"set_mass",guarded<mass,true>);
         bind(L,"set_physics",guarded<setPhysics,true>);
@@ -204,6 +205,12 @@ private:
     }
     static int setName(lua_State* L){
         const char* name=luaL_checkstring(L,2);object(L).name=name;return success(L);
+    }
+    static int setMultiSelectionDisabled(lua_State* L){
+        luaL_checktype(L,2,LUA_TBOOLEAN);auto& item=object(L);
+        const bool value=lua_toboolean(L,2)!=0;
+        if(item.multiSelectionLocked()&&item.multiSelectionDisabled()!=value)throw std::runtime_error("Multi selection setting is locked.");
+        item.setMultiSelectionDisabled(value);return success(L);
     }
     static int setStatic(lua_State* L){
         luaL_checktype(L,2,LUA_TBOOLEAN);auto& item=object(L);

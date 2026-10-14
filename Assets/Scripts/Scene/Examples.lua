@@ -39,7 +39,10 @@ function on_start()
         local x = (column - (columns - 1) / 2) * pitch - (low[1] + high[1]) * 0.5 * scale
         local y = 0.02 - low[2] * scale
         local z = (row - (rows - 1) / 2) * pitch - (low[3] + high[3]) * 0.5 * scale
-        assert(scene.spawn(model.name, x, y, z, scale, false))
+        local id = assert(scene.spawn(model.name, x, y, z, scale, false))
+        if model.name == "VirtualCity" or model.name == "PlaysetLightTest" or model.name == "GlassBrokenWindow" then
+            assert(scene.set_multi_selection_disabled(id, true))
+        end
     end
 
     -- Imported model lights become child objects during spawning.

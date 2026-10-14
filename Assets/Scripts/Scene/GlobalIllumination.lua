@@ -1,6 +1,7 @@
 function on_start()
     local room = assert(scene.spawn("SponzaGI", 0, 0, 0, 1, false))
     assert(scene.set_name(room, "全局光照·Sponza 大厅"))
+    assert(scene.set_multi_selection_disabled(room, true))
     assert(scene.set_static(room, true))
 
     -- SponzaGI 的一层地面：模型原始坐标乘以 0.008。
@@ -8,6 +9,7 @@ function on_start()
     local floor_y = -0.022
     local floor = assert(scene.spawn("Cube", -0.5053, floor_y - 0.15, -0.2811, 1, true))
     assert(scene.set_name(floor, "城堡·一层地面碰撞盒"))
+    assert(scene.set_multi_selection_disabled(floor, true))
     assert(scene.set_static(floor, true))
     assert(scene.set_scale(floor, 21.8457, 0.3, 9.7468))
     assert(scene.set_material(floor, "material.standard", {

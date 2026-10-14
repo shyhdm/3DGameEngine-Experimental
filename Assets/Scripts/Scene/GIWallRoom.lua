@@ -1,6 +1,7 @@
 local function wall(name, x, y, z, sx, sy, sz, color)
     local id = assert(scene.spawn("Cube", x, y, z, 1, true))
     assert(scene.set_name(id, name))
+    assert(scene.set_multi_selection_disabled(id, true))
     assert(scene.set_static(id, true))
     assert(scene.set_scale(id, sx, sy, sz))
     assert(scene.set_material(id, "material.standard", {
