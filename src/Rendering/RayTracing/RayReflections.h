@@ -2,6 +2,8 @@
 #include "Rendering/Mesh.h"
 #include "Rendering/RayTracing/RayProbeUpdates.h"
 #include "Rendering/RayTracing/RayWorldCache.h"
+#include "Rendering/RayTracing/RayTextureBudget.h"
+#include "Rendering/RayTracing/RayTextureImage.h"
 #include "Diagnostics/RayTracingDiagnostics.h"
 #include "Rendering/Graphics/RenderCommon.h"
 #include "Rendering/MaterialLibrary.h"
@@ -53,6 +55,8 @@ public:
 #if defined(ENGINE_VULKAN_RT)
         if(hardwareSelected_&&hardware_)text+=hardware_->TimingText();
 #endif
+        text+=std::string("\nRay texture sampling: ")+(sampledTexturesActive_?"GPU textures":"packed buffer");
+        text+="\nRay texture table: "+std::to_string(textureOffsets_.size())+" textures | max "+std::to_string(textureMaximumSize_)+" px | "+std::to_string(texels_.size())+" / "+std::to_string(textureTableLimit_)+" records";
         if(rayParameters_.denoise)text+="\nDenoise: RC split v4 (world donors direct, fallback filtered)";
         if(neeGiActive_)text+=std::string(rayParameters_.radianceCascades?"\nRC world probes | Fallback paths ":"\nGI NEE + MIS | New paths ")+std::to_string(rayParameters_.giSamples);
         return text+std::string("\nRough reflection GI reuse: ")+(rayParameters_.roughReflectionReuse?"ON":"OFF")+(rayParameters_.radianceCascades?(rayParameters_.bounces>=2?"\nGI: sparse world radiance cascades, two diffuse bounces":"\nGI: sparse world radiance cascades, single bounce"):rayParameters_.screenProbeGI?"\nGI: adaptive probes (4x4), compact atlas, full-size resolve":"\nGI: per-pixel");
@@ -125,7 +129,7 @@ public:
         if(hardwareSelected_&&hardware_){
             const bool soft=angularDiameter>0||std::any_of(lights.begin(),lights.end(),[](const auto& light){return light.radius>0;});
             try{if(!hardware_->Prepare(basicScene,traceTransmission,classic,soft,next.screenProbeGI,next.giFallbackQueue,next.radianceCascades,next.bounces>=2,next.spatialProbeLod,next.worldSpaceGI&&next.reuse)){resetHistory();return false;}}
-            catch(const std::exception& e){std::cerr<<"Ray shader fallback: "<<e.what()<<'\n';hardwareError_=e.what();hardware_.reset();hardwareSelected_=false;reflectionAllocated_=false;image_=0;}
+            catch(const std::exception& e){if(dynamic_cast<const HardwareRayTracing::DeviceLostError*>(&e)){hardwareError_=e.what();hardware_.reset();hardwareSelected_=false;ready_=false;reflectionAllocated_=false;image_=0;throw;}std::cerr<<"Ray shader fallback: "<<e.what()<<'\n';hardwareError_=e.what();hardware_.reset();hardwareSelected_=false;reflectionAllocated_=false;image_=0;}
         }
 #endif
         neeGiActive_=basicScene&&!classic&&(next.screenProbeGI||next.radianceCascades);
@@ -184,13 +188,14 @@ public:
         if(hardwareSelected_&&hardware_)try{
             if(hardwareTexturesDirty_){hardware_->SetTextures(texels_);hardwareTexturesDirty_=false;}
             else {hardware_->SetTextureHeader(texels_.data(),96);if(environmentDirty_)hardware_->SetTextureRange(0,texels_.data(),environmentTexels_);if(samplingTableDirty_||samplingEnvironmentDirty_)hardware_->SetTextureRange(samplingOffset_,texels_.data()+samplingOffset_,samplingTableDirty_?samplingCapacity_:1536);}
+            if(sampledTexturesDirty_){hardware_->SetSampledTextures(sampledTextures_);for(auto& sampledImage:sampledTextures_)sampledImage.mips.clear();sampledTexturesDirty_=false;}
             for(auto [offset,count]:materialUpdates_)hardware_->SetTextureRange(offset,texels_.data()+offset,count);
             if(hardwareGeometryDirty_){hardware_->SetGeometry(triangles_,ranges_,hardwareChangedRoots_);hardwareGeometryDirty_=false;hardwareChangedRoots_.clear();}
             std::vector<HardwareRayTracing::SkinEntry> skins;
             for(const auto& [key,g]:geometry_){const auto* mesh=reinterpret_cast<const Mesh*>(key.first);if(!mesh->jointPalette().empty())skins.push_back({g.root,g.revision,mesh->poseRevision(),mesh->vertices(),mesh->indices(),g.triangleOrder,mesh->jointPalette()});}
             hardware_->SetSkinning(skins);
             image=hardware_->Inputs(width,height,softShadows_,next.screenProbeGI,next.radianceCascades,next.cascadeCount,next.bounces>=2);
-        }catch(const std::exception& e){std::cerr<<"Ray query fallback: "<<e.what()<<'\n';hardwareError_=e.what();hardware_.reset();hardwareSelected_=false;reflectionAllocated_=false;image_=0;update(entries);}
+        }catch(const std::exception& e){if(dynamic_cast<const HardwareRayTracing::DeviceLostError*>(&e)){hardwareError_=e.what();hardware_.reset();hardwareSelected_=false;ready_=false;reflectionAllocated_=false;image_=0;throw;}std::cerr<<"Ray query fallback: "<<e.what()<<'\n';hardwareError_=e.what();hardware_.reset();hardwareSelected_=false;reflectionAllocated_=false;image_=0;pruneMaterialCache(entries);updateLights(lights,environmentStrength,angularDiameter);update(entries);if(neeGiActive_)updateLightSampling();uploadTextures();texturesDirty_=false;}
 #endif
         materialUpdates_.clear();materialDirty_=false;
         environmentDirty_=samplingEnvironmentDirty_=samplingTableDirty_=false;geometryDirty_=false;diagnostics_.prepared(prepareBegin);
@@ -228,7 +233,7 @@ public:
             HardwareRayTracing::Parameters params{};params.previousVP=previousVP_;params.viewProjection=vp;params.eye=glm::vec4(eye,float(softShadows_));params.sun=glm::vec4(sun,next.cascadeCount);params.previousEye=glm::vec4(radiance,next.gatherCascade);params.dimensions={width,height,traceTransmission?1:0,basicScene?1:0};params.timing.x=frameIndex_++;params.timing.y=historyValid_;params.timing.z=currentBank_;params.timing.w=classic;params.material.x=next.radianceCascades?2.f:float(next.screenProbeGI);params.material.y=next.radianceCascades?float(next.bounces>=2):float(next.worldSpaceGI&&next.reuse);params.material.z=next.radianceCascades?(cascadeHardRefresh?2.f:float(lodChanged)):float(next.giFallbackQueue&&next.screenProbeGI);params.material.w=float(diagnostics_.enabled);
             {RayGpuTimer::Scope timing(diagnostics_.timer(RayTracingDiagnostics::Hardware));hardware_->SetTimingEnabled(diagnostics_.enabled);hardware_->ReleaseToVulkan();hardware_->Draw(instances_,params,next.radianceCascades&&next.spatialProbeLod);}
             resolve(vp,stage);ready_=true;return true;
-        }catch(const std::exception& e){std::cerr<<"Ray query frame failed: "<<e.what()<<'\n';hardwareError_=e.what();hardware_.reset();hardwareSelected_=false;reflectionAllocated_=false;image_=0;return false;}
+        }catch(const std::exception& e){if(dynamic_cast<const HardwareRayTracing::DeviceLostError*>(&e)){hardwareError_=e.what();hardware_.reset();hardwareSelected_=false;ready_=false;reflectionAllocated_=false;image_=0;throw;}std::cerr<<"Ray query frame failed: "<<e.what()<<'\n';hardwareError_=e.what();hardware_.reset();hardwareSelected_=false;reflectionAllocated_=false;image_=0;return false;}
 #endif
         if(next.screenProbeGI&&next.reuse&&next.worldSpaceGI)worldCache_.prepare(path_);
         gl::BindFramebuffer(gl::Framebuffer,framebuffer_);
@@ -484,7 +489,7 @@ private:
     }
     void upload(int slot,const std::vector<glm::vec4>& data){GLint maximum=0;glGetIntegerv(0x8C2B,&maximum);if(data.size()>static_cast<std::size_t>(maximum))throw std::runtime_error("Ray geometry exceeds OpenGL texture buffer limits");gl::BindBuffer(0x8C2A,buffers_[slot]);gl::BufferData(0x8C2A,static_cast<std::ptrdiff_t>(data.size()*sizeof(glm::vec4)),data.data(),0x88E8);gl::ActiveTexture(gl::Texture0+slot);glBindTexture(0x8C2A,bufferTextures_[slot]);gl::TexBuffer(0x8C2A,0x8814,buffers_[slot]);}
     void resetMaterialCache(){
-        texels_.resize(environmentTexels_);samplingOffset_=samplingCapacity_=0;samplingTableDirty_=false;textureOffsets_.clear();materials_.clear();materialUpdates_.clear();materialDirty_=false;texturesDirty_=true;
+        texels_.resize(environmentTexels_);samplingOffset_=samplingCapacity_=0;samplingTableDirty_=false;textureOffsets_.clear();sampledTextures_.clear();sampledTexturesDirty_=true;materials_.clear();materialUpdates_.clear();materialDirty_=false;texturesDirty_=true;
         geometry_.clear();nodes_.clear();triangles_.clear();ranges_.clear();instanceCache_.clear();instances_.clear();top_.clear();
         geometryDirty_=softwareInstancesDirty_=true;cascadeGridValid_=false;changedRoots_.clear();resetHistory();
 #if defined(ENGINE_VULKAN_RT)
@@ -492,13 +497,38 @@ private:
 #endif
     }
     void pruneMaterialCache(const std::vector<Entry>& entries){
-        std::set<GLuint> active;
+        std::map<GLuint,const Texture*> active;
         for(const auto& e:entries){
             if(!e.settings)continue;auto maps=e.maps;if(!maps[0])maps[0]=e.baseTexture;
-            for(std::size_t i=0;i<materialMapCount;++i)if(maps[i])active.emplace(maps[i]->id());
-            if(e.baseTexture)active.emplace(e.baseTexture->id());
+            for(std::size_t i=0;i<materialMapCount;++i)if(maps[i])active.emplace(maps[i]->id(),maps[i]);
+            if(e.baseTexture)active.emplace(e.baseTexture->id(),e.baseTexture);
         }
-        bool stale=materials_.size()>std::max(std::size_t(128),entries.size()*4);
+        GLint maximum=0;glGetIntegerv(0x8C2B,&maximum);
+        textureTableLimit_=std::min(RayTextureBudget::addressLimit,std::size_t(std::max(maximum,0)));
+#if defined(ENGINE_VULKAN_RT)
+        if(hardwareSelected_&&hardware_)textureTableLimit_=std::min(textureTableLimit_,hardware_->TextureTexelLimit());
+#endif
+        std::size_t records=entries.size()*materialRecordSize;
+        for(const auto& e:entries)if(e.settings)for(const auto& mapping:e.settings->mappings)
+            if(mapping.animation)records+=1+mapping.animation->times.size();
+        // Leave capacity for light-sampling records and future material edits.
+        const auto reserve=textureTableLimit_/4;
+        if(environmentTexels_+records+reserve>=textureTableLimit_)throw std::runtime_error("Ray material metadata exceeds the available table budget");
+        std::vector<std::pair<int,int>> dimensions;dimensions.reserve(active.size());
+        for(const auto& [id,texture]:active)dimensions.emplace_back(texture->width(),texture->height());
+        bool direct=false;
+#if defined(ENGINE_VULKAN_RT)
+        direct=hardwareSelected_&&hardware_&&hardware_->SampledTexturesSupported()&&rayParameters_.directTextureSampling&&active.size()<=1024;
+#endif
+        const int fixed=rayParameters_.textureResolution>0?std::clamp(rayParameters_.textureResolution,1,1024):0;
+        const int maximumSize=direct?(fixed?fixed:1024):std::min(fixed?fixed:1024,RayTextureBudget::maximumSize(dimensions,textureTableLimit_-environmentTexels_-records-reserve));
+        bool stale=maximumSize!=textureMaximumSize_||direct!=sampledTexturesActive_;sampledTexturesActive_=direct;
+        textureMaximumSize_=maximumSize;
+        std::size_t pending=0;
+        for(const auto& [id,texture]:active)if(!textureOffsets_.contains(id))pending+=direct?1:RayTextureBudget::packedSize(texture->width(),texture->height(),maximumSize);
+        // Reclaim retired texture data before inserting replacements into a full table.
+        stale|=pending>0&&texels_.size()+pending+records>textureTableLimit_-reserve;
+        stale|=materials_.size()>std::max(std::size_t(128),entries.size()*4);
         // Compact retired records only after substantial churn, not on a texture edit.
         stale|=textureOffsets_.size()>std::max(std::size_t(128),active.size()*4);
         if(stale)resetMaterialCache();
@@ -639,12 +669,16 @@ private:
     }
     int texture(const Texture* source,const MaterialMapping& mapping){
         if(!source)return -1;auto key=source->id();if(auto it=textureOffsets_.find(key);it!=textureOffsets_.end())return it->second;
-        int level=0,width=source->width(),height=source->height();while(width>1024||height>1024){++level;width=std::max(1,width/2);height=std::max(1,height/2);}
-        std::size_t required=0;for(int w=width,h=height;;w=std::max(1,w/2),h=std::max(1,h/2)){required+=1+(std::size_t(w)*h+3)/4;if(w==1&&h==1)break;}
-        if(texels_.size()+required>16777216)throw std::runtime_error("Active ray texture table exceeds addressing limits");
+        int level=0,width=source->width(),height=source->height();while(width>textureMaximumSize_||height>textureMaximumSize_){++level;width=std::max(1,width/2);height=std::max(1,height/2);}
+        const auto required=sampledTexturesActive_?1:RayTextureBudget::packedSize(width,height,textureMaximumSize_);
+        if(texels_.size()+required>textureTableLimit_)throw std::runtime_error("Active ray texture table exceeds addressing limits");
         const int offset=static_cast<int>(texels_.size());
         GLint binding=0;glGetIntegerv(GL_TEXTURE_BINDING_2D,&binding);glBindTexture(GL_TEXTURE_2D,source->id());
-        while(true){
+        if(sampledTexturesActive_){
+            RayTextureImage image;image.source=key;image.width=width;image.height=height;
+            for(int w=width,h=height;;w=std::max(1,w/2),h=std::max(1,h/2)){std::vector<uint8_t> pixels(std::size_t(w)*h*4);glGetTexImage(GL_TEXTURE_2D,level++,GL_RGBA,GL_UNSIGNED_BYTE,pixels.data());image.mips.push_back(std::move(pixels));if(w==1&&h==1)break;}
+            image.levels=int(image.mips.size());texels_.push_back(glm::uvec4(width,height,uint32_t(sampledTextures_.size()),uint32_t(image.levels)));sampledTextures_.push_back(std::move(image));sampledTexturesDirty_=true;
+        }else while(true){
             std::vector<std::uint8_t> pixels(static_cast<std::size_t>(width)*height*4);glGetTexImage(GL_TEXTURE_2D,level,GL_RGBA,GL_UNSIGNED_BYTE,pixels.data());
             texels_.push_back(glm::uvec4(width,height,mapping.wrapS,mapping.wrapT));
             for(std::size_t i=0;i<pixels.size()/4;i+=4){glm::uvec4 packed{0};for(int j=0;j<4&&i+j<pixels.size()/4;++j){auto p=(i+j)*4;packed[j]=std::uint32_t(pixels[p])|(std::uint32_t(pixels[p+1])<<8)|(std::uint32_t(pixels[p+2])<<16)|(std::uint32_t(pixels[p+3])<<24);}texels_.push_back(packed);}
@@ -774,7 +808,7 @@ private:
             if(emitterSum>0)center/=emitterSum;payload[1536]=glm::vec4(glm::vec3(center),float(emitterSum));
             sum=0;previous=0;for(std::size_t i=0;i<emitterWeights.size();++i){sum+=emitterWeights[i];float cdf=i+1==emitterWeights.size()?1.f:float(sum/emitterSum);payload[1537+i].z=cdf;payload[1537+i].w=cdf-previous;previous=cdf;}
             if(payload.size()>samplingCapacity_){
-                samplingCapacity_=std::bit_ceil(payload.size());if(texels_.size()+samplingCapacity_>16777216)throw std::runtime_error("Active light sampling table exceeds addressing limits");
+                samplingCapacity_=std::bit_ceil(payload.size());if(texels_.size()+samplingCapacity_>textureTableLimit_)throw std::runtime_error("Active light sampling table exceeds addressing limits");
                 samplingOffset_=texels_.size();texels_.resize(texels_.size()+samplingCapacity_);texturesDirty_=true;
             }
             for(std::size_t i=0;i<payload.size();++i)texels_[samplingOffset_+i]=glm::floatBitsToUint(payload[i]);
@@ -793,7 +827,7 @@ private:
         const bool soft=angularDiameter>0||std::any_of(lights.begin(),lights.end(),[](const auto& light){return light.radius>0;});if(soft!=softShadows_||angularDiameter!=previousAngularDiameter_)resetHistory();softShadows_=soft;previousAngularDiameter_=angularDiameter;texels_[3]=glm::floatBitsToUint(glm::vec4(std::tan(glm::radians(angularDiameter*.5f)),0,0,0));
         const auto previousCount=texels_[0].x;std::array<glm::uvec4,64> previousLights{};std::copy_n(texels_.begin()+4,64,previousLights.begin());
         texels_[0].x=uint32_t(std::min(lights.size(),std::size_t(16)));
-        texels_[2]=glm::floatBitsToUint(glm::vec4(environmentStrength,0,MaterialTextures::animationSeconds(),float(softShadows_)));
+        texels_[2]=glm::floatBitsToUint(glm::vec4(environmentStrength,float(sampledTexturesActive_),MaterialTextures::animationSeconds(),float(softShadows_)));
         for(std::size_t i=0;i<texels_[0].x;++i){const auto& l=lights[i];const int index=4+int(i)*4;
             texels_[index]=glm::floatBitsToUint(glm::vec4(l.position,l.range));texels_[index+1]=glm::floatBitsToUint(glm::vec4(l.color,l.intensity));
             texels_[index+2]=glm::floatBitsToUint(glm::vec4(l.direction,l.outerCos));texels_[index+3]=glm::floatBitsToUint(glm::vec4(l.innerCos,float(l.type),l.radius,0));
@@ -817,6 +851,8 @@ private:
     }
 
     void uploadTextures(){GLint maximum=0;glGetIntegerv(0x8C2B,&maximum);if(texels_.size()>std::size_t(maximum))throw std::runtime_error("Ray textures exceed buffer limits");gl::BindBuffer(0x8C2A,buffers_[4]);gl::BufferData(0x8C2A,texels_.size()*sizeof(glm::uvec4),texels_.data(),gl::StaticDraw);gl::ActiveTexture(gl::Texture0+4);glBindTexture(0x8C2A,bufferTextures_[4]);gl::TexBuffer(0x8C2A,0x8D70,buffers_[4]);}
+    bool sampledTexturesActive_=false,sampledTexturesDirty_=true;std::vector<RayTextureImage> sampledTextures_;
+    int textureMaximumSize_=1024;std::size_t textureTableLimit_=RayTextureBudget::addressLimit;
     std::vector<glm::uvec4> texels_=std::vector<glm::uvec4>(96,glm::uvec4(0));std::map<GLuint,int> textureOffsets_;bool texturesDirty_=true;
     struct KeyLess{bool operator()(const std::pair<std::uintptr_t,int>& a,const std::pair<std::uintptr_t,int>& b)const{return a<b;}};
     GLuint motionTexture_=0;int motionCount_=0;

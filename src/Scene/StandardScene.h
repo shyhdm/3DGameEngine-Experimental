@@ -47,11 +47,21 @@ public:
         settings.launchMass=valid(settings.launchMass,settings_.launchMass,.01f,10000);
         settings_=settings;
     }
+    Object* raycastModel(glm::vec3 origin,glm::vec3 direction,float& distance,std::size_t* part=nullptr) override {
+        Object* nearest=nullptr;glm::vec3 normal;if(part)*part=Scene::noNode;
+        for(const auto& object:objects_)if(object->meshRenderer) {
+            std::size_t node=Scene::noNode;
+            if(renderer_.raycastObject(*object,origin,direction,distance,normal,&node)) {
+                nearest=object.get();if(part){*part=Scene::noNode;
+                    if(object->assembly)for(std::size_t i=0;i<object->assembly->parts().size();++i)
+                        if(object->assembly->parts()[i].node==node){*part=i;break;}
+                }
+            }
+        }
+        return nearest;
+    }
     bool raycastSurface(glm::vec3 origin,glm::vec3 direction,float& distance) override {
-        bool hit=false;glm::vec3 normal;
-        for(const auto& object:objects_) if(object->meshRenderer)
-            hit=renderer_.raycastObject(*object,origin,direction,distance,normal)||hit;
-        return hit;
+        return raycastModel(origin,direction,distance)!=nullptr;
     }
     void handleInput(const Input& input,bool mouseBlocked) override {
         script_.setInput(input,mouseBlocked,ImGui::GetCurrentContext()&&ImGui::GetIO().WantCaptureKeyboard);

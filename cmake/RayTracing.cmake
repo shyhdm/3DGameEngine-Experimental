@@ -48,6 +48,13 @@ if(WIN32 AND Vulkan_FOUND AND TARGET Vulkan::glslangValidator)
                 -o "${_rt_shader}" "${_rt_input}"
             DEPENDS "${_rt_input}" ${_rt_dependency})
         list(APPEND _rt_shaders "${_rt_shader}")
+        set(_rt_native_shader "${CMAKE_CURRENT_BINARY_DIR}/CompiledRayShaders/Ray${_rt_pass}Native.spv")
+        add_custom_command(OUTPUT "${_rt_native_shader}"
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/CompiledRayShaders"
+            COMMAND Vulkan::glslangValidator -V --target-env vulkan1.2 -S comp -DHARDWARE_RAY_QUERY=1 -DNATIVE_RAY_TEXTURES=1 ${_rt_variant} -DPASS_${_rt_define}=1
+                -o "${_rt_native_shader}" "${_rt_input}"
+            DEPENDS "${_rt_input}" ${_rt_dependency})
+        list(APPEND _rt_shaders "${_rt_native_shader}")
     endforeach()
     add_custom_target(EngineRayTracingShader DEPENDS ${_rt_shaders})
     foreach(_rt_shader IN LISTS _rt_shaders)

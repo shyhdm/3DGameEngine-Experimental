@@ -1,6 +1,7 @@
 #pragma once
 #include "Physics/PhysicsWorld.h"
 #include "Tools/Camera.h"
+#include <functional>
 
 namespace engine {
 
@@ -32,7 +33,7 @@ public:
         strength_=strength; damping_=damping; forceLimit_=forceLimit;
         if(joint && selected) ApplyDrive();
     }
-    bool Begin(PhysicsWorld& world, glm::vec3 origin, glm::vec3 direction)
+    bool Begin(PhysicsWorld& world, glm::vec3 origin, glm::vec3 direction,const std::function<physx::PxRigidDynamic*(const physx::PxRaycastHit&)>& target={})
     {
         using namespace physx;
         Clear();
@@ -42,7 +43,7 @@ public:
         PxRaycastBuffer hit;
         // 包括静态地面，使被地面挡住的物体不能穿透选中。
         if (!world.GetScene().raycast(PxVec3(origin.x, origin.y, origin.z), ray, 100.0f, hit) || !hit.hasBlock) return false;
-        auto* body = hit.block.actor->is<PxRigidDynamic>();
+        auto* body = target?target(hit.block):hit.block.actor->is<PxRigidDynamic>();
         if (!body || body->getRigidBodyFlags().isSet(PxRigidBodyFlag::eKINEMATIC)) return false;
         PxTransform pose = body->getGlobalPose();
         joint = PxD6JointCreate(world.GetPhysics(), nullptr, PxTransform(hit.block.position), body, PxTransform(pose.transformInv(hit.block.position)));

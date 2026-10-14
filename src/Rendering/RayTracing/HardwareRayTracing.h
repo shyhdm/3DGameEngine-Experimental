@@ -8,6 +8,8 @@
 #include "Diagnostics/RayTracingDiagnostics.h"
 #include "RayPipelineCache.h"
 #include "RayShaderCompileHints.h"
+#include "RayTextureImage.h"
+#include <set>
 
 #ifndef VK_NO_PROTOTYPES
 #define VK_NO_PROTOTYPES
@@ -46,6 +48,7 @@ class HardwareRayTracing {
     };
     struct Mesh { Buffer vertices,skinBind,skinStaging,skinBones;bool bindPending=false,skinned=false;Structure structure; uint32_t first=0,skinTriangles=0;uint64_t skinRevision=0,skinPose=UINT64_MAX;VkDescriptorSet skinSet=VK_NULL_HANDLE; };
 public:
+    struct DeviceLostError : std::runtime_error {using std::runtime_error::runtime_error;};
     struct SkinEntry {int root;uint64_t revision,pose;std::span<const Vertex> vertices;std::span<const uint32_t> indices,order;std::span<const glm::mat4> palette;};
     struct Parameters {
         glm::mat4 inverseVP, viewProjection, previousVP, previousInverseVP;
@@ -63,8 +66,8 @@ public:
     ~HardwareRayTracing() {
         if(pipelineBuild_.valid())try{pipelineBuild_.get();}catch(const std::exception& e){std::cerr<<"Ray shader preparation failed: "<<e.what()<<'\n';}
         if (device_) {
-            glFinish(); vkDeviceWaitIdle(device_);
-            ReleaseOutput();
+            if(!deviceLost_)glFinish(); vkDeviceWaitIdle(device_);
+            ReleaseOutput();ReleaseSampledTextures();ReleaseSampledImage(whiteImage_);for(auto sampler:raySamplers_)if(sampler)Load<PFN_vkDestroySampler>("vkDestroySampler")(device_,sampler,nullptr);
             for (auto& [key, mesh] : meshes_){ReleaseMesh(mesh);}
             Release(top_); Release(scratch_); Release(instances_); Release(instanceData_); Release(triangles_);Release(triangleStaging_); Release(parameters_); Release(textureData_);Release(textureStaging_);Release(worldCache_);Release(probeQueue_);Release(statsReadback_);
             for (auto& b : history_)Release(b);
@@ -88,7 +91,7 @@ public:
     HardwareRayTracing(const HardwareRayTracing&) = delete;
     HardwareRayTracing& operator=(const HardwareRayTracing&) = delete;
     void ResetScene() {
-        glFinish();Wait();
+        glFinish();Wait();ReleaseSampledTextures();UpdateSampledTextures({});
         Release(top_);
         for(auto& [key,mesh]:meshes_){ReleaseMesh(mesh);}
         meshes_.clear();geometryCache_.clear();previousSource_.clear();previousInstances_.clear();
@@ -153,6 +156,9 @@ public:
         }
         if(!skinUpdates_.empty())topGeometryChanged_=true;
     }
+    bool SampledTexturesSupported()const{return sampledTexturesSupported_;}
+    void SetSampledTextures(const std::vector<RayTextureImage>& images){UpdateSampledTextures(images);}
+    std::size_t TextureTexelLimit()const{return static_cast<std::size_t>(storageLimit_/sizeof(glm::uvec4));}
     void SetTextures(const std::vector<glm::uvec4>& texels){
         Wait();const auto bytes=texels.size()*sizeof(glm::uvec4);if(bytes>storageLimit_)throw std::runtime_error("Ray textures exceed Vulkan storage limits");
         if(textureData_.size<bytes){Release(textureData_);textureData_=Allocate(bytes,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT);}
@@ -400,6 +406,9 @@ public:
         submit.signalSemaphoreCount = 1; submit.pSignalSemaphores = &vkReady_;
         Check(vkQueueSubmit(queue_, 1, &submit, fence_), "submit hardware frame"); pending_ = true;timingPending_=timingEnabled_&&queryPool_;queueStatsPending_=parameters.material.x==1&&parameters.material.z>0&&timingEnabled_;cascadeStatsPending_=parameters.material.x==2;
         const GLenum layout = 0x958D;
+        // Do not enqueue an OpenGL wait on a semaphore from a failed Vulkan job.
+        // Verify completion here so the same frame can return to raster rendering.
+        Wait();
         glWaitSemaphore_(glVkReady_, 0, nullptr, 1, &sharedTexture_, &layout);
         historyIndex_ = 1 - historyIndex_;
         return sharedTexture_;
@@ -539,7 +548,8 @@ private:
     PFN_vkUnmapMemory vkUnmapMemory=nullptr;
     PFN_vkUpdateDescriptorSets vkUpdateDescriptorSets=nullptr;
     PFN_vkWaitForFences vkWaitForFences=nullptr;
-    static void Check(VkResult r, const char* operation) {
+    bool deviceLost_=false; void Check(VkResult r, const char* operation) {
+        if(r==VK_ERROR_DEVICE_LOST){deviceLost_=true;throw DeviceLostError(std::string(operation)+": VK_ERROR_DEVICE_LOST (GPU execution failed)");}
         if (r != VK_SUCCESS)throw std::runtime_error(std::string(operation) + ": Vulkan " + std::to_string(r));
     }
     template<class T> T Load(const char* name) {
@@ -657,12 +667,16 @@ private:
         VkExternalSemaphoreProperties semaphoreProperties{ VK_STRUCTURE_TYPE_EXTERNAL_SEMAPHORE_PROPERTIES };
         vkGetPhysicalDeviceExternalSemaphoreProperties(physical_, &semaphoreQuery, &semaphoreProperties);
         if (!(semaphoreProperties.externalSemaphoreFeatures & VK_EXTERNAL_SEMAPHORE_FEATURE_EXPORTABLE_BIT))throw std::runtime_error("Shared GPU synchronization is unsupported");
-        VkPhysicalDeviceRayQueryFeaturesKHR ray{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR };
+        VkPhysicalDeviceDescriptorIndexingFeatures indexing{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_FEATURES};
+        VkPhysicalDeviceRayQueryFeaturesKHR ray{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR };ray.pNext=&indexing;
         VkPhysicalDeviceAccelerationStructureFeaturesKHR acceleration{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR }; acceleration.pNext = &ray;
         VkPhysicalDeviceBufferDeviceAddressFeatures address{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES }; address.pNext = &acceleration;
         VkPhysicalDeviceFeatures2 features{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 }; features.pNext = &address; vkGetPhysicalDeviceFeatures2(physical_, &features);
         if (!ray.rayQuery || !acceleration.accelerationStructure || !address.bufferDeviceAddress)throw std::runtime_error("Vulkan ray queries are unsupported");
-        ray = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR }; ray.rayQuery = true;
+        VkPhysicalDeviceProperties2 sampledProperties{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};vkGetPhysicalDeviceProperties2(physical_,&sampledProperties);
+        sampledTexturesSupported_=indexing.shaderSampledImageArrayNonUniformIndexing&&features.features.shaderSampledImageArrayDynamicIndexing&&sampledProperties.properties.limits.maxPerStageDescriptorSampledImages>=SampledTextureCapacity&&sampledProperties.properties.limits.maxDescriptorSetSampledImages>=SampledTextureCapacity&&sampledProperties.properties.limits.maxPerStageDescriptorSamplers>=RaySamplerCount&&sampledProperties.properties.limits.maxDescriptorSetSamplers>=RaySamplerCount;
+        indexing={VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_FEATURES};indexing.shaderSampledImageArrayNonUniformIndexing=sampledTexturesSupported_;
+        ray = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR }; ray.rayQuery = true;ray.pNext=&indexing;
         acceleration = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR }; acceleration.pNext = &ray; acceleration.accelerationStructure = true;
         address = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES }; address.pNext = &acceleration; address.bufferDeviceAddress = true;
         uint32_t queues = 0; vkGetPhysicalDeviceQueueFamilyProperties(physical_, &queues, nullptr);
@@ -673,7 +687,8 @@ private:
         float priority = 1;
         VkDeviceQueueCreateInfo queue{ VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO }; queue.queueFamilyIndex = family_; queue.queueCount = 1; queue.pQueuePriorities = &priority;
         const char* extensions[] = { VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME,VK_KHR_RAY_QUERY_EXTENSION_NAME,VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME,VK_KHR_EXTERNAL_MEMORY_WIN32_EXTENSION_NAME,VK_KHR_EXTERNAL_SEMAPHORE_WIN32_EXTENSION_NAME };
-        VkDeviceCreateInfo create{ VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO }; create.pNext = &address; create.queueCreateInfoCount = 1; create.pQueueCreateInfos = &queue;
+        VkPhysicalDeviceFeatures coreFeatures{};coreFeatures.shaderSampledImageArrayDynamicIndexing=sampledTexturesSupported_;
+        VkDeviceCreateInfo create{ VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO }; create.pEnabledFeatures=&coreFeatures;create.pNext = &address; create.queueCreateInfoCount = 1; create.pQueueCreateInfos = &queue;
         create.enabledExtensionCount = static_cast<uint32_t>(std::size(extensions)); create.ppEnabledExtensionNames = extensions;
         Check(vkCreateDevice(physical_, &create, nullptr, &device_), "create hardware RT device"); vkGetDeviceQueue(device_, family_, 0, &queue_);
         createAS_ = Load<PFN_vkCreateAccelerationStructureKHR>("vkCreateAccelerationStructureKHR"); destroyAS_ = Load<PFN_vkDestroyAccelerationStructureKHR>("vkDestroyAccelerationStructureKHR");
@@ -790,22 +805,24 @@ private:
         Barrier(VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR);
         if (!recording)Finish();
     }
+    #include "RaySampledTextureSupport.inl"
     void CreatePipelines() {
-        std::array<VkDescriptorSetLayoutBinding, 8> bindings{};
+        std::vector<VkDescriptorSetLayoutBinding> bindings(8);
         for (uint32_t i = 0; i < bindings.size(); ++i)bindings[i] = { i,i == 0 ? VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR : i == 6 ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : i == 3 ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr };
+        if(sampledTexturesSupported_){bindings.push_back({8,VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,SampledTextureCapacity,VK_SHADER_STAGE_COMPUTE_BIT,nullptr});bindings.push_back({9,VK_DESCRIPTOR_TYPE_SAMPLER,RaySamplerCount,VK_SHADER_STAGE_COMPUTE_BIT,nullptr});}
         VkDescriptorSetLayoutCreateInfo layout{ VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO }; layout.bindingCount = static_cast<uint32_t>(bindings.size()); layout.pBindings = bindings.data();
         Check(vkCreateDescriptorSetLayout(device_, &layout, nullptr, &descriptorLayout_), "create descriptor layout");
         VkPipelineLayoutCreateInfo pipelineLayout{ VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO }; pipelineLayout.setLayoutCount = 1; pipelineLayout.pSetLayouts = &descriptorLayout_;
         VkPushConstantRange cascadePush{VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(int)};
         pipelineLayout.pushConstantRangeCount=1;pipelineLayout.pPushConstantRanges=&cascadePush;
         Check(vkCreatePipelineLayout(device_, &pipelineLayout, nullptr, &pipelineLayout_), "create pipeline layout");
-        VkDescriptorPoolSize sizes[] = { {VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR,1},{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,5},{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,1},{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,1} };
-        VkDescriptorPoolCreateInfo pool{ VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO }; pool.maxSets = 1; pool.poolSizeCount = 4; pool.pPoolSizes = sizes;
+        std::vector<VkDescriptorPoolSize> sizes{{VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR,1},{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,5},{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,1},{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,1}};if(sampledTexturesSupported_){sizes.push_back({VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,SampledTextureCapacity});sizes.push_back({VK_DESCRIPTOR_TYPE_SAMPLER,RaySamplerCount});}
+        VkDescriptorPoolCreateInfo pool{ VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO }; pool.maxSets = 1; pool.poolSizeCount = uint32_t(sizes.size()); pool.pPoolSizes = sizes.data();
         Check(vkCreateDescriptorPool(device_, &pool, nullptr, &descriptorPool_), "create descriptors");
         VkDescriptorSetAllocateInfo allocate{ VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO }; allocate.descriptorPool = descriptorPool_; allocate.descriptorSetCount = 1; allocate.pSetLayouts = &descriptorLayout_;
         Check(vkAllocateDescriptorSets(device_, &allocate, &descriptorSet_), "allocate descriptors");
 
-        InitializeShaderCaches(bindings);
+        InitializeSampledTextures();InitializeShaderCaches(bindings);
     }
     inline static constexpr std::array<const char*,37> ShaderNames{"RayReflection.spv","RayIndirect.spv","RayTransmission.spv","RayReflectionBasic.spv","RayIndirectBasic.spv","RayReflectionClassic.spv","RayIndirectClassic.spv","RaySoftShadows.spv","RayProbeResolve.spv","RayProbeResolveBasic.spv","RayProbeResolveClassic.spv","RayProbeIndirect.spv","RayProbeIndirectBasic.spv","RayProbeIndirectClassic.spv","RayWorldUpdate.spv","RayProbeClassify.spv","RayProbeArgs.spv","RayProbeFallback.spv","RayProbeFallbackBasic.spv","RayProbeFallbackClassic.spv","RayProbeCascadeTrace.spv","RayProbeCascadeMergeFar.spv","RayProbeCascadeMergeNear.spv","RayProbeCascadeIntegrate.spv","RayProbeCascadeResolve.spv","RayProbeCascadeBounceTrace.spv","RayProbeCascadeBounceIntegrate.spv","RayProbeCascadeBounceResolve.spv","RayProbeCascadePrepare.spv","RayProbeCascRequest.spv","RayProbeCascadeTraceBasic.spv","RayProbeCascadeMergeFarBasic.spv","RayProbeCascadeIntegrateBasic.spv","RayProbeCascadeResolveBasic.spv","RayProbeCascadeBounceTraceBasic.spv","RayProbeCascadePrepareBasic.spv","RayProbeCascadeArgs.spv"};
     struct CachedShader {std::filesystem::path file,cacheFile;std::vector<uint32_t> code;std::string error;};
@@ -817,10 +834,10 @@ private:
         }
         return file;
     }
-    void InitializeShaderCaches(const std::array<VkDescriptorSetLayoutBinding,8>& bindings){
+    void InitializeShaderCaches(std::span<const VkDescriptorSetLayoutBinding> bindings){
         // Freeze binary inputs for this renderer. The version key and every
         // lazily created pipeline then describe the same shader snapshot.
-        for(size_t i=0;i<ShaderNames.size();++i){auto& shader=cachedShaders_[i];shader.file=ResolveShaderFile(ShaderNames[i]);
+        for(size_t i=0;i<ShaderNames.size();++i){auto& shader=cachedShaders_[i];std::string name=ShaderNames[i];if(sampledTexturesSupported_)name.insert(name.size()-4,"Native");shader.file=ResolveShaderFile(name.c_str());
             std::ifstream file(shader.file,std::ios::binary|std::ios::ate);
             if(!file){shader.error="Missing hardware shader: "+shader.file.string();continue;}
             const auto size=static_cast<std::streamoff>(file.tellg());

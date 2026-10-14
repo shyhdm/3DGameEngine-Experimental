@@ -16,6 +16,8 @@ struct RayTracingSettings {
     int samples=10,bounces=2,giSamples=2;
     bool denoise=true,reuse=true;
     bool hardware=true;
+    bool directTextureSampling=true;
+    int textureResolution=0; // 0: automatic; fixed resolution permits equal-quality comparisons.
     bool radianceCascades=false;
     bool spatialProbeLod=false;
     bool probeLodDebug=false;

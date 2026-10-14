@@ -1,8 +1,18 @@
 local display_size = 2.4
 local gap = 0.45
 
+-- Keep the overview lightweight; these assets remain available as prefabs.
+local excluded_models = {
+    ["Models/SampleAssets/Sponza.glb"] = true,
+}
+
 function on_start()
-    local models = scene.prefabs("Models/SampleAssets/")
+    local models = {}
+    for _, model in ipairs(scene.prefabs("Models/SampleAssets/")) do
+        if not excluded_models[model.model] then
+            models[#models + 1] = model
+        end
+    end
     local columns = math.max(1, math.ceil(math.sqrt(#models)))
     local rows = math.max(1, math.ceil(#models / columns))
     local pitch = display_size + gap
@@ -29,6 +39,9 @@ function on_start()
         local x = (column - (columns - 1) / 2) * pitch - (low[1] + high[1]) * 0.5 * scale
         local y = 0.02 - low[2] * scale
         local z = (row - (rows - 1) / 2) * pitch - (low[3] + high[3]) * 0.5 * scale
-        scene.spawn(model.name, x, y, z, scale, false)
+        assert(scene.spawn(model.name, x, y, z, scale, false))
     end
+
+    -- Imported model lights become child objects during spawning.
+    scene.remove_point_lights()
 end

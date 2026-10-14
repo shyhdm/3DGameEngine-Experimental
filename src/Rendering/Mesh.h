@@ -77,7 +77,7 @@ public:
     }
     void setJointPalette(std::span<const glm::mat4> matrices,std::uint64_t revision) {
         if(poseRevision_==revision)return;poseRevision_=revision;palette_.assign(matrices.begin(),matrices.end());
-        if(palette_.empty())return;
+        if(palette_.empty())return;updateSkinBounds();
         GLint maximum=0;glGetIntegerv(0x8C2B,&maximum);if(palette_.size()*4>static_cast<std::size_t>(maximum))throw std::runtime_error("Joint palette exceeds GPU buffer limit.");
         GLint active=0,binding=0;glGetIntegerv(0x84E0,&active);glGetIntegerv(0x8C2A,&binding);
         if(!jointBuffer_)gl::GenBuffers(1,&jointBuffer_);if(!jointTexture_)glGenTextures(1,&jointTexture_);
@@ -114,18 +114,33 @@ public:
     std::uint64_t geometryRevision()const noexcept{return geometryRevision_;}
     std::uint64_t poseRevision()const noexcept{return poseRevision_;}
     bool visible(const glm::mat4& vp,const glm::mat4& model)const {
-        // Animated bounds remain conservative until bone envelopes are available.
-        if(!palette_.empty())return true;
-        const auto clip=vp*model;
+        // Bone envelopes cover all positively weighted, normalized skin vertices.
+        if(!palette_.empty()&&!skinBoundsValid_)return true;
+        const auto center=skinned()?skinCenter_:center_,half=skinned()?skinHalf_:halfSize_;const auto clip=vp*model;
         for(int axis=0;axis<3;++axis)for(float sign:{-1.f,1.f}){
             glm::vec4 plane;for(int column=0;column<4;++column)plane[column]=clip[column][3]+sign*clip[column][axis];
-            const float center=glm::dot(plane,glm::vec4(center_,1));
-            const float radius=glm::dot(glm::abs(glm::vec3(plane)),halfSize_);
-            if(center+radius<-.00001f)return false;
+            const float distance=glm::dot(plane,glm::vec4(center,1));
+            const float radius=glm::dot(glm::abs(glm::vec3(plane)),half);
+            if(distance+radius<-.00001f)return false;
         }
         return true;
     }
     bool raycast(const glm::mat4& model,glm::vec3 origin,glm::vec3 ray,float& distance,glm::vec3& normal) const {
+        // Reject mesh bounds before visiting triangles; bounds only filter candidates.
+        // Invalid skin bounds fall through to the exact posed geometry.
+        if(palette_.empty()||skinBoundsValid_) {
+            const auto center=palette_.empty()?center_:skinCenter_,half=palette_.empty()?halfSize_:skinHalf_;
+            const auto worldCenter=glm::vec3(model*glm::vec4(center,1));
+            const auto worldHalf=glm::abs(glm::vec3(model[0]))*half.x+glm::abs(glm::vec3(model[1]))*half.y+glm::abs(glm::vec3(model[2]))*half.z;
+            const auto padding=glm::max(glm::abs(worldCenter),worldHalf)*.00001f+glm::vec3(.00001f);
+            const auto low=worldCenter-worldHalf-padding,high=worldCenter+worldHalf+padding;
+            float nearDistance=0.f,farDistance=distance;
+            for(int axis=0;axis<3;++axis) {
+                if(ray[axis]==0.f){if(origin[axis]<low[axis]||origin[axis]>high[axis])return false;continue;}
+                float a=(low[axis]-origin[axis])/ray[axis],b=(high[axis]-origin[axis])/ray[axis];
+                if(a>b)std::swap(a,b);nearDistance=std::max(nearDistance,a);farDistance=std::min(farDistance,b);if(nearDistance>farDistance)return false;
+            }
+        }
         if(palette_.empty())return raycastTriangles(vertices_,indices_,model,origin,ray,distance,normal);
         auto posed=vertices_;for(auto& v:posed){glm::mat4 skin{0};for(int j=0;j<4;++j)if(v.weights[j]>0)skin+=palette_.at(static_cast<std::size_t>(v.joints[j]))*v.weights[j];v.position=glm::vec3(skin*glm::vec4(v.position,1));}
         return raycastTriangles(posed,indices_,model,origin,ray,distance,normal);
@@ -187,6 +202,37 @@ private:
     GLuint vao_=0,vbo_=0,ebo_=0,jointBuffer_=0,jointTexture_=0;glm::vec3 center_{0},halfSize_{0};float extent_=0;
     inline static std::uint64_t nextGeometryRevision_=0;std::uint64_t geometryRevision_=0;
     std::vector<glm::mat4> palette_;std::uint64_t poseRevision_=std::numeric_limits<std::uint64_t>::max();
+    struct BoneBounds {glm::vec3 low{std::numeric_limits<float>::max()},high{-std::numeric_limits<float>::max()};bool used=false;};
+    std::vector<BoneBounds> boneBounds_;
+    glm::vec3 skinCenter_{0},skinHalf_{0};bool skinBoundsValid_=false;
+    void updateSkinBounds() {
+        if(boneBounds_.size()!=palette_.size()) {
+            boneBounds_.assign(palette_.size(),{});skinBoundsValid_=true;
+            for(const auto& vertex:vertices_) {
+                float total=0;
+                for(int j=0;j<4;++j) {
+                    const float weight=vertex.weights[j],joint=vertex.joints[j];total+=weight;
+                    if(weight<0||!std::isfinite(weight)){skinBoundsValid_=false;return;}
+                    if(weight==0)continue;
+                    if(!std::isfinite(joint)||joint<0||joint!=std::floor(joint)||joint>=float(palette_.size())){skinBoundsValid_=false;return;}
+                    auto& bounds=boneBounds_[static_cast<std::size_t>(joint)];bounds.used=true;
+                    bounds.low=glm::min(bounds.low,vertex.position);bounds.high=glm::max(bounds.high,vertex.position);
+                }
+                if(std::abs(total-1.f)>0.00001f){skinBoundsValid_=false;return;}
+            }
+        }
+        if(!skinBoundsValid_)return;
+        glm::vec3 low{std::numeric_limits<float>::max()},high{-std::numeric_limits<float>::max()};
+        for(std::size_t i=0;i<palette_.size();++i)if(boneBounds_[i].used) {
+            const auto& bounds=boneBounds_[i];const auto& matrix=palette_[i];
+            const auto center=glm::vec3(matrix*glm::vec4((bounds.low+bounds.high)*.5f,1));
+            const auto half=(bounds.high-bounds.low)*.5f;
+            const auto extent=glm::abs(glm::vec3(matrix[0]))*half.x+glm::abs(glm::vec3(matrix[1]))*half.y+glm::abs(glm::vec3(matrix[2]))*half.z;
+            low=glm::min(low,center-extent);high=glm::max(high,center+extent);
+        }
+        // Include float normalization/transform error without clipping deformed limbs.
+        skinCenter_=(low+high)*.5f;skinHalf_=(high-low)*.5f+glm::max(glm::abs(low),glm::abs(high))*.0001f+glm::vec3(.0001f);
+    }
     GLsizei vertexCount_=0,indexCount_=0;
     std::vector<Vertex> vertices_;
     std::vector<std::uint32_t> indices_;
@@ -196,12 +242,12 @@ private:
         if (vbo_) gl::DeleteBuffers(1,&vbo_);
         if (vao_) gl::DeleteVertexArrays(1,&vao_);
         vao_=vbo_=ebo_=0; vertexCount_=indexCount_=0;
-        vertices_.clear(); indices_.clear();
+        vertices_.clear(); indices_.clear();boneBounds_.clear();skinBoundsValid_=false;
     }
     void swap(Mesh& other) noexcept {
         std::swap(vao_,other.vao_); std::swap(vbo_,other.vbo_); std::swap(ebo_,other.ebo_);std::swap(center_,other.center_);std::swap(halfSize_,other.halfSize_);std::swap(geometryRevision_,other.geometryRevision_);std::swap(extent_,other.extent_);
         std::swap(vertexCount_,other.vertexCount_); std::swap(indexCount_,other.indexCount_);
-        vertices_.swap(other.vertices_); indices_.swap(other.indices_);palette_.swap(other.palette_);std::swap(poseRevision_,other.poseRevision_);std::swap(jointBuffer_,other.jointBuffer_);std::swap(jointTexture_,other.jointTexture_);
+        boneBounds_.swap(other.boneBounds_);std::swap(skinCenter_,other.skinCenter_);std::swap(skinHalf_,other.skinHalf_);std::swap(skinBoundsValid_,other.skinBoundsValid_);vertices_.swap(other.vertices_); indices_.swap(other.indices_);palette_.swap(other.palette_);std::swap(poseRevision_,other.poseRevision_);std::swap(jointBuffer_,other.jointBuffer_);std::swap(jointTexture_,other.jointTexture_);
     }
 };
 } // namespace engine

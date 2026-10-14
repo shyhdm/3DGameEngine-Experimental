@@ -16,6 +16,7 @@ public:
     enum class MouseTool { Drag,Move,Rotate,Scale };
     struct MouseOptions {
         bool localSpace=false;
+        bool selectParts=false;
         float dragStrength=120,dragDamping=22,dragForceLimit=200;
     };
     void setMouseOptions(const MouseOptions& options) noexcept { mouseOptions_=options; }
@@ -33,6 +34,7 @@ public:
     void setShowIcons(bool visible) noexcept { showIcons_=visible; }
     bool showIcons() const noexcept { return showIcons_; }
     // 查询可见模型的三角形表面，不使用物理碰撞代理。
+    virtual Object* raycastModel(glm::vec3,glm::vec3,float&,std::size_t* part=nullptr) { if(part)*part=noNode;return nullptr; }
     virtual bool raycastSurface(glm::vec3 origin,glm::vec3 direction,float& distance) { return false; }
     virtual std::string volumetricFogStatus()const{return {};}
     // Main-view submitted object triangles; excludes editor and auxiliary passes.

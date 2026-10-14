@@ -16,6 +16,7 @@ public:
         bind(L,"spawn",guarded<spawn,true>);
         bind(L,"prefabs",guarded<prefabs>);
         bind(L,"destroy",guarded<destroy,true>);
+        bind(L,"remove_point_lights",guarded<removePointLights,true>);
         bind(L,"position",guarded<position>);
         bind(L,"set_velocity",guarded<velocity,true>);
         bind(L,"find",guarded<find>);
@@ -91,6 +92,14 @@ private:
             lua_rawseti(L,-2,++index);
         }
         return 1;
+    }
+    static int removePointLights(lua_State* L) {
+        // Snapshot IDs before erasing objects so child removal cannot invalidate iteration.
+        std::vector<Object::Id> lights;
+        for(const auto& item:scene(L).objects())if(item->pointLight)lights.push_back(item->id());
+        lua_Integer removed=0;
+        for(auto value:lights)if(scene(L).destroyObject(value))++removed;
+        lua_pushinteger(L,removed);return 1;
     }
     static int destroy(lua_State* L) {
         const auto value=id(L);

@@ -26,7 +26,7 @@ namespace engine {
 class SceneRenderer final {
 public:
     SceneRenderer(Scene& scene,const std::filesystem::path& shaderPath,std::shared_ptr<SceneRenderResources> resources={})
-        :scene_(scene),resources_(std::move(resources)),shaderOwner_(acquireLighting(resources_,shaderPath)),shader_(*shaderOwner_),cube_(Mesh::cube()),plane_(ground()),environmentOwner_(acquireEnvironment(resources_,shaderPath)),environment_(*environmentOwner_),skyboxOwner_(acquireSkybox(resources_,shaderPath)),skybox_(*skyboxOwner_),material_(shader_),outline_(shaderPath),subsurface_(ShaderAssets::rootFromLighting(shaderPath)/"PostProcess"/"Subsurface.glsl"),fog_(ShaderAssets::rootFromLighting(shaderPath)/"Environment"/"VolumetricFog.comp"),bloom_(ShaderAssets::rootFromLighting(shaderPath)/"PostProcess"/"Bloom.glsl") {
+        :scene_(scene),resources_(std::move(resources)),shaderOwner_(acquireLighting(resources_,shaderPath)),shader_(*shaderOwner_),cube_(Mesh::cube()),plane_(ground()),environmentOwner_(acquireEnvironment(resources_,shaderPath)),environment_(*environmentOwner_),skyboxOwner_(acquireSkybox(resources_,shaderPath)),skybox_(*skyboxOwner_),material_(shader_),shadowMaterial_(shader_),outline_(shaderPath),subsurface_(ShaderAssets::rootFromLighting(shaderPath)/"PostProcess"/"Subsurface.glsl"),fog_(ShaderAssets::rootFromLighting(shaderPath)/"Environment"/"VolumetricFog.comp"),bloom_(ShaderAssets::rootFromLighting(shaderPath)/"PostProcess"/"Bloom.glsl") {
         rayShaderPath_=ShaderAssets::rootFromLighting(shaderPath);
         environment_.configure(material_);
         material_.set("hasShadowMap",true);material_.set("shadowMap",1);
@@ -47,7 +47,21 @@ public:
         const auto data=object.meshRenderer->importedModel;
         if(data&&!data->parts.empty()) {
             if(auto* pose=object.meshRenderer->pose()) {
-                for(std::size_t i=0;i<data->parts.size();++i)visitor(models_.Get(pose->meshes[i]),objectMatrix(object)*pose->transforms[i],&data->parts[i]);return;
+                const auto rootMatrix=objectMatrix(object);
+                std::vector<std::optional<glm::mat4>> editedNodes;
+                if(object.assembly)for(const auto& node:object.assembly->parts())if(node.body->poseRevision()>0&&node.node<data->nodes.size()) {
+                    if(editedNodes.empty())editedNodes.resize(data->nodes.size());
+                    editedNodes[node.node]=node.body->GetMatrix()*node.meshTransform;
+                }
+                for(std::size_t i=0;i<data->parts.size();++i) {
+                    const auto& part=data->parts[i];auto matrix=rootMatrix*pose->transforms[i];
+                    if(part.node<editedNodes.size()&&editedNodes[part.node]) {
+                        const auto original=rootMatrix*part.transform;
+                        if(std::abs(glm::determinant(original))>1e-12f)matrix=*editedNodes[part.node]*glm::inverse(original)*matrix;
+                    }
+                    visitor(models_.Get(pose->meshes[i]),matrix,&part);
+                }
+                return;
             }
             if(geometryOnly&&!data->nodes.empty()) {
                 for(std::size_t node=0;node<data->nodes.size();++node) {
@@ -65,8 +79,8 @@ public:
                 visitor(models_.Get(part.mesh),object.assembly?object.assembly->matrix(part.node,fallback):fallback,&part);}
         } else visitor(objectMesh(object),objectMatrix(object),static_cast<const ImportedPart*>(nullptr));
     }
-    bool raycastObject(const Object& object,glm::vec3 origin,glm::vec3 ray,float& distance,glm::vec3& normal) {
-        bool hit=false;visitMeshes(object,[&](const Mesh& mesh,const glm::mat4& matrix,const ImportedPart*){hit=mesh.raycast(matrix,origin,ray,distance,normal)||hit;});return hit;
+    bool raycastObject(const Object& object,glm::vec3 origin,glm::vec3 ray,float& distance,glm::vec3& normal,std::size_t* node=nullptr) {
+        bool hit=false;visitMeshes(object,[&](const Mesh& mesh,const glm::mat4& matrix,const ImportedPart* part){if(mesh.raycast(matrix,origin,ray,distance,normal)){hit=true;if(node)*node=part?part->node:Scene::noNode;}});return hit;
     }
     static glm::mat4 objectMatrix(const Object& object) {
         auto matrix=object.matrix();
@@ -170,7 +184,7 @@ public:
         const glm::vec3 up=std::abs(direction[1])>0.99f?glm::vec3{0,0,1}:glm::vec3{0,1,0};
         const auto lightSpace=glm::orthoRH_NO(-18.0f,18.0f,-18.0f,18.0f,1.0f,100.0f)*glm::lookAtRH(eye,glm::vec3{0},up);
         const DrawStyle cubeStyle{{1,1},0.4f,48.0f};
-        material_.set("lightSpaceMatrix",lightSpace);
+        material_.set("lightSpaceMatrix",lightSpace);shadowMaterial_.set("lightSpaceMatrix",lightSpace);shadowMaterial_.set("radialShadow",false);
         material_.set("cameraPosition",cameraPosition);
         const auto punctualLights=scenePunctualLights(scene_);setPunctualLights(material_,punctualLights);
         material_.set("hasPunctualShadowMap",false);material_.set("punctualShadowMap",31);material_.set("radialShadow",false);
@@ -356,7 +370,7 @@ private:
         }glFrontFace(GL_CCW);
     }
     ShadowMap shadow_;PunctualShadowMap punctualShadows_;
-    Material material_;
+    Material material_,shadowMaterial_;
     Graphics graphics_;
     OutlineEffect outline_;
     ModelLibrary models_;
@@ -423,7 +437,10 @@ private:
             const auto& settings=*draw.settings;
             if(rayInputs)material_.set("raySurfaceId",float(draw.raySurfaceId));
             DrawCalls::Scope scope(std::nullopt,{},batch?sources:std::string_view(draw.object->name),draw.meshName,draw.object->id());
-            if(!shadow||settings.alphaMode==1)materialTextures_.apply(material_,settings,draw.color,usesPbr());else material_.set("alphaMode",0);
+            // Shadows need coverage and transforms, not the full lighting material.
+            auto& drawMaterial=shadow?shadowMaterial_:material_;
+            if(shadow)materialTextures_.applyShadow(drawMaterial,settings);
+            else materialTextures_.apply(drawMaterial,settings,draw.color,usesPbr());
             if(!shadow&&!rayInputs&&usesPbr()&&settings.volumeScatter>0&&settings.thickness>0&&!settings.unlit&&settings.metallic<1) {
                 material_.set("thicknessScale",std::max({glm::length(glm::vec3(draw.matrix[0])),glm::length(glm::vec3(draw.matrix[1])),glm::length(glm::vec3(draw.matrix[2]))}));
                 captureScatterThickness(*draw.mesh,draw.matrix,viewProjection,draw.style);
@@ -431,8 +448,8 @@ private:
             }
             const auto cull=glIsEnabled(GL_CULL_FACE);if(settings.doubleSided)glDisable(GL_CULL_FACE);
             glFrontFace(glm::determinant(glm::mat3(draw.matrix))<0?GL_CW:GL_CCW);
-            if(batch)graphics_.DrawMeshInstanced(*draw.mesh,material_,*batch,viewProjection,pass,draw.style);
-            else graphics_.DrawMesh(*draw.mesh,material_,draw.matrix,viewProjection,pass,draw.style);
+            if(batch)graphics_.DrawMeshInstanced(*draw.mesh,drawMaterial,*batch,viewProjection,pass,draw.style);
+            else graphics_.DrawMesh(*draw.mesh,drawMaterial,draw.matrix,viewProjection,pass,draw.style);
             glFrontFace(GL_CCW);if(cull)glEnable(GL_CULL_FACE);
         },rayInputs);
     }
@@ -479,6 +496,16 @@ private:
         };
         for(const auto& object:scene_.objects())append(*object);if(preview)append(*preview);return {std::move(fixed),std::move(dynamic)};
     }
+    // Use the same conservative visibility test as the actual shadow draw.
+    // Entering/leaving casters change this list, even outside the main camera.
+    static ShadowState shadowFaceState(const ShadowState& source,const glm::mat4& view) {
+        ShadowState result;result.lightSpace=view;result.program=source.program;result.cull=source.cull;
+        for(const auto& draw:source.draws)if(draw.mesh->visible(view,draw.matrix)) {
+            result.draws.push_back(draw);
+            result.animated|=draw.alpha==1&&bool(draw.mapping.animation);
+        }
+        return result;
+    }
     std::array<glm::vec4,16> punctualShadowInfo_{};
     std::array<glm::mat4,16> punctualShadowMatrices_{};
     std::vector<std::pair<ShadowState,ShadowState>> punctualShadowStates_;
@@ -502,13 +529,13 @@ private:
             material_.set("punctualShadowInfo"+key,punctualShadowInfo_[index]);
             const auto spot=faces==1?PunctualShadowMap::spotMatrix(light.position,light.direction,light.outerCos,nearPlane,farPlane):glm::mat4(1);
             punctualShadowMatrices_[index]=spot;material_.set("punctualShadowMatrix"+key,spot);
-            material_.set("radialShadow",faces==6);material_.set("shadowLightPosition",light.position);material_.set("shadowFarPlane",farPlane);
+            shadowMaterial_.set("radialShadow",faces==6);shadowMaterial_.set("shadowLightPosition",light.position);shadowMaterial_.set("shadowFarPlane",farPlane);
             for(int face=0;face<faces;++face){
                 lightSpace_=faces==1?spot:PunctualShadowMap::pointMatrix(light.position,face,nearPlane,farPlane);
-                auto next=casters;next.first.lightSpace=next.second.lightSpace=lightSpace_;
+                auto next=std::pair{shadowFaceState(casters.first,lightSpace_),shadowFaceState(casters.second,lightSpace_)};
                 // Radial depth depends on farPlane as well as the view matrix.
                 if(next!=punctualShadowStates_[base+face]||next.first.animated||next.second.animated){
-                    material_.set("lightSpaceMatrix",lightSpace_);auto target=punctualShadows_.bind(base+face);
+                    shadowMaterial_.set("lightSpaceMatrix",lightSpace_);auto target=punctualShadows_.bind(base+face);
                     drawBodies(glm::mat4(1),"Shadow",style,preview);
                     punctualShadowStates_[base+face]=std::move(next);
                 }

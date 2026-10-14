@@ -215,6 +215,25 @@ public:
         body->ClearCollisionFamily();balanceAnchor(root_,remaining);
         return body;
     }
+    // Lock fixed joints at the newly edited pose instead of snapping back.
+    void finishPartEdit(std::size_t index) {
+        if(index>=parts_.size())return;
+        auto& part=parts_[index];const auto rootPose=root_.GetActor()->getGlobalPose(),pose=part.body->GetActor()->getGlobalPose();
+        const glm::quat rootQ{rootPose.q.w,rootPose.q.x,rootPose.q.y,rootPose.q.z},q{pose.q.w,pose.q.x,pose.q.y,pose.q.z};
+        part.restTransform=glm::inverse(root_.GetMatrix())*part.body->GetMatrix()*part.meshTransform;
+        part.restRotation=glm::normalize(glm::conjugate(rootQ)*q);
+        if(part.hinge) {
+            if(part.joint){part.hinge->lowerDegrees=part.joint->lowerDegrees();part.hinge->upperDegrees=part.joint->upperDegrees();}
+            const auto local=rootPose.getInverse()*pose;
+            const auto point=local.transform(physx::PxVec3{part.hinge->child.position.x,part.hinge->child.position.y,part.hinge->child.position.z});
+            part.hinge->parent.position={point.x,point.y,point.z};
+            part.hinge->parent.axis=part.restRotation*part.hinge->child.axis;
+            part.hinge->parent.reference=part.restRotation*part.hinge->child.reference;
+            part.restHinge=part.hinge;const auto scale=root_.GetProperties().scale;
+            part.restHinge->parent.position/=scale;part.restHinge->parent.axis/=scale;part.restHinge->parent.reference/=scale;
+        }
+        rebuildJoints();
+    }
     void setNodeStatic(std::size_t node,bool value) {
         if(node>=parts_.size())throw std::out_of_range("Unknown assembly node.");
         changeStatic(value,node);

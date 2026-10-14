@@ -51,6 +51,11 @@ return false;
 #endif
 #if defined(HARDWARE_RAY_QUERY)
 #extension GL_EXT_ray_query : require
+#if defined(NATIVE_RAY_TEXTURES)
+#extension GL_EXT_nonuniform_qualifier : require
+layout(set=0,binding=8) uniform texture2D rayTextureImages[1024];
+layout(set=0,binding=9) uniform sampler rayTextureSamplers[18];
+#endif
 int layerIndex(int layer);
 layout(local_size_x=8,local_size_y=8) in;
 layout(set=0,binding=0) uniform accelerationStructureEXT sceneAcceleration;
@@ -154,7 +159,14 @@ vec4 unpackColor(uint p){return vec4(p&255u,(p>>8)&255u,(p>>16)&255u,(p>>24)&255
 vec4 texturePixel(int offset,ivec2 p,uvec4 header){p=ivec2(wrapTexel(p.x,int(header.x),int(header.z)),wrapTexel(p.y,int(header.y),int(header.w)));int index=p.y*int(header.x)+p.x;return unpackColor(textureAt(offset+1+index/4)[index%4]);}
 vec4 baseSampleLevel(int offset,vec2 uv,bool linearFilter,ivec2 wrap){if(offset<0)return vec4(1);uvec4 header=textureAt(offset);header.zw=uvec2(wrap);vec2 p=uv*vec2(header.xy)-0.5;ivec2 lo=ivec2(floor(p));if(!linearFilter)return texturePixel(offset,ivec2(floor(p+0.5)),header);vec2 f=fract(p);return mix(mix(texturePixel(offset,lo,header),texturePixel(offset,lo+ivec2(1,0),header),f.x),mix(texturePixel(offset,lo+ivec2(0,1),header),texturePixel(offset,lo+ivec2(1,1),header),f.x),f.y);}
 int mipOffset(int offset,int level){RAY_LOOP for(int l=0;l<11;++l){uvec4 h=textureAt(offset);if(l>=level||(h.x==1u&&h.y==1u))break;offset+=1+int((h.x*h.y+3u)/4u);}return offset;}
-vec4 baseSample(int offset,vec2 uv,bool linearFilter,float lod,ivec2 wrap){if(offset<0)return vec4(1);int level=int(floor(clamp(lod,0.0,10.0)));vec4 a=baseSampleLevel(mipOffset(offset,level),uv,linearFilter,wrap),b=baseSampleLevel(mipOffset(offset,level+1),uv,linearFilter,wrap);return mix(a,b,fract(max(lod,0.0)));}
+vec4 baseSample(int offset,vec2 uv,bool linearFilter,float lod,ivec2 wrap){if(offset<0)return vec4(1);
+#if defined(HARDWARE_RAY_QUERY) && defined(NATIVE_RAY_TEXTURES)
+    if(uintBitsToFloat(textureAt(2)).y>.5){
+        int s=wrap.x==33071?2:wrap.x==33648?1:0,t=wrap.y==33071?2:wrap.y==33648?1:0;
+        return textureLod(nonuniformEXT(sampler2D(rayTextureImages[int(min(textureAt(offset).z,1023u))],rayTextureSamplers[(linearFilter?9:0)+t*3+s])),uv,clamp(lod,0.0,10.0));
+    }
+#endif
+int level=int(floor(clamp(lod,0.0,10.0)));vec4 a=baseSampleLevel(mipOffset(offset,level),uv,linearFilter,wrap),b=baseSampleLevel(mipOffset(offset,level+1),uv,linearFilter,wrap);return mix(a,b,fract(max(lod,0.0)));}
 float textureLodForHit(Hit hit,vec3 ray,float footprint){int p=hit.triangleIndex*16;int offset=int(triangleAt(p+6).w);if(offset<0)return 0;
     int i=hit.instanceIndex*10;mat4 model=mat4(instanceAt(i+5),instanceAt(i+6),instanceAt(i+7),instanceAt(i+8));
     vec3 E1=mat3(model)*(triangleAt(p+1).xyz-triangleAt(p).xyz),E2=mat3(model)*(triangleAt(p+2).xyz-triangleAt(p).xyz);

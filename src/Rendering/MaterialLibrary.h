@@ -238,6 +238,27 @@ public:
         material.set("attenuationColor",settings.attenuationColor);
         material.set("diffuseTransmissionColor",settings.diffuseTransmissionColor);
     }
+    void applyShadow(Material& material,const MaterialSettings& settings) {
+        material.set("alphaMode",settings.alphaMode);
+        if(settings.alphaMode!=1)return;
+        material.set("opacity",settings.opacity);material.set("alphaCutoff",settings.alphaCutoff);
+        const bool textured=!settings.texture.empty()||bool(settings.images[0]);
+        material.set("hasBaseTexture",textured);
+        if(!textured){material.clearTexture("baseTexture");return;}
+        const auto& mapping=settings.mappings[0];
+        material.setTexture("baseTexture",settings.images[0]?get(settings.images[0]):get(settings.texture),0,sampler(mapping));
+        material.set("mapCoord[0]",mapping.uv);
+        material.set("mapTransform[0]",glm::vec4(mapping.offset,mapping.scale));
+        float rotation=mapping.rotation;
+        if(mapping.animation&&!mapping.animation->times.empty()) {
+            const auto& a=*mapping.animation;const float duration=a.times.back();
+            const float t=duration>0?std::fmod(animationSeconds(),duration):0;
+            const auto upper=std::upper_bound(a.times.begin(),a.times.end(),t);
+            const auto next=std::min(static_cast<std::size_t>(upper-a.times.begin()),a.times.size()-1),previous=next?next-1:0;
+            const float delta=a.times[next]-a.times[previous];rotation=glm::mix(a.values[previous],a.values[next],delta>0?(t-a.times[previous])/delta:0.f);
+        }
+        material.set("mapRotation[0]",rotation);
+    }
     const Texture& get(const std::shared_ptr<const std::vector<std::uint8_t>>& data) {
         auto it=embedded_.find(data);if(it!=embedded_.end())return *it->second;
         auto texture=std::make_unique<Texture>(std::span<const std::uint8_t>(*data));auto* result=texture.get();embedded_.emplace(data,std::move(texture));return *result;
