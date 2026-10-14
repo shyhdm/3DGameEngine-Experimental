@@ -43,7 +43,8 @@ public:
                 hierarchyScene_=scene->editorIdentity();hierarchySelectionRevision_=scene->selectionRevision();
                 hierarchySelectedId_=selectedId;hierarchySelectedNode_=node;
                 std::vector<Object::Id> revealParents;
-                if(revealSelection&&selected) {
+                const bool centerSelection=revealSelection&&!hierarchyFilter_.IsActive();
+                if(centerSelection&&selected) {
                     if(selected->assembly&&node!=Scene::noNode)revealParents.push_back(selectedId);
                     auto parentId=selected->parentId();
                     for(std::size_t depth=0;parentId&&depth<scene->objectCount();++depth) {
@@ -65,8 +66,9 @@ public:
                     if(object->assembly||hasChildren) {
                         const auto flags=ImGuiTreeNodeFlags_OpenOnArrow|ImGuiTreeNodeFlags_OpenOnDoubleClick|ImGuiTreeNodeFlags_SpanAvailWidth|
                             ((selectedId==object->id()&&scene->selectedNode()==Scene::noNode)?ImGuiTreeNodeFlags_Selected:0);
-                        if((searchChanged&&hierarchyFilter_.IsActive())||std::find(revealParents.begin(),revealParents.end(),object->id())!=revealParents.end())ImGui::SetNextItemOpen(true,ImGuiCond_Always);
+                        if((searchChanged&&hierarchyFilter_.IsActive())||(centerSelection&&std::find(revealParents.begin(),revealParents.end(),object->id())!=revealParents.end()))ImGui::SetNextItemOpen(true,ImGuiCond_Always);
                         const bool open=ImGui::TreeNodeEx("Assembly",flags,"%s",object->name.c_str());
+                        if(centerSelection&&selectedId==object->id()&&node==Scene::noNode)ImGui::SetScrollHereY(.5f);
                         if(ImGui::IsItemClicked()&&!ImGui::IsItemToggledOpen())scene->selectObject(object);
                         if(ImGui::IsItemHovered()&&ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)){scene->selectObject(object);openProperties=true;}
                         if(hierarchyDeleteMenu(*scene,*object,Scene::noNode,&createKind))deleteId=object->id();
@@ -78,6 +80,7 @@ public:
                                 if(hierarchyLeaf(parts[j].name.c_str(),selectedId==object->id()&&scene->selectedNode()==j)) {
                                     scene->selectNode(object,j);openProperties=ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
                                 }
+                                if(centerSelection&&selectedId==object->id()&&node==j)ImGui::SetScrollHereY(.5f);
                                 if(hierarchyDeleteMenu(*scene,*object,j,&createKind)){deleteId=object->id();deleteNode=j;}
                                 ImGui::PopID();
                             }
@@ -89,6 +92,7 @@ public:
                         if(hierarchyLeaf(object->name.c_str(),selectedId==object->id())) {
                             scene->selectObject(object);openProperties=ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
                         }
+                        if(centerSelection&&selectedId==object->id()&&node==Scene::noNode)ImGui::SetScrollHereY(.5f);
                         if(hierarchyDeleteMenu(*scene,*object,Scene::noNode,&createKind))deleteId=object->id();
                     }
                     ImGui::PopID();
