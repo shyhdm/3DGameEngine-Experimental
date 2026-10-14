@@ -103,7 +103,7 @@ void main(){
 p=out/'reuse.comp';p.write_text(prefix+record+helpers+dirty+lookup+reproject+interval+body,encoding='utf-8')
 run([sdk/'Bin/glslangValidator.exe','-V','--target-env','vulkan1.2','-o',out/'reuse.spv',p])
 run([sdk/'Bin/spirv-val.exe','--target-env','vulkan1.2',out/'reuse.spv'])
-cpp=(repo/'Tools/RadianceCascadeLodTest.cpp').read_text(encoding='utf-8').replace('constexpr int cases=15;', 'constexpr int cases=20;')
+cpp=(repo/'UtilitiesTools/RadianceCascadeLodTest.cpp').read_text(encoding='utf-8').replace('constexpr int cases=15;', 'constexpr int cases=20;')
 a=cpp.index('    const char* names[]=');b=cpp.index('    vkDestroyCommandPool',a)
 cpp=cpp[:a]+'''
     const char* names[]={"static screen probe", "distant motion without global 4-frame override", "affected donor", "unaffected world cache", "affected world cache", "below dependency region", "missing lower envelope", "world epoch change", "copied donor bounds", "last dirty region", "global invalidation", "disoccluded donor", "normal background refresh", "receiver moved", "missing upper envelope", "affected interpolated donor", "interpolated dependency union", "empty donor", "world cache survives distant motion beyond four frames", "valid world cache"};

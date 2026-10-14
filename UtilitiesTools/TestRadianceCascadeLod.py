@@ -1,7 +1,7 @@
 """Compile RC shaders and run focused Vulkan GPU scheduling regressions.
 
 Run from an x64 MSVC developer shell with VULKAN_SDK set:
-    python Tools/TestRadianceCascadeLod.py
+    python UtilitiesTools/TestRadianceCascadeLod.py
 
 Uses the actual reconstruction and compact-dispatch code extracted from the
 engine shader. Ray tracing is stubbed: these tests verify scheduling, guide
@@ -112,7 +112,7 @@ for name,body in [('args',args),('trace',trace),('integrate',integrate+'\natomic
     path.write_text(common+'\nvoid main(){int index=0;\n'+body+'\n}\n',encoding='utf-8')
     subprocess.run([validator,'-V','--target-env','vulkan1.2','-o',str(path.with_suffix('.spv')),str(path)],check=True)
 
-cpp=(repo/'Tools/RadianceCascadeLodTest.cpp').read_text(encoding='utf-8')
+cpp=(repo/'UtilitiesTools/RadianceCascadeLodTest.cpp').read_text(encoding='utf-8')
 cpp=cpp.replace('require(argc==2,"shader path required");','require(argc==4,"three shader paths required");')
 cpp=cpp.replace('info.usage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;', 'info.usage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;')
 cpp=cpp.replace('constexpr int cases=15;auto output=allocate(cases*3*64*4*sizeof(float));auto stats=allocate(cases*80*sizeof(uint32_t));','''std::array<uint32_t,7> countsInput{1025,17,1,0,2,3,3};
@@ -155,5 +155,5 @@ def run_test(source, name, shaders):
     subprocess.run(['cl','/nologo','/EHsc','/std:c++20','/I'+str(sdk/'Include'),str(source),'/Fe:'+str(exe),'/Fo:'+str(out/(name+'.obj')),'/link','/LIBPATH:'+str(sdk/'Lib'),'vulkan-1.lib'],check=True)
     subprocess.run([str(exe)]+[str(out/shader) for shader in shaders],check=True)
 
-run_test(repo/'Tools/RadianceCascadeLodTest.cpp','resolve_test',['resolve_test.spv'])
+run_test(repo/'UtilitiesTools/RadianceCascadeLodTest.cpp','resolve_test',['resolve_test.spv'])
 run_test(out/'dispatch_test.cpp','dispatch_test',['dispatch_args.spv','dispatch_trace.spv','dispatch_integrate.spv'])

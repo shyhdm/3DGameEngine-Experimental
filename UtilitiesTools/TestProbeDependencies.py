@@ -82,7 +82,7 @@ void main(){
 p=out/'dependencies.comp';p.write_text(prefix+record+trace+helpers+group+body,encoding='utf-8')
 run([sdk/'Bin/glslangValidator.exe','-V','--target-env','vulkan1.2','-o',out/'dependencies.spv',p])
 run([sdk/'Bin/spirv-val.exe','--target-env','vulkan1.2',out/'dependencies.spv'])
-cpp=(repo/'Tools/RadianceCascadeLodTest.cpp').read_text(encoding='utf-8').replace('constexpr int cases=15;', 'constexpr int cases=20;')
+cpp=(repo/'UtilitiesTools/RadianceCascadeLodTest.cpp').read_text(encoding='utf-8').replace('constexpr int cases=15;', 'constexpr int cases=20;')
 start=cpp.index('    const char* names[]=');end=cpp.index('    vkDestroyCommandPool',start)
 cpp=cpp[:start]+'''
     const char* names[]={"clipped opaque hit", "old/new caster overlap", "transitive donor", "sun visibility path", "emitter visibility path", "open environment ray", "negative coordinates", "blocked interval prefix", "ordered atomic bounds", "64-lane envelope reduction", "no dirty regions", "last region", "bounded region count", "touching hit boundary", "hit removal", "fallen behind floor", "below sun ray", "immutable first-bounce donor", "negative region count", "new occluder"};
@@ -128,7 +128,7 @@ p=out/'prepare.comp'
 p.write_text(prepare_prefix+record+trace+helpers+prepare_helpers+'\nvoid main(){ivec2 pixel=ivec2(gl_GlobalInvocationID.xy);int index=pixel.y*8+pixel.x;\n'+prepare+'\n}\n',encoding='utf-8')
 run([sdk/'Bin/glslangValidator.exe','-V','--target-env','vulkan1.2','-o',out/'prepare.spv',p])
 run([sdk/'Bin/spirv-val.exe','--target-env','vulkan1.2',out/'prepare.spv'])
-cpp=(repo/'Tools/RadianceCascadeLodTest.cpp').read_text(encoding='utf-8')
+cpp=(repo/'UtilitiesTools/RadianceCascadeLodTest.cpp').read_text(encoding='utf-8')
 cpp=cpp.replace('#include <cmath>','#include <cmath>\n#include <bit>')
 old='constexpr int cases=15;auto output=allocate(cases*3*64*4*sizeof(float));auto stats=allocate(cases*80*sizeof(uint32_t));'
 new='''constexpr int cases=20;auto output=allocate(cases*3*64*4*sizeof(float));auto stats=allocate(cases*80*sizeof(uint32_t));
