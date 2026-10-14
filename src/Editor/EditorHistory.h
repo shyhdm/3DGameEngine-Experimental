@@ -73,12 +73,9 @@ public:
     }
     static void finishInteraction(Scene& scene,EditorState::SceneData before){
         if(before.objects.empty())return;
-        const auto id=before.objects.begin()->first;
-        if(auto* object=scene.findObject(id)){
-            auto after=captureInteraction(scene,*object);
-            if(before.objects.at(id).key!=after.objects.at(id).key)
-                pending_.push_back({scene.editorIdentity(),std::move(before),std::move(after)});
-        }
+        auto after=EditorState::selection(scene);bool changed=false;
+        for(const auto& [id,state]:before.objects)if(auto* object=scene.findObject(id)){auto value=EditorState::object(*object,indexOf(scene,id));changed|=state.key!=value.key;after.objects.emplace(id,std::move(value));}
+        if(changed)pending_.push_back({scene.editorIdentity(),std::move(before),std::move(after)});
     }
     class ObjectEdit final {
     public:
@@ -121,8 +118,8 @@ public:
         }
         if(changed) {
             EditorState::SceneData a,b;
-            a.selected=before.selected;a.node=before.node;a.activeCamera=before.activeCamera;a.activeLight=before.activeLight;
-            b.selected=after.selected;b.node=after.node;b.activeCamera=after.activeCamera;b.activeLight=after.activeLight;
+            a.selectionItems=before.selectionItems;a.selectedIds=before.selectedIds;a.selected=before.selected;a.node=before.node;a.activeCamera=before.activeCamera;a.activeLight=before.activeLight;
+            b.selectionItems=after.selectionItems;b.selectedIds=after.selectedIds;b.selected=after.selected;b.node=after.node;b.activeCamera=after.activeCamera;b.activeLight=after.activeLight;
             record("selection",a,b,[&scene](const auto& s){EditorState::restoreSelection(scene,s);},100);
         }
     }

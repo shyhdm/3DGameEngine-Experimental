@@ -35,7 +35,7 @@ public:
             glm::vec2 screen;if(!TranslationGizmo::project(vp,transform.position,size,screen))continue;
             if(screen.x<-16*dpi||screen.y<-16*dpi||screen.x>size.x+16*dpi||screen.y>size.y+16*dpi)continue;
             const ImVec2 center{viewport->Pos.x+screen.x,viewport->Pos.y+screen.y};
-            icon(*draw,*object,center,dpi,scene.selectedObject()==object.get());
+            icon(*draw,*object,center,dpi,scene.isSelected(object->id()));
         }
         draw->PopClipRect();
     }

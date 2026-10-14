@@ -3,6 +3,7 @@
 #include "Scene/Prefab.h"
 #include "Scripting/LuaScript.h"
 #include "Rendering/SceneRenderer.h"
+#include "Editor/BoxSelection.h"
 #include "Editor/SceneInteraction.h"
 #include "Editor/SceneObjectGizmos.h"
 #include "Editor/PrefabPlacement.h"
@@ -26,7 +27,7 @@ public:
     ~StandardScene() override { onExit();objects_.clear(); }
     void onEnter() override { if(!loadScript({}))throw std::runtime_error(script_.error()); }
     void onExit() noexcept override {
-        placement_.cancel();interaction_.clear();launcher_.reset();script_.stop();selectedId_=0;
+        placement_.cancel();interaction_.clear();launcher_.reset();script_.stop();Scene::selectObject(nullptr);
         for(const auto& object:objects_)if(object->camera)object->camera->reset();
     }
     void configurePhysics(PhysicsSettings& settings) override {
@@ -59,6 +60,32 @@ public:
             }
         }
         return nearest;
+    }
+    std::vector<Object*> boxSelect(glm::vec2 low,glm::vec2 high,glm::vec2 size) override {
+        std::vector<Object*> result;if(!camera()||size.x<=0||size.y<=0)return result;
+        const auto vp=camera()->projection(size.x/size.y)*camera()->view();
+        for(const auto& object:objects_) {
+            bool hit=false;
+            if(object->meshRenderer)renderer_.visitMeshes(*object,[&](const Mesh& mesh,const glm::mat4& matrix,const ImportedPart*){
+                const auto bounds=mesh.selectionBounds(matrix);
+                if(BoxSelection::intersects(vp,bounds.first,bounds.second,size,low,high))hit=true;
+            },true,false);
+
+            if(hit){auto* root=selectionRoot(object.get());if(boxSelectable(root)&&std::find(result.begin(),result.end(),root)==result.end())result.push_back(root);}
+        }
+        return result;
+    }
+    std::vector<SelectionItem> boxSelectItems(glm::vec2 low,glm::vec2 high,glm::vec2 size,bool parts) override {
+        if(!parts)return Scene::boxSelectItems(low,high,size,false);
+        std::vector<SelectionItem> result;if(!camera()||size.x<=0||size.y<=0)return result;
+        const auto vp=camera()->projection(size.x/size.y)*camera()->view();
+        for(const auto& object:objects_)if(object->meshRenderer&&!object->multiSelectionDisabled())renderer_.visitMeshes(*object,[&](const Mesh& mesh,const glm::mat4& matrix,const ImportedPart* part){
+            const auto bounds=mesh.selectionBounds(matrix);if(!BoxSelection::intersects(vp,bounds.first,bounds.second,size,low,high))return;
+            SelectionItem item{object->id(),Scene::noNode};
+            if(part&&object->assembly)for(std::size_t i=0;i<object->assembly->parts().size();++i)if(object->assembly->parts()[i].node==part->node){item.node=i;break;}
+            if(std::find(result.begin(),result.end(),item)==result.end())result.push_back(item);
+        },true,false);
+        return result;
     }
     bool raycastSurface(glm::vec3 origin,glm::vec3 direction,float& distance) override {
         return raycastModel(origin,direction,distance)!=nullptr;

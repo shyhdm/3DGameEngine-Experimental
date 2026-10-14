@@ -99,6 +99,12 @@ public:
                     ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x*.60f);
                     previewAnimationControls();
                     EditWidgets::InputText("名称",&draft_.name);
+                    const auto multiSelectionControl=[&]{
+                        bool value=draft_.groundSlab||draft_.disableMultiSelection;
+                        ImGui::BeginDisabled(draft_.groundSlab||(selectedNode_>=0&&draft_.imported&&!draft_.imported->parts.empty()));
+                        if(EditWidgets::Checkbox("禁止多选",&value))draft_.disableMultiSelection=value;
+                        ImGui::EndDisabled();
+                    };
                     EditWidgets::InputText("模型资源",&draft_.modelName);
                     if(ImGui::IsItemDeactivatedAfterEdit()) refresh_=true;
                     int modelIndex=draft_.model==ModelType::Imported?static_cast<int>(ModelType::Imported):static_cast<int>(draft_.model);
@@ -124,10 +130,12 @@ public:
                         }
                         if(selectedNode_>=static_cast<int>(draft_.nodePhysics.size()))selectedNode_=-1;
                         if(selectedNode_<0) {
+                            multiSelectionControl();
                             bool value=draft_.isStatic;if(EditWidgets::Checkbox("静态",&value))draft_.setStatic(value);
                             EditWidgets::ColorEdit3("整体颜色",&draft_.color.x,ImGuiColorEditFlags_Float);
                         } else {
                             auto& physics=draft_.nodePhysics[selectedNode_];
+                            multiSelectionControl();
                             EditWidgets::Checkbox("静态",&physics.isStatic);
                             collisionOptions(physics.collision,selectedNode_);
                             PrefabPhysicsEditor::draw(physics,PrefabAssembly::hingeDescription(draft_.imported->nodes[selectedNode_],glm::vec3(1)).has_value());
@@ -140,6 +148,7 @@ public:
                             }
                         }
                     } else {
+                        multiSelectionControl();
                         ImGui::BeginDisabled(draft_.groundSlab);
                         EditWidgets::Checkbox("静态",&draft_.isStatic);ImGui::EndDisabled();
                         draft_.physics.isStatic=draft_.isStatic||draft_.groundSlab;draft_.physics.density=draft_.density;

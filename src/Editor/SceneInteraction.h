@@ -1,6 +1,7 @@
 #pragma once
 #include "Scene/Scene.h"
 #include "Editor/EditorHistory.h"
+#include "Editor/SelectionGroup.h"
 #include "Editor/SceneObjectGizmos.h"
 #include "Tools/TranslationGizmo.h"
 #include "Tools/RotationScaleGizmo.h"
@@ -9,20 +10,24 @@ namespace engine {
 class SceneInteraction final {
 public:
     explicit SceneInteraction(Scene& scene):scene_(scene){}
-    bool active() const noexcept { return gizmo_.active()||transformGizmo_.active()||picker_.IsDragging(); }
-    void clear() noexcept {finishMove();finishDrag();picker_.Clear();leftWasDown_=true;}
+    bool active() const noexcept { return boxActive_||gizmo_.active()||transformGizmo_.active()||picker_.IsDragging(); }
+    void clear() noexcept {boxActive_=false;finishMove();finishDrag();picker_.Clear();leftWasDown_=true;}
     void forget(const Object& object) noexcept {
-        if(movingId_==object.id()||object.camera)finishMove();
+        if(movingId_==object.id()||moveBefore_.objects.contains(object.id())||object.camera)finishMove();
         if(dragBefore_.objects.contains(object.id()))finishDrag();
         if(object.body)picker_.Forget(object.body->GetActor());
         if(object.assembly)for(const auto& part:object.assembly->parts())picker_.Forget(part.body->GetActor());
     }
     void handleInput(const Input& input,bool mouseBlocked,PhysicsWorld& physics) {
-        if(!scene_.camera()) { finishMove();finishDrag();return; }
+        if(!scene_.camera()) { boxActive_=false;finishMove();finishDrag();return; }
+        if(scene_.mouseTool()!=Scene::MouseTool::BoxSelect||!scene_.toolsVisible())boxActive_=false;
         const auto& options=scene_.mouseOptions();
         if(options.selectParts!=selectionParts_) {
             finishMove();finishDrag();selectionParts_=options.selectParts;
-            if(!selectionParts_)scene_.Scene::selectObject(wholeObject(scene_.selectedObject()));
+            if(!selectionParts_) {
+                if(scene_.mouseTool()!=Scene::MouseTool::Drag){std::vector<Scene::SelectionItem> whole;for(auto item:scene_.selectionItems())if(auto* object=scene_.selectionRoot(scene_.findObject(item.id)))whole.push_back({object->id(),Scene::noNode});scene_.selectHierarchyItems(whole);}
+                else scene_.Scene::selectObject(wholeObject(scene_.selectedObject()));
+            }
         }
         picker_.Configure(options.dragStrength,options.dragDamping,options.dragForceLimit);
         gizmo_.clearHover();transformGizmo_.clearHover();
@@ -32,22 +37,23 @@ public:
         if(scene_.paused()!=wasPaused_) { finishDrag(); wasPaused_=scene_.paused(); }
         if(revision!=focusRevision_ || !input.focused()) {
             focusRevision_=revision;
-            finishMove(); finishDrag(); leftWasDown_=true;
+            boxActive_=false;finishMove(); finishDrag(); leftWasDown_=true;
             return;
         }
         if(mouseBlocked) {
-            finishMove();
+            boxActive_=false;finishMove();
             finishDrag(); leftWasDown_=true;
             return;
         }
         if(input.mouseDown(GLFW_MOUSE_BUTTON_RIGHT)) {
-            finishMove(); finishDrag(); leftWasDown_=true; return;
+            boxActive_=false;finishMove(); finishDrag(); leftWasDown_=true; return;
         }
         int width=0,height=0; glfwGetWindowSize(glfwGetCurrentContext(),&width,&height);
         const auto mouse=input.mousePosition();
+        if(scene_.mouseTool()==Scene::MouseTool::BoxSelect&&scene_.toolsVisible()){finishMove();finishDrag();handleBoxTool(input,width,height);leftWasDown_=leftDown;return;}
         if(leftDown&&!leftWasDown_&&!active()) {
             if(auto* object=SceneObjectGizmos::pick(scene_,{mouse.x,mouse.y},{width,height},ImGui::GetStyle().FontScaleDpi)) {
-                finishDrag();scene_.selectObject(options.selectParts?object:wholeObject(object));leftWasDown_=true;return;
+                finishDrag();scene_.selectObject(options.selectParts?object:wholeObject(object));scene_.markSceneSelection();leftWasDown_=true;return;
             }
         }
         glm::vec3 direction{0};
@@ -55,7 +61,7 @@ public:
         if(scene_.mouseTool()!=Scene::MouseTool::Drag) {
             finishDrag();
             if(!scene_.toolsVisible()) {
-                if(leftDown&&!leftWasDown_&&valid)selectModel(direction);
+                if(leftDown&&!leftWasDown_&&valid)selectModel(direction,&input);
             } else if(scene_.mouseTool()==Scene::MouseTool::Move)handleMoveTool(input,valid,direction,width,height);
             else handleTransformTool(input,valid,direction,width,height);
             leftWasDown_=leftDown;
@@ -70,6 +76,7 @@ public:
             });
             scene_.selectActor(picker_.GetSelected());
             if(!options.selectParts)scene_.Scene::selectObject(wholeObject(scene_.selectedObject()));
+            scene_.markSceneSelection();
             if(picker_.IsDragging())if(auto* object=scene_.selectedObject())dragBefore_=EditorHistory::captureInteraction(scene_,*object);
             if(scene_.paused()) finishDrag();
         }
@@ -77,30 +84,75 @@ public:
         leftWasDown_=leftDown;
     }
     void drawMoveGizmo() {
+        if(scene_.mouseTool()==Scene::MouseTool::BoxSelect) {
+            if(boxActive_) {const auto offset=ImGui::GetMainViewport()->Pos;auto* draw=ImGui::GetForegroundDrawList();
+                const ImVec2 low{offset.x+std::min(boxStart_.x,boxEnd_.x),offset.y+std::min(boxStart_.y,boxEnd_.y)},high{offset.x+std::max(boxStart_.x,boxEnd_.x),offset.y+std::max(boxStart_.y,boxEnd_.y)};
+                draw->AddRectFilled(low,high,IM_COL32(255,255,255,35));
+                }
+            return;
+        }
         if(!scene_.camera() || scene_.mouseTool()==Scene::MouseTool::Drag || !scene_.toolsVisible()) return;
         auto* object=scene_.selectedObject();
-        if(!object || !editable(*object) || !scalable(*object)) return;
+        if(!object || !editable(*object) || !scalable(*object)||(scene_.selectionCount()>1&&!SelectionGroup::editable(scene_))) return;
         int width=0,height=0; glfwGetWindowSize(glfwGetCurrentContext(),&width,&height);
         const float dpi=ImGui::GetStyle().FontScaleDpi;
         if(scene_.mouseTool()==Scene::MouseTool::Move) {
-            const auto shape=TranslationGizmo::layout((*scene_.camera()),targetTransform(*object,scene_.selectedNode()).position,{width,height},dpi,moveBasis(*object));
+            const auto shape=TranslationGizmo::layout((*scene_.camera()),gizmoPosition(*object),{width,height},dpi,moveBasis(*object));
             gizmo_.draw(shape,ImGui::GetMainViewport()->Pos,dpi);
         } else {
-            const auto shape=RotationScaleGizmo::layout(*scene_.camera(),targetTransform(*object,scene_.selectedNode()).position,{width,height},dpi,moveBasis(*object));
+            const auto shape=RotationScaleGizmo::layout(*scene_.camera(),gizmoPosition(*object),{width,height},dpi,moveBasis(*object));
             transformGizmo_.draw(shape,ImGui::GetMainViewport()->Pos,dpi,scene_.mouseTool()==Scene::MouseTool::Rotate);
         }
     }
 private:
+    bool boxActive_=false,boxToggle_=false,boxSingle_=false,boxAdd_=false;
+    glm::vec2 boxStart_{0},boxEnd_{0};
+    void handleBoxTool(const Input& input,int width,int height) {
+        const bool down=input.mouseDown(GLFW_MOUSE_BUTTON_LEFT);const auto mouse=input.mousePosition();const glm::vec2 point{mouse.x,mouse.y};
+        if(input.keyPressed(GLFW_KEY_ESCAPE)){boxActive_=false;return;}
+        if(down&&!leftWasDown_) {
+            boxStart_=boxEnd_=point;boxActive_=true;
+            boxSingle_=input.keyDown(GLFW_KEY_LEFT_CONTROL)||input.keyDown(GLFW_KEY_RIGHT_CONTROL);
+            boxToggle_=boxSingle_;
+            boxAdd_=!boxToggle_&&(input.keyDown(GLFW_KEY_LEFT_SHIFT)||input.keyDown(GLFW_KEY_RIGHT_SHIFT));
+        }
+        if(!boxActive_)return;
+        boxEnd_=point;
+        if(down)return;
+        boxActive_=false;std::vector<Scene::SelectionItem> hits;const bool parts=scene_.mouseOptions().selectParts;
+        if(boxSingle_||glm::length(boxEnd_-boxStart_)<3.f) {
+            auto* object=SceneObjectGizmos::pick(scene_,boxEnd_,{width,height},ImGui::GetStyle().FontScaleDpi);
+            if(object){scene_.selectObject(object);scene_.markSceneSelection();return;}
+            glm::vec3 ray;float distance=scene_.camera()->farPlane;std::size_t node=Scene::noNode;
+            if(MousePicker::MakeRay(*scene_.camera(),boxEnd_.x,boxEnd_.y,width,height,ray))object=scene_.raycastModel(scene_.camera()->position,ray,distance,&node);
+            if(object){if(!parts){object=scene_.selectionRoot(object);node=Scene::noNode;}if(object->multiSelectionDisabled()){scene_.selectHierarchyItems({{object->id(),node}});scene_.markSceneSelection();return;}hits.push_back({object->id(),node});}
+        } else hits=scene_.boxSelectItems(glm::min(boxStart_,boxEnd_),glm::max(boxStart_,boxEnd_),{width,height},parts);
+        if(boxToggle_||boxAdd_) {
+            if(hits.empty())return;
+            auto next=scene_.selectionItems();std::erase_if(next,[&](auto item){auto* object=scene_.findObject(item.id);return !object||object->multiSelectionDisabled();});
+            if(!parts){std::vector<Scene::SelectionItem> whole;for(auto item:next)if(auto* object=scene_.selectionRoot(scene_.findObject(item.id))){Scene::SelectionItem root{object->id(),Scene::noNode};if(std::find(whole.begin(),whole.end(),root)==whole.end())whole.push_back(root);}next=std::move(whole);}
+            for(auto hit:hits){auto it=std::find(next.begin(),next.end(),hit);if(it==next.end())next.push_back(hit);else if(boxToggle_)next.erase(it);}
+            scene_.selectHierarchyItems(next);
+        } else scene_.selectHierarchyItems(hits);
+        scene_.markSceneSelection();
+    }
     Object* wholeObject(Object* object) const {
         while(object&&object->parentId()){auto* parent=scene_.findObject(object->parentId());if(!parent)break;object=parent;}
         return object;
     }
-    void selectModel(glm::vec3 ray) {
-        float distance=scene_.camera()->farPlane;std::size_t part=Scene::noNode;
-        auto* object=scene_.raycastModel(scene_.camera()->position,ray,distance,&part);
-        if(!scene_.mouseOptions().selectParts)scene_.Scene::selectObject(wholeObject(object));
-        else if(part!=Scene::noNode)scene_.selectNode(object,part);
-        else scene_.Scene::selectObject(object);
+    static bool selectionModifier(const Input& input){return input.keyDown(GLFW_KEY_LEFT_SHIFT)||input.keyDown(GLFW_KEY_RIGHT_SHIFT)||input.keyDown(GLFW_KEY_LEFT_CONTROL)||input.keyDown(GLFW_KEY_RIGHT_CONTROL);}
+    void selectModel(glm::vec3 ray,const Input* input=nullptr) {
+        float distance=scene_.camera()->farPlane;std::size_t node=Scene::noNode;auto* object=scene_.raycastModel(scene_.camera()->position,ray,distance,&node);
+        if(object&&!scene_.mouseOptions().selectParts){object=wholeObject(object);node=Scene::noNode;}
+        const bool ctrl=input&&(input->keyDown(GLFW_KEY_LEFT_CONTROL)||input->keyDown(GLFW_KEY_RIGHT_CONTROL));
+        const bool shift=input&&(input->keyDown(GLFW_KEY_LEFT_SHIFT)||input->keyDown(GLFW_KEY_RIGHT_SHIFT));
+        if((ctrl||shift)&&object&&!object->multiSelectionDisabled()){
+            auto next=scene_.selectionItems();std::erase_if(next,[&](auto item){auto* current=scene_.findObject(item.id);return !current||current->multiSelectionDisabled();});
+            Scene::SelectionItem hit{object->id(),node};auto it=std::find(next.begin(),next.end(),hit);if(it==next.end())next.push_back(hit);else if(ctrl)next.erase(it);
+            scene_.selectHierarchyItems(next);
+        } else if(object)scene_.selectHierarchyItems({{object->id(),node}});
+        else if(!ctrl&&!shift)scene_.selectHierarchyItems({});
+        scene_.markSceneSelection();
     }
     bool hasChildren(const Object& object)const {for(const auto& child:scene_.objects())if(child->parentId()==object.id())return true;return false;}
     bool editable(const Object& object)const{return object.meshRenderer||object.body||object.pointLight||object.spotLight||hasChildren(object);}
@@ -130,6 +182,30 @@ private:
     std::size_t movingNode_=Scene::noNode;bool selectionParts_=false;
     MousePicker picker_;
     EditorState::SceneData moveBefore_,dragBefore_;
+    std::vector<SelectionGroup::Target> batchBefore_;
+    glm::vec3 batchPivot_{0};glm::quat batchBasis_{1,0,0,0};bool batchLocal_=false;
+    std::vector<Scene::SelectionItem> batchSelection_;
+    glm::vec3 gizmoPosition(const Object& object)const {
+        if(!batchBefore_.empty())return activeTool_==Scene::MouseTool::Move?SelectionGroup::pivot(SelectionGroup::targets(scene_)):batchPivot_;
+        return scene_.selectionCount()>1?SelectionGroup::pivot(SelectionGroup::targets(scene_)):targetTransform(object,scene_.selectedNode()).position;
+    }
+    glm::vec3 batchTranslation_{0};
+    bool beginBatch() {
+        if(scene_.selectionCount()<2)return false;
+        batchBefore_=SelectionGroup::targets(scene_);batchPivot_=SelectionGroup::pivot(batchBefore_);batchBasis_=glm::quat_cast(moveBasis(*scene_.selectedObject()));batchLocal_=scene_.mouseOptions().localSpace;batchTranslation_=glm::vec3(0);batchSelection_=scene_.selectionItems();moveBefore_=EditorState::selection(scene_);
+        for(auto id:scene_.selectedIds())if(auto* object=scene_.findObject(id)){
+            auto capture=EditorHistory::captureInteraction(scene_,*object);moveBefore_.objects.merge(capture.objects);
+            for(auto* child:scene_.descendants(id)){auto nested=EditorHistory::captureInteraction(scene_,*child);moveBefore_.objects.merge(nested.objects);}
+            beginMove(*object);
+        }
+        return true;
+    }
+    void updateBatch(glm::vec3 worldTranslation,glm::quat worldRotation,glm::vec3 factor) {
+        batchTranslation_=worldTranslation;
+        const auto translation=batchLocal_?glm::inverse(batchBasis_)*worldTranslation:worldTranslation;
+        const auto rotation=batchLocal_?glm::inverse(batchBasis_)*worldRotation*batchBasis_:worldRotation;
+        SelectionGroup::applyDelta(scene_,batchBefore_,batchPivot_,translation,rotation,factor,batchLocal_);
+    }
     void finishDrag() noexcept {
         picker_.ReleaseDrag();
         auto before=std::move(dragBefore_);dragBefore_={};
@@ -140,6 +216,13 @@ private:
     unsigned focusRevision_=0;
     void finishMove(bool cancel=false) noexcept {
         if(!movingId_) { gizmo_.reset();transformGizmo_.reset(); return; }
+        if(!batchBefore_.empty()) {
+            for(const auto& target:batchBefore_)if(auto* object=scene_.findObject(target.item.id))try{if(cancel)SelectionGroup::apply(*object,target.item.node,target.before);if(target.item.node!=Scene::noNode&&object->assembly)object->assembly->finishPartEdit(target.item.node);}catch(...){}
+            for(const auto& [id,state]:moveBefore_.objects)if(auto* object=scene_.findObject(id)){if(object->body)object->body->EndEditorMove();object->forEachCollisionBody([](RigidBody& body){body.EndEditorMove();});}
+            auto before=std::move(moveBefore_);moveBefore_={};batchBefore_.clear();batchSelection_.clear();movingId_=0;movingNode_=Scene::noNode;gizmo_.reset();transformGizmo_.reset();
+            if(!cancel)try{EditorHistory::finishInteraction(scene_,std::move(before));}catch(const std::exception& e){std::fprintf(stderr,"Batch history: %s\n",e.what());}
+            return;
+        }
         if(auto* object=scene_.findObject(movingId_); object && editable(*object)) {
             try {if(cancel){if(transformGizmo_.active())applyTarget(*object,originalTransform_,movingNode_);else move(*object,gizmo_.original());}if(object->assembly){object->assembly->sync();if(movingNode_!=Scene::noNode)object->assembly->finishPartEdit(movingNode_);}}catch(...){}
             if(object->body)object->body->EndEditorMove();object->forEachCollisionBody([](RigidBody& body){body.EndEditorMove();});
@@ -152,7 +235,7 @@ private:
     glm::mat3 moveBasis(const Object& object) const {
         if(gizmo_.active()) return gizmo_.basis();
         if(transformGizmo_.active())return transformGizmo_.basis();
-        if(scene_.mouseTool()!=Scene::MouseTool::Scale&&!scene_.mouseOptions().localSpace) return glm::mat3{1};
+        if(scene_.selectionCount()>1||(!scene_.mouseOptions().localSpace&&scene_.mouseTool()!=Scene::MouseTool::Scale))return glm::mat3{1};
         if(auto* body=targetBody(object,scene_.selectedNode())){const auto q=body->GetActor()->getGlobalPose().q;return glm::mat3_cast(glm::quat{q.w,q.x,q.y,q.z});}
         return glm::mat3_cast(glm::quat(glm::radians(targetTransform(object,scene_.selectedNode()).rotationDegrees)));
     }
@@ -164,7 +247,9 @@ private:
             auto* object=scene_.findObject(movingId_);
             if(!down||!valid||!object||!editable(*object)||scene_.selectedObject()!=object||scene_.selectedNode()!=movingNode_){finishMove();return;}
             glm::quat rotation;glm::vec3 factor;
+            if(!batchBefore_.empty()&&scene_.selectionItems()!=batchSelection_){finishMove();return;}
             if(transformGizmo_.update(m,scene_.camera()->position,ray,rotation,factor,false,dpi)) {
+                if(!batchBefore_.empty()){try{updateBatch(glm::vec3(0),rotation,factor);}catch(...){finishMove(true);}return;}
                 auto next=originalTransform_;
                 next.rotationDegrees=glm::degrees(glm::eulerAngles(glm::normalize(rotation*glm::quat(glm::radians(originalTransform_.rotationDegrees)))));
                 next.scale=activeTool_==Scene::MouseTool::Scale?glm::clamp(originalTransform_.scale*factor,glm::vec3(.001f),glm::vec3(10000)):targetTransform(*object,movingNode_).scale;
@@ -174,13 +259,13 @@ private:
             return;
         }
         auto* object=scene_.selectedObject();int handle=-1;RotationScaleGizmo::Layout shape;
-        if(object&&editable(*object)&&scalable(*object)&&valid){shape=RotationScaleGizmo::layout(*scene_.camera(),targetTransform(*object,scene_.selectedNode()).position,{width,height},dpi,moveBasis(*object));handle=transformGizmo_.hover(shape,m,dpi,scene_.mouseTool()==Scene::MouseTool::Rotate);}
+        if(object&&editable(*object)&&scalable(*object)&&valid&&(scene_.selectionCount()<2||SelectionGroup::editable(scene_))){shape=RotationScaleGizmo::layout(*scene_.camera(),gizmoPosition(*object),{width,height},dpi,moveBasis(*object));handle=transformGizmo_.hover(shape,m,dpi,scene_.mouseTool()==Scene::MouseTool::Rotate);}
         if(!down||leftWasDown_||!valid)return;
-        if(object&&editable(*object)&&scalable(*object)&&handle>=0&&transformGizmo_.begin(handle,shape,moveBasis(*object),m,scene_.camera()->position,ray,scene_.mouseTool()==Scene::MouseTool::Rotate)) {
+        if(!selectionModifier(input)&&object&&editable(*object)&&scalable(*object)&&handle>=0&&transformGizmo_.begin(handle,shape,moveBasis(*object),m,scene_.camera()->position,ray,scene_.mouseTool()==Scene::MouseTool::Rotate)) {
             movingId_=object->id();activeTool_=scene_.mouseTool();movingNode_=scene_.selectedNode();originalTransform_=targetTransform(*object,movingNode_);
-            moveBefore_=EditorHistory::captureInteraction(scene_,*object);beginMove(*object);return;
+            if(!beginBatch()){moveBefore_=EditorHistory::captureInteraction(scene_,*object);beginMove(*object);}return;
         }
-        selectModel(ray);
+        selectModel(ray,&input);
     }
     void handleMoveTool(const Input& input,bool valid,glm::vec3 ray,int width,int height) {
         const bool down=input.mouseDown(GLFW_MOUSE_BUTTON_LEFT);
@@ -190,23 +275,24 @@ private:
             auto* object=scene_.findObject(movingId_);
             if(!object || !editable(*object)||scene_.selectedObject()!=object||scene_.selectedNode()!=movingNode_) { finishMove(); return; }
             glm::vec3 position;
-            if(gizmo_.move((*scene_.camera()).position,ray,position)) move(*object,position);
+            if(!batchBefore_.empty()&&scene_.selectionItems()!=batchSelection_){finishMove();return;}
+            if(gizmo_.move((*scene_.camera()).position,ray,position)){if(!batchBefore_.empty()){try{updateBatch(position-gizmo_.original(),glm::quat(1,0,0,0),glm::vec3(1));}catch(...){finishMove(true);}}else move(*object,position);}
             return;
         }
         auto* object=scene_.selectedObject();
         const auto mouse=input.mousePosition();
         const float dpi=ImGui::GetStyle().FontScaleDpi;
         auto handle=TranslationGizmo::None;
-        if(object && editable(*object)  && valid) {
-            const auto shape=TranslationGizmo::layout((*scene_.camera()),targetTransform(*object,scene_.selectedNode()).position,{width,height},dpi,moveBasis(*object));
+        if(object&&editable(*object)&&valid&&(scene_.selectionCount()<2||SelectionGroup::editable(scene_))) {
+            const auto shape=TranslationGizmo::layout((*scene_.camera()),gizmoPosition(*object),{width,height},dpi,moveBasis(*object));
             handle=gizmo_.hover(shape,{static_cast<float>(mouse.x),static_cast<float>(mouse.y)},dpi);
         }
         if(!down || leftWasDown_ || !valid) return;
-        if(object && editable(*object) && handle!=TranslationGizmo::None &&
-           gizmo_.begin(handle,targetTransform(*object,scene_.selectedNode()).position,(*scene_.camera()).position,ray,moveBasis(*object))) {
-            movingId_=object->id();activeTool_=Scene::MouseTool::Move;movingNode_=scene_.selectedNode();moveBefore_=EditorHistory::captureInteraction(scene_,*object);beginMove(*object);return;
+        if(!selectionModifier(input)&&object&&editable(*object)&&handle!=TranslationGizmo::None&&
+           gizmo_.begin(handle,gizmoPosition(*object),(*scene_.camera()).position,ray,moveBasis(*object))) {
+            movingId_=object->id();activeTool_=Scene::MouseTool::Move;movingNode_=scene_.selectedNode();if(!beginBatch()){moveBefore_=EditorHistory::captureInteraction(scene_,*object);beginMove(*object);}return;
         }
-        selectModel(ray);
+        selectModel(ray,&input);
     }
 };
 } // namespace engine

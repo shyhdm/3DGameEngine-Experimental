@@ -31,7 +31,7 @@ public:
     }
     static Json prefab(const Prefab& p) {
         Json nodes=Json::array(),slots=Json::array();for(const auto& n:p.nodePhysics)nodes.push_back(physics(n));for(const auto& s:p.materialSlots)slots.push_back(slot(s));
-        return Json::array({p.name,p.modelName,p.templateId,int(p.model),int(p.collision),vector(p.color),vector(p.initialScale),vector(p.surface),material(p.material),p.groundSlab,p.isStatic,p.density,p.maxVertices,physics(p.physics),nodes,slots,p.parameterModel});
+        return Json::array({p.name,p.modelName,p.templateId,int(p.model),int(p.collision),vector(p.color),vector(p.initialScale),vector(p.surface),material(p.material),p.groundSlab,p.isStatic,p.density,p.maxVertices,physics(p.physics),nodes,slots,p.parameterModel,p.disableMultiSelection});
     }
     struct Body {
         std::weak_ptr<physics_detail::WorldState> world;
@@ -76,7 +76,7 @@ public:
     };
     struct Assembly {PhysicsWorld* world=nullptr;std::vector<Part> parts;};
     struct ObjectData {
-        Object::Id id=0,parentId=0;std::size_t index=0;std::string name;Transform transform;
+        Object::Id id=0,parentId=0;std::size_t index=0;std::string name;Transform transform;bool disableMultiSelection=false;
         std::optional<MeshRenderer> mesh;
         std::optional<SceneCamera> camera;
         std::optional<DirectionalLight> light;
@@ -87,7 +87,7 @@ public:
         Json key;
     };
     static ObjectData object(const Object& o,std::size_t index=0) {
-        ObjectData r;r.parentId=o.parentId_;r.id=o.id();r.index=index;r.name=o.name;r.transform=o.transform_;
+        ObjectData r;r.parentId=o.parentId_;r.id=o.id();r.index=index;r.name=o.name;r.transform=o.transform_;r.disableMultiSelection=o.disableMultiSelection_;
         Json mesh=nullptr,camera=nullptr,light=nullptr,parts=Json::array();
         if(o.meshRenderer) {
             r.mesh=*o.meshRenderer;r.mesh->animationPose.reset();const auto& m=*r.mesh;Json slots=Json::array();for(const auto& s:m.materialSlots)slots.push_back(slot(s));
@@ -107,12 +107,12 @@ public:
                 parts.push_back(Json::array({p.node,p.name,p.fixedParent,matrix(p.meshTransform),r.assembly->parts.back().rigidBody.key,hinge(joint),matrix(p.restTransform),hinge(p.restHinge)}));
             }
         }
-        r.key=Json::array({r.parentId,r.name,vector(r.transform.position),vector(r.transform.rotationDegrees),vector(r.transform.scale),mesh,camera,light,point,spot,r.rigidBody?r.rigidBody->key:Json(nullptr),parts});
+        r.key=Json::array({r.disableMultiSelection,r.parentId,r.name,vector(r.transform.position),vector(r.transform.rotationDegrees),vector(r.transform.scale),mesh,camera,light,point,spot,r.rigidBody?r.rigidBody->key:Json(nullptr),parts});
         return r;
     }
     static void restoreObject(Scene& scene,Object::Id id,const std::optional<ObjectData>& s) {
         if(!s){scene.destroyObject(id);return;}
-        auto next=std::make_unique<Object>(s->name);next->id_=id;next->parentId_=s->parentId;next->transform_=s->transform;
+        auto next=std::make_unique<Object>(s->name);next->id_=id;next->parentId_=s->parentId;next->transform_=s->transform;next->disableMultiSelection_=s->disableMultiSelection;
         auto* world=scene.editorPhysicsWorld();if(!world&&s->assembly)world=s->assembly->world;
         if(s->mesh){next->meshRenderer=std::make_unique<MeshRenderer>(*s->mesh);
             if(auto* current=scene.findObject(id);current&&current->meshRenderer&&current->meshRenderer->importedModel==s->mesh->importedModel)next->meshRenderer->animationPose=current->meshRenderer->animationPose;
@@ -141,16 +141,18 @@ public:
         }
         scene.resolveParents();restored->setSceneEnabled(true);
     }
-    struct SceneData {std::map<Object::Id,ObjectData> objects;Object::Id selected=0,activeCamera=0,activeLight=0;std::size_t node=Scene::noNode;std::pair<Object::Id,Object::Id> defaults;};
+    struct SceneData {std::vector<Scene::SelectionItem> selectionItems;std::vector<Object::Id> selectedIds;std::map<Object::Id,ObjectData> objects;Object::Id selected=0,activeCamera=0,activeLight=0;std::size_t node=Scene::noNode;std::pair<Object::Id,Object::Id> defaults;};
     static SceneData selection(Scene& scene) {
-        SceneData r;if(auto* o=scene.selectedObject())r.selected=o->id();r.node=scene.selectedNode();r.activeCamera=scene.activeCameraId_;r.activeLight=scene.activeLightId_;r.defaults=scene.editorDefaults();return r;
+        SceneData r;r.selectionItems=scene.selectionItems();r.selectedIds=scene.selectedIds();if(auto* o=scene.selectedObject())r.selected=o->id();r.node=scene.selectedNode();r.activeCamera=scene.activeCameraId_;r.activeLight=scene.activeLightId_;r.defaults=scene.editorDefaults();return r;
     }
     static SceneData scene(Scene& scene) {
-        SceneData r;if(auto* o=scene.selectedObject())r.selected=o->id();r.node=scene.selectedNode();r.activeCamera=scene.activeCameraId_;r.activeLight=scene.activeLightId_;r.defaults=scene.editorDefaults();
+        SceneData r;r.selectionItems=scene.selectionItems();r.selectedIds=scene.selectedIds();if(auto* o=scene.selectedObject())r.selected=o->id();r.node=scene.selectedNode();r.activeCamera=scene.activeCameraId_;r.activeLight=scene.activeLightId_;r.defaults=scene.editorDefaults();
         std::size_t i=0;for(const auto& o:scene.objects())r.objects.emplace(o->id(),object(*o,i++));return r;
     }
     static void restoreSelection(Scene& scene,const SceneData& s) {
-        auto* o=scene.findObject(s.selected);if(s.node==Scene::noNode)scene.selectObject(o);else scene.selectNode(o,s.node);
+        scene.selectObject(nullptr);
+        if(!s.selectionItems.empty())scene.selectHierarchyItems(s.selectionItems);else if(!s.selectedIds.empty())scene.selectHierarchyObjects(s.selectedIds,s.node);
+        else if(s.selected)scene.selectHierarchyObjects({s.selected},s.node);
         scene.activeCameraId_=s.activeCamera;scene.activeLightId_=s.activeLight;
     }
     static void restoreScene(Scene& scene,const SceneData& s) {

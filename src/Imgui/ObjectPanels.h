@@ -1,5 +1,6 @@
 #pragma once
 #include "Imgui/EditWidgets.h"
+#include "Editor/SelectionGroup.h"
 #include "Imgui/CollisionEditor.h"
 #include "Imgui/MaterialEditor.h"
 #include "Imgui/ScaleEditor.h"
@@ -19,13 +20,12 @@ public:
         const auto& io=ImGui::GetIO();
         if(io.WantTextInput||ImGui::GetActiveID()!=0||io.KeyCtrl||io.KeyShift||io.KeyAlt||io.KeySuper||
            ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopupId|ImGuiPopupFlags_AnyPopupLevel))return;
-        if(ImGui::IsKeyPressed(ImGuiKey_Delete,false))if(auto* selected=scene->selectedObject())
-            removeObject(*scene,selected->id(),scene->selectedNode());
+        if(ImGui::IsKeyPressed(ImGuiKey_Delete,false))removeSelected(*scene);
     }
     static bool drawHierarchy(Scene* scene,const std::string& sceneName) {
-        bool openProperties=false;int createKind=0;
-        Object::Id deleteId=0;
-        std::size_t deleteNode=Scene::noNode;
+        bool openProperties=false,clearSelection=false;int createKind=0;
+        Object::Id deleteId=0,clickedId=0;std::size_t clickedNode=Scene::noNode;
+        std::vector<Scene::SelectionItem> visibleObjects;
         std::size_t count=scene?scene->objectCount():0;
         if(scene)for(const auto& object:scene->objects())if(object->assembly)count+=object->assembly->parts().size();
         ImGui::TextWrapped("Scene: %s    Objects: %zu",scene?sceneName.c_str():"None",count);
@@ -33,6 +33,8 @@ public:
         ImGui::SetNextItemWidth(-FLT_MIN);
         const bool searchChanged=ImGui::InputTextWithHint("##HierarchySearch","搜索",hierarchyFilter_.InputBuf,IM_ARRAYSIZE(hierarchyFilter_.InputBuf));
         if(searchChanged)hierarchyFilter_.Build();
+        if(scene)clearSelection=ImGui::IsWindowHovered()&&!ImGui::IsAnyItemHovered()&&ImGui::GetActiveID()==0&&ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,ImVec2(ImGui::GetStyle().ItemSpacing.x,0));
         if(ImGui::BeginChild("HierarchyObjects",ImVec2(0,0))) {
             if(scene) {
                 auto* selected=scene->selectedObject();
@@ -43,7 +45,7 @@ public:
                 hierarchyScene_=scene->editorIdentity();hierarchySelectionRevision_=scene->selectionRevision();
                 hierarchySelectedId_=selectedId;hierarchySelectedNode_=node;
                 std::vector<Object::Id> revealParents;
-                const bool centerSelection=revealSelection&&!hierarchyFilter_.IsActive();
+                const bool centerSelection=revealSelection&&!hierarchyFilter_.IsActive()&&!scene->hierarchySelection();
                 if(centerSelection&&selected) {
                     if(selected->assembly&&node!=Scene::noNode)revealParents.push_back(selectedId);
                     auto parentId=selected->parentId();
@@ -60,28 +62,29 @@ public:
                 };
                 std::function<void(Object*,bool)> draw=[&](Object* object,bool ancestorMatches) {const bool parentMatches=ancestorMatches||hierarchyFilter_.PassFilter(object->name.c_str());
                     if(!parentMatches&&!matches(object))return;
-                    const bool hasChildren=std::any_of(scene->objects().begin(),scene->objects().end(),[&](const auto& child){return child->parentId()==object->id();});
+                    visibleObjects.push_back({object->id(),Scene::noNode});const bool hasChildren=std::any_of(scene->objects().begin(),scene->objects().end(),[&](const auto& child){return child->parentId()==object->id();});
                     const auto id=std::to_string(object->id());
                     ImGui::PushID(id.c_str());
                     if(object->assembly||hasChildren) {
                         const auto flags=ImGuiTreeNodeFlags_OpenOnArrow|ImGuiTreeNodeFlags_OpenOnDoubleClick|ImGuiTreeNodeFlags_SpanAvailWidth|
-                            ((selectedId==object->id()&&scene->selectedNode()==Scene::noNode)?ImGuiTreeNodeFlags_Selected:0);
+                            ((scene->isSelectionItem(object->id()))?ImGuiTreeNodeFlags_Selected:0);
                         if((searchChanged&&hierarchyFilter_.IsActive())||(centerSelection&&std::find(revealParents.begin(),revealParents.end(),object->id())!=revealParents.end()))ImGui::SetNextItemOpen(true,ImGuiCond_Always);
                         const bool open=ImGui::TreeNodeEx("Assembly",flags,"%s",object->name.c_str());
                         if(centerSelection&&selectedId==object->id()&&node==Scene::noNode)ImGui::SetScrollHereY(.5f);
-                        if(ImGui::IsItemClicked()&&!ImGui::IsItemToggledOpen())scene->selectObject(object);
-                        if(ImGui::IsItemHovered()&&ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)){scene->selectObject(object);openProperties=true;}
+                        const bool doubleClick=ImGui::IsItemHovered()&&ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
+                        if((ImGui::IsItemClicked()&&!ImGui::IsItemToggledOpen())||doubleClick){clickedId=object->id();clickedNode=Scene::noNode;openProperties=doubleClick;}
                         if(hierarchyDeleteMenu(*scene,*object,Scene::noNode,&createKind))deleteId=object->id();
                         if(open) {
                             if(object->assembly) {auto& parts=object->assembly->parts();
                             for(std::size_t j=0;j<parts.size();++j) {
                                 if(!parentMatches&&!hierarchyFilter_.PassFilter(parts[j].name.c_str()))continue;
+                                visibleObjects.push_back({object->id(),j});
                                 ImGui::PushID(static_cast<int>(j));
-                                if(hierarchyLeaf(parts[j].name.c_str(),selectedId==object->id()&&scene->selectedNode()==j)) {
-                                    scene->selectNode(object,j);openProperties=ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
+                                if(hierarchyLeaf(parts[j].name.c_str(),scene->isSelectionItem(object->id(),j))) {
+                                    clickedId=object->id();clickedNode=j;openProperties=ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
                                 }
                                 if(centerSelection&&selectedId==object->id()&&node==j)ImGui::SetScrollHereY(.5f);
-                                if(hierarchyDeleteMenu(*scene,*object,j,&createKind)){deleteId=object->id();deleteNode=j;}
+                                if(hierarchyDeleteMenu(*scene,*object,j,&createKind)){deleteId=object->id();}
                                 ImGui::PopID();
                             }
                             }
@@ -89,8 +92,8 @@ public:
                             ImGui::TreePop();
                         }
                     } else {
-                        if(hierarchyLeaf(object->name.c_str(),selectedId==object->id())) {
-                            scene->selectObject(object);openProperties=ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
+                        if(hierarchyLeaf(object->name.c_str(),scene->isSelectionItem(object->id()))) {
+                            clickedId=object->id();clickedNode=Scene::noNode;openProperties=ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
                         }
                         if(centerSelection&&selectedId==object->id()&&node==Scene::noNode)ImGui::SetScrollHereY(.5f);
                         if(hierarchyDeleteMenu(*scene,*object,Scene::noNode,&createKind))deleteId=object->id();
@@ -101,17 +104,21 @@ public:
             }
         }
         if(scene) {
+            clearSelection=clearSelection||(ImGui::IsWindowHovered()&&!ImGui::IsAnyItemHovered()&&ImGui::GetActiveID()==0&&ImGui::IsMouseClicked(ImGuiMouseButton_Left));
             ContextMenuLayout layout;
             if(ImGui::BeginPopupContextWindow("HierarchyContextMenu",ImGuiPopupFlags_MouseButtonRight|ImGuiPopupFlags_NoOpenOverItems)) {
                 ImGui::BeginDisabled(scene->manipulatingObject());
                 createKind=createMenu();
+                if(ImGui::MenuItem("删除",nullptr,false,scene->selectedObject()!=nullptr))deleteId=scene->selectedObject()->id();
                 ImGui::EndDisabled();ImGui::EndPopup();
             }
         }
-        ImGui::EndChild();
+        ImGui::EndChild();ImGui::PopStyleVar();
         // Apply after traversal so neither the object list nor assembly parts are invalidated while drawing.
+        if(scene&&clearSelection&&!scene->manipulatingObject()){scene->selectObject(nullptr);hierarchyAnchor_={};}
+        if(scene&&clickedId)selectHierarchyItems(*scene,clickedId,clickedNode,visibleObjects,ImGui::GetIO().KeyShift,ImGui::GetIO().KeyCtrl);
         if(scene&&deleteId) {
-            removeObject(*scene,deleteId,deleteNode);openProperties=false;
+            removeSelected(*scene);openProperties=false;
         }
         if(scene&&createKind) {
             auto* camera=scene->camera();const auto position=camera?camera->position+camera->forward()*3.f:glm::vec3(0,2,0);
@@ -123,6 +130,10 @@ public:
         return openProperties;
     }
     static void drawProperties(Scene* scene) {
+        if(scene&&scene->selectionCount()>1){
+            if(batchEditable(*scene))groupProperties(*scene);
+            return;
+        }
         auto* object=scene?scene->selectedObject():nullptr;
         EditorHistory::ObjectEdit edit(object);
         if(!object) ImGui::TextUnformatted("未选中对象");
@@ -137,7 +148,7 @@ public:
             ImGui::EndDisabled();
             if(detach) {
                 EditorHistory::touch(object);
-                try {scene->detachNode(*object,node);staticError_.clear();}
+                try {detachSelected(*scene);staticError_.clear();}
                 catch(const std::exception& e){staticError_=e.what();}
                 ImGui::PopItemWidth();ImGui::PopID();return;
             }
@@ -157,6 +168,109 @@ public:
     }
 
 private:
+    inline static std::uint64_t hierarchyAnchorScene_=0;
+    inline static Scene::SelectionItem hierarchyAnchor_;
+    static bool batchEditable(Scene& scene) {
+        for(auto item:scene.selectionItems())if(auto* object=scene.findObject(item.id);!object||object->multiSelectionDisabled())return false;
+        return true;
+    }
+    static bool hasSelectedChildren(Scene& scene) {
+        for(auto item:scene.selectionItems())if(item.node!=Scene::noNode||(scene.findObject(item.id)&&scene.findObject(item.id)->parentId()))return true;
+        return false;
+    }
+    static void selectHierarchyItems(Scene& scene,Object::Id id,std::size_t node,const std::vector<Scene::SelectionItem>& visible,bool shift,bool ctrl) {
+        if(!scene.findObject(id)||scene.manipulatingObject())return;
+        if(hierarchyAnchorScene_!=scene.editorIdentity()){hierarchyAnchorScene_=scene.editorIdentity();hierarchyAnchor_={};}
+        const Scene::SelectionItem item{id,node};
+        if(shift) {
+            auto first=std::find(visible.begin(),visible.end(),hierarchyAnchor_),last=std::find(visible.begin(),visible.end(),item);
+            auto next=ctrl?scene.selectionItems():std::vector<Scene::SelectionItem>{};
+            if(first!=visible.end()&&last!=visible.end()){if(first>last)std::swap(first,last);next.insert(next.end(),first,last+1);}
+            else {next.push_back(item);hierarchyAnchor_=item;}
+            std::erase(next,item);next.push_back(item);scene.selectHierarchyItems(next);
+        } else if(ctrl) {
+            auto next=scene.selectionItems();auto it=std::find(next.begin(),next.end(),item);
+            if(it==next.end())next.push_back(item);else next.erase(it);
+            scene.selectHierarchyItems(next);hierarchyAnchor_=item;
+        } else {scene.selectHierarchyItems({item});hierarchyAnchor_=item;}
+    }
+    static void selectHierarchy(Scene& scene,Object::Id id,std::size_t node,const std::vector<Object::Id>& visible,bool shift,bool ctrl) {
+        std::vector<Scene::SelectionItem> items;for(auto row:visible)items.push_back({row,Scene::noNode});selectHierarchyItems(scene,id,node,items,shift,ctrl);
+    }
+    static void multiSelectionControl(Scene* scene,Object& object) {
+        bool value=object.multiSelectionDisabled();ImGui::BeginDisabled(object.multiSelectionLocked()||(scene&&scene->selectedNode()!=Scene::noNode));
+        if(ImGui::Checkbox("禁止多选",&value)){EditorHistory::touch(&object);object.setMultiSelectionDisabled(value);if(value&&scene&&scene->selectionCount()>1)scene->selectObject(&object);}
+        ImGui::EndDisabled();
+    }
+    static void groupProperties(Scene& scene) {
+        const auto selected=SelectionGroup::objects(scene);if(selected.empty())return;
+        const bool childSelection=hasSelectedChildren(scene);
+        ImGui::Text(childSelection?"已选中 %zu 个子对象":"已选中 %zu 个对象",scene.selectionCount());
+        if(childSelection){detachControl(scene);if(!hasSelectedChildren(scene))return;}
+        bool transformControlsOpen=false;
+        ImGui::BeginDisabled(scene.manipulatingObject());
+        try {
+            bool anyStatic=false,anyDynamic=false,hasBody=false;
+            const auto include=[&](const RigidBody& body){hasBody=true;const bool value=body.GetProperties().isStatic;anyStatic|=value;anyDynamic|=!value;};
+            for(auto item:scene.selectionItems())if(auto* object=scene.findObject(item.id)) {
+                if(item.node!=Scene::noNode){if(object->assembly&&item.node<object->assembly->parts().size())include(*object->assembly->parts()[item.node].body);continue;}
+                auto objects=scene.descendants(object->id());objects.push_back(object);
+                for(auto* o:objects)if(o->body&&!(o->meshRenderer&&o->meshRenderer->groundSlab)){include(*o->body);if(o->assembly)for(const auto& part:o->assembly->parts())include(*part.body);}
+            }
+            if(hasBody) {
+                bool value=anyStatic&&!anyDynamic;if(anyStatic&&anyDynamic)ImGui::PushItemFlag(ImGuiItemFlags_MixedValue,true);
+                const bool changed=ImGui::Checkbox("静态",&value);if(anyStatic&&anyDynamic)ImGui::PopItemFlag();
+                if(changed)SelectionGroup::setStatic(scene,value);
+            }
+            ImGui::BeginDisabled(childSelection);transformControlsOpen=true;
+            const auto axes=SelectionGroup::basis(scene);const auto center=SelectionGroup::center(selected);
+            auto position=glm::inverse(axes)*center;const auto oldPosition=position;
+            if(editVector("位置",position))SelectionGroup::transform(scene,position-oldPosition,glm::quat(1,0,0,0),glm::vec3(1));
+            const auto initial=selected.back()->transform();auto rotation=initial.rotationDegrees;
+            if(editVector("旋转（度）",rotation,.5f)) {
+                const auto delta=scene.mouseOptions().localSpace?glm::quat(glm::radians(rotation-initial.rotationDegrees)):glm::quat(glm::radians(rotation))*glm::inverse(glm::quat(glm::radians(initial.rotationDegrees)));
+                SelectionGroup::transform(scene,glm::vec3(0),(scene.mouseOptions().localSpace?delta:glm::inverse(axes)*delta*axes),glm::vec3(1));
+            }
+            auto scale=initial.scale;
+            if(ScaleEditor::draw("缩放",scale,false,false))SelectionGroup::transform(scene,glm::vec3(0),glm::quat(1,0,0,0),glm::max(scale,glm::vec3(.001f))/glm::max(initial.scale,glm::vec3(.001f)));
+            ImGui::EndDisabled();transformControlsOpen=false;staticError_.clear();
+        }catch(const std::exception& e){if(transformControlsOpen)ImGui::EndDisabled();staticError_=e.what();}
+        ImGui::EndDisabled();if(!staticError_.empty())ImGui::TextWrapped("%s",staticError_.c_str());
+    }
+    static void detachControl(Scene& scene) {
+        ImGui::BeginDisabled(scene.manipulatingObject());const bool detach=ImGui::Button("脱离父对象");ImGui::EndDisabled();
+        if(detach)detachSelected(scene);
+    }
+    static void detachSelected(Scene& scene) {
+        if(scene.manipulatingObject())return;
+        const auto items=scene.selectionItems();std::vector<Object::Id> detached;
+        std::vector<std::pair<Object::Id,std::size_t>> parts;
+        for(auto item:items)if(auto* object=scene.findObject(item.id)){
+            EditorHistory::touch(object);
+            if(item.node!=Scene::noNode&&object->assembly&&item.node<object->assembly->parts().size())parts.emplace_back(item.id,object->assembly->parts()[item.node].node);
+        }
+        try {
+            for(auto item:items)if(item.node==Scene::noNode)if(auto* object=scene.findObject(item.id)){scene.detachObject(*object);detached.push_back(object->id());}
+            for(auto [id,node]:parts)if(auto* object=scene.findObject(id);object&&object->assembly){
+                const auto& nodes=object->assembly->parts();for(std::size_t i=0;i<nodes.size();++i)if(nodes[i].node==node){detached.push_back(scene.detachNode(*object,i).id());break;}
+            }
+            scene.selectHierarchyObjects(detached);staticError_.clear();
+        }catch(const std::exception& e){staticError_=e.what();}
+    }
+    static void removeSelected(Scene& scene) {
+        if(scene.manipulatingObject())return;
+        if(scene.selectionCount()<2){if(auto* object=scene.selectedObject())removeObject(scene,object->id(),scene.selectedNode());return;}
+        const auto items=scene.selectionItems();std::vector<Object::Id> whole;
+        std::vector<std::pair<Object::Id,std::size_t>> parts;
+        for(auto item:items)if(auto* object=scene.findObject(item.id)){
+            EditorHistory::touch(object);
+            if(item.node==Scene::noNode){whole.push_back(item.id);for(auto* child:scene.descendants(item.id))EditorHistory::touch(child);}
+            else if(object->assembly&&item.node<object->assembly->parts().size())parts.emplace_back(item.id,object->assembly->parts()[item.node].node);
+        }
+        for(auto id:whole)removeObject(scene,id,Scene::noNode);
+        for(auto [id,node]:parts)if(auto* object=scene.findObject(id);object&&object->assembly){const auto& nodes=object->assembly->parts();for(std::size_t i=0;i<nodes.size();++i)if(nodes[i].node==node){removeObject(scene,id,i);break;}}
+        scene.selectHierarchyItems({});
+    }
     static void removeObject(Scene& scene,Object::Id id,std::size_t node) {
         try {
             if(auto* object=scene.findObject(id)) {
@@ -217,13 +331,12 @@ private:
         ContextMenuLayout layout;
         if(ImGui::BeginPopup("ObjectContextMenu")) {
             const bool busy=scene.manipulatingObject();
-            if(!busy) {
-                if(node==Scene::noNode)scene.selectObject(&object);
-                else scene.selectNode(&object,node);
+            if(!busy&&!(scene.selectionCount()>1&&scene.isSelected(object.id()))){
+                if(scene.selectedObject()!=&object||scene.selectedNode()!=node){scene.selectObject(nullptr);scene.selectHierarchyObjects({object.id()},node);hierarchyAnchorScene_=scene.editorIdentity();hierarchyAnchor_={object.id(),node};}
             }
             ImGui::BeginDisabled(busy);
             if(createKind)*createKind=createMenu();
-            remove=ImGui::MenuItem("删除");
+            remove=ImGui::MenuItem("删除",nullptr,false,scene.selectedObject()!=nullptr);
             ImGui::EndDisabled();
             ImGui::EndPopup();
         }
@@ -237,6 +350,7 @@ private:
             const bool child=object->assembly&&node<object->assembly->parts().size();
             bool value=child?object->assembly->parts()[node].body->GetProperties().isStatic:object->body->GetProperties().isStatic;
             readOnlyText("类型",!child&&object->assembly?"预制件组":(value?"静态刚体":"动态刚体"));
+            multiSelectionControl(scene,*object);
             ImGui::BeginDisabled(object->meshRenderer&&object->meshRenderer->groundSlab);
             if(EditWidgets::Checkbox("静态",&value)) {
                 try {
@@ -353,6 +467,8 @@ private:
         EditWidgets::InputText("名称",&object.name);
         readOnlyText("ID",id.c_str());
         animationControls(object);
+        if(object.parentId())detachControl(*scene);
+        if(!object.body)multiSelectionControl(scene,object);
         if(object.body) {
             staticControl(scene,&object);
             bodyProperties(*object.body,true,object.assembly!=nullptr,&object,scene->manipulatingObject()&&scene->mouseTool()==Scene::MouseTool::Scale);

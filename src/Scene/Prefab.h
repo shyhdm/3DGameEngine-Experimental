@@ -23,7 +23,7 @@ struct Prefab {
     glm::vec3 initialScale{1};
     glm::vec2 surface{.25f,32};
     MaterialSettings material;
-    bool groundSlab=false,isStatic=false;
+    bool groundSlab=false,isStatic=false,disableMultiSelection=false;
     float density=PhysicsDefaults::density;
     physx::PxU16 maxVertices=64;
     std::shared_ptr<const ModelData> imported;
@@ -104,6 +104,7 @@ struct Prefab {
         }
         Object object(world,desc,model,color,name);
         object.meshRenderer->groundSlab=groundSlab; object.meshRenderer->importedModel=imported;
+        object.setMultiSelectionDisabled(disableMultiSelection);
         object.meshRenderer->modelLabel=modelName; object.meshRenderer->surface=surface; object.meshRenderer->material=material;
         if(imported&&!imported->parts.empty()) {
             object.meshRenderer->materialSlots=materialSlots;
@@ -221,7 +222,7 @@ private:
             if(shape>=std::size(shapes)) throw std::runtime_error("Invalid collision shape.");
             out<<"  { templateId="<<quote(p.templateId)<<", name="<<quote(p.name)<<", model="<<quote(p.modelName)<<", collision="<<quote(shapes[shape])
                <<", density="<<p.density<<", static="<<(p.isStatic?"true":"false")<<", groundSlab="<<(p.groundSlab?"true":"false")
-               <<", scale={"<<p.initialScale.x<<","<<p.initialScale.y<<","<<p.initialScale.z<<"}"
+               <<", disableMultiSelection="<<((p.groundSlab||p.disableMultiSelection)?"true":"false")<<", scale={"<<p.initialScale.x<<","<<p.initialScale.y<<","<<p.initialScale.z<<"}"
                <<", material="<<quote(p.material.id)
                <<", texture="<<quote(utf8Path(p.material.texture))<<", normalTexture="<<quote(utf8Path(p.material.normalTexture))
                <<", metallicTexture="<<quote(utf8Path(p.material.metallicTexture))<<", roughnessTexture="<<quote(utf8Path(p.material.roughnessTexture))
@@ -338,6 +339,7 @@ private:
                 if(std::floor(limit)!=limit) throw std::runtime_error("maxVertices must be an integer.");
                 entry.maxVertices=static_cast<physx::PxU16>(limit);
                 entry.isStatic=boolean(L,"static",false);
+                entry.disableMultiSelection=boolean(L,"disableMultiSelection",false);
                 entry.groundSlab=boolean(L,"groundSlab",boolean(L,"checkerGround",false));
                 if(entry.groundSlab && (entry.model!=ModelType::Plane || entry.collision!=BodyShape::Box))
                     throw std::runtime_error("groundSlab requires Plane model and Box collision.");

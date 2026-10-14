@@ -18,7 +18,9 @@ public:
             icon(Scene::MouseTool::Move,"移动工具",dpi);
             ImGui::SameLine();icon(Scene::MouseTool::Rotate,"旋转工具",dpi);
             ImGui::SameLine();icon(Scene::MouseTool::Scale,"缩放工具",dpi);
+            icon(Scene::MouseTool::BoxSelect,"框选工具",dpi);
             ImGui::PushItemWidth(105*dpi);
+
             int scope=options_.selectParts?1:0;
             if(ImGui::Combo("选取",&scope,"整体\0部件\0"))options_.selectParts=scope==1;
             if(ImGui::IsItemHovered())ImGui::SetTooltip(selected_==Scene::MouseTool::Drag?"整体对动态根刚体施力；部件对命中的动态刚体施力。静态整体不能物理拖拽。":"整体选取对象组；部件选取命中的模型节点或子对象。");
@@ -29,7 +31,7 @@ public:
                 if(ImGui::IsItemHovered()) ImGui::SetTooltip("抑制拖拽振荡；实际阻尼按物体质量缩放");
                 ImGui::DragFloat("拉力上限",&options_.dragForceLimit,1.0f,0,10000,"%.1f",ImGuiSliderFlags_AlwaysClamp);
                 if(ImGui::IsItemHovered()) ImGui::SetTooltip("每个轴的驱动力上限系数；实际力上限为该值乘以物体质量");
-            } else if(selected_!=Scene::MouseTool::Scale) {
+            } else {
                 int space=options_.localSpace?1:0;
                 if(ImGui::Combo("坐标系",&space,"全局\0局部\0")) options_.localSpace=space==1;
             }
@@ -50,7 +52,14 @@ private:
         auto* draw=ImGui::GetWindowDrawList();
         const auto pt=[p,dpi](float x,float y){ return ImVec2(p.x+x*dpi,p.y+y*dpi); };
         const auto color=ImGui::GetColorU32(ImGuiCol_Text);
-        if(tool==Scene::MouseTool::Drag) {
+        if(tool==Scene::MouseTool::BoxSelect) {
+            const auto white=IM_COL32(255,255,255,255);
+            const auto background=ImGui::GetColorU32(tool==selected_?ImGuiCol_ButtonActive:ImGui::IsItemHovered()?ImGuiCol_ButtonHovered:ImGuiCol_Button);
+            draw->AddRect(pt(7.5f,6.5f),pt(23.5f,21.5f),white,.8f*dpi,0,1.f*dpi);
+            const ImVec2 cursor[]={pt(18,13.5f),pt(27.6f,21.9f),pt(23,21.9f),pt(25.6f,27.1f),pt(23.8f,28),pt(21.2f,22.8f),pt(18,26)};
+            draw->AddPolyline(cursor,IM_ARRAYSIZE(cursor),background,ImDrawFlags_Closed,3.f*dpi);
+            draw->AddConcavePolyFilled(cursor,IM_ARRAYSIZE(cursor),white);
+        } else if(tool==Scene::MouseTool::Drag) {
             // Hand outline, drawn without a font icon or texture dependency.
             const ImVec2 hand[]={pt(12,25),pt(7,17),pt(8,15),pt(12,18),pt(12,8),pt(15,7),pt(16,16),
                 pt(16,5),pt(19,5),pt(20,16),pt(20,7),pt(23,8),pt(23,17),pt(24,11),pt(27,12),pt(27,22),pt(23,27),pt(14,27)};

@@ -32,6 +32,9 @@ public:
         result.rotationDegrees=glm::degrees(glm::eulerAngles(glm::normalize(glm::quat_cast(basis))));return result;
     }
     [[nodiscard]] Id parentId() const noexcept {return parentId_;}
+    bool multiSelectionLocked()const noexcept{return parentId_||camera||light||pointLight||spotLight||!meshRenderer||meshRenderer->groundSlab;}
+    bool multiSelectionDisabled()const noexcept{return camera||light||pointLight||spotLight||!meshRenderer||meshRenderer->groundSlab||disableMultiSelection_;}
+    void setMultiSelectionDisabled(bool value)noexcept{if(!multiSelectionLocked())disableMultiSelection_=value;}
     [[nodiscard]] Transform transform() const {
         if(parent_)return fromMatrix(matrix());
         auto value=transform_;
@@ -91,6 +94,7 @@ private:
     inline static Id nextId_=0;
     Id id_=++nextId_;
     Transform transform_;
+    bool disableMultiSelection_=false;
     Id parentId_=0;
     Object* parent_=nullptr;
     std::vector<std::unique_ptr<Object>> pendingChildren_;

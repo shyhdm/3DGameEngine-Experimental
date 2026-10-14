@@ -310,14 +310,21 @@ public:
     }
 private:
     void drawSelectionOutline(int width,int height,const Object* preview) {
-        const auto* object=preview?preview:scene_.selectedObject();
-        if(!object||!object->meshRenderer)return;
-        const auto node=preview?Scene::noNode:scene_.selectedModelNode();
         std::vector<std::pair<const Mesh*,glm::mat4>> meshes;
-        visitMeshes(*object,[&](const Mesh& mesh,const glm::mat4& matrix,const ImportedPart* part){
-            if(node==Scene::noNode||!part||part->node==node)meshes.emplace_back(&mesh,matrix);
-        },true,false);
-        DrawCalls::Scope scope(DrawCalls::Stage::Outline,preview?"Placement":"Selection",object->name,object->meshRenderer->modelLabel,object->id());
+        for(const auto& owned:scene_.objects()) {
+            const auto* object=owned.get();bool selected=preview?object==preview:scene_.isSelected(object->id());
+            if(!preview)for(auto* parent=scene_.findObject(object->parentId());!selected&&parent;parent=scene_.findObject(parent->parentId()))selected=scene_.isSelectionItem(parent->id());
+            if(!selected||!object->meshRenderer)continue;
+            const bool whole=preview||scene_.isSelectionItem(object->id())||!scene_.isSelected(object->id());
+            visitMeshes(*object,[&](const Mesh& mesh,const glm::mat4& matrix,const ImportedPart* part){
+                bool included=whole;
+                if(!included&&part&&object->assembly)for(auto item:scene_.selectionItems())if(item.id==object->id()&&item.node<object->assembly->parts().size()&&object->assembly->parts()[item.node].node==part->node){included=true;break;}
+                if(included)meshes.emplace_back(&mesh,matrix);
+            },true,false);
+        }
+        if(preview&&preview->meshRenderer)visitMeshes(*preview,[&](const Mesh& mesh,const glm::mat4& matrix,const ImportedPart*){meshes.emplace_back(&mesh,matrix);},true,false);
+        if(meshes.empty())return;
+        DrawCalls::Scope scope(DrawCalls::Stage::Outline,preview?"Placement":"Selection","Selected objects","",0);
         outline_.DrawGroup(meshes,*scene_.camera(),width,height);
     }
     static std::shared_ptr<Shader> acquireLighting(const std::shared_ptr<SceneRenderResources>& resources,const std::filesystem::path& path) {

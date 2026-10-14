@@ -13,7 +13,8 @@ class Object;
 class Scene {
     friend class EditorState;
 public:
-    enum class MouseTool { Drag,Move,Rotate,Scale };
+    enum class MouseTool { Drag,Move,Rotate,Scale,BoxSelect };
+    struct SelectionItem {Object::Id id=0;std::size_t node=static_cast<std::size_t>(-1);bool operator==(const SelectionItem&)const=default;};
     struct MouseOptions {
         bool localSpace=false;
         bool selectParts=false;
@@ -28,13 +29,17 @@ public:
     virtual std::pair<Object::Id,Object::Id> editorDefaults() const noexcept {return {};}
     virtual void restoreEditorDefaults(std::pair<Object::Id,Object::Id>) noexcept {}
     std::uint64_t editorIdentity() const noexcept {return editorIdentity_;}
-    void setMouseTool(MouseTool tool,bool visible) noexcept { mouseTool_=tool; toolsVisible_=visible; }
+    void setMouseTool(MouseTool tool,bool visible) noexcept { const bool enteringBox=tool==MouseTool::BoxSelect&&mouseTool_!=tool;mouseTool_=tool; toolsVisible_=visible;if(enteringBox)selectObjects(selectedIds_); }
     MouseTool mouseTool() const noexcept { return mouseTool_; }
     bool toolsVisible() const noexcept { return toolsVisible_; }
     void setShowIcons(bool visible) noexcept { showIcons_=visible; }
     bool showIcons() const noexcept { return showIcons_; }
     // 查询可见模型的三角形表面，不使用物理碰撞代理。
     virtual Object* raycastModel(glm::vec3,glm::vec3,float&,std::size_t* part=nullptr) { if(part)*part=noNode;return nullptr; }
+    virtual std::vector<Object*> boxSelect(glm::vec2,glm::vec2,glm::vec2){return {};}
+    virtual std::vector<SelectionItem> boxSelectItems(glm::vec2 low,glm::vec2 high,glm::vec2 size,bool) {
+        std::vector<SelectionItem> items;for(auto* object:boxSelect(low,high,size))items.push_back({object->id(),noNode});return items;
+    }
     virtual bool raycastSurface(glm::vec3 origin,glm::vec3 direction,float& distance) { return false; }
     virtual std::string volumetricFogStatus()const{return {};}
     // Main-view submitted object triangles; excludes editor and auxiliary passes.
@@ -101,7 +106,58 @@ public:
     [[nodiscard]] virtual Object* objectAt(std::size_t index) noexcept { return index<objects_.size()?objects_[index].get():nullptr; }
     [[nodiscard]] virtual Object* selectedObject() noexcept { return findObject(selectedId_); }
     std::uint64_t selectionRevision()const noexcept{return selectionRevision_;}
-    virtual void selectObject(Object* object) noexcept { ++selectionRevision_;selectedId_=object&&findObject(object->id())==object?object->id():0; selectedNode_=noNode; }
+    virtual void selectObject(Object* object) noexcept { if(mouseTool_==MouseTool::BoxSelect&&object&&object->meshRenderer)object=selectionRoot(object);hierarchySelection_=true;++selectionRevision_;selectedId_=object&&findObject(object->id())==object?object->id():0; selectedNode_=noNode; selectedIds_.clear();selectionItems_.clear();if(selectedId_){selectedIds_.push_back(selectedId_);selectionItems_.push_back({selectedId_,noNode});} }
+    const std::vector<Object::Id>& selectedIds()const noexcept{return selectedIds_;}
+    const std::vector<SelectionItem>& selectionItems()const noexcept{return selectionItems_;}
+    std::size_t selectionCount()const noexcept{return selectionItems_.size();}
+    bool hierarchySelection()const noexcept{return hierarchySelection_;}
+    void markSceneSelection()noexcept{hierarchySelection_=false;}
+    bool isSelectionItem(Object::Id id,std::size_t node=noNode)const noexcept{return std::find(selectionItems_.begin(),selectionItems_.end(),SelectionItem{id,node})!=selectionItems_.end();}
+    bool isSelected(Object::Id id)const noexcept{return std::find(selectedIds_.begin(),selectedIds_.end(),id)!=selectedIds_.end();}
+    Object* selectionRoot(Object* object) noexcept {
+        for(std::size_t n=0;object&&object->parentId()&&n<objectCount();++n){auto* p=findObject(object->parentId());if(!p)break;object=p;}
+        return object;
+    }
+    bool boxSelectable(Object* object) {
+        return object&&!object->multiSelectionDisabled();
+    }
+    void selectObjects(const std::vector<Object::Id>& ids) {
+        std::vector<Object::Id> valid;
+        for(auto id:ids)if(auto* source=findObject(id);boxSelectable(source))if(auto* o=selectionRoot(source);boxSelectable(o)&&std::find(valid.begin(),valid.end(),o->id())==valid.end())valid.push_back(o->id());
+        if(valid.empty()&&ids.size()==1)if(auto* object=findObject(ids.front());object&&!boxSelectable(object))valid.push_back(object->id());
+        hierarchySelection_=false;++selectionRevision_;selectedIds_=std::move(valid);selectedId_=selectedIds_.empty()?0:selectedIds_.back();selectedNode_=noNode;
+        selectionItems_.clear();for(auto id:selectedIds_)selectionItems_.push_back({id,noNode});
+    }
+    void selectHierarchyItems(const std::vector<SelectionItem>& items) {
+        std::vector<SelectionItem> valid;
+        for(auto item:items)if(auto* object=findObject(item.id);object&&(item.node==noNode||(object->assembly&&item.node<object->assembly->parts().size()))&&std::find(valid.begin(),valid.end(),item)==valid.end())valid.push_back(item);
+        for(std::size_t depth=0;valid.size()>1&&depth<objectCount();++depth) {
+            bool children=false,mixed=false;
+            for(auto item:valid){const auto* object=findObject(item.id);const auto owner=item.node!=noNode?item.id:object->parentId();
+                if(owner)children=true;else mixed=true;
+            }
+            if(!children||!mixed)break;
+            std::vector<SelectionItem> promoted;
+            for(auto item:valid){const auto* object=findObject(item.id);if(item.node!=noNode)item.node=noNode;else if(object->parentId())item.id=object->parentId();
+                if(std::find(promoted.begin(),promoted.end(),item)==promoted.end())promoted.push_back(item);
+            }
+            valid=std::move(promoted);
+        }
+        hierarchySelection_=true;++selectionRevision_;selectionItems_=std::move(valid);selectedIds_.clear();
+        for(auto item:selectionItems_)if(std::find(selectedIds_.begin(),selectedIds_.end(),item.id)==selectedIds_.end())selectedIds_.push_back(item.id);
+        selectedId_=selectionItems_.empty()?0:selectionItems_.back().id;selectedNode_=selectionItems_.empty()?noNode:selectionItems_.back().node;
+    }
+    void selectHierarchyObjects(const std::vector<Object::Id>& ids,std::size_t node=noNode) {
+        std::vector<SelectionItem> items;for(auto id:ids)items.push_back({id,ids.size()==1?node:noNode});selectHierarchyItems(items);
+    }
+    void toggleObjects(const std::vector<Object::Id>& ids) {
+        std::vector<Object::Id> next,seen;
+        for(auto id:selectedIds_)if(boxSelectable(findObject(id)))next.push_back(id);
+        for(auto id:ids)if(auto* source=findObject(id);boxSelectable(source))if(auto* o=selectionRoot(source);boxSelectable(o)&&std::find(seen.begin(),seen.end(),o->id())==seen.end()) {
+            seen.push_back(o->id());auto it=std::find(next.begin(),next.end(),o->id());if(it==next.end())next.push_back(o->id());else next.erase(it);
+        }
+        selectObjects(next);
+    }
     static constexpr std::size_t noNode=static_cast<std::size_t>(-1);
     std::size_t selectedNode() const noexcept {return selectedNode_;}
     std::size_t selectedModelNode() noexcept {
@@ -111,14 +167,14 @@ public:
     }
     void selectNode(Object* object,std::size_t node) noexcept {
         selectObject(object);
-        if(object&&selectedId_==object->id()&&object->assembly&&node<object->assembly->parts().size())selectedNode_=node;
+        if(mouseTool_!=MouseTool::BoxSelect&&object&&selectedId_==object->id()&&object->assembly&&node<object->assembly->parts().size())selectedNode_=node;if(selectedNode_!=noNode&&!selectionItems_.empty())selectionItems_.back().node=selectedNode_;
     }
     void selectActor(const physx::PxRigidActor* actor) noexcept {
         Scene::selectObject(nullptr);
         for(const auto& item:objects_)if(item->ownsActor(actor)) {
             Scene::selectObject(item.get());
             if(item->assembly)for(std::size_t i=0;i<item->assembly->parts().size();++i)
-                if(item->assembly->parts()[i].body->GetActor()==actor){selectedNode_=i;break;}
+                if(item->assembly->parts()[i].body->GetActor()==actor){selectedNode_=i;selectionItems_.back().node=i;break;}
             break;
         }
     }
@@ -130,6 +186,11 @@ public:
         return nullptr;
     }
     virtual Object* spawnPrefab(std::string_view,glm::vec3,float,bool=true) { return nullptr; }
+    void detachObject(Object& object) {
+        if(manipulatingObject())throw std::logic_error("Finish the active tool operation before detaching.");
+        if(findObject(object.id())!=&object||!object.parentId())return;
+        const auto world=object.transform();object.parentId_=0;object.parent_=nullptr;object.setTransform(world);resolveParents();
+    }
     Object& detachNode(Object& parent,std::size_t index) {
         if(manipulatingObject())throw std::logic_error("Finish the active tool operation before detaching.");
         if(findObject(parent.id())!=&parent||!parent.assembly||index>=parent.assembly->parts().size()||
@@ -188,7 +249,7 @@ public:
         for(auto child:children)destroyObject(child);
         const auto it=std::find_if(objects_.begin(),objects_.end(),[id](const auto& object){return object->id()==id;});
         if(it==objects_.end())return false;
-        if(selectedId_==id)selectedId_=0;
+        std::erase_if(selectionItems_,[&](auto item){return item.id==id;});std::erase(selectedIds_,id);if(selectedId_==id){selectedId_=selectionItems_.empty()?0:selectionItems_.back().id;selectedNode_=selectionItems_.empty()?noNode:selectionItems_.back().node;}++selectionRevision_;
         if(activeCameraId_==id)activeCameraId_=0;
         if(activeLightId_==id)activeLightId_=0;
         objects_.erase(it);return true;
@@ -206,6 +267,8 @@ protected:
     std::vector<std::unique_ptr<Object>> objects_;
     std::uint64_t selectionRevision_=0;
     Object::Id selectedId_=0;
+    std::vector<Object::Id> selectedIds_;
+    std::vector<SelectionItem> selectionItems_;bool hierarchySelection_=false;
 private:
     inline static std::uint64_t nextEditorIdentity_=0;
     const std::uint64_t editorIdentity_=++nextEditorIdentity_;
