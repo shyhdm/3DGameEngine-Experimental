@@ -1,5 +1,6 @@
 #include "Core/Application.h"
 #include "Scene/StandardScene.h"
+#include "Scripting/LuaGameConfig.h"
 
 #include <exception>
 #include <iostream>
@@ -21,18 +22,17 @@ int main() {
         }
 #endif
         // Development scripts take precedence over packaged scripts.
-        auto scripts=std::filesystem::path(ENGINE_ASSET_DIR)/"Scripts"/"Scene";
-        if(!std::filesystem::exists(scripts/"Default.lua"))scripts=assets/"Scripts"/"Scene";
+        auto scripts=std::filesystem::path(ENGINE_ASSET_DIR)/"Scripts";
+        if(!std::filesystem::exists(scripts/"Game.lua"))scripts=assets/"Scripts";
+        const auto game=engine::LuaGameConfig::load(scripts/"Game.lua");
         const auto shader=engine::ShaderAssets::lighting(assets/"Shaders");
         const auto renderResources=app.scenes().renderResources();
-        for(const auto& entry:std::filesystem::directory_iterator(scripts)) {
-            if(!entry.is_regular_file()||entry.path().extension()!=".lua")continue;
-            const auto utf8=entry.path().stem().u8string();const std::string name(utf8.begin(),utf8.end());
-            app.scenes().registerScene(name,[shader,renderResources,script=entry.path()] {
+        for(const auto& entry:game.scenes) {
+            app.scenes().registerScene(entry.name,[shader,renderResources,script=entry.script] {
                 return std::make_unique<engine::StandardScene>(shader,script,true,renderResources);
             });
         }
-        app.scenes().requestSwitch("Default");
+        app.scenes().requestSwitch(game.startup);
         return app.run();
     } catch (const std::exception& error) {
 #ifdef _WIN32

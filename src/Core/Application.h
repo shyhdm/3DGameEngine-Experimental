@@ -170,7 +170,7 @@ private:
     void updateSceneCamera(Scene& scene,float deltaTime) {
         SceneCamera* camera=scene.camera();
         if (camera!=activeCamera_) { releaseActiveCamera(); activeCamera_=camera; }
-        if (camera) camera->update(input_,deltaTime,imgui_.capturesMouse()||scene.manipulatingObject(),imgui_.capturesKeyboard()||scene.manipulatingObject(),!debugPanel_.physicsSettings().middleLaunch,[&scene,camera] {
+        if (camera) camera->update(input_,deltaTime,imgui_.capturesMouse()||scene.manipulatingObject(),imgui_.capturesKeyboard(),!debugPanel_.physicsSettings().middleLaunch,[&scene,camera] {
             float distance=camera->farPlane;
             return scene.raycastSurface(camera->position,camera->forward(),distance)?distance:0.f;
         });
