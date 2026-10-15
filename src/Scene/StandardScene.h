@@ -46,6 +46,11 @@ public:
         settings.launchSpeed=valid(settings.launchSpeed,settings_.launchSpeed,0,100);
         settings.launchSize=valid(settings.launchSize,settings_.launchSize,.1f,10);
         settings.launchMass=valid(settings.launchMass,settings_.launchMass,.01f,10000);
+        if(settings.error==launchError_)settings.error.clear();
+        launchError_=launcher_.error();if(!launchError_.empty())settings.error=launchError_;
+        settings.softIterations=std::clamp(settings.softIterations,4u,16u);settings.softResolution=std::clamp(settings.softResolution,4u,12u);
+        if(settings.softIterations!=settings_.softIterations||settings.softSelfCollision!=settings_.softSelfCollision||settings.softResolution!=settings_.softResolution)
+            for(const auto& object:objects_)if(object->softBody)object->softBody->SetSimulationSettings(settings.softIterations,settings.softSelfCollision);
         settings_=settings;
     }
     Object* raycastModel(glm::vec3 origin,glm::vec3 direction,float& distance,std::size_t* part=nullptr) override {
@@ -102,12 +107,25 @@ public:
         if(!paused())script_.update(dt);
         for(const auto& object:objects_)if(object->assembly)object->assembly->sync();
         for(const auto& object:objects_)object->forEachCollisionBody([](RigidBody& body){body.pollCollision();});
-        physics_->Update(paused()?0.f:dt);
+        if(paused()!=physicsPaused_) {
+            interaction_.releasePhysicsDrag();
+            for(const auto& object:objects_)if(object->softBody)object->softBody->StopDrag();
+            physics_->ClearAccumulator();physicsPaused_=paused();
+        }
+        const bool hasSoft=physics_->GetScene().getNbDeformableVolumes()!=0;
+        physics_->Update(paused()?0.f:dt,[this](float step){
+            for(const auto& object:objects_)if(object->softBody&&object->softBody->IsDragging())object->softBody->UpdateDrag(step);
+        },hasSoft);
+        for(const auto& object:objects_)if(object->softBody)object->softBody->PrepareFrame();
         placement_.update(*physics_);
         std::vector<Object::Id> invalid;
         for(const auto& object:objects_)if(object->body){
             const auto p=object->body->GetPosition();
             if(!std::isfinite(p.x)||!std::isfinite(p.y)||!std::isfinite(p.z))invalid.push_back(object->id());
+        }
+        for(const auto& object:objects_)if(object->softBody){
+            const auto p=object->softBody->GetPosition();
+            if(!std::isfinite(p.x)||!std::isfinite(p.y)||!std::isfinite(p.z)||p.y < -30||glm::dot(p,p)>10000)invalid.push_back(object->id());
         }
         for(auto id:invalid)destroyObject(id);
     }
@@ -116,6 +134,24 @@ public:
     }
     void selectObject(Object* object) noexcept override {
         interaction_.clear();Scene::selectObject(object);
+    }
+    Object* spawnSoftBody(ModelType type,glm::vec3 position,glm::vec3 velocity,float scale,float mass) override {
+        auto object=std::make_unique<Object>(std::string("Soft ")+Object::ModelName(type));
+        object->meshRenderer=std::make_unique<MeshRenderer>();object->meshRenderer->model=type;
+        switch(type) {
+        case ModelType::Box: object->meshRenderer->color={.75f,.18f,.10f};object->meshRenderer->surface={.25f,32};break;
+        case ModelType::Plane: object->meshRenderer->color={.55f,.60f,.65f};object->meshRenderer->surface={.05f,8};break;
+        case ModelType::Sphere: object->meshRenderer->color={.12f,.35f,.85f};object->meshRenderer->surface={.65f,96};break;
+        case ModelType::Cylinder: object->meshRenderer->color={.16f,.60f,.28f};object->meshRenderer->surface={.20f,24};break;
+        case ModelType::Cone: object->meshRenderer->color={.85f,.55f,.12f};object->meshRenderer->surface={.15f,16};break;
+        case ModelType::Capsule: object->meshRenderer->color={.55f,.22f,.75f};object->meshRenderer->surface={.45f,64};break;
+        case ModelType::Torus: object->meshRenderer->color={.12f,.65f,.65f};object->meshRenderer->surface={.50f,64};break;
+        case ModelType::TriangularPrism: object->meshRenderer->color={.75f,.18f,.10f};object->meshRenderer->surface={.25f,32};break;
+        default: throw std::invalid_argument("Unknown soft model material.");
+        }
+        object->softBody=std::make_shared<SoftBody>(*physics_,type,position,velocity,scale,mass,settings_.softResolution);
+        object->softBody->SetSimulationSettings(settings_.softIterations,settings_.softSelfCollision);
+        return &addObject(std::move(object));
     }
     Object* spawnPrefab(std::string_view name,glm::vec3 position,float size,bool collision=true) override {
         const auto* prefab=Prefab::find(name);if(!prefab)return nullptr;
@@ -158,6 +194,8 @@ private:
     PrefabPlacement placement_;
     PhysicsSettings settings_;
     PhysicsLauncher launcher_;
+    bool physicsPaused_=false;
+    std::string launchError_;
     std::filesystem::path scriptPath_;
     LuaScript script_{*this};
     Object::Id defaultCamera_=0,defaultLight_=0;
@@ -174,7 +212,7 @@ private:
         onExit();
         // 只保留两个默认对象；脚本额外创建的相机和灯光也随内容一起清理。
         std::erase_if(objects_,[this](const auto& object){
-            return object->body||(object->id()!=defaultCamera_&&object->id()!=defaultLight_);
+            return object->body||object->softBody||(object->id()!=defaultCamera_&&object->id()!=defaultLight_);
         });
     }
 };

@@ -63,7 +63,7 @@ public:
         Bindings restore(native);
         instances_.prepare(mesh,batch,command.firstInstance);
         shader.use(); setDrawUniforms(shader,true,glm::mat4{1},viewProjection,style);
-        shader.setBool("instanceColors",bool(batch.colors_));
+        shader.setBool("instanceColors",bool(batch.colors_));if(mesh.gpuDeformed())mesh.bindSkin(shader);
         if (!native) {
             instances_.drawInstanced(mesh,command.firstElement,static_cast<GLsizei>(command.elementCount),
                 static_cast<GLsizei>(command.instanceCount));

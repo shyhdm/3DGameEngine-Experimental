@@ -1,6 +1,6 @@
 #pragma once
 #include "Scene/Prefab.h"
-#include "Physics/PhysicsDebugRenderer.h"
+#include "Physics/DebugTools/PhysicsDebugRenderer.h"
 #include <optional>
 namespace engine {
 // Isolated, non-simulating CPU world: use exactly the same cooked shapes as an instance.

@@ -31,7 +31,7 @@ public:
         Bindings restore;
         prepare(mesh,batch,0);
         shader.use(); setDrawUniforms(shader,true,glm::mat4{1},viewProjection,style);
-        shader.setBool("instanceColors",bool(batch.colors_));
+        shader.setBool("instanceColors",bool(batch.colors_));if(mesh.gpuDeformed())mesh.bindSkin(shader);
         drawInstanced(mesh,0,elementCount(mesh),static_cast<GLsizei>(batch.count_));
     }
     void DrawMeshInstanced(const Mesh& mesh,Material& material,GpuDrawBatch& batch,
@@ -69,7 +69,8 @@ private:
         gl::BindBuffer(gl::ArrayBuffer,mesh.vbo_);
         gl::BindBuffer(gl::ElementArrayBuffer,mesh.ebo_);
         const GLsizei stride=sizeof(Vertex);
-        gl::EnableVertexAttribArray(0); gl::VertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,stride,reinterpret_cast<void*>(offsetof(Vertex,position)));
+        gl::EnableVertexAttribArray(0); if(mesh.gpuDeformed()){gl::BindBuffer(gl::ArrayBuffer,mesh.gpuPositionBuffer_);gl::VertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,4*sizeof(float),nullptr);gl::BindBuffer(gl::ArrayBuffer,mesh.vbo_);}
+        else gl::VertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,stride,reinterpret_cast<void*>(offsetof(Vertex,position)));
         gl::EnableVertexAttribArray(1); gl::VertexAttribPointer(1,3,GL_FLOAT,GL_FALSE,stride,reinterpret_cast<void*>(offsetof(Vertex,normal)));
         gl::EnableVertexAttribArray(2); gl::VertexAttribPointer(2,2,GL_FLOAT,GL_FALSE,stride,reinterpret_cast<void*>(offsetof(Vertex,texCoord)));
         gl::EnableVertexAttribArray(10);gl::VertexAttribPointer(10,2,GL_FLOAT,GL_FALSE,stride,reinterpret_cast<void*>(offsetof(Vertex,texCoord1)));

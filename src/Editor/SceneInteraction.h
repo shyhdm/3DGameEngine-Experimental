@@ -5,16 +5,18 @@
 #include "Editor/SceneObjectGizmos.h"
 #include "Tools/TranslationGizmo.h"
 #include "Tools/RotationScaleGizmo.h"
-#include "Physics/MousePicker.h"
+#include "Physics/DebugTools/MousePicker.h"
 namespace engine {
 class SceneInteraction final {
 public:
     explicit SceneInteraction(Scene& scene):scene_(scene){}
-    bool active() const noexcept { return boxActive_||gizmo_.active()||transformGizmo_.active()||picker_.IsDragging(); }
+    bool active() const noexcept { return boxActive_||gizmo_.active()||transformGizmo_.active()||picker_.IsDragging()||softDrag_!=0; }
+    void releasePhysicsDrag() noexcept { finishDrag(); }
     void clear() noexcept {boxActive_=false;finishMove();finishDrag();picker_.Clear();leftWasDown_=true;}
     void forget(const Object& object) noexcept {
         if(movingId_==object.id()||moveBefore_.objects.contains(object.id())||object.camera)finishMove();
         if(dragBefore_.objects.contains(object.id()))finishDrag();
+        if(softDrag_==object.id())finishDrag();
         if(object.body)picker_.Forget(object.body->GetActor());
         if(object.assembly)for(const auto& part:object.assembly->parts())picker_.Forget(part.body->GetActor());
     }
@@ -69,6 +71,19 @@ public:
         }
         if(!leftDown || !valid) finishDrag();
         if(leftDown && !leftWasDown_ && valid) {
+            // Source selection: a physical hit limits the ray, then test soft surfaces.
+            float softDistance=100.0f;
+            physx::PxRaycastBuffer physicalHit;
+            const auto origin=scene_.camera()->position;
+            if(physics.GetScene().raycast({origin.x,origin.y,origin.z},{direction.x,direction.y,direction.z},softDistance,physicalHit)&&physicalHit.hasBlock)
+                softDistance=physicalHit.block.distance;
+            Object* hitObject=nullptr;
+            for(const auto& object:scene_.objects())if(object->softBody&&object->softBody->Raycast(origin,direction,softDistance))hitObject=object.get();
+            if(hitObject&&hitObject->softBody){
+                scene_.selectObject(hitObject);scene_.markSceneSelection();
+                if(!scene_.paused()){dragBefore_=EditorHistory::captureInteraction(scene_,*hitObject);hitObject->softBody->BeginDrag(scene_.camera()->position,direction,softDistance);softDrag_=hitObject->id();}
+                leftWasDown_=leftDown;return;
+            }
             picker_.Begin(physics,(*scene_.camera()).position,direction,[&](const physx::PxRaycastHit& hit)->physx::PxRigidDynamic* {
                 if(options.selectParts)return hit.actor->is<physx::PxRigidDynamic>();
                 scene_.selectActor(hit.actor);auto* object=wholeObject(scene_.selectedObject());
@@ -80,6 +95,7 @@ public:
             if(picker_.IsDragging())if(auto* object=scene_.selectedObject())dragBefore_=EditorHistory::captureInteraction(scene_,*object);
             if(scene_.paused()) finishDrag();
         }
+        if(leftDown&&valid&&softDrag_)if(auto* object=scene_.findObject(softDrag_);object&&object->softBody)object->softBody->MoveDrag(scene_.camera()->position,direction);
         if(leftDown && valid) picker_.Move((*scene_.camera()).position,direction);
         leftWasDown_=leftDown;
     }
@@ -207,11 +223,14 @@ private:
         SelectionGroup::applyDelta(scene_,batchBefore_,batchPivot_,translation,rotation,factor,batchLocal_);
     }
     void finishDrag() noexcept {
+        if(softDrag_)if(auto* object=scene_.findObject(softDrag_);object&&object->softBody)object->softBody->StopDrag();
+        softDrag_=0;
         picker_.ReleaseDrag();
         auto before=std::move(dragBefore_);dragBefore_={};
         try{EditorHistory::finishInteraction(scene_,std::move(before));}
         catch(const std::exception& e){std::fprintf(stderr,"Drag history: %s\n",e.what());}
     }
+    Object::Id softDrag_=0;
     bool leftWasDown_=false,wasPaused_=false;
     unsigned focusRevision_=0;
     void finishMove(bool cancel=false) noexcept {

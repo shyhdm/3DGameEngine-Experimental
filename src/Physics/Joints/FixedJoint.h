@@ -1,5 +1,5 @@
 #pragma once
-#include "Physics/RigidBody.h"
+#include "Physics/RigidBody/RigidBody.h"
 #include <extensions/PxD6Joint.h>
 namespace engine {
 // Lock the current relative pose. Both actors must outlive this constraint.

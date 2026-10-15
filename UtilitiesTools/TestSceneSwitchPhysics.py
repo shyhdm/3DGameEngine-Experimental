@@ -2,7 +2,7 @@ from pathlib import Path
 import subprocess
 repo=Path(__file__).resolve().parent.parent;out=repo/'out/scene-switch-tests';out.mkdir(parents=True,exist_ok=True)
 code=r'''
-#include "Physics/PhysicsWorld.h"
+#include "Physics/PhysicsWorld/PhysicsWorld.h"
 #include <iostream>
 using namespace engine;
 int main()try{

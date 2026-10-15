@@ -74,7 +74,7 @@ public:
         shader.setBool("indexedTransforms",false);
         for(std::size_t i=0;i<meshes.size();++i) {
             const auto& [mesh,model]=meshes[i];
-            if(batched&&!mesh->skinned()){if(i==maskBatch.first())maskBatch.draw(shader);continue;}
+            if(batched&&!mesh->skinned()&&!mesh->gpuDeformed()){if(i==maskBatch.first())maskBatch.draw(shader);continue;}
             shader.setMatrix4("mvp",vp*model);mesh->bindSkin(shader);mesh->draw();
         }
 

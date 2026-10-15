@@ -20,7 +20,7 @@
 #include "Rendering/Effects/CausticEffect.h"
 #include "Rendering/Effects/SubsurfaceEffect.h"
 #include "Rendering/Effects/ScatterThickness.h"
-#include "Physics/PhysicsDebugRenderer.h"
+#include "Physics/DebugTools/PhysicsDebugRenderer.h"
 
 namespace engine {
 class SceneRenderer final {
@@ -38,11 +38,13 @@ public:
     std::uint64_t triangleCount()const{return renderedTriangles_;}
     Shader& shader() noexcept { return shader_; }
     const Mesh& objectMesh(const Object& object) {
+        if(object.softBody)return object.softBody->GetMesh();
         if(object.meshRenderer->groundSlab) return plane_;
         if(object.meshRenderer->importedModel) return models_.Get(object.meshRenderer->importedModel);
         return object.meshRenderer->model==ModelType::Box?cube_:models_.Get(object.meshRenderer->model);
     }
     template<class Visitor> void visitMeshes(const Object& object,Visitor&& visitor,bool geometryOnly=false,bool preserveCull=true) {
+        if(object.softBody){visitor(object.softBody->GetMesh(),glm::mat4(1),static_cast<const ImportedPart*>(nullptr));return;}
         if(object.assembly)object.assembly->sync();
         const auto data=object.meshRenderer->importedModel;
         if(data&&!data->parts.empty()) {
@@ -184,6 +186,10 @@ public:
         const glm::vec3 up=std::abs(direction[1])>0.99f?glm::vec3{0,0,1}:glm::vec3{0,1,0};
         const auto lightSpace=glm::orthoRH_NO(-18.0f,18.0f,-18.0f,18.0f,1.0f,100.0f)*glm::lookAtRH(eye,glm::vec3{0},up);
         const DrawStyle cubeStyle{{1,1},0.4f,48.0f};
+        std::vector<const Object*> softObjects;
+        for(const auto& object:scene_.objects())if(object->softBody&&object->meshRenderer)softObjects.push_back(object.get());
+        if(preview&&preview->softBody&&preview->meshRenderer)softObjects.push_back(preview);
+        instanceBatches_.prepareSoftBodies(softObjects);
         material_.set("lightSpaceMatrix",lightSpace);shadowMaterial_.set("lightSpaceMatrix",lightSpace);shadowMaterial_.set("radialShadow",false);
         material_.set("cameraPosition",cameraPosition);
         const auto punctualLights=scenePunctualLights(scene_);setPunctualLights(material_,punctualLights);
@@ -193,7 +199,15 @@ public:
             auto [fixed,moving]=shadowStates(preview);
             const bool fixedChanged=!shadowValid_||fixed!=staticShadowState_;
             const bool hasMoving=!moving.draws.empty();
-            if(hasMoving) {
+            // An empty static set needs only the normal depth clear, not a
+            // full-resolution copy of an empty cached shadow map.
+            const bool redrawStatic=fixed.draws.empty();
+            if(hasMoving&&redrawStatic) {
+                if(fixedChanged||!shadowValid_||moving!=dynamicShadowState_||moving.animated||!hadDynamicShadow_||staticShadowValid_) {
+                    auto target=shadow_.bind();drawBodies(glm::mat4(1),"Shadow",cubeStyle,preview);
+                }
+                staticShadowValid_=false;
+            } else if(hasMoving) {
                 if(!staticShadow_)staticShadow_=std::make_unique<ShadowMap>();
                 if(fixedChanged||!staticShadowValid_) {
                     auto target=staticShadow_->bind();drawBodies(glm::mat4(1),"Shadow",cubeStyle,preview,ShadowSubset::Static);
@@ -305,11 +319,16 @@ public:
         }
         if(hdr)bloom_.finish(settings.bloom,settings.lensFlare,flareSun,glm::min(radiance*8.f*std::exp2(settings.lighting().exposureEV),glm::vec3(512)));
         material_.set("hdrOutput",false);
-        if(scene_.wireframe()) {DrawCalls::Scope debugScope(DrawCalls::Stage::Physics,"Collision","World","CollisionLines");physicsDebug_.Draw(physics,viewProjection);}
+        if(scene_.wireframe()) {
+            DrawCalls::Scope debugScope(DrawCalls::Stage::Physics,"Collision","World","CollisionLines");physicsDebug_.Draw(physics,viewProjection);
+            std::vector<SoftBody*> bodies;for(const auto& object:scene_.objects())if(object->softBody)bodies.push_back(object->softBody.get());
+            SoftBody::SyncBatch(bodies);for(auto* body:bodies)physicsDebug_.DrawSoft(body->GetMesh(),viewProjection);
+        }
         drawSelectionOutline(width,height,preview);staticBatches_.endFrame();
     }
 private:
     void drawSelectionOutline(int width,int height,const Object* preview) {
+        if(!preview&&scene_.selectedIds().empty())return;
         std::vector<std::pair<const Mesh*,glm::mat4>> meshes;
         for(const auto& owned:scene_.objects()) {
             const auto* object=owned.get();bool selected=preview?object==preview:scene_.isSelected(object->id());
@@ -372,6 +391,8 @@ private:
     std::vector<TransparentDraw> transparentDraws_,scatterDraws_;
     void drawTransparent(const glm::mat4& viewProjection,int width,int height) {
         if(transparentDraws_.empty())return;std::stable_sort(transparentDraws_.begin(),transparentDraws_.end(),[](const auto& a,const auto& b){return a.depth>b.depth;});TransparentState restore;
+        std::vector<SoftBody*> soft;for(const auto& draw:transparentDraws_)if(draw.object->softBody)soft.push_back(draw.object->softBody.get());
+        std::sort(soft.begin(),soft.end());soft.erase(std::unique(soft.begin(),soft.end()),soft.end());SoftBody::SyncBatch(soft);
         for(const auto& draw:transparentDraws_){const auto& settings=*draw.settings;if(usesPbr()&&!settings.unlit&&settings.transmission>0)transmissionBuffer_.capture(material_,viewProjection,width,height);restore.apply(settings);materialTextures_.apply(material_,settings,draw.color,usesPbr());if(usesPbr()&&!settings.unlit&&settings.transmission>0)material_.set("thicknessScale",std::max({glm::length(glm::vec3(draw.matrix[0])),glm::length(glm::vec3(draw.matrix[1])),glm::length(glm::vec3(draw.matrix[2]))}));
             DrawCalls::Scope scope(DrawCalls::Stage::Scene,settings.alphaMode==2?"Transparent":"Transmission",draw.object->name,draw.meshName,draw.object->id());const auto cull=glIsEnabled(GL_CULL_FACE);if(settings.doubleSided)glDisable(GL_CULL_FACE);glFrontFace(glm::determinant(glm::mat3(draw.matrix))<0?GL_CW:GL_CCW);graphics_.DrawMesh(*draw.mesh,material_,draw.matrix,viewProjection,"Lit",draw.style);if(cull)glEnable(GL_CULL_FACE);
         }glFrontFace(GL_CCW);
@@ -391,7 +412,7 @@ private:
     PhysicsDebugRenderer physicsDebug_;
     enum class ShadowSubset {All,Static,Dynamic};
     bool dynamicShadow(const Object& object,const Mesh& mesh,const ImportedPart* part)const {
-        if(mesh.skinned())return true;
+        if(object.softBody||mesh.skinned())return true;
         if(part&&object.meshRenderer->importedModel->animation) {
             const auto i=static_cast<std::size_t>(part-object.meshRenderer->importedModel->parts.data());
             if(object.meshRenderer->pose()->animatedParts[i])return true;

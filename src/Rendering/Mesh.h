@@ -10,6 +10,7 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
+#include <functional>
 
 namespace engine {
 namespace detail { class DrawSupport; class MeshRenderer; class InstancedRenderer; class IndirectRenderer; class DynamicBatchRenderer; }
@@ -59,21 +60,52 @@ public:
             gl::GenBuffers(1,&replacement.ebo_); gl::BindBuffer(gl::ElementArrayBuffer,replacement.ebo_);
             gl::BufferData(gl::ElementArrayBuffer,static_cast<std::ptrdiff_t>(indices.size_bytes()),indices.data(),gl::StaticDraw);
         }
-        const GLsizei stride=sizeof(Vertex);
-        gl::EnableVertexAttribArray(0);
-        gl::VertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,stride,reinterpret_cast<void*>(offsetof(Vertex,position)));
-        gl::EnableVertexAttribArray(1);
-        gl::VertexAttribPointer(1,3,GL_FLOAT,GL_FALSE,stride,reinterpret_cast<void*>(offsetof(Vertex,normal)));
-        gl::EnableVertexAttribArray(2);
-        gl::VertexAttribPointer(2,2,GL_FLOAT,GL_FALSE,stride,reinterpret_cast<void*>(offsetof(Vertex,texCoord)));
-        gl::EnableVertexAttribArray(10);gl::VertexAttribPointer(10,2,GL_FLOAT,GL_FALSE,stride,reinterpret_cast<void*>(offsetof(Vertex,texCoord1)));
-        gl::EnableVertexAttribArray(11);gl::VertexAttribPointer(11,2,GL_FLOAT,GL_FALSE,stride,reinterpret_cast<void*>(offsetof(Vertex,texCoord2)));
-        gl::EnableVertexAttribArray(12);gl::VertexAttribPointer(12,4,GL_FLOAT,GL_FALSE,stride,reinterpret_cast<void*>(offsetof(Vertex,color)));
-        gl::EnableVertexAttribArray(13);gl::VertexAttribPointer(13,4,GL_FLOAT,GL_FALSE,stride,reinterpret_cast<void*>(offsetof(Vertex,tangent)));
-        gl::EnableVertexAttribArray(14);gl::VertexAttribPointer(14,4,GL_FLOAT,GL_FALSE,stride,reinterpret_cast<void*>(offsetof(Vertex,joints)));
-        gl::EnableVertexAttribArray(15);gl::VertexAttribPointer(15,4,GL_FLOAT,GL_FALSE,stride,reinterpret_cast<void*>(offsetof(Vertex,weights)));
+        bindVertexAttributes();
         gl::BindVertexArray(static_cast<GLuint>(oldVao)); gl::BindBuffer(gl::ArrayBuffer,static_cast<GLuint>(oldBuffer));
         swap(replacement);
+    }
+    // Keep topology/VAO stable while updating CPU geometry, bounds and ray caches.
+    void updateVertices(std::span<const Vertex> vertices) {
+        if(vertices.size()!=vertices_.size())throw std::invalid_argument("Dynamic mesh topology changed.");
+        glm::vec3 low(std::numeric_limits<float>::max()),high(-std::numeric_limits<float>::max());
+        for(const auto& v:vertices){low=glm::min(low,v.position);high=glm::max(high,v.position);}
+        vertices_.assign(vertices.begin(),vertices.end());center_=(low+high)*.5f;halfSize_=(high-low)*.5f;
+        extent_=std::max({high.x-low.x,high.y-low.y,high.z-low.z});geometryRevision_=++nextGeometryRevision_;
+        GLint previous=0;glGetIntegerv(gl::ArrayBufferBinding,&previous);gl::BindBuffer(gl::ArrayBuffer,vbo_);
+        gl::BufferSubData(gl::ArrayBuffer,0,static_cast<std::ptrdiff_t>(vertices.size_bytes()),vertices.data());gl::BindBuffer(gl::ArrayBuffer,previous);
+    }
+    void setGpuPositions(GLuint buffer,const std::array<GLuint,3>& textures){
+        gpuPositionBuffer_=buffer;softTextures_=textures;GLint vao=0,previous=0;
+        glGetIntegerv(gl::VertexArrayBinding,&vao);glGetIntegerv(gl::ArrayBufferBinding,&previous);
+        gl::BindVertexArray(vao_);gl::BindBuffer(gl::ArrayBuffer,buffer);gl::VertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,4*sizeof(float),nullptr);
+        gl::BindVertexArray(vao);gl::BindBuffer(gl::ArrayBuffer,previous);
+    }
+    // Render-only index view. The source owns all vertex/soft buffers and must
+    // outlive this view; only its VAO and subset index buffer are allocated here.
+    void setGpuIndexView(const Mesh& source,std::span<const std::uint32_t> indices){
+        if(!source.gpuDeformed()||indices.empty()||indices.size()%3||indices.size()>static_cast<std::size_t>(std::numeric_limits<GLsizei>::max()))throw std::invalid_argument("Invalid soft GPU index view.");
+        for(auto index:indices)if(index>=static_cast<std::uint32_t>(source.vertexCount_))throw std::out_of_range("Soft view index exceeds shared storage.");
+        Mesh replacement;replacement.indices_.assign(indices.begin(),indices.end());
+        replacement.vertexCount_=source.vertexCount_;replacement.indexCount_=static_cast<GLsizei>(indices.size());
+        replacement.center_=source.center_;replacement.halfSize_=source.halfSize_;replacement.extent_=source.extent_;
+        replacement.geometryRevision_=++nextGeometryRevision_;
+        GLint vao=0,buffer=0;glGetIntegerv(gl::VertexArrayBinding,&vao);glGetIntegerv(gl::ArrayBufferBinding,&buffer);
+        gl::GenVertexArrays(1,&replacement.vao_);gl::BindVertexArray(replacement.vao_);
+        gl::BindBuffer(gl::ArrayBuffer,source.vbo_);bindVertexAttributes();
+        gl::GenBuffers(1,&replacement.ebo_);gl::BindBuffer(gl::ElementArrayBuffer,replacement.ebo_);
+        gl::BufferData(gl::ElementArrayBuffer,static_cast<std::ptrdiff_t>(indices.size_bytes()),indices.data(),gl::StaticDraw);
+        gl::BindVertexArray(vao);gl::BindBuffer(gl::ArrayBuffer,buffer);
+        replacement.setGpuPositions(source.gpuPositionBuffer_,source.softTextures_);swap(replacement);
+    }
+    bool gpuDeformed()const noexcept{return gpuPositionBuffer_!=0;}
+    void setGeometryRefresh(std::function<void()> cpu,std::function<void()> gpu){cpuRefresh_=std::move(cpu);gpuRefresh_=std::move(gpu);}
+    void refreshCpuGeometry()const{if(cpuRefresh_)cpuRefresh_();}
+    void updateCpuVertices(std::span<const Vertex> vertices){
+        if(vertices.size()!=vertices_.size())throw std::invalid_argument("Soft mesh topology changed.");
+        vertices_.assign(vertices.begin(),vertices.end());
+    }
+    void markGpuGeometry(glm::vec3 low,glm::vec3 high){
+        center_=(low+high)*.5f;halfSize_=(high-low)*.5f;extent_=std::max({high.x-low.x,high.y-low.y,high.z-low.z});geometryRevision_=++nextGeometryRevision_;
     }
     void setJointPalette(std::span<const glm::mat4> matrices,std::uint64_t revision) {
         if(poseRevision_==revision)return;poseRevision_=revision;palette_.assign(matrices.begin(),matrices.end());
@@ -85,6 +117,13 @@ public:
         gl::ActiveTexture(gl::Texture0+29);GLint texture=0;glGetIntegerv(0x8C2C,&texture);glBindTexture(0x8C2A,jointTexture_);gl::TexBuffer(0x8C2A,0x8814,jointBuffer_);glBindTexture(0x8C2A,texture);gl::ActiveTexture(active);
     }
     void bindSkin(Shader& shader)const {
+        if(gpuRefresh_)gpuRefresh_();shader.setBool("softGpu",gpuDeformed());
+        if(gpuDeformed()){
+            GLint active=0;glGetIntegerv(0x84E0,&active);
+            const char* names[]={"softPositions","softRanges","softFaces"};
+            for(int i=0;i<3;++i){gl::ActiveTexture(gl::Texture0+32+i);glBindTexture(0x8C2A,softTextures_[i]);gl::BindSampler(32+i,0);shader.setInt(names[i],32+i);}
+            gl::ActiveTexture(active);
+        }
         shader.setBool("skinned",!palette_.empty());if(palette_.empty())return;
         GLint active=0;glGetIntegerv(0x84E0,&active);gl::ActiveTexture(gl::Texture0+29);glBindTexture(0x8C2A,jointTexture_);gl::BindSampler(29,0);gl::ActiveTexture(active);shader.setInt("jointMatrices",29);
     }
@@ -100,7 +139,7 @@ public:
     }
     [[nodiscard]] GLsizei vertexCount() const noexcept { return vertexCount_; }
     [[nodiscard]] GLsizei indexCount() const noexcept { return indexCount_; }
-    std::span<const Vertex> vertices() const noexcept { return vertices_; }
+    std::span<const Vertex> vertices() const { refreshCpuGeometry();return vertices_; }
     std::span<const std::uint32_t> indices() const noexcept { return indices_; }
     glm::vec3 center()const noexcept{return center_;}
     std::pair<glm::vec3,glm::vec3> worldBounds(const glm::mat4& matrix)const {
@@ -147,6 +186,7 @@ public:
                 if(a>b)std::swap(a,b);nearDistance=std::max(nearDistance,a);farDistance=std::min(farDistance,b);if(nearDistance>farDistance)return false;
             }
         }
+        refreshCpuGeometry();
         if(palette_.empty())return raycastTriangles(vertices_,indices_,model,origin,ray,distance,normal);
         auto posed=vertices_;for(auto& v:posed){glm::mat4 skin{0};for(int j=0;j<4;++j)if(v.weights[j]>0)skin+=palette_.at(static_cast<std::size_t>(v.joints[j]))*v.weights[j];v.position=glm::vec3(skin*glm::vec4(v.position,1));}
         return raycastTriangles(posed,indices_,model,origin,ray,distance,normal);
@@ -205,6 +245,8 @@ private:
     friend class detail::InstancedRenderer;
     friend class detail::IndirectRenderer;
     friend class detail::DynamicBatchRenderer;
+    GLuint gpuPositionBuffer_=0;std::array<GLuint,3> softTextures_{};
+    std::function<void()> cpuRefresh_,gpuRefresh_;
     GLuint vao_=0,vbo_=0,ebo_=0,jointBuffer_=0,jointTexture_=0;glm::vec3 center_{0},halfSize_{0};float extent_=0;
     inline static std::uint64_t nextGeometryRevision_=0;std::uint64_t geometryRevision_=0;
     std::vector<glm::mat4> palette_;std::uint64_t poseRevision_=std::numeric_limits<std::uint64_t>::max();
@@ -242,15 +284,31 @@ private:
     GLsizei vertexCount_=0,indexCount_=0;
     std::vector<Vertex> vertices_;
     std::vector<std::uint32_t> indices_;
+    static void bindVertexAttributes(){
+        const GLsizei stride=sizeof(Vertex);
+        gl::EnableVertexAttribArray(0);
+        gl::VertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,stride,reinterpret_cast<void*>(offsetof(Vertex,position)));
+        gl::EnableVertexAttribArray(1);
+        gl::VertexAttribPointer(1,3,GL_FLOAT,GL_FALSE,stride,reinterpret_cast<void*>(offsetof(Vertex,normal)));
+        gl::EnableVertexAttribArray(2);
+        gl::VertexAttribPointer(2,2,GL_FLOAT,GL_FALSE,stride,reinterpret_cast<void*>(offsetof(Vertex,texCoord)));
+        gl::EnableVertexAttribArray(10);gl::VertexAttribPointer(10,2,GL_FLOAT,GL_FALSE,stride,reinterpret_cast<void*>(offsetof(Vertex,texCoord1)));
+        gl::EnableVertexAttribArray(11);gl::VertexAttribPointer(11,2,GL_FLOAT,GL_FALSE,stride,reinterpret_cast<void*>(offsetof(Vertex,texCoord2)));
+        gl::EnableVertexAttribArray(12);gl::VertexAttribPointer(12,4,GL_FLOAT,GL_FALSE,stride,reinterpret_cast<void*>(offsetof(Vertex,color)));
+        gl::EnableVertexAttribArray(13);gl::VertexAttribPointer(13,4,GL_FLOAT,GL_FALSE,stride,reinterpret_cast<void*>(offsetof(Vertex,tangent)));
+        gl::EnableVertexAttribArray(14);gl::VertexAttribPointer(14,4,GL_FLOAT,GL_FALSE,stride,reinterpret_cast<void*>(offsetof(Vertex,joints)));
+        gl::EnableVertexAttribArray(15);gl::VertexAttribPointer(15,4,GL_FLOAT,GL_FALSE,stride,reinterpret_cast<void*>(offsetof(Vertex,weights)));
+    }
     void release() noexcept {
         if(jointBuffer_)gl::DeleteBuffers(1,&jointBuffer_);if(jointTexture_)glDeleteTextures(1,&jointTexture_);jointBuffer_=jointTexture_=0;palette_.clear();
         if (ebo_) gl::DeleteBuffers(1,&ebo_);
         if (vbo_) gl::DeleteBuffers(1,&vbo_);
         if (vao_) gl::DeleteVertexArrays(1,&vao_);
         vao_=vbo_=ebo_=0; vertexCount_=indexCount_=0;
-        vertices_.clear(); indices_.clear();boneBounds_.clear();skinBoundsValid_=false;
+        vertices_.clear(); indices_.clear();boneBounds_.clear();skinBoundsValid_=false;cpuRefresh_={};gpuRefresh_={};gpuPositionBuffer_=0;softTextures_={};
     }
     void swap(Mesh& other) noexcept {
+        std::swap(gpuPositionBuffer_,other.gpuPositionBuffer_);softTextures_.swap(other.softTextures_);cpuRefresh_.swap(other.cpuRefresh_);gpuRefresh_.swap(other.gpuRefresh_);
         std::swap(vao_,other.vao_); std::swap(vbo_,other.vbo_); std::swap(ebo_,other.ebo_);std::swap(center_,other.center_);std::swap(halfSize_,other.halfSize_);std::swap(geometryRevision_,other.geometryRevision_);std::swap(extent_,other.extent_);
         std::swap(vertexCount_,other.vertexCount_); std::swap(indexCount_,other.indexCount_);
         boneBounds_.swap(other.boneBounds_);std::swap(skinCenter_,other.skinCenter_);std::swap(skinHalf_,other.skinHalf_);std::swap(skinBoundsValid_,other.skinBoundsValid_);vertices_.swap(other.vertices_); indices_.swap(other.indices_);palette_.swap(other.palette_);std::swap(poseRevision_,other.poseRevision_);std::swap(jointBuffer_,other.jointBuffer_);std::swap(jointTexture_,other.jointTexture_);

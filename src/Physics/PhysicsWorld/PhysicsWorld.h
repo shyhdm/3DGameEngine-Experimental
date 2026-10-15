@@ -1,11 +1,16 @@
 #pragma once
 #include <chrono>
-#include "Physics/PhysicsDefaults.h"
-#include "Physics/CollisionLibrary.h"
+#include <functional>
+#include "Physics/PhysicsWorld/PhysicsDefaults.h"
+#include "Physics/RigidBody/CollisionLibrary.h"
+#include "Physics/SoftBody/SoftMeshLibrary.h"
 #include <PxPhysicsAPI.h>
+#include <extensions/PxDefaultCpuDispatcher.h>
 #include <gpu/PxGpu.h>
 #include <cudamanager/PxCudaContextManager.h>
+#include <cudamanager/PxCudaContext.h>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <condition_variable>
 #include <cstdio>
@@ -21,10 +26,10 @@
 namespace engine {
 struct PhysicsSettings {
     bool collisionGrid=false,useGpu=true,middleLaunch=false;
-    // Reserved for future soft-body support; rigid bodies do not use these values.
+    // Global settings shared by every scene; resolution applies to new soft bodies.
     unsigned softIterations=8,softResolution=4;
     bool softSelfCollision=false;
-    int projectile=0;
+    int projectile=0,projectileType=0; // Object model and rigid/soft type.
     float launchSpeed=20.0f,launchSize=1.0f,launchMass=10.0f;
     std::string error;
 };
@@ -72,43 +77,6 @@ struct Context {
     }
 };
 
-// Core DLLs only: no dependency on a Release-only PhysXExtensions static library.
-class Dispatcher final : public physx::PxCpuDispatcher {
-public:
-    Dispatcher() {
-        try { for(unsigned i=0;i<2;++i) workers_.emplace_back([this] { Run(); }); }
-        catch(...) { Stop(); throw; }
-    }
-    ~Dispatcher() override { Stop(); }
-    void submitTask(physx::PxBaseTask& task) override {
-        { std::lock_guard lock(mutex_); tasks_.push_back(&task); }
-        ready_.notify_one();
-    }
-    uint32_t getWorkerCount() const override { return static_cast<uint32_t>(workers_.size()); }
-private:
-    std::mutex mutex_;
-    std::condition_variable ready_;
-    std::deque<physx::PxBaseTask*> tasks_;
-    std::vector<std::thread> workers_;
-    bool stopping_=false;
-    void Stop() noexcept {
-        { std::lock_guard lock(mutex_); stopping_=true; }
-        ready_.notify_all();
-        for(auto& worker:workers_) if(worker.joinable()) worker.join();
-    }
-    void Run() {
-        for(;;) {
-            physx::PxBaseTask* task;
-            {
-                std::unique_lock lock(mutex_);
-                ready_.wait(lock,[this] { return stopping_ || !tasks_.empty(); });
-                if(tasks_.empty()) return;
-                task=tasks_.front(); tasks_.pop_front();
-            }
-            task->run(); task->release();
-        }
-    }
-};
 inline physx::PxFilterFlags Filter(physx::PxFilterObjectAttributes a,physx::PxFilterData fa,
                                   physx::PxFilterObjectAttributes b,physx::PxFilterData fb,
                                   physx::PxPairFlags& flags,const void*,physx::PxU32) {
@@ -117,18 +85,33 @@ inline physx::PxFilterFlags Filter(physx::PxFilterObjectAttributes a,physx::PxFi
         return physx::PxFilterFlag::eSUPPRESS;
     if(physx::PxFilterObjectIsTrigger(a) || physx::PxFilterObjectIsTrigger(b))
         flags=physx::PxPairFlag::eTRIGGER_DEFAULT;
-    else flags=physx::PxPairFlag::eCONTACT_DEFAULT | physx::PxPairFlag::eDETECT_CCD_CONTACT;
+    else {
+        flags=physx::PxPairFlag::eCONTACT_DEFAULT;
+        if(physx::PxGetFilterObjectType(a)!=physx::PxFilterObjectType::eDEFORMABLE_VOLUME&&
+           physx::PxGetFilterObjectType(b)!=physx::PxFilterObjectType::eDEFORMABLE_VOLUME)flags|=physx::PxPairFlag::eDETECT_CCD_CONTACT;
+    }
     return physx::PxFilterFlag::eDEFAULT;
 }
 struct WorldState {
     std::shared_ptr<Context> context=Context::Shared();
     std::unique_ptr<CollisionLibrary> collisions=std::make_unique<CollisionLibrary>(*context->physics);
-    Dispatcher dispatcher;
+    std::unique_ptr<SoftMeshLibrary> softMeshes=std::make_unique<SoftMeshLibrary>(*context->physics);
+    std::uint64_t revision=0;
+    std::vector<Owner<physx::PxDeformableVolumeMaterial>> softMaterials;
+    std::vector<physx::PxDeformableVolumeMaterial*> freeSoftMaterials;
+    physx::PxDeformableVolumeMaterial* acquireSoftMaterial(){
+        if(!freeSoftMaterials.empty()){auto* value=freeSoftMaterials.back();freeSoftMaterials.pop_back();value->setYoungsModulus(20000.f);value->setPoissons(.35f);value->setDynamicFriction(.2f);value->setElasticityDamping(.05f);return value;}
+        if(freeSoftMaterials.capacity()<softMaterials.size()+1)freeSoftMaterials.reserve(std::max<std::size_t>(8,freeSoftMaterials.capacity()*2));
+        Owner<physx::PxDeformableVolumeMaterial> value(Require(context->physics->createDeformableVolumeMaterial(20000.f,.35f,.2f,.05f)));
+        auto* result=value.get();softMaterials.push_back(std::move(value));return result;
+    }
+    void returnSoftMaterial(physx::PxDeformableVolumeMaterial* value)noexcept{if(value)freeSoftMaterials.push_back(value);}
+    Owner<physx::PxDefaultCpuDispatcher> dispatcher{Require(physx::PxDefaultCpuDispatcherCreate(2))};
     Owner<physx::PxScene> scene;
     explicit WorldState(bool useGpu) {
         physx::PxSceneDesc desc(context->physics->getTolerancesScale());
         desc.gravity={0,PhysicsDefaults::gravity,0};
-        desc.cpuDispatcher=&dispatcher;
+        desc.cpuDispatcher=dispatcher.get();
         desc.filterShader=Filter;
         desc.flags|=physx::PxSceneFlag::eENABLE_CCD;
         desc.solverType=physx::PxSolverType::eTGS;
@@ -148,6 +131,7 @@ struct WorldState {
 } // namespace physics_detail
 
 class RigidBody;
+class SoftBody;
 // Call from the scene thread. Update waits for simulation before returning.
 class PhysicsWorld final {
 public:
@@ -159,6 +143,7 @@ public:
     }
     [[nodiscard]] physx::PxScene& GetScene() noexcept { return *state_->scene; }
     [[nodiscard]] physx::PxPhysics& GetPhysics() noexcept { return *state_->context->physics; }
+    void ClearAccumulator() noexcept { accumulator_=0; }
     // Read after Update has completed; includes each shape's local pose.
     template<class Visitor> void ForEachCollisionShape(Visitor&& visitor) const {
         const auto types=physx::PxActorTypeFlag::eRIGID_STATIC|physx::PxActorTypeFlag::eRIGID_DYNAMIC;
@@ -176,6 +161,17 @@ public:
             }
         }
     }
+    template<class Visitor> void ForEachSoftTetrahedron(Visitor&& visitor) const {
+        std::vector<physx::PxDeformableVolume*> actors(state_->scene->getNbDeformableVolumes());
+        state_->scene->getDeformableVolumes(actors.data(),static_cast<physx::PxU32>(actors.size()));
+        auto* cuda=UsesGpu()?state_->context->gpuContext():nullptr;
+        for(auto* actor:actors){const auto* mesh=actor->getCollisionMesh();std::vector<physx::PxVec4> vertices(mesh->getNbVertices());
+            {physx::PxScopedCudaLock lock(*cuda);if(cuda->getCudaContext()->memcpyDtoH(vertices.data(),reinterpret_cast<CUdeviceptr>(actor->getPositionInvMassBufferD()),vertices.size()*sizeof(physx::PxVec4)))throw std::runtime_error("Cannot read soft collision mesh.");}
+            const auto* raw=mesh->getTetrahedrons();const bool index16=mesh->getTetrahedronMeshFlags().isSet(physx::PxTetrahedronMeshFlag::e16_BIT_INDICES);
+            for(physx::PxU32 t=0;t<mesh->getNbTetrahedrons();++t){std::array<physx::PxVec3,4> p;
+                for(int i=0;i<4;++i){const auto index=index16?static_cast<const physx::PxU16*>(raw)[t*4+i]:static_cast<const physx::PxU32*>(raw)[t*4+i];p[i]=vertices[index].getXYZ();}visitor(p);}
+        }
+    }
     // Render-thread total across all worlds and substeps in the current frame.
     struct FrameTiming {
         double milliseconds=0,submit=0,fetch=0;
@@ -185,16 +181,17 @@ public:
     static void ResetFrameTiming() noexcept { timing()={}; }
     [[nodiscard]] static double FrameMilliseconds() noexcept { return timing().milliseconds; }
     [[nodiscard]] static FrameTiming CurrentFrameTiming() noexcept { return timing(); }
-    void Update(float deltaTime) {
+    void Update(float deltaTime,const std::function<void(float)>& beforeStep={},bool sourceSoftTiming=false) {
         ++timing().worlds;
         timing().gpuWorlds+=UsesGpu()?1u:0u;
         timing().rigid+=state_->scene->getNbActors(physx::PxActorTypeFlag::eRIGID_STATIC|physx::PxActorTypeFlag::eRIGID_DYNAMIC);
         if(!std::isfinite(deltaTime) || deltaTime<=0) return;
-        accumulator_+=std::min(static_cast<double>(deltaTime),0.25);
+        accumulator_+=std::min(static_cast<double>(deltaTime),sourceSoftTiming?step_:0.25);
         unsigned steps=0;
         if(accumulator_<step_) return;
         const auto begin=std::chrono::steady_clock::now();
         while(accumulator_>=step_ && steps<8) {
+            if(beforeStep)beforeStep(static_cast<float>(step_));
             const auto submitBegin=std::chrono::steady_clock::now();
             state_->scene->simulate(static_cast<float>(step_));
             const auto fetchBegin=std::chrono::steady_clock::now();
@@ -204,6 +201,7 @@ public:
             const auto fetchEnd=std::chrono::steady_clock::now();
             timing().submit+=std::chrono::duration<double,std::milli>(fetchBegin-submitBegin).count();
             timing().fetch+=std::chrono::duration<double,std::milli>(fetchEnd-fetchBegin).count();
+            ++state_->revision;
             ++timing().steps;
             accumulator_-=step_; ++steps;
         }
@@ -213,6 +211,8 @@ public:
     }
 private:
     friend class RigidBody;
+    friend class SoftBody;
+class SoftBody;
     static FrameTiming& timing() noexcept { static thread_local FrameTiming value; return value; }
     std::shared_ptr<physics_detail::WorldState> state_;
     static constexpr double step_=PhysicsDefaults::timeStep;

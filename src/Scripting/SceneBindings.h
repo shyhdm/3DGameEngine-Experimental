@@ -14,6 +14,7 @@ public:
     void registerAll(lua_State* L){
         lua_newtable(L);
         bind(L,"spawn",guarded<spawn,true>);
+        bind(L,"spawn_soft",guarded<spawnSoft,true>);
         bind(L,"prefabs",guarded<prefabs>);
         bind(L,"destroy",guarded<destroy,true>);
         bind(L,"remove_point_lights",guarded<removePointLights,true>);
@@ -68,6 +69,13 @@ private:
         } catch(const std::exception& e) { lua_pushnil(L); lua_pushstring(L,e.what()); }
         return 2;
     }
+    static int spawnSoft(lua_State* L) {
+        const std::string_view name=luaL_checkstring(L,1);ModelType type=ModelType::Imported;
+        for(int i=0;i<static_cast<int>(ModelType::Imported);++i)if(name==Object::ModelName(static_cast<ModelType>(i)))type=static_cast<ModelType>(i);
+        if(type==ModelType::Imported)throw std::invalid_argument("Unknown soft-body primitive.");
+        auto* object=scene(L).spawnSoftBody(type,vector(L,2),glm::vec3(0),static_cast<float>(luaL_optnumber(L,5,1)),static_cast<float>(luaL_optnumber(L,6,0)));
+        if(!object)throw std::runtime_error("This scene cannot create soft bodies.");return identifier(L,object);
+    }
     static void pushVector(lua_State* L,glm::vec3 value) {
         lua_createtable(L,3,0);
         for(int i=0;i<3;++i){lua_pushnumber(L,value[i]);lua_rawseti(L,-2,i+1);}
@@ -116,6 +124,7 @@ private:
     static int velocity(lua_State* L) {
         const auto value=id(L); const auto v=vector(L,2);
         auto* object=scene(L).findObject(value);
+        if(object&&object->softBody){object->softBody->SetVelocity(v);return success(L);}
         if(!object || !object->body) { lua_pushboolean(L,false); lua_pushliteral(L,"Object is unavailable."); return 2; }
         try { object->body->SetVelocity(v); lua_pushboolean(L,true); return 1; }
         catch(const std::exception& e) { lua_pushboolean(L,false); lua_pushstring(L,e.what()); return 2; }
@@ -228,11 +237,15 @@ private:
     }
     static int mass(lua_State* L){
         const auto value=id(L);const float mass=static_cast<float>(luaL_checknumber(L,2));
-        auto* item=scene(L).findObject(value);if(!item||!item->body)throw std::runtime_error("Rigid body is unavailable.");
+        auto* item=scene(L).findObject(value);if(item&&item->softBody){item->softBody->SetMass(mass);return success(L);}
+        if(!item||!item->body)throw std::runtime_error("Rigid body is unavailable.");
         item->body->SetMass(mass);return success(L);
     }
     static int setPhysics(lua_State* L){
         luaL_checktype(L,2,LUA_TTABLE);auto& item=object(L);
+        if(item.softBody){
+            item.softBody->SetMaterial(numberField(L,"stiffness",item.softBody->GetBaseStiffness(),.001f,10),numberField(L,"poisson_ratio",item.softBody->GetPhysicalMaterial().getPoissons(),0,.49f));return success(L);
+        }
         if(!item.body)throw std::runtime_error("Rigid body is unavailable.");
         const auto current=item.body->GetProperties();
         const float stat=numberField(L,"static_friction",current.staticFriction,0,10);

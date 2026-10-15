@@ -11,7 +11,7 @@
 #include "Imgui/DrawCallsPanel.h"
 #include "Diagnostics/Profiler.h"
 #include "Diagnostics/Debuger.h"
-#include "Physics/PhysicsWorld.h"
+#include "Physics/PhysicsWorld/PhysicsWorld.h"
 #include <chrono>
 
 #include <cstdio>

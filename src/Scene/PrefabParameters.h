@@ -1,6 +1,6 @@
 #pragma once
 #include "Scene/Components.h"
-#include "Physics/RigidBody.h"
+#include "Physics/RigidBody/RigidBody.h"
 namespace engine {
 struct PrefabPhysics {
     bool isStatic=false;

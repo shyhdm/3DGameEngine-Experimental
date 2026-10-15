@@ -23,8 +23,26 @@ public:
         } else firing_=false;
         middleWasDown_=down;
     }
+    const std::string& error()const noexcept{return error_;}
     bool fire(Scene& scene,const PhysicsSettings& settings) {
+        try {error_.clear();return fireObject(scene,settings);}
+        catch(const std::exception& e){error_=e.what();firing_=false;return false;}
+    }
+private:
+    bool fireObject(Scene& scene,const PhysicsSettings& settings) {
+        if(settings.projectile<0||settings.projectile>=static_cast<int>(ModelType::Imported)||
+           !std::isfinite(settings.launchSize)||settings.launchSize<.1f||settings.launchSize>10||
+           !std::isfinite(settings.launchMass)||settings.launchMass<=0||!std::isfinite(settings.launchSpeed)||settings.launchSpeed<0)
+            throw std::invalid_argument("Invalid projectile settings.");
         if(!scene.camera())return false;
+        if(settings.projectileType==1){
+            const auto type=static_cast<ModelType>(settings.projectile);
+            const auto data=ModelBuilder::Create(type);
+            float squared=0;for(const auto& v:data.vertices)squared=std::max(squared,glm::dot(v.position,v.position));
+            const float radius=std::sqrt(squared)*settings.launchSize;const auto direction=scene.camera()->forward();
+            auto* object=scene.spawnSoftBody(type,scene.camera()->position+direction*(radius+.25f),direction*settings.launchSpeed,settings.launchSize,0);
+            if(!object)return false;firing_=true;nextShot_=glfwGetTime()+std::clamp((radius*2+.25f)/std::max(settings.launchSpeed,1.f),.15f,.2f);return true;
+        }
         const Prefab* prefab=nullptr;
         for(const auto& candidate:Prefab::all())if(candidate.model==static_cast<ModelType>(settings.projectile)){prefab=&candidate;break;}
         if(!prefab)return false;
@@ -41,6 +59,7 @@ public:
         return true;
     }
 private:
+    std::string error_;
     bool middleWasDown_=true,firing_=false;
     unsigned focusRevision_=0;
     double nextShot_=0;

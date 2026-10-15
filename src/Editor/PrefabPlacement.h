@@ -1,7 +1,7 @@
 #pragma once
 #include "Scene/Prefab.h"
 #include "Rendering/SceneRenderer.h"
-#include "Physics/MousePicker.h"
+#include "Physics/DebugTools/MousePicker.h"
 #include "Editor/PlacementCollision.h"
 namespace engine {
 class PrefabPlacement final {

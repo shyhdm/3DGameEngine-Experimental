@@ -12,7 +12,7 @@ public:
         nextKeys_.clear();nextMatrices_.clear();first_=meshes.size();
         for(std::size_t i=0;i<meshes.size();++i) {
             const auto& [mesh,matrix]=meshes[i];
-            if(mesh->skinned())continue;
+            if(mesh->skinned()||mesh->gpuDeformed())continue;
             if(first_==meshes.size())first_=i;
             nextKeys_.push_back({mesh,mesh->geometryRevision()});nextMatrices_.push_back(vp*matrix);
         }

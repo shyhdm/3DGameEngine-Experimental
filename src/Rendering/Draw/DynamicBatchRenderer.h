@@ -17,7 +17,7 @@ public:
         std::size_t vertexCount=0,indexCount=0;
         for (const auto& draw:draws) {
             if (!draw.mesh) throw std::invalid_argument("DrawDynamicBatch received a null mesh.");
-            checkMesh(*draw.mesh);
+            checkMesh(*draw.mesh);draw.mesh->refreshCpuGeometry();
             validateBatchTransform(draw.model);
             if (!std::isfinite(draw.style.textureTiling.x) || !std::isfinite(draw.style.textureTiling.y) ||
                 (draw.style.specularStrength && !std::isfinite(*draw.style.specularStrength)) ||

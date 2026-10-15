@@ -83,6 +83,8 @@ public:
         std::optional<PointLight> pointLight;
         std::optional<SpotLight> spotLight;
         std::optional<Body> rigidBody;
+        std::shared_ptr<SoftBody> softBody;
+        std::optional<SoftBody::Snapshot> softState;
         std::optional<Assembly> assembly;
         Json key;
     };
@@ -99,6 +101,7 @@ public:
         if(o.pointLight){r.pointLight=*o.pointLight;const auto& l=*r.pointLight;point=Json::array({vector(l.color),l.intensity,l.range,l.enabled,l.debugGrid,l.unlimitedRange,l.radius});}
         if(o.spotLight){r.spotLight=*o.spotLight;const auto& l=*r.spotLight;spot=Json::array({vector(l.color),l.intensity,l.range,l.enabled,l.debugGrid,l.innerDegrees,l.outerDegrees,l.unlimitedRange,l.radius});}
         if(o.body)r.rigidBody=body(*o.body);
+        if(o.softBody){r.softBody=o.softBody;r.softState=o.softBody->capture();r.transform=o.transform();}
         if(o.assembly) {
             r.assembly=Assembly{&o.assembly->world_,{}};
             for(const auto& p:o.assembly->parts_) {
@@ -107,7 +110,7 @@ public:
                 parts.push_back(Json::array({p.node,p.name,p.fixedParent,matrix(p.meshTransform),r.assembly->parts.back().rigidBody.key,hinge(joint),matrix(p.restTransform),hinge(p.restHinge)}));
             }
         }
-        r.key=Json::array({r.disableMultiSelection,r.parentId,r.name,vector(r.transform.position),vector(r.transform.rotationDegrees),vector(r.transform.scale),mesh,camera,light,point,spot,r.rigidBody?r.rigidBody->key:Json(nullptr),parts});
+        r.key=Json::array({reinterpret_cast<std::uintptr_t>(r.softBody.get()),r.softBody?r.softBody->GetMass():0,r.softBody?r.softBody->GetBaseStiffness():0,r.softBody?r.softBody->GetPhysicalMaterial().getPoissons():0,r.disableMultiSelection,r.parentId,r.name,vector(r.transform.position),vector(r.transform.rotationDegrees),vector(r.transform.scale),mesh,camera,light,point,spot,r.rigidBody?r.rigidBody->key:Json(nullptr),parts});
         return r;
     }
     static void restoreObject(Scene& scene,Object::Id id,const std::optional<ObjectData>& s) {
@@ -122,6 +125,7 @@ public:
         if(s->pointLight)next->pointLight=std::make_unique<PointLight>(*s->pointLight);
         if(s->spotLight)next->spotLight=std::make_unique<SpotLight>(*s->spotLight);
         if(s->rigidBody)next->body=restoreBody(*s->rigidBody,world);
+        if(s->softBody){next->softBody=s->softBody;next->softBody->restore(*s->softState);}
         if(s->assembly) {
             next->assembly=std::unique_ptr<PrefabAssembly>(new PrefabAssembly(*world,*next->body));
             for(const auto& p:s->assembly->parts) {
@@ -135,7 +139,8 @@ public:
         scene.selectObject(nullptr);
         Object* restored=nullptr;
         if(auto* existing=scene.findObject(id)) {
-            existing->assembly.reset();*existing=std::move(*next);restored=existing;
+            existing->assembly.reset();if(existing->softBody&&existing->softBody!=next->softBody)existing->softBody->SetSceneEnabled(false);
+            *existing=std::move(*next);restored=existing;
         } else {
             const auto pos=std::min(s->index,scene.objects_.size());restored=next.get();scene.objects_.insert(scene.objects_.begin()+pos,std::move(next));
         }

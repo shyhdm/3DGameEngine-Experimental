@@ -1,6 +1,6 @@
 #pragma once
-#include "Physics/PhysicsWorld.h"
-#include "Physics/ConvexDecomposition.h"
+#include "Physics/PhysicsWorld/PhysicsWorld.h"
+#include "Physics/RigidBody/ConvexDecomposition.h"
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>

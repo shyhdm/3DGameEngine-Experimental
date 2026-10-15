@@ -1,6 +1,6 @@
-﻿#pragma once
+#pragma once
 #include "Rendering/Graphics/RenderCommon.h"
-#include "Physics/PhysicsWorld.h"
+#include "Physics/PhysicsWorld/PhysicsWorld.h"
 #include "Scene/Object.h"
 #include "Rendering/SceneRenderResources.h"
 #include <filesystem>
@@ -179,12 +179,14 @@ public:
         }
     }
     [[nodiscard]] Object* findObject(Object::Id id) noexcept {
+        if(!id)return nullptr; // Zero is the no-object/no-parent sentinel.
         for(std::size_t i=0;i<objectCount();++i) {
             auto* object=objectAt(i);
             if(object && object->id()==id) return object;
         }
         return nullptr;
     }
+    virtual Object* spawnSoftBody(ModelType,glm::vec3,glm::vec3,float,float) { return nullptr; }
     virtual Object* spawnPrefab(std::string_view,glm::vec3,float,bool=true) { return nullptr; }
     void detachObject(Object& object) {
         if(manipulatingObject())throw std::logic_error("Finish the active tool operation before detaching.");

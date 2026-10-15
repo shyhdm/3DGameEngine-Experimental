@@ -345,6 +345,7 @@ private:
     inline static std::string staticError_;
     inline static std::string scaleError_;
     static void staticControl(Scene* scene,Object* object) {
+        if(object&&object->softBody){readOnlyText("类型","动态软体");}
         if(object&&object->body) {
             const auto node=scene->selectedNode();
             const bool child=object->assembly&&node<object->assembly->parts().size();
@@ -474,6 +475,17 @@ private:
             bodyProperties(*object.body,true,object.assembly!=nullptr,&object,scene->manipulatingObject()&&scene->mouseTool()==Scene::MouseTool::Scale);
             if(!object.assembly)CollisionEditor::body(*object.body,scene,object.id());
         }
+        if(object.softBody) {
+            staticControl(scene,&object);auto transform=object.transform();bool changed=editVector("位置",transform.position);
+            changed|=editVector("旋转（度）",transform.rotationDegrees,.5f);float size=transform.scale.x;
+            if(editFloat("等比缩放",size,.001f,1000,.01f)){transform.scale=glm::vec3(size);changed=true;}
+            try {if(changed)object.setTransform(transform);float mass=object.softBody->GetMass();if(editFloat("质量 (kg)",mass,.01f,10000,.05f))object.softBody->SetMass(mass);scaleError_.clear();}
+            catch(const std::exception& e){scaleError_=e.what();}
+            if(!scaleError_.empty())ImGui::TextWrapped("%s",scaleError_.c_str());
+            float stiffness=object.softBody->GetBaseStiffness(),poisson=object.softBody->GetPhysicalMaterial().getPoissons();
+            bool materialChanged=editFloat("硬度",stiffness,.001f,10,.005f);materialChanged|=editFloat("泊松比",poisson,0,.49f,.01f);
+            if(materialChanged)object.softBody->SetMaterial(stiffness,poisson);
+        }
         if(object.camera) {
             ImGui::PushID("Camera");
             auto& camera=*object.camera;
@@ -520,7 +532,7 @@ private:
             ImGui::PushID("MeshRenderer");
             auto& mesh=*object.meshRenderer;
             readOnlyText("模型",mesh.modelLabel.empty()?Object::ModelName(mesh.model):mesh.modelLabel.c_str());
-            if(!object.body&&!object.camera) {
+            if(!object.body&&!object.softBody&&!object.camera) {
                 auto transform=object.transform();
                 bool changed=editVector("位置",transform.position);
                 changed|=editVector("旋转（度）",transform.rotationDegrees,0.5f);

@@ -1,5 +1,5 @@
 #pragma once
-#include "Physics/PhysicsWorld.h"
+#include "Physics/PhysicsWorld/PhysicsWorld.h"
 #include "Rendering/Shader.h"
 #include "Rendering/Graphics/GpuBuffer.h"
 #include <cmath>
@@ -76,7 +76,44 @@ void main() {
         DrawCalls::Scope collisionScope(std::nullopt,"Collision",{},"CollisionLines",0,vao_);
         glDrawArrays(GL_LINES,0,static_cast<GLsizei>(vertices_.size()));
     }
+    void DrawSoft(const Mesh& mesh,const glm::mat4& viewProjection){
+        struct State {
+            GLint program=0,vao=0,polygon[2]{},depthFunc=GL_LESS;
+            GLfloat offsetFactor=0,offsetUnits=0;
+            GLboolean cull=glIsEnabled(GL_CULL_FACE),depth=glIsEnabled(GL_DEPTH_TEST),write=GL_TRUE,
+                offset=glIsEnabled(GL_POLYGON_OFFSET_LINE);
+            State() {
+                glGetIntegerv(gl::CurrentProgram,&program);glGetIntegerv(gl::VertexArrayBinding,&vao);
+                glGetIntegerv(GL_POLYGON_MODE,polygon);glGetIntegerv(GL_DEPTH_FUNC,&depthFunc);
+                glGetBooleanv(GL_DEPTH_WRITEMASK,&write);
+                glGetFloatv(GL_POLYGON_OFFSET_FACTOR,&offsetFactor);glGetFloatv(GL_POLYGON_OFFSET_UNITS,&offsetUnits);
+            }
+            ~State() {
+                gl::UseProgram(program);gl::BindVertexArray(vao);glPolygonMode(GL_FRONT_AND_BACK,polygon[0]);
+                if(cull)glEnable(GL_CULL_FACE);else glDisable(GL_CULL_FACE);
+                if(depth)glEnable(GL_DEPTH_TEST);else glDisable(GL_DEPTH_TEST);
+                if(offset)glEnable(GL_POLYGON_OFFSET_LINE);else glDisable(GL_POLYGON_OFFSET_LINE);
+                glPolygonOffset(offsetFactor,offsetUnits);glDepthMask(write);glDepthFunc(depthFunc);
+            }
+        } restore;
+        if(!softReady_){softShader_.loadSource(R"GLSL(
+#ifdef VERTEX_SHADER
+layout(location=0) in vec3 position;uniform mat4 viewProjection;
+void main(){gl_Position=viewProjection*vec4(position,1);}
+#endif
+#ifdef FRAGMENT_SHADER
+out vec4 color;
+void main(){color=vec4(.2,1,.35,1);}
+#endif
+)GLSL");softReady_=true;}
+        softShader_.use();softShader_.setMatrix4("viewProjection",viewProjection);mesh.bindSkin(softShader_);
+        // Use scene depth for self/scene occlusion; offset only the coincident wire surface.
+        glEnable(GL_DEPTH_TEST);glDepthFunc(GL_LEQUAL);glDepthMask(GL_FALSE);glDisable(GL_CULL_FACE);
+        glEnable(GL_POLYGON_OFFSET_LINE);glPolygonOffset(-1.f,-1.f);glPolygonMode(GL_FRONT_AND_BACK,GL_LINE);
+        DrawCalls::Scope scope(std::nullopt,"Collision",{},"SoftCollisionGPU");mesh.draw();
+    }
 private:
+    Shader softShader_;bool softReady_=false;
     Shader shader_;
     GpuBuffer buffer_;
     GLuint vao_=0;

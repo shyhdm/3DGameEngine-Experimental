@@ -1,5 +1,6 @@
 #pragma once
-#include "Physics/RigidBody.h"
+#include "Physics/RigidBody/RigidBody.h"
+#include "Physics/SoftBody/SoftBody.h"
 #include "Scene/PrefabAssembly.h"
 #include "Scene/Components.h"
 #include "Tools/Camera.h"
@@ -41,6 +42,8 @@ public:
         if(body) {
             const auto p=body->GetProperties();
             value.position=p.position;value.rotationDegrees=p.rotationDegrees;value.scale=p.scale;
+        } else if(softBody) {
+            value.position=softBody->GetPosition();value.rotationDegrees=softBody->GetRotation();value.scale=glm::vec3(softBody->GetScale());
         } else if(camera) {
             value.position=camera->position;value.rotationDegrees={camera->pitch,-camera->yaw-90.f,0};
         } else if(light) value.rotationDegrees={-light->elevation,light->azimuth,0};
@@ -61,6 +64,7 @@ public:
             body->SetPose(value.position,value.rotationDegrees);
             if(assembly)assembly->sync();
         }
+        if(softBody)softBody->SetTransform(value.position,value.rotationDegrees,value.scale);
         if(camera) {
             camera->position=value.position;camera->pitch=value.rotationDegrees.x;camera->yaw=-value.rotationDegrees.y-90.f;
         }
@@ -71,6 +75,7 @@ public:
         if(parent_)return parent_->matrix()*transform_.matrix();
         return body?body->GetMatrix():transform().matrix();
     }
+    ~Object(){if(softBody)softBody->SetSceneEnabled(false);}
     Object(const Object&)=delete;
     Object& operator=(const Object&)=delete;
     Object(Object&&)=default;
@@ -102,6 +107,7 @@ public:
     std::string name;
     std::unique_ptr<MeshRenderer> meshRenderer;
     std::unique_ptr<RigidBody> body;
+    std::shared_ptr<SoftBody> softBody; // Undo snapshots can retain detached actors.
     std::unique_ptr<SceneCamera> camera;
     std::unique_ptr<DirectionalLight> light;
     std::unique_ptr<PointLight> pointLight;
@@ -115,6 +121,7 @@ public:
     void setSceneEnabled(bool enabled) {
         if(!enabled&&assembly)assembly->setEnabled(false);
         if(body)body->SetSceneEnabled(enabled);
+        if(softBody)softBody->SetSceneEnabled(enabled);
         if(enabled&&assembly)assembly->setEnabled(true);
     }
 };

@@ -1,9 +1,9 @@
 #pragma once
-#include "Physics/RigidBody.h"
+#include "Physics/RigidBody/RigidBody.h"
 #include "Rendering/Models/ModelImporter.h"
-#include "Physics/HingeJoint.h"
+#include "Physics/Joints/HingeJoint.h"
 #include <optional>
-#include "Physics/FixedJoint.h"
+#include "Physics/Joints/FixedJoint.h"
 #include "Scene/PrefabParameters.h"
 
 namespace engine {

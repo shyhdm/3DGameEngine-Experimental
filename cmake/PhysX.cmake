@@ -36,7 +36,7 @@ function(engine_copy_physx_runtime target)
         VERBATIM)
 endfunction()
 
-# Compile only the local SDK's D6 joint support with the engine's runtime library.
+# Compile the local SDK helpers with the engine's runtime library.
 add_library(engine_physx_drag STATIC
     "${PHYSX_ROOT}/source/physxextensions/src/ExtD6Joint.cpp"
     "${PHYSX_ROOT}/source/physxextensions/src/ExtJoint.cpp")
@@ -49,3 +49,21 @@ target_include_directories(engine_physx_drag PRIVATE
 target_compile_definitions(engine_physx_drag PRIVATE PX_SUPPORT_PVD=0 PX_SUPPORT_OMNI_PVD=0)
 target_link_libraries(engine_physx_drag PUBLIC PhysX::PhysX PhysX::PhysXCommon PhysX::PhysXFoundation)
 set_target_properties(engine_physx_drag PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
+# FEM volume cooking and host-mirror helpers used by GPU soft bodies.
+file(GLOB _physx_tet_sources CONFIGURE_DEPENDS "${PHYSX_ROOT}/source/physxextensions/src/tet/*.cpp")
+target_sources(engine_physx_drag PRIVATE
+    "${PHYSX_ROOT}/source/physxextensions/src/ExtDeformableVolumeExt.cpp"
+    "${PHYSX_ROOT}/source/physxextensions/src/ExtRemeshingExt.cpp"
+    "${PHYSX_ROOT}/source/physxextensions/src/ExtTetMakerExt.cpp"
+    "${PHYSX_ROOT}/source/physxextensions/src/ExtTetrahedronMeshExt.cpp"
+    ${_physx_tet_sources})
+if(MSVC)
+    target_compile_options(engine_physx_drag PRIVATE /Gy)
+endif()
+target_include_directories(engine_physx_drag PRIVATE "${PHYSX_ROOT}/source/geomutils/src/mesh")
+
+# Official dispatcher, compiled with the same /MT or /MTd runtime as the engine.
+target_sources(engine_physx_drag PRIVATE
+    "${PHYSX_ROOT}/source/physxextensions/src/ExtDefaultCpuDispatcher.cpp"
+    "${PHYSX_ROOT}/source/physxextensions/src/ExtCpuWorkerThread.cpp")

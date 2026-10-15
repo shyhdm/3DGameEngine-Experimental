@@ -29,7 +29,7 @@
 
 
 #include <PxPhysicsAPI.h>
-#include "Physics/CollisionMesh.h"
+#include "Physics/RigidBody/CollisionMesh.h"
 #include <memory>
 #include <algorithm>
 #include <glm/glm.hpp>

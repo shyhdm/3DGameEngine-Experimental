@@ -1,6 +1,6 @@
 #pragma once
 #include "Imgui/EditWidgets.h"
-#include "Physics/RigidBody.h"
+#include "Physics/RigidBody/RigidBody.h"
 #include "Editor/EditorHistory.h"
 #include <imgui.h>
 namespace engine {
