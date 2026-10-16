@@ -832,7 +832,7 @@ private:
 
         InitializeSampledTextures();InitializeShaderCaches(bindings);
     }
-    inline static constexpr std::array<const char*,37> ShaderNames{"RayReflection.spv","RayIndirect.spv","RayTransmission.spv","RayReflectionBasic.spv","RayIndirectBasic.spv","RayReflectionClassic.spv","RayIndirectClassic.spv","RaySoftShadows.spv","RayProbeResolve.spv","RayProbeResolveBasic.spv","RayProbeResolveClassic.spv","RayProbeIndirect.spv","RayProbeIndirectBasic.spv","RayProbeIndirectClassic.spv","RayWorldUpdate.spv","RayProbeClassify.spv","RayProbeArgs.spv","RayProbeFallback.spv","RayProbeFallbackBasic.spv","RayProbeFallbackClassic.spv","RayProbeCascadeTrace.spv","RayProbeCascadeMergeFar.spv","RayProbeCascadeMergeNear.spv","RayProbeCascadeIntegrate.spv","RayProbeCascadeResolve.spv","RayProbeCascadeBounceTrace.spv","RayProbeCascadeBounceIntegrate.spv","RayProbeCascadeBounceResolve.spv","RayProbeCascadePrepare.spv","RayProbeCascRequest.spv","RayProbeCascadeTraceBasic.spv","RayProbeCascadeMergeFarBasic.spv","RayProbeCascadeIntegrateBasic.spv","RayProbeCascadeResolveBasic.spv","RayProbeCascadeBounceTraceBasic.spv","RayProbeCascadePrepareBasic.spv","RayProbeCascadeArgs.spv"};
+    inline static constexpr std::array<const char*,38> ShaderNames{"RayReflection.spv","RayIndirect.spv","RayTransmission.spv","RayReflectionBasic.spv","RayIndirectBasic.spv","RayReflectionClassic.spv","RayIndirectClassic.spv","RaySoftShadows.spv","RayProbeResolve.spv","RayProbeResolveBasic.spv","RayProbeResolveClassic.spv","RayProbeIndirect.spv","RayProbeIndirectBasic.spv","RayProbeIndirectClassic.spv","RayWorldUpdate.spv","RayProbeClassify.spv","RayProbeArgs.spv","RayProbeFallback.spv","RayProbeFallbackBasic.spv","RayProbeFallbackClassic.spv","RayProbeCascadeTrace.spv","RayProbeCascadeMergeFar.spv","RayProbeCascadeMergeNear.spv","RayProbeCascadeIntegrate.spv","RayProbeCascadeResolve.spv","RayProbeCascadeBounceTrace.spv","RayProbeCascadeBounceIntegrate.spv","RayProbeCascadeBounceResolve.spv","RayProbeCascadePrepare.spv","RayProbeCascRequest.spv","RayProbeCascadeTraceBasic.spv","RayProbeCascadeMergeFarBasic.spv","RayProbeCascadeIntegrateBasic.spv","RayProbeCascadeResolveBasic.spv","RayProbeCascadeBounceTraceBasic.spv","RayProbeCascadePrepareBasic.spv","RayProbeCascadeArgs.spv","RayTransmissionBasic.spv"};
     struct CachedShader {std::filesystem::path file,cacheFile;std::vector<uint32_t> code;std::string error;};
     std::filesystem::path ResolveShaderFile(const char* name)const{
         auto file=ShaderAssets::rayBinary(shaderPath_,name);std::error_code error;
@@ -869,7 +869,7 @@ private:
             layout.text("main");layout.number(VK_SHADER_STAGE_COMPUTE_BIT);layout.number(0);layout.number(0);const auto layoutKey=layout.key();
             RayCacheFingerprint device;device.number(cacheDevice_.vendorID);device.number(cacheDevice_.deviceID);device.number(cacheDevice_.driverVersion);device.number(cacheDevice_.apiVersion);device.bytes(cacheDevice_.pipelineCacheUUID);const auto deviceKey=device.key();
             for(size_t i=0;i<ShaderNames.size();++i){auto& shader=cachedShaders_[i];if(shader.code.empty())continue;
-                RayCacheFingerprint version;version.text("RayPipelineCache v1");if(i>=20)version.number(i!=22&&i!=24&&i!=27&&i!=33?VK_PIPELINE_CREATE_DISPATCH_BASE_BIT:0);version.text(ShaderNames[i]);version.text(layoutKey);version.text(deviceKey);version.bytes({reinterpret_cast<const unsigned char*>(shader.code.data()),shader.code.size()*sizeof(uint32_t)});
+                RayCacheFingerprint version;version.text("RayPipelineCache v1");if(i>=20)version.number(UsesDispatchBase(i)?VK_PIPELINE_CREATE_DISPATCH_BASE_BIT:0);version.text(ShaderNames[i]);version.text(layoutKey);version.text(deviceKey);version.bytes({reinterpret_cast<const unsigned char*>(shader.code.data()),shader.code.size()*sizeof(uint32_t)});
                 shader.cacheFile=cacheStore_->path(std::filesystem::path(ShaderNames[i]).stem().string(),version.key());currentCacheNames_.insert(shader.cacheFile.filename().string());
             }
         }catch(const std::exception& e){cacheStore_.reset();std::cerr<<"Ray pipeline disk cache disabled: "<<e.what()<<'\n';}
@@ -895,10 +895,13 @@ private:
         if(!basic)return index;
         switch(index){case 20:return 30;case 21:return 31;case 23:return 32;case 24:return 33;case 25:return 34;case 28:return 35;default:return index;}
     }
+    static constexpr bool UsesDispatchBase(std::size_t index){
+        return index>=20&&index<=36&&index!=22&&index!=24&&index!=27&&index!=33;
+    }
     static int MainPipelineIndex(int pass,bool basic,bool classic,bool probes){
         if(pass==0)return classic?5:basic?3:0;
         if(pass==1)return probes?(classic?13:basic?12:11):(classic?6:basic?4:1);
-        if(pass==2)return 2; // Plain glass also uses the dedicated transmission shader.
+        if(pass==2)return basic?37:2; // Plain dielectrics do not need the layered material path.
         throw std::logic_error("Invalid main ray pass");
     }
     static std::vector<int> RequiredPipelines(bool basic,bool transmission,bool classic,bool soft,bool probes,bool queue,bool cascades,bool twoBounce,bool spatialLod,bool worldCache){
@@ -926,8 +929,8 @@ private:
             if(cachedShaders_[i].code.empty())throw std::runtime_error(cachedShaders_[i].error);
             ShaderCache(i);pending.push_back(i);
         }
-        std::array<std::exception_ptr,37> errors{};
-        std::array<double,37> compileMs{};
+        std::array<std::exception_ptr,ShaderNames.size()> errors{};
+        std::array<double,ShaderNames.size()> compileMs{};
         std::atomic<size_t> cursor{0};
         const size_t workers=std::min(pending.size(),size_t(std::clamp(std::thread::hardware_concurrency()>1?std::thread::hardware_concurrency()-1:1u,1u,4u)));
         std::vector<std::future<void>> jobs;
@@ -938,7 +941,7 @@ private:
                     const auto& code=cachedShaders_[i].code;
                     VkShaderModuleCreateInfo moduleInfo{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};moduleInfo.codeSize=code.size()*sizeof(uint32_t);moduleInfo.pCode=code.data();
                     Check(vkCreateShaderModule(device_,&moduleInfo,nullptr,&module),"create ray query shader");
-                    VkComputePipelineCreateInfo pipeline{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};pipeline.flags=(i>=20&&i!=22&&i!=24&&i!=27&&i!=33)?VK_PIPELINE_CREATE_DISPATCH_BASE_BIT:0;pipeline.layout=pipelineLayout_;pipeline.stage.sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+                    VkComputePipelineCreateInfo pipeline{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};pipeline.flags=UsesDispatchBase(i)?VK_PIPELINE_CREATE_DISPATCH_BASE_BIT:0;pipeline.layout=pipelineLayout_;pipeline.stage.sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
                     pipeline.stage.stage=VK_SHADER_STAGE_COMPUTE_BIT;pipeline.stage.module=module;pipeline.stage.pName="main";
                     auto begin=std::chrono::steady_clock::now();
                     Check(vkCreateComputePipelines(device_,pipelineCaches_[i],1,&pipeline,nullptr,&pipelines_[i]),"create ray query pipeline");
@@ -1116,14 +1119,14 @@ private:
     VkDescriptorSetLayout descriptorLayout_ = VK_NULL_HANDLE;
     VkPipelineLayout pipelineLayout_ = VK_NULL_HANDLE;
     VkPhysicalDeviceProperties cacheDevice_{};
-    std::array<VkPipelineCache,37> pipelineCaches_{};
-    std::array<CachedShader,37> cachedShaders_;
+    std::array<VkPipelineCache,ShaderNames.size()> pipelineCaches_{};
+    std::array<CachedShader,ShaderNames.size()> cachedShaders_;
     std::unique_ptr<RayPipelineCacheStore> cacheStore_;
     std::set<std::string> currentCacheNames_,persistedCacheNames_;
     std::filesystem::path legacyCachePath_;
     VkDescriptorPool descriptorPool_ = VK_NULL_HANDLE;
     VkDescriptorSet descriptorSet_ = VK_NULL_HANDLE;
-    std::future<void> pipelineBuild_;std::array<VkPipeline, 37> pipelines_{};
+    std::future<void> pipelineBuild_;std::array<VkPipeline,ShaderNames.size()> pipelines_{};
     std::map<int, Mesh> meshes_;
     Structure top_;
     std::array<uint32_t,7> cascadePools_{4096,1024,256,64,16,8,8},cascadePoolDemand_{};

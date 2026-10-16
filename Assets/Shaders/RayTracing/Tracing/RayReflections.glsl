@@ -21,6 +21,9 @@ return false;
 #elif defined(PASS_INDIRECTBASIC)
 #define BASIC_PBR 1
 #define PASS_INDIRECT 1
+#elif defined(PASS_TRANSMISSIONBASIC)
+#define BASIC_PBR 1
+#define PASS_TRANSMISSION 1
 #endif
 #extension GL_EXT_control_flow_attributes : enable
 #ifdef GL_EXT_control_flow_attributes
