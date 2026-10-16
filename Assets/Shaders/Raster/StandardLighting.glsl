@@ -338,7 +338,7 @@ vec3 ProbeLodPatchColor(vec3 position){
     int level=int(floor(desired))+probeGatherCascade;
     ivec3 cell=ivec3(floor((position-probeLodLow)/(base*exp2(float(level)))));
     uint h=uint(cell.x)*73856093u^uint(cell.y)*19349663u^uint(cell.z)*83492791u^uint(level)*2654435761u;h^=h>>16;h*=2246822519u;h^=h>>13;
-    int targetCapacity=max(16384,(size.x*size.y+7)/8);uint rounded=uint(targetCapacity-1);rounded|=rounded>>1;rounded|=rounded>>2;rounded|=rounded>>4;rounded|=rounded>>8;rounded|=rounded>>16;int baseCapacity=min(int(rounded+1u),524288);
+    int baseCapacity=524288;
     int metaCount=0,offset=0,slots=max(baseCapacity>>(2*probeGatherCascade),8);
     for(int j=0;j<probeCascadeCount;++j){int n=max(baseCapacity>>(2*j),8);metaCount+=n;if(j<probeGatherCascade)offset+=n;}
     // The bounce interval atlas follows metadata; keys are not at the image tail.

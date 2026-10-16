@@ -89,6 +89,7 @@ int rcStatsOffset(){return 0;}
 int rcWorkCount(int level){return int(sparseWords[16+level]);}
 int rcSide(int level){return 8<<level;}
 int rcWorkProbe(int item,int level){return item*2+1;}
+int rcPhysical(int probe,int level){return rcWorkCount(level)>0?(probe^1):probe;}
 vec4 rcMeta(int probe,int level){return vec4(probe,level,0,256);}
 bool rcComplete(int probe,int level){return false;}
 uint rcSeed(int probe,int direction,int level){return 0u;}
@@ -102,9 +103,7 @@ int rcTraceOffset(int level){return level;}
 void rcStartRecording(vec3 origin){}
 void rcSaveGroupDependencies(int probe,int level){}
 ivec3 rcAddress(int layer,int index){return ivec3(index,layer,0);}
-void rcTestStore(int ignored,ivec3 address,vec4 value){results[sparseWords[72+address.y]+address.x]=value;}
-#define imageStore rcTestStore
-const int surfaces=0;
+void rcStore(int layer,int index,vec4 value){results[sparseWords[72+layer]+index]=value;}
 uint randomState;
 '''
 for name,body in [('args',args),('trace',trace),('integrate',integrate+'\natomicAdd(sparseWords[256+int(sparseWords[80+level])+probe],1u);')]:
@@ -138,7 +137,7 @@ cpp=cpp.replace('vkCmdDispatch(command,1,1,cases);','''vkCmdDispatch(command,1,1
 a=cpp.index('    const char* names[]');b=cpp.index('    vkDestroyCommandPool',a)
 cpp=cpp[:a]+'''    for(int level=0;level<7;++level){uint32_t count=countsInput[level],slots=std::max(1u,count*2),side=8u<<level,directions=side*side;
         for(uint32_t probe=0;probe<slots;++probe){bool scheduled=(probe%2)==1&&probe/2<count;require(counts[256+slotOffsets[level]+probe]==(scheduled?64u:0u),"integration dispatch missing, duplicate, or stale probe");
-            for(uint32_t direction=0;direction<directions;++direction){auto* value=values+(offsets[level]+probe*directions+direction)*4;
+            for(uint32_t direction=0;direction<directions;++direction){auto* value=values+(offsets[level]+(count?(probe^1):probe)*directions+direction)*4;
                 if(scheduled)require(value[0]==float(direction+1)&&value[1]==float(probe+1)&&value[2]==float(level+1)&&value[3]==1,"compact trace mapping missing or corrupt");
                 else require(value[0]==0&&value[1]==0&&value[2]==0&&value[3]==0,"empty probe was dispatched");
             }

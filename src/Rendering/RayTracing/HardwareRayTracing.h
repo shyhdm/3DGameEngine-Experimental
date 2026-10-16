@@ -56,6 +56,7 @@ public:
         glm::ivec4 dimensions;
         glm::vec4 material;
         glm::ivec4 timing;
+        std::array<glm::ivec4,2> cascadePools{};
     };
     static std::unique_ptr<HardwareRayTracing> Create(const std::filesystem::path& path) {
         auto result = std::unique_ptr<HardwareRayTracing>(new HardwareRayTracing);
@@ -69,7 +70,7 @@ public:
             if(!deviceLost_)glFinish(); vkDeviceWaitIdle(device_);
             ReleaseOutput();ReleaseSampledTextures();ReleaseSampledImage(whiteImage_);for(auto sampler:raySamplers_)if(sampler)Load<PFN_vkDestroySampler>("vkDestroySampler")(device_,sampler,nullptr);
             for (auto& [key, mesh] : meshes_){ReleaseMesh(mesh);}
-            Release(top_); Release(scratch_); Release(instances_); Release(instanceData_); Release(triangles_);Release(triangleStaging_); Release(parameters_); Release(textureData_);Release(textureStaging_);Release(worldCache_);Release(probeQueue_);Release(statsReadback_);
+            Release(top_); Release(scratch_); Release(instances_); Release(instanceData_); Release(triangles_);Release(triangleStaging_); Release(parameters_); Release(textureData_);Release(textureStaging_);Release(worldCache_);Release(probeQueue_);Release(cascadeRadiance_);Release(statsReadback_);
             for (auto& b : history_)Release(b);
             for (auto p : pipelines_)if (p)vkDestroyPipeline(device_, p, nullptr);
             for(auto cache:pipelineCaches_)if(cache)vkDestroyPipelineCache(device_,cache,nullptr);
@@ -92,6 +93,7 @@ public:
     HardwareRayTracing& operator=(const HardwareRayTracing&) = delete;
     void ResetScene() {
         glFinish();Wait();ReleaseSampledTextures();UpdateSampledTextures({});
+        Release(cascadeRadiance_);cascadePools_={4096,1024,256,64,16,8,8};cascadePoolDemand_.fill(0);
         Release(top_);
         for(auto& [key,mesh]:meshes_){ReleaseMesh(mesh);}
         meshes_.clear();geometryCache_.clear();previousSource_.clear();previousInstances_.clear();
@@ -201,6 +203,7 @@ public:
             for(int level=0;level<cascadeActiveLevels_;++level)text+="RC updates L"+std::to_string(level)+": "+std::to_string(cascadeWorkStats_[level])+" probes, "+std::to_string(uint64_t(cascadeWorkStats_[level])*(8u<<level)*(8u<<level))+" interval directions (before second bounce)\n";
             for(int level=0;level<cascadeActiveLevels_;++level)text+="RC sparse L"+std::to_string(level)+": "+std::to_string(cascadeHashStats_[7+level])+" / "+std::to_string(CascadeSlots(level))+" tiles, dropped request attempts "+std::to_string(cascadeHashStats_[level])+"\n";
         }
+        if(cascadeStatsValid_)text+="RC physical radiance pool: "+std::to_string(cascadeRadiance_.size/1048576)+" MiB / "+std::to_string(std::min<VkDeviceSize>(storageLimit_,256ull*1024*1024)/1048576)+" MiB budget\n";
         return text+"GI resolve/fallback includes queue subphases when enabled; do not add twice.\nVulkan total includes phase barriers; excludes CPU waits and external semaphore wait.\n";
     }
     bool preparing()const noexcept{return pipelineBuild_.valid();}
@@ -236,7 +239,8 @@ public:
         }
         const bool rebuildTop=!top_.handle||topGeometryChanged_||previousInstances_.size()!=count||
             std::memcmp(previousInstances_.data(),descriptions,count*sizeof(VkAccelerationStructureInstanceKHR))!=0;
-        std::memcpy(parameters_.mapped, &parameters, sizeof(parameters));
+        auto uploaded=parameters;for(int i=0;i<7;++i)uploaded.cascadePools[i/4][i%4]=int(cascadePools_[i]);
+        std::memcpy(parameters_.mapped, &uploaded, sizeof(uploaded));
         VkAccelerationStructureGeometryKHR geometry{ VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR };
         geometry.geometryType = VK_GEOMETRY_TYPE_INSTANCES_KHR;
         geometry.geometry.instances.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_INSTANCES_DATA_KHR;
@@ -309,6 +313,8 @@ public:
                     if(rebuild){
                         fillBuffer_(command_,probeQueue_.handle,0,CascadeStateOffset()*sizeof(uint32_t),0xffffffffu);
                         fillBuffer_(command_,probeQueue_.handle,CascadeStateOffset()*sizeof(uint32_t),CascadeStateOffset()*sizeof(uint32_t),0);
+                        fillBuffer_(command_,probeQueue_.handle,(CascadeStatsOffset()+80+13*CascadeStateOffset())*sizeof(uint32_t),CascadeStateOffset()*sizeof(uint32_t),0xffffffffu);
+                        fillBuffer_(command_,probeQueue_.handle,(CascadeStatsOffset()+80+14*CascadeStateOffset())*sizeof(uint32_t),8*sizeof(uint32_t),0);
                         cascadePressure_=false;
                     }
                     fillBuffer_(command_,probeQueue_.handle,(CascadeStatsOffset()+2)*sizeof(uint32_t),14*sizeof(uint32_t),0);
@@ -467,6 +473,7 @@ private:
             std::memcpy(cascadeResolveStats_.data(),static_cast<const uint32_t*>(statsReadback_.mapped)+68,sizeof(cascadeResolveStats_));
             std::memcpy(cascadeHashStats_.data(),static_cast<const uint32_t*>(statsReadback_.mapped)+2,sizeof(cascadeHashStats_));std::memcpy(cascadeStats_.data(),static_cast<const uint32_t*>(statsReadback_.mapped),sizeof(cascadeStats_));cascadeStatsPending_=false;cascadeStatsValid_=true;
             for(int level=0;level<std::min(cascadeActiveLevels_,3);++level)if(cascadeHashStats_[level]>0||cascadeHashStats_[7+level]>CascadeSlots(level)*3/4)cascadePressure_=true;
+            std::memcpy(cascadePoolDemand_.data(),static_cast<const uint32_t*>(statsReadback_.mapped)+72,sizeof(cascadePoolDemand_));
             cascadeRateWindow_.push_back(cascadeStats_);if(cascadeRateWindow_.size()>240)cascadeRateWindow_.pop_front();}
         if(queueStatsPending_){std::memcpy(queueStats_.data(),statsReadback_.mapped,sizeof(queueStats_));queueStatsPending_=false;queueStatsValid_=true;}
         if(!timingPending_)return;
@@ -810,13 +817,14 @@ private:
         std::vector<VkDescriptorSetLayoutBinding> bindings(8);
         for (uint32_t i = 0; i < bindings.size(); ++i)bindings[i] = { i,i == 0 ? VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR : i == 6 ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : i == 3 ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr };
         if(sampledTexturesSupported_){bindings.push_back({8,VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,SampledTextureCapacity,VK_SHADER_STAGE_COMPUTE_BIT,nullptr});bindings.push_back({9,VK_DESCRIPTOR_TYPE_SAMPLER,RaySamplerCount,VK_SHADER_STAGE_COMPUTE_BIT,nullptr});}
+        bindings.push_back({10,VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr});
         VkDescriptorSetLayoutCreateInfo layout{ VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO }; layout.bindingCount = static_cast<uint32_t>(bindings.size()); layout.pBindings = bindings.data();
         Check(vkCreateDescriptorSetLayout(device_, &layout, nullptr, &descriptorLayout_), "create descriptor layout");
         VkPipelineLayoutCreateInfo pipelineLayout{ VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO }; pipelineLayout.setLayoutCount = 1; pipelineLayout.pSetLayouts = &descriptorLayout_;
         VkPushConstantRange cascadePush{VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(int)};
         pipelineLayout.pushConstantRangeCount=1;pipelineLayout.pPushConstantRanges=&cascadePush;
         Check(vkCreatePipelineLayout(device_, &pipelineLayout, nullptr, &pipelineLayout_), "create pipeline layout");
-        std::vector<VkDescriptorPoolSize> sizes{{VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR,1},{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,5},{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,1},{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,1}};if(sampledTexturesSupported_){sizes.push_back({VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,SampledTextureCapacity});sizes.push_back({VK_DESCRIPTOR_TYPE_SAMPLER,RaySamplerCount});}
+        std::vector<VkDescriptorPoolSize> sizes{{VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR,1},{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,6},{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,1},{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,1}};if(sampledTexturesSupported_){sizes.push_back({VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,SampledTextureCapacity});sizes.push_back({VK_DESCRIPTOR_TYPE_SAMPLER,RaySamplerCount});}
         VkDescriptorPoolCreateInfo pool{ VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO }; pool.maxSets = 1; pool.poolSizeCount = uint32_t(sizes.size()); pool.pPoolSizes = sizes.data();
         Check(vkCreateDescriptorPool(device_, &pool, nullptr, &descriptorPool_), "create descriptors");
         VkDescriptorSetAllocateInfo allocate{ VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO }; allocate.descriptorPool = descriptorPool_; allocate.descriptorSetCount = 1; allocate.pSetLayouts = &descriptorLayout_;
@@ -857,7 +865,7 @@ private:
             RayCacheFingerprint layout;layout.text("HardwareRayTracing pipeline layout v2, cascade int push constant");layout.number(1);layout.number(0);layout.number(bindings.size());
             for(const auto& binding:bindings){layout.number(binding.binding);layout.number(binding.descriptorType);layout.number(binding.descriptorCount);layout.number(binding.stageFlags);layout.number(0);}
             layout.number(sizeof(Parameters));
-            for(size_t offset:{offsetof(Parameters,inverseVP),offsetof(Parameters,viewProjection),offsetof(Parameters,previousVP),offsetof(Parameters,previousInverseVP),offsetof(Parameters,eye),offsetof(Parameters,sun),offsetof(Parameters,previousEye),offsetof(Parameters,dimensions),offsetof(Parameters,material),offsetof(Parameters,timing)})layout.number(offset);
+            for(size_t offset:{offsetof(Parameters,inverseVP),offsetof(Parameters,viewProjection),offsetof(Parameters,previousVP),offsetof(Parameters,previousInverseVP),offsetof(Parameters,eye),offsetof(Parameters,sun),offsetof(Parameters,previousEye),offsetof(Parameters,dimensions),offsetof(Parameters,material),offsetof(Parameters,timing),offsetof(Parameters,cascadePools)})layout.number(offset);
             layout.text("main");layout.number(VK_SHADER_STAGE_COMPUTE_BIT);layout.number(0);layout.number(0);const auto layoutKey=layout.key();
             RayCacheFingerprint device;device.number(cacheDevice_.vendorID);device.number(cacheDevice_.deviceID);device.number(cacheDevice_.driverVersion);device.number(cacheDevice_.apiVersion);device.bytes(cacheDevice_.pipelineCacheUUID);const auto deviceKey=device.key();
             for(size_t i=0;i<ShaderNames.size();++i){auto& shader=cachedShaders_[i];if(shader.code.empty())continue;
@@ -963,6 +971,9 @@ private:
             else { infos[i - 1] = { buffers[i - 1]->handle,0,buffers[i - 1]->size }; w.pBufferInfo = &infos[i - 1]; }
         }
         vkUpdateDescriptorSets(device_, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
+        VkDescriptorBufferInfo poolInfo{cascadeRadiance_.handle,0,cascadeRadiance_.size};
+        VkWriteDescriptorSet poolWrite{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};poolWrite.dstSet=descriptorSet_;poolWrite.dstBinding=10;poolWrite.descriptorCount=1;poolWrite.descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;poolWrite.pBufferInfo=&poolInfo;
+        vkUpdateDescriptorSets(device_,1,&poolWrite,0,nullptr);
     }
     static std::string GlErrorCode(GLenum error) {
         std::ostringstream code;code<<"0x"<<std::hex<<error;return code.str();
@@ -999,27 +1010,56 @@ private:
         sharedHandles_.clear();
         outputView_ = VK_NULL_HANDLE; outputImage_ = VK_NULL_HANDLE; outputMemory_ = VK_NULL_HANDLE; handedOff_ = false;
     }
-    static uint32_t CascadeBase(int width,int height){uint32_t n=16384,target=(uint32_t(width)*height+7)/8;while(n<target&&n<524288)n*=2;return n;}
+    // Hash capacity is independent of render resolution. Expensive radiance
+    // storage uses compact physical slots and grows only for actual requests.
+    static uint32_t CascadeBase(int,int){return 524288;}
     static uint32_t CascadeSlots(int level,int width,int height){return std::max(CascadeBase(width,height)>>(2*level),8u);}
     uint32_t CascadeSlots(int level)const{return CascadeSlots(level,width_,height_);}
     static uint32_t CascadeStateOffset(int width,int height){uint32_t n=0;for(int level=0;level<7;++level)n+=CascadeSlots(level,width,height);return n;}
     uint32_t CascadeStateOffset()const{return CascadeStateOffset(width_,height_);}
     static uint32_t CascadeStatsOffset(int width,int height){return 2*CascadeStateOffset(width,height);}
     uint32_t CascadeStatsOffset()const{return CascadeStatsOffset(width_,height_);}
-    uint32_t CascadeEntries(int level)const{return CascadeSlots(level)*(8u<<level)*(8u<<level);}
-    static uint32_t CascadeLayers(int width,int height,bool soft,int count,bool twoBounce){
-        const uint32_t capacity=width*height;const auto layers=[&](uint32_t n){return (n+capacity-1)/capacity;};
-        uint32_t total=0,result=soft?15:13,bounceEntries=0;
-        for(int level=0;level<count;++level){uint32_t slots=CascadeSlots(level,width,height);total+=slots;const uint32_t entries=slots*(8u<<level)*(8u<<level);result+=layers(entries);bounceEntries=std::max(bounceEntries,entries);}
-        return result+2*layers(total*9)+2*layers(total)+(twoBounce?layers(bounceEntries):0);
+    static uint32_t CascadeLayers(int width,int height,bool soft,int count,bool){
+        const uint32_t capacity=width*height;uint32_t total=0;
+        for(int level=0;level<count;++level)total+=CascadeSlots(level,width,height);
+        return (soft?15:13)+2*((total+capacity-1)/capacity);
+    }
+    static VkDeviceSize CascadePoolBytes(const std::array<uint32_t,7>& pools,int levels,bool twoBounce){
+        VkDeviceSize entries=0,sh=0,bounce=0;
+        for(int i=0;i<levels;++i){const VkDeviceSize directions=VkDeviceSize(pools[i])*(8u<<i)*(8u<<i);entries+=directions;sh+=pools[i]*18;bounce=std::max(bounce,directions);}
+        return (entries+sh+(twoBounce?bounce:0))*sizeof(glm::vec4);
+    }
+    void ResizeCascadePool(bool cascades,int levels,bool twoBounce){
+        if(!cascades){if(!cascadeRadiance_.handle)cascadeRadiance_=Allocate(16,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);return;}
+        auto next=cascadePools_;
+        const VkDeviceSize budget=std::min<VkDeviceSize>(storageLimit_,256ull*1024*1024);
+        for(int i=0;i<levels;++i){
+            while(next[i]<CascadeSlots(i)&&next[i]<cascadePoolDemand_[i]){
+                auto grown=next;grown[i]*=2;
+                if(CascadePoolBytes(grown,levels,twoBounce)>budget)break;
+                next=grown;
+            }
+        }
+        auto bytes=CascadePoolBytes(next,levels,twoBounce);
+        // A different level/bounce configuration may need a smaller pool.
+        if(bytes>budget){for(int i=0;i<7;++i)next[i]=std::max(4096u>>(2*i),8u);bytes=CascadePoolBytes(next,levels,twoBounce);}
+        if(bytes>budget)throw std::runtime_error("RC world pool exceeds Vulkan storage limit");
+        if(next!=cascadePools_||bytes!=cascadeRadiance_.size){
+            // Inputs waits for the previous submission before reaching here.
+            // Cache invalidation also resets mappings and allocator counters.
+            Release(cascadeRadiance_);cascadeRadiance_=Allocate(bytes,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+            cascadePools_=next;cascadeCacheValid_=false;
+        }
+        cascadePoolDemand_.fill(0);
     }
     void Resize(int width,int height,bool soft,bool probes=false,bool queue=false,bool cascades=false,int cascadeCount=3,bool twoBounce=false) {
         // Header: counters [0..13], normal dispatch [8..10], overflow
         // dispatch [16..18]; packed pixel payload starts at word 24.
-        const VkDeviceSize queueBytes=std::max<VkDeviceSize>(96+(queue?VkDeviceSize(width)*VkDeviceSize(height)*sizeof(uint32_t):0),cascades?(CascadeStatsOffset(width,height)+80+13*CascadeStateOffset(width,height))*sizeof(uint32_t):96);
+        const VkDeviceSize queueBytes=std::max<VkDeviceSize>(96+(queue?VkDeviceSize(width)*VkDeviceSize(height)*sizeof(uint32_t):0),cascades?(CascadeStatsOffset(width,height)+88+14*CascadeStateOffset(width,height))*sizeof(uint32_t):96);
         if(queueBytes>storageLimit_)throw std::runtime_error("GI fallback queue exceeds Vulkan storage limit");
         if(probeQueue_.size<queueBytes){Release(probeQueue_);probeQueue_=Allocate(queueBytes,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT|VK_BUFFER_USAGE_TRANSFER_SRC_BIT);}
 
+        ResizeCascadePool(cascades,cascadeCount,twoBounce);
         if(!statsReadback_.handle)statsReadback_=Allocate(80*sizeof(uint32_t),VK_BUFFER_USAGE_TRANSFER_DST_BIT,true,true);
         const uint32_t layers=cascades?CascadeLayers(width,height,soft,cascadeCount,twoBounce):probes?ScreenProbeLayout(width,height,soft).layers():soft?15:13;
         if (width == width_ && height == height_ && outputLayers_==layers)return;
@@ -1086,6 +1126,8 @@ private:
     std::future<void> pipelineBuild_;std::array<VkPipeline, 37> pipelines_{};
     std::map<int, Mesh> meshes_;
     Structure top_;
+    std::array<uint32_t,7> cascadePools_{4096,1024,256,64,16,8,8},cascadePoolDemand_{};
+    Buffer cascadeRadiance_;
     Buffer textureStaging_,statsReadback_,triangleStaging_;std::vector<VkBufferCopy> textureCopies_;Buffer probeQueue_,worldCache_,textureData_,triangles_, instances_, instanceData_, scratch_, parameters_, history_[2];
     VkImage outputImage_ = VK_NULL_HANDLE;
     VkImageView outputView_ = VK_NULL_HANDLE;

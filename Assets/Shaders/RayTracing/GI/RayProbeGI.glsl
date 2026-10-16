@@ -70,7 +70,7 @@ layout(std430,set=0,binding=7) buffer ProbeFallbackQueue {uint queueWords[];};
 #endif
 layout(std140,set=0,binding=6) uniform Parameters {
     mat4 inverseVP,viewProjection,previousVP,previousInverseVP;
-    vec4 eye,sun,previousEye;ivec4 dimensions;vec4 material;ivec4 timing;
+    vec4 eye,sun,previousEye;ivec4 dimensions;vec4 material;ivec4 timing;ivec4 cascadePools[2];
 };
 vec4 triangleAt(int index){return triangleData[index];}
 uvec4 textureAt(int index){return textureData[index];}

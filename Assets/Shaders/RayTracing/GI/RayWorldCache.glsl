@@ -11,7 +11,7 @@ struct WorldEntry {vec4 position,normal,radiance;uvec4 metadata;vec4 dependencyL
 layout(std430,set=0,binding=5) buffer WorldCache {WorldEntry worldEntries[];};
 layout(std140,set=0,binding=6) uniform Parameters {
  mat4 inverseVP,viewProjection,previousVP,previousInverseVP;
- vec4 eye,sun,previousEye;ivec4 dimensions;vec4 material;ivec4 timing;
+ vec4 eye,sun,previousEye;ivec4 dimensions;vec4 material;ivec4 timing;ivec4 cascadePools[2];
 };
 vec4 header(int i){return uintBitsToFloat(textureData[i]);}
 ivec3 probeAddress(ivec2 cell,int component){

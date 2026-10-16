@@ -109,6 +109,8 @@ prepare_helpers='''
 ivec4 dimensions=ivec4(8,8,0,0);const int surfaces=0;
 int rcLevels(){return 1;}
 int rcCount(int level){return 20;}
+// Physical allocation is covered by TestRadianceCascadeStorage.py.
+bool rcAllocate(int probe,int level){return true;}
 bool rcComplete(int probe,int level){return sparseWords[128+probe]!=0u;}
 int rcKeyLayer(){return 0;}
 int rcMetaLayer(){return 1;}

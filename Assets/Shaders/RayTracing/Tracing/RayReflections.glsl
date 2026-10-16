@@ -44,7 +44,7 @@ layout(std430,set=0,binding=2) readonly buffer Instances {vec4 instanceData[];};
 layout(rgba32f,set=0,binding=3) uniform image2DArray surfaces;
 layout(std140,set=0,binding=6) uniform Parameters {
     mat4 inverseVP,viewProjection,previousVP,previousInverseVP;
-    vec4 eye,sun,previousEye;ivec4 dimensions;vec4 material;ivec4 timing;
+    vec4 eye,sun,previousEye;ivec4 dimensions;vec4 material;ivec4 timing;ivec4 cascadePools[2];
 };
 vec4 triangleAt(int index){return triangleData[index];}
 uvec4 textureAt(int index){return textureData[index];}
@@ -174,10 +174,22 @@ float vertexAlpha(Hit h){int p=h.triangleIndex*16;return dot(vec3(triangleAt(p+1
 int materialIndex(Hit h){return int(triangleAt(h.triangleIndex*16+9).w);}
 float animatedRotation(int curve,float fallback){if(curve<0)return fallback;vec4 info=dataFloat(curve);int count=int(info.x);float t=info.y>0.0?mod(dataFloat(2).z,info.y):0.0;int lo=0,hi=count-1;RAY_LOOP for(int i=0;i<16;++i){if(lo>=hi)break;int mid=(lo+hi)/2;if(dataFloat(curve+1+mid).x<=t)lo=mid+1;else hi=mid;}int right=lo,left=max(right-1,0);vec2 a=dataFloat(curve+1+left).xy,b=dataFloat(curve+1+right).xy;return mix(a.y,b.y,b.x>a.x?clamp((t-a.x)/(b.x-a.x),0.0,1.0):0.0);}
 vec2 mappedUv(Hit h,int slot,int vertex){int offset=materialIndex(h)+12+slot*3;vec4 map=dataFloat(offset),transform=dataFloat(offset+1);float rotation=animatedRotation(int(dataFloat(offset+2).x),map.w);vec2 v=rawUv(h,clamp(int(map.y),0,2),vertex)*transform.xy;float c=cos(rotation),s=sin(rotation);return vec2(c*v.x-s*v.y,s*v.x+c*v.y)+transform.zw;}
-vec2 hitUv(Hit h,int slot){return mappedUv(h,slot,0)*(1.0-h.bary.x-h.bary.y)+mappedUv(h,slot,1)*h.bary.x+mappedUv(h,slot,2)*h.bary.y;}
-mat3 worldFrame(Hit hit,vec3 normal,int slot){int p=hit.triangleIndex*16,i=hit.instanceIndex*10;mat4 model=mat4(instanceAt(i+5),instanceAt(i+6),instanceAt(i+7),instanceAt(i+8));vec3 e1=mat3(model)*(triangleAt(p+1).xyz-triangleAt(p).xyz),e2=mat3(model)*(triangleAt(p+2).xyz-triangleAt(p).xyz);vec2 a=mappedUv(hit,slot,1)-mappedUv(hit,slot,0),b=mappedUv(hit,slot,2)-mappedUv(hit,slot,0);float det=a.x*b.y-a.y*b.x;if(abs(det)<1e-12){vec3 t=SafeNormalize(cross(abs(normal.y)<.9?vec3(0,1,0):vec3(1,0,0),normal));return mat3(t,cross(normal,t),normal);}vec3 t=(e1*b.y-e2*a.y)/det;t=SafeNormalize(t-normal*dot(normal,t));vec3 bitangent=(e2*a.x-e1*b.x)/det;return mat3(t,SafeNormalize(cross(normal,t))*sign(dot(cross(normal,t),bitangent)),normal);}
-float mapLod(Hit hit,int slot,float footprint,vec3 ray){int offset=int(dataFloat(materialIndex(hit)+12+slot*3).x);if(offset<0)return 0.0;int p=hit.triangleIndex*16,i=hit.instanceIndex*10;mat3 model=mat3(mat4(instanceAt(i+5),instanceAt(i+6),instanceAt(i+7),instanceAt(i+8)));vec3 e1=model*(triangleAt(p+1).xyz-triangleAt(p).xyz),e2=model*(triangleAt(p+2).xyz-triangleAt(p).xyz);vec2 a=mappedUv(hit,slot,1)-mappedUv(hit,slot,0),b=mappedUv(hit,slot,2)-mappedUv(hit,slot,0);float x=dot(e1,e1),y=dot(e1,e2),z=dot(e2,e2),det=max(x*z-y*y,1e-30);vec3 u=(e1*(a.x*z-b.x*y)+e2*(b.x*x-a.x*y))/det,v=(e1*(a.y*z-b.y*y)+e2*(b.y*x-a.y*y))/det;uvec4 header=textureAt(offset);float size=max(length(u)*float(header.x),length(v)*float(header.y));return max(log2(max(size*footprint/max(abs(dot(SafeNormalize(cross(e1,e2)),ray)),.025),1.0)),0.0);}
-vec4 mapSample(Hit hit,int slot,float footprint,vec3 ray){vec4 mapping=dataFloat(materialIndex(hit)+12+slot*3);if(mapping.x<0.0)return vec4(1);return baseSample(int(mapping.x),hitUv(hit,slot),mapping.z>.5,mapLod(hit,slot,footprint,ray),ivec2(dataFloat(materialIndex(hit)+14+slot*3).zw));}
+// Resolve a slot's UV transform once for the three triangle vertices. The
+// interpolation and footprint retain their original arithmetic and sampling rules.
+void mappedTriangleUv(Hit h,int slot,out vec2 t0,out vec2 t1,out vec2 t2){
+    int offset=materialIndex(h)+12+slot*3;
+    vec4 map=dataFloat(offset),transform=dataFloat(offset+1);
+    float rotation=animatedRotation(int(dataFloat(offset+2).x),map.w);
+    float c=cos(rotation),s=sin(rotation);int set=clamp(int(map.y),0,2);
+    vec2 v0=rawUv(h,set,0)*transform.xy,v1=rawUv(h,set,1)*transform.xy,v2=rawUv(h,set,2)*transform.xy;
+    t0=vec2(c*v0.x-s*v0.y,s*v0.x+c*v0.y)+transform.zw;
+    t1=vec2(c*v1.x-s*v1.y,s*v1.x+c*v1.y)+transform.zw;
+    t2=vec2(c*v2.x-s*v2.y,s*v2.x+c*v2.y)+transform.zw;
+}
+vec2 hitUv(Hit h,int slot){vec2 t0,t1,t2;mappedTriangleUv(h,slot,t0,t1,t2);return t0*(1.0-h.bary.x-h.bary.y)+t1*h.bary.x+t2*h.bary.y;}
+mat3 worldFrame(Hit hit,vec3 normal,int slot){int p=hit.triangleIndex*16,i=hit.instanceIndex*10;mat4 model=mat4(instanceAt(i+5),instanceAt(i+6),instanceAt(i+7),instanceAt(i+8));vec3 e1=mat3(model)*(triangleAt(p+1).xyz-triangleAt(p).xyz),e2=mat3(model)*(triangleAt(p+2).xyz-triangleAt(p).xyz);vec2 t0,t1,t2;mappedTriangleUv(hit,slot,t0,t1,t2);vec2 a=t1-t0,b=t2-t0;float det=a.x*b.y-a.y*b.x;if(abs(det)<1e-12){vec3 t=SafeNormalize(cross(abs(normal.y)<.9?vec3(0,1,0):vec3(1,0,0),normal));return mat3(t,cross(normal,t),normal);}vec3 t=(e1*b.y-e2*a.y)/det;t=SafeNormalize(t-normal*dot(normal,t));vec3 bitangent=(e2*a.x-e1*b.x)/det;return mat3(t,SafeNormalize(cross(normal,t))*sign(dot(cross(normal,t),bitangent)),normal);}
+float mapLod(Hit hit,int offset,vec2 a,vec2 b,float footprint,vec3 ray){int p=hit.triangleIndex*16,i=hit.instanceIndex*10;mat3 model=mat3(mat4(instanceAt(i+5),instanceAt(i+6),instanceAt(i+7),instanceAt(i+8)));vec3 e1=model*(triangleAt(p+1).xyz-triangleAt(p).xyz),e2=model*(triangleAt(p+2).xyz-triangleAt(p).xyz);float x=dot(e1,e1),y=dot(e1,e2),z=dot(e2,e2),det=max(x*z-y*y,1e-30);vec3 u=(e1*(a.x*z-b.x*y)+e2*(b.x*x-a.x*y))/det,v=(e1*(a.y*z-b.y*y)+e2*(b.y*x-a.y*y))/det;uvec4 header=textureAt(offset);float size=max(length(u)*float(header.x),length(v)*float(header.y));return max(log2(max(size*footprint/max(abs(dot(SafeNormalize(cross(e1,e2)),ray)),.025),1.0)),0.0);}
+vec4 mapSample(Hit hit,int slot,float footprint,vec3 ray){vec4 mapping=dataFloat(materialIndex(hit)+12+slot*3);if(mapping.x<0.0)return vec4(1);vec2 t0,t1,t2;mappedTriangleUv(hit,slot,t0,t1,t2);vec2 uv=t0*(1.0-hit.bary.x-hit.bary.y)+t1*hit.bary.x+t2*hit.bary.y;return baseSample(int(mapping.x),uv,mapping.z>.5,mapLod(hit,int(mapping.x),t1-t0,t2-t0,footprint,ray),ivec2(dataFloat(materialIndex(hit)+14+slot*3).zw));}
 bool hasMap(Hit hit,int slot){return dataFloat(materialIndex(hit)+12+slot*3).x>=0.0;}
 vec3 mappedNormal(Hit hit,vec3 n,int slot,float scale,float footprint,vec3 ray){if(!hasMap(hit,slot))return n;vec3 value=mapSample(hit,slot,footprint,ray).xyz*2.0-1.0;value.xy*=scale;return SafeNormalize(worldFrame(hit,n,slot)*SafeNormalize(value));}
 vec3 mappedNormalValue(Hit hit,vec3 n,int slot,float scale,vec4 sampleValue){if(!hasMap(hit,slot))return n;vec3 value=sampleValue.xyz*2.0-1.0;value.xy*=scale;return SafeNormalize(worldFrame(hit,n,slot)*SafeNormalize(value));}

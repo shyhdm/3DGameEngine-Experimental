@@ -1,25 +1,45 @@
 int rcLevels(){return clamp(int(sun.w),1,7);}
 int rcGather(){return clamp(int(previousEye.w),0,rcLevels()-1);}
-// Reserve enough hash space for the densest selectable screen footprint.
-// Angular resolution grows by four while spatial capacity falls by four.
-int rcCapacityBase(){int target=max(16384,(dimensions.x*dimensions.y+7)/8);return 1<<min(19,findMSB(target-1)+1);}
+// Logical hash slots are cheap and independent of the viewport. Only occupied
+// slots receive physical directional/SH storage from the bounded world pool.
+int rcCapacityBase(){return 524288;}
+int rcPoolCount(int level){return cascadePools[level/4][level%4];}
+layout(std430,set=0,binding=10) buffer CascadeRadiance {vec4 rcRadiance[];};
+vec4 rcLoad(int offset,int index){return rcRadiance[offset+index];}
+void rcStore(int offset,int index,vec4 value){rcRadiance[offset+index]=value;}
 int rcCount(int level){return max(rcCapacityBase()>>(2*level),8);}
 int rcSide(int level){return 8<<level;}
-int rcEntries(int level){int side=rcSide(level);return rcCount(level)*side*side;}
+int rcEntries(int level){int side=rcSide(level);return rcPoolCount(level)*side*side;}
 int rcBase(){return eye.w>0.0?15:13;}
-int rcOffset(int level){int offset=rcBase(),capacity=dimensions.x*dimensions.y;for(int i=0;i<level;++i)offset+=(rcEntries(i)+capacity-1)/capacity;return offset;}
+int rcOffset(int level){int offset=0;for(int i=0;i<level;++i)offset+=rcEntries(i);return offset;}
 int rcReservedCount(){int n=0;for(int i=0;i<rcLevels();++i)n+=rcCount(i);return n;}
-int rcSHLayers(){return (rcReservedCount()*9+dimensions.x*dimensions.y-1)/(dimensions.x*dimensions.y);}
+int rcSHLayers(){int n=0;for(int i=0;i<rcLevels();++i)n+=rcPoolCount(i);return n*9;}
 ivec3 rcAddress(int layer,int index){return ivec3(index%dimensions.x,(index/dimensions.x)%dimensions.y,layer+index/(dimensions.x*dimensions.y));}
 vec3 rcLow(){return dataFloat(93).xyz;}
 vec3 rcExtent(){return dataFloat(94).xyz;}
 int rcMetaIndex(int probe,int level){for(int i=0;i<level;++i)probe+=rcCount(i);return probe;}
-int rcKeyLayer(){return rcOffset(rcLevels())+2*rcSHLayers();}
+int rcKeyLayer(){return rcBase();}
 int rcMetaLayer(){return rcKeyLayer()+(rcReservedCount()+dimensions.x*dimensions.y-1)/(dimensions.x*dimensions.y);}
 vec4 rcMeta(int probe,int level){return imageLoad(surfaces,rcAddress(rcMetaLayer(),rcMetaIndex(probe,level)));}
 layout(std430,set=0,binding=7) buffer SparseProbeRequests {uint sparseWords[];};
 int rcStateOffset(){int n=0;for(int level=0;level<7;++level)n+=rcCount(level);return n;}
 int rcStatsOffset(){return 2*rcStateOffset();}
+int rcPoolMapOffset(){return rcStatsOffset()+80+13*rcStateOffset();}
+int rcPoolCounterOffset(){return rcPoolMapOffset()+rcStateOffset();}
+int rcPhysical(int probe,int level){return int(sparseWords[rcPoolMapOffset()+rcMetaIndex(probe,level)]);}
+int rcPhysicalSH(int probe,int level){int n=rcPhysical(probe,level);for(int i=0;i<level;++i)n+=rcPoolCount(i);return n*9;}
+
+// Prepare runs once per logical slot after request-set closure. A failed
+// reservation never publishes a mapping; reconstruction uses tracing fallback.
+bool rcAllocate(int probe,int level){
+    int slot=rcPoolMapOffset()+rcMetaIndex(probe,level);
+    if(sparseWords[slot]!=0xffffffffu)return true;
+    uint physical=atomicAdd(sparseWords[rcPoolCounterOffset()+level],1u);
+    atomicMax(sparseWords[rcStatsOffset()+72+level],physical+1u);
+    if(physical>=uint(rcPoolCount(level)))return false;
+    sparseWords[slot]=physical;return true;
+}
+
 // Queue header after the existing statistics: counts [16..22], indirect
 // trace/integrate arguments [24..65], reconstruction counters [68..71].
 int rcWorkCount(int level){return int(sparseWords[rcStatsOffset()+16+level]);}
@@ -64,7 +84,7 @@ bool rcDependenciesDirty(int probe,int level){
     }
     return false;
 }
-int rcBounceOffset(){int capacity=dimensions.x*dimensions.y;return rcMetaLayer()+(rcReservedCount()+capacity-1)/capacity;}
+int rcBounceOffset(){return rcOffset(rcLevels())+2*rcSHLayers();}
 int rcTraceOffset(int level){
 #if defined(PASS_PROBECASCADEBOUNCETRACE) || defined(PASS_PROBECASCADEBOUNCEINTEGRATE)
     return rcBounceOffset();
@@ -147,7 +167,7 @@ vec3 rcIrradiance(vec3 position,vec3 normal,bool first,out float support){
             if(weight<.0001||!rcVisible(origin,meta.xyz))continue;
             rcIncludeIrradianceDependencies(probe,cascade);
             vec3 value=vec3(0);
-            for(int k=0;k<9;++k)value+=imageLoad(surfaces,rcAddress(layer,rcMetaIndex(probe,cascade)*9+k)).rgb*rcBasis(k,normal)*(k==0?1.0:k<4?2.0/3.0:.25);
+            for(int k=0;k<9;++k)value+=rcLoad(layer,rcPhysicalSH(probe,cascade)+k).rgb*rcBasis(k,normal)*(k==0?1.0:k<4?2.0/3.0:.25);
             sum+=max(value,vec3(0))*weight;available+=weight;
         }
         float requested=choice==0?1.0-fract(desired):fract(desired);
@@ -194,7 +214,7 @@ vec4 rcParent(int probe,int direction,int level){
         ivec3 c=cell+ivec3(x,y,z);int donor=rcFind(c,parentLod,parent);if(donor<0||rcMeta(donor,parent).w<256.0)continue;
         float weight=(x==0?1.0-blend.x:blend.x)*(y==0?1.0-blend.y:blend.y)*(z==0?1.0-blend.z:blend.z);vec4 angular=vec4(0);
         geometrySupport+=weight;float angularSupport=0.0;
-        RAY_LOOP for(int dy=0;dy<2;++dy)for(int dx=0;dx<2;++dx){int child=(direction/side*2+dy)*parentSide+direction%side*2+dx;vec4 interval=imageLoad(surfaces,rcAddress(rcOffset(parent),donor*parentSide*parentSide+child));float valid=step(0.0,interval.a);angular+=interval*(valid*.25);angularSupport+=valid*.25;}
+        RAY_LOOP for(int dy=0;dy<2;++dy)for(int dx=0;dx<2;++dx){int child=(direction/side*2+dy)*parentSide+direction%side*2+dx;vec4 interval=rcLoad(rcOffset(parent),rcPhysical(donor,parent)*parentSide*parentSide+child);float valid=step(0.0,interval.a);angular+=interval*(valid*.25);angularSupport+=valid*.25;}
         // Normalize once across all valid angular and spatial weights; a donor
         // with only one valid direction must weigh less than a complete donor.
         if(angularSupport>0.0&&weight>0.0)rcIncludeDependencies(donor,parent);
@@ -334,12 +354,15 @@ void main(){
     int slot=rcMetaIndex(index,level);uint key=sparseWords[slot];
     if(key==0xffffffffu){imageStore(surfaces,rcAddress(rcKeyLayer(),slot),vec4(0));imageStore(surfaces,rcAddress(rcMetaLayer(),slot),vec4(0));return;}
     atomicAdd(sparseWords[rcStatsOffset()+9+level],1u);
+    ivec3 c=rcKeyCell(key);int lod=int(key>>27);float step=rcFineStep(lod);
+    imageStore(surfaces,rcAddress(rcKeyLayer(),slot),vec4(c,float(lod+1)));
+    if(!rcAllocate(index,level)){
+        imageStore(surfaces,rcAddress(rcMetaLayer(),slot),vec4(0));return;
+    }
     if(rcComplete(index,level)){
         if(!rcDependenciesDirty(index,level))return;
         sparseWords[rcStateOffset()+slot]=0u;
     }
-    ivec3 c=rcKeyCell(key);int lod=int(key>>27);float step=rcFineStep(lod);
-    imageStore(surfaces,rcAddress(rcKeyLayer(),slot),vec4(c,float(lod+1)));
     vec3 origin=rcLow()+(vec3(c)+.5)*step;float closest=10000.0;bool interior=false;
     rcResetDependencies(index,level,origin);rcStartRecording(origin);
     for(int axis=0;axis<6;++axis){vec3 direction=vec3(0);direction[axis/2]=(axis&1)==0?1.0:-1.0;
@@ -359,7 +382,7 @@ void main(){
     int group=int(gl_WorkGroupID.y)*1024+int(gl_WorkGroupID.x),item=group/groupsPerProbe;
     if(item>=rcWorkCount(level))return;
     int probe=rcWorkProbe(item,level),direction=(group%groupsPerProbe)*64+int(gl_LocalInvocationIndex);
-    index=probe*side*side+direction;vec4 meta=rcMeta(probe,level);randomState=rcSeed(probe,direction,level);vec4 value=vec4(0);
+    index=rcPhysical(probe,level)*side*side+direction;vec4 meta=rcMeta(probe,level);randomState=rcSeed(probe,direction,level);vec4 value=vec4(0);
     if(meta.w<256.0||rcComplete(probe,level))return;
     rcStartRecording(meta.xyz);
     {
@@ -369,17 +392,17 @@ void main(){
         value=rcInterval(meta.xyz,rcDirection(index%(side*side),level),rcBegin(level,rcProbeLod(meta)),rcEnd(level,rcProbeLod(meta)));
 #endif
     }
-    imageStore(surfaces,rcAddress(rcTraceOffset(level),index),value);
+    rcStore(rcTraceOffset(level),index,value);
     rcSaveGroupDependencies(probe,level);
 #elif defined(PASS_PROBECASCADEMERGEFAR) || defined(PASS_PROBECASCADEMERGENEAR)
     int level=dispatchLevel;if(level>=rcLevels()-1)return;
     int side=rcSide(level),groupsPerProbe=side*side/64,group=int(gl_WorkGroupID.y)*1024+int(gl_WorkGroupID.x),item=group/groupsPerProbe;
     if(item>=rcWorkCount(level))return;
-    int probe=rcWorkProbe(item,level);index=probe*side*side+(group%groupsPerProbe)*64+int(gl_LocalInvocationIndex);
-    if(rcMeta(probe,level).w<256.0||rcComplete(probe,level))return;vec4 near=imageLoad(surfaces,rcAddress(rcOffset(level),index));
+    int probe=rcWorkProbe(item,level);index=rcPhysical(probe,level)*side*side+(group%groupsPerProbe)*64+int(gl_LocalInvocationIndex);
+    if(rcMeta(probe,level).w<256.0||rcComplete(probe,level))return;vec4 near=rcLoad(rcOffset(level),index);
     rcStartRecording(rcMeta(probe,level).xyz);
     if(near.a>0.0){randomState=rcSeed(probe,index%(side*side),level);vec4 far=rcParent(probe,index%(side*side),level);near=vec4(near.rgb+near.a*far.rgb,near.a*far.a);}
-    imageStore(surfaces,rcAddress(rcOffset(level),index),near);
+    rcStore(rcOffset(level),index,near);
     rcSaveGroupDependencies(probe,level);
 #elif defined(PASS_PROBECASCADEINTEGRATE) || defined(PASS_PROBECASCADEBOUNCEINTEGRATE)
     int level=dispatchLevel,item=int(gl_WorkGroupID.x)+int(gl_WorkGroupID.y)*1024;
@@ -391,7 +414,7 @@ void main(){
     // All lanes in this workgroup share the same probe. Empty groups can exit
     // before the reduction barriers; their SH is never read by reconstruction.
     if(!validProbe||rcComplete(probe,level))return;
-    RAY_LOOP for(int i=lane;validProbe&&i<directions;i+=64){vec3 radiance=imageLoad(surfaces,rcAddress(rcTraceOffset(level),probe*directions+i)).rgb,direction=rcDirection(i,level);for(int k=0;k<9;++k)coefficients[k]+=radiance*rcBasis(k,direction)*(4.0*M_PI/float(directions));}
+    RAY_LOOP for(int i=lane;validProbe&&i<directions;i+=64){vec3 radiance=rcLoad(rcTraceOffset(level),rcPhysical(probe,level)*directions+i).rgb,direction=rcDirection(i,level);for(int k=0;k<9;++k)coefficients[k]+=radiance*rcBasis(k,direction)*(4.0*M_PI/float(directions));}
     for(int k=0;k<9;++k)rcPartialSH[lane*9+k]=coefficients[k];
     barrier();
     for(int stride=32;stride>0;stride>>=1){if(lane<stride)for(int k=0;k<9;++k)rcPartialSH[lane*9+k]+=rcPartialSH[(lane+stride)*9+k];barrier();}
@@ -403,13 +426,13 @@ void main(){
     rcSaveDependencies(probe,level,rcTraceLow,rcTraceHigh);rcRecordingDependencies=false;
     rcFreezeDependencies(probe,level);
 #endif
-    for(int k=0;k<9;++k){int shIndex=rcMetaIndex(probe,level)*9+k;vec3 value=coefficients[k];
+    for(int k=0;k<9;++k){int shIndex=rcPhysicalSH(probe,level)+k;vec3 value=coefficients[k];
 #if defined(PASS_PROBECASCADEBOUNCEINTEGRATE)
-        value+=imageLoad(surfaces,rcAddress(rcOffset(rcLevels()),shIndex)).rgb;
+        value+=rcLoad(rcOffset(rcLevels()),shIndex).rgb;
 #else
-        imageStore(surfaces,rcAddress(rcOffset(rcLevels()),shIndex),vec4(value,k==0?float(emitterSamples):1.0));
+        rcStore(rcOffset(rcLevels()),shIndex,vec4(value,k==0?float(emitterSamples):1.0));
 #endif
-        imageStore(surfaces,rcAddress(rcOffset(rcLevels())+rcSHLayers(),shIndex),vec4(value,1));
+        rcStore(rcOffset(rcLevels())+rcSHLayers(),shIndex,vec4(value,1));
     }
 #if defined(PASS_PROBECASCADEBOUNCEINTEGRATE)
     sparseWords[rcStateOffset()+rcMetaIndex(probe,level)]=1u;

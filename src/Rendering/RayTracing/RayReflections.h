@@ -314,12 +314,12 @@ public:
         }
         // Same sparse slot capacities and metadata packing as the RC shader.
         const int capacity=width_*height_,levels=rayParameters_.cascadeCount;
-        int base=16384;while(base<(capacity+7)/8&&base<524288)base*=2;
+        const int base=524288;
         const auto slots=[&](int level){return std::max(base>>(2*level),8);};
         const auto layers=[&](int entries){return (entries+capacity-1)/capacity;};
         int reserved=0,offset=softShadows_?15:13;
-        for(int level=0;level<levels;++level){reserved+=slots(level);const int side=8<<level;offset+=layers(slots(level)*side*side);}
-        const int metaLayer=offset+2*layers(reserved*9)+layers(reserved);
+        for(int level=0;level<levels;++level)reserved+=slots(level);
+        const int metaLayer=offset+layers(reserved);
         shader.setInt("probeMetaLayer",metaLayer);
         int first=0;for(int level=levels-1;level>=0;--level){first=0;for(int i=0;i<level;++i)first+=slots(i);shader.setInt("probeLevel",level);shader.setInt("probeLevelOffset",first);glDrawArrays(GL_POINTS,0,slots(level));}
     }
@@ -328,17 +328,7 @@ public:
     glm::vec2 causticGuideSize()const{return {float(width_),float(height_)};}
     void bind(Material& material)const{gl::ActiveTexture(gl::Texture0+31);glBindTexture(0x8C1A,image_);gl::BindSampler(31,0);material.set("rayReflectionImage",31);material.set("showProbeLodPatches",ready_&&rayParameters_.radianceCascades&&rayParameters_.probeLodDebug);material.set("probeCascadeCount",rayParameters_.cascadeCount);material.set("probeKeyLayer",rayParameters_.radianceCascades?cascadeKeyLayer():0);material.set("probeGatherCascade",rayParameters_.gatherCascade);material.set("probeLodFocal",glm::uintBitsToFloat(texels_[93]).w);material.set("probeLodTarget",rayParameters_.probeLodPixels);material.set("probeLodLow",glm::vec3(glm::uintBitsToFloat(texels_[93])));material.set("probeLodExtent",glm::vec3(glm::uintBitsToFloat(texels_[94])));material.set("raySurfaceLayer",currentBank_*6);material.set("rayViewport",displaySize_);material.set("rayPixelScale",displaySize_.y/height_);material.set("hasRayReflections",ready_);material.set("hasRayRoughReflectionReuse",ready_&&rayParameters_.roughReflectionReuse);material.set("hasRaySoftShadows",ready_&&softShadows_);}
 private:
-    int cascadeKeyLayer()const {
-        const int capacity=width_*height_;if(capacity<=0)return 0;
-        int base=16384;while(base<(capacity+7)/8&&base<524288)base*=2;
-        const auto layers=[&](int entries){return (entries+capacity-1)/capacity;};
-        int reserved=0,offset=softShadows_?15:13;
-        for(int level=0;level<rayParameters_.cascadeCount;++level){
-            const int slots=std::max(base>>(2*level),8),side=8<<level;
-            reserved+=slots;offset+=layers(slots*side*side);
-        }
-        return offset+2*layers(reserved*9);
-    }
+    int cascadeKeyLayer()const {return softShadows_?15:13;}
     void resolve(const glm::mat4& vp,DrawCalls::Stage stage){
         if(!rayParameters_.denoise){if(vp!=previousVP_||sceneChanged_)historyFrames_=0;previousVP_=vp;historyValid_=true;historyFrames_=std::min(historyFrames_+1,48);return;}
         RayGpuTimer::Scope timing(diagnostics_.timer(RayTracingDiagnostics::Denoise));
