@@ -3,18 +3,17 @@
 uniform sampler2DArray probeSurfaces;
 uniform mat4 probeVP;
 uniform vec2 probeSize;
-uniform int probeMode,probeGuideBank,probeAtlasX,probeAtlasY,probeAtlasLayer;
 uniform int probeMetaLayer,probeLevel,probeLevelOffset;
+uniform bool worldProbeDebug;
+uniform vec3 worldProbeOrigin,worldProbeCounts;uniform float worldProbeSpacing;
 flat out vec3 probeColor;
 void main(){
     ivec2 size=ivec2(probeSize);vec3 position=vec3(0);bool valid=false;
-    if(probeMode==0){
-        ivec2 grid=(size+3)/4,cell=ivec2(gl_VertexID%grid.x,gl_VertexID/grid.x);
-        ivec2 pixel=min(cell*4+ivec2(2),size-1);
-        vec4 guide=texelFetch(probeSurfaces,ivec3(pixel,probeGuideBank*6),0);
-        vec4 radiance=texelFetch(probeSurfaces,ivec3(cell+ivec2(probeAtlasX,probeAtlasY),probeAtlasLayer),0);
-        valid=guide.w>0.0&&radiance.w>0.0;position=guide.xyz;
-        probeColor=vec3(1.0,.75,.08);gl_PointSize=3.0;
+    if(worldProbeDebug){
+        ivec3 counts=ivec3(worldProbeCounts);int index=gl_VertexID;
+        ivec3 cell=ivec3(index%counts.x,(index/counts.x)%counts.y,index/(counts.x*counts.y));
+        position=worldProbeOrigin+vec3(cell)*worldProbeSpacing;valid=true;
+        probeColor=vec3(.15,.7,1);gl_PointSize=5.0;
     }else{
         int index=gl_VertexID+probeLevelOffset;
         ivec3 address=ivec3(index%size.x,(index/size.x)%size.y,probeMetaLayer+index/(size.x*size.y));
@@ -31,7 +30,7 @@ void main(){
     }
     if(!valid||any(isnan(position))||any(isinf(position))){gl_Position=vec4(2,2,2,1);return;}
     gl_Position=probeVP*vec4(position,1);
-    // Keep screen probes on their receiving surface without depth fighting.
+    // Offset the diagnostic markers slightly to avoid depth fighting.
     gl_Position.z-=gl_Position.w*.00002;
 }
 #endif
@@ -83,6 +82,7 @@ uniform float raySurfaceId;
 uniform samplerBuffer rayMotionLookup;
 flat out float rayCacheToken;
 flat out float raySurfaceToken;
+out vec4 rayPreviousPosition;
 #endif
 layout(location = 8) in float transformIndex;
 uniform mat4 model;
@@ -172,6 +172,16 @@ void main()
     mat4 skin=SkinMatrix();vec3 posedPosition=vec3(skin*vec4(position,1));
     vec3 posedNormal=GetNormal();if(skinned)posedNormal=transpose(inverse(mat3(skin)))*posedNormal;
     vec4 worldPosition = objectModel * vec4(posedPosition,1.0);
+#if defined(PASS_RAYINPUTS)
+    int record=int(raySurfaceToken+.5)*5;vec4 previousInfo=texelFetch(rayMotionLookup,record+4);
+    vec4 previousPosition=worldPosition;
+    if(skinned&&previousInfo.w>0.0){
+        mat4 previousSkin=mat4(0);
+        for(int j=0;j<4;++j)if(jointWeights[j]>0.0){int p=int(previousInfo.w)+int(jointIndices[j])*4;previousSkin+=mat4(texelFetch(rayMotionLookup,p),texelFetch(rayMotionLookup,p+1),texelFetch(rayMotionLookup,p+2),texelFetch(rayMotionLookup,p+3))*jointWeights[j];}
+        previousPosition=previousSkin*vec4(position,1);
+    }else{mat4 delta=mat4(texelFetch(rayMotionLookup,record),texelFetch(rayMotionLookup,record+1),texelFetch(rayMotionLookup,record+2),texelFetch(rayMotionLookup,record+3));previousPosition=delta*worldPosition;}
+    rayPreviousPosition=vec4(previousPosition.xyz,previousInfo.x);
+#endif
     v.lightPosition = lightSpaceMatrix * worldPosition;
     v.uv = pbrUV0;v.uv1=pbrUV1;v.uv2=pbrUV2;v.vertexColor=pbrColor;
     v.worldTangent=vec4(mat3(objectModel)*mat3(skin)*pbrTangent.xyz,pbrTangent.w*(determinant(mat3(objectModel))<0.0?-1.0:1.0));
@@ -434,6 +444,8 @@ layout(location=1) out vec4 flareEmission;
 #endif
 #if defined(PASS_RAYINPUTS)
 flat in float raySurfaceToken;
+in vec4 rayPreviousPosition;
+layout(location=3) out vec4 rayPreviousWorld;
 flat in float rayCacheToken;
 layout(location=1) out vec4 rayPosition;
 layout(location=2) out vec4 rayNormal;
@@ -855,6 +867,7 @@ vec3 EnvironmentSurface(Surface s,vec3 V,float ao)
 void main()
 {
 #if defined(PASS_RAYINPUTS)
+    rayPreviousWorld=rayPreviousPosition;
     rayPosition=vec4(i.worldPosition,max(raySurfaceToken,1.0));rayNormal=vec4(SafeNormalize(i.worldNormal),roughness);
 #endif
     vec3 geometric=SafeNormalize(i.worldNormal);if(!gl_FrontFacing)geometric=-geometric;

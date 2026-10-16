@@ -1,0 +1,106 @@
+#version 460
+layout(local_size_x=8,local_size_y=8) in;
+layout(rgba32f,binding=0) uniform readonly image2DArray surfaces;
+layout(rgba16f,binding=1) uniform writeonly image2D signalOut;
+layout(rgba16f,binding=2) uniform writeonly image2D normalOut;
+layout(r32f,binding=3) uniform writeonly image2D depthOut;
+layout(rgba16f,binding=4) uniform writeonly image2D motionOut;
+layout(r16f,binding=5) uniform writeonly image2D confidenceOut;
+layout(std430,binding=6) readonly buffer MotionRecords {vec4 records[];};
+layout(std140,binding=7) uniform Parameters {mat4 view,previousVP;vec4 eye,previousEye;ivec4 dimensions;vec4 options;};
+void main(){
+    ivec2 p=ivec2(gl_GlobalInvocationID.xy);if(any(greaterThanEqual(p,dimensions.xy)))return;
+    // Shared GL textures have a lower-left origin; NRD uses top-left UVs.
+    ivec2 dst=ivec2(p.x,dimensions.y-1-p.y);int bank=dimensions.z;
+    vec4 position=imageLoad(surfaces,ivec3(p,bank*6));
+    vec4 normal=imageLoad(surfaces,ivec3(p,bank*6+1));
+    float viewZ=position.a>0.0?abs((view*vec4(position.xyz,1)).z):1e6;
+    bool transmission=options.x>1.5,specular=options.x>.5;vec4 raw=imageLoad(surfaces,ivec3(p,transmission?5:specular?3:4));
+    vec3 rgb=raw.rgb;
+    if(any(isnan(rgb))||any(isinf(rgb)))rgb=vec3(0);
+    rgb=clamp(rgb,vec3(0),vec3(65504));
+    float distance=specular?max(raw.a-1.0,0.0):imageLoad(surfaces,ivec3(p,9+bank*2)).w;
+    float roughness=specular?clamp(normal.w,0.0,1.0):1.0;
+    vec3 color=vec3(dot(rgb,vec3(.25,.5,.25)),dot(rgb,vec3(.5,0,-.5)),dot(rgb,vec3(-.25,.5,-.25)));
+    if(position.a<=0.0||((specular||transmission)&&raw.a<=.5))color=vec3(0);
+    vec3 n=normalize(normal.xyz);if(position.a<=0.0)n=vec3(0,0,1);
+    vec3 motion=vec3(0);float confidence=0.0;int id=int(position.a+.5),offset=id*5;
+    if(id>0&&id<dimensions.w&&records[offset+4].x>.5){
+        mat4 transform=mat4(records[offset],records[offset+1],records[offset+2],records[offset+3]);
+        motion=(transform*vec4(position.xyz,1)).xyz-position.xyz;confidence=1.0;
+        if(records[offset+4].w>0.0){
+            vec4 previous=imageLoad(surfaces,ivec3(p,int(options.y)));
+            motion=previous.xyz-position.xyz;confidence=previous.w>.5?1.0:0.0;
+        }
+        if(any(isnan(motion))||any(isinf(motion))){motion=vec3(0);confidence=0.0;}
+    }
+    bool fallbackOnly=options.w>.5&&!specular;
+    if(fallbackOnly){
+        vec4 state=imageLoad(surfaces,ivec3(p,10+bank*2));
+        bool fallback=state.z>=.5||state.w<.0001;
+        if(!fallback){color=vec3(0);viewZ=1e6;confidence=0.0;}
+        else{
+            // Never inherit the history of a previously supported probe pixel.
+            vec4 projected=previousVP*vec4(position.xyz+motion,1);
+            vec2 uv=projected.xy/max(projected.w,1e-20)*.5+.5;
+            bool inside=options.z>.5&&projected.w>0.0&&all(greaterThanEqual(uv,vec2(0)))&&all(lessThan(uv,vec2(1)));
+            if(!inside)confidence=0.0;
+            else{ivec2 q=clamp(ivec2(uv*vec2(dimensions.xy)),ivec2(0),dimensions.xy-1);
+                vec4 old=imageLoad(surfaces,ivec3(q,10+(1-bank)*2));
+                if(old.z<.5&&old.w>=.0001)confidence=0.0;
+            }
+        }
+    }
+    if(transmission){
+        int tail=imageSize(surfaces).z-4;
+        vec4 receiver=imageLoad(surfaces,ivec3(p,tail+bank));
+        if(raw.a<=.5||receiver.a==0.0){color=vec3(0);viewZ=1e6;confidence=0.0;}
+        else{
+            // Surface motion alone cannot reproject a changed refraction path.
+            // Reuse only the same path/receiver at the previous glass pixel.
+            vec4 projected=previousVP*vec4(position.xyz+motion,1);
+            vec2 uv=projected.xy/max(projected.w,1e-20)*.5+.5;
+            bool inside=options.z>.5&&projected.w>0.0&&all(greaterThanEqual(uv,vec2(0)))&&all(lessThan(uv,vec2(1)));
+            confidence=receiver.a>0.0&&inside?confidence:0.0;
+            if(inside){
+                ivec2 q=clamp(ivec2(uv*vec2(dimensions.xy)),ivec2(0),dimensions.xy-1);
+                vec4 old=imageLoad(surfaces,ivec3(q,tail+1-bank));
+                float tolerance=max(.002,distance*.002);
+                if(old.a!=receiver.a||length(old.xyz-receiver.xyz)>tolerance)confidence=0.0;
+            }
+            vec4 receiverNormal=imageLoad(surfaces,ivec3(p,tail+2+bank));
+            if(receiverNormal.w>0.0){
+                // Denoise the lighting receiver through the delta interfaces,
+                // not a diffuse/shadow signal mislabeled as a perfect glass lobe.
+                vec3 primaryPrevious=position.xyz+motion;
+                vec3 direction=normalize(position.xyz-eye.xyz),oldDirection=normalize(primaryPrevious-previousEye.xyz);
+                vec3 virtualPosition=eye.xyz+direction*(length(position.xyz-eye.xyz)+distance);
+                vec3 virtualPrevious=previousEye.xyz+oldDirection*(length(primaryPrevious-previousEye.xyz)+distance);
+                motion=virtualPrevious-virtualPosition;position.xyz=virtualPosition;
+                viewZ=abs((view*vec4(virtualPosition,1)).z);
+                vec2 oct=receiverNormal.xy*2.0-1.0;
+                n=vec3(oct,1.0-abs(oct.x)-abs(oct.y));
+                if(n.z<0.0)n.xy=(1.0-abs(n.yx))*mix(vec2(-1),vec2(1),greaterThanEqual(n.xy,vec2(0)));
+                n=normalize(n);roughness=clamp(receiverNormal.w,.04,1.0);
+                uint packed=uint(receiverNormal.z);
+                vec3 albedo=max(vec3(packed&255u,(packed>>8)&255u,(packed>>16)&255u)/255.0,vec3(.04));
+                rgb=clamp(rgb/albedo,vec3(0),vec3(65504));
+                color=vec3(dot(rgb,vec3(.25,.5,.25)),dot(rgb,vec3(.5,0,-.5)),dot(rgb,vec3(-.25,.5,-.25)));
+            }
+        }
+    }
+    if((transmission||fallbackOnly)&&confidence<=0.0&&position.a>0.0){
+        // Confidence zero shortens REBLUR history; it does not reject it.
+        // An invalid refraction correspondence must reproject outside the
+        // previous image so neither main nor stabilized history can survive.
+        vec4 outside=inverse(previousVP)*vec4(4,4,.5,1);
+        motion=outside.xyz/outside.w-position.xyz;
+    }
+    float curve=(1.0-exp2(-200.0*roughness*roughness))*sqrt(roughness);
+    float normalization=(3.0+viewZ*.1)*mix(20.0,1.0,curve);
+    float hit=clamp(distance/max(normalization,1e-5),0.0,1.0);
+    n/=max(max(abs(n.x),abs(n.y)),max(abs(n.z),1e-5));
+    imageStore(signalOut,dst,vec4(color,hit));imageStore(normalOut,dst,vec4(n,roughness));
+    imageStore(depthOut,dst,vec4(viewZ));imageStore(motionOut,dst,vec4(motion,0));
+    imageStore(confidenceOut,dst,vec4(confidence));
+}

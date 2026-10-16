@@ -25,26 +25,13 @@ struct RayTracingSettings {
     float probeLodPixels=64.f;
     int cascadeCount=3,gatherCascade=0;
     float cascadeDistanceMultiplier=1.f,probeStepMultiplier=1.f;
-    bool screenProbeGI=true;
-    bool worldSpaceGI=true;
+    bool worldProbes=false;
+    glm::vec3 probeOrigin{-15,-2,-15};
+    glm::ivec3 probeCounts{16,8,16};
+    float probeSpacing=2.f,probeHistory=.9f;
+    int probeUpdatesPerFrame=256;
     bool roughReflectionReuse=true;
-    bool giFallbackQueue=true; // Hardware-only scheduling; no lighting approximation.
     bool operator==(const RayTracingSettings&)const=default;
-};
-// Probe banks are tiled into the existing shared image. Keep this layout in
-// sync with probeAddress() in RayProbeGI.glsl, including tiny viewports.
-struct ScreenProbeLayout {
-    static constexpr int spacing=4,components=6,banks=2;
-    int columns,rows,tileColumns,tileRows,baseLayer;
-    ScreenProbeLayout(int width,int height,bool soft):
-        columns((width+spacing-1)/spacing),rows((height+spacing-1)/spacing),
-        tileColumns(width/columns),tileRows(height/rows),baseLayer(soft?15:13){}
-    int capacity()const{return tileColumns*tileRows;}
-    int layers()const{return baseLayer+(components*banks+capacity()-1)/capacity();}
-    glm::ivec3 address(int bank,int component)const{
-        int slot=bank*components+component,tile=slot%capacity();
-        return {tile%tileColumns*columns,tile/tileColumns*rows,baseLayer+slot/capacity()};
-    }
 };
 struct VolumetricFogSettings {
     bool enabled=true;

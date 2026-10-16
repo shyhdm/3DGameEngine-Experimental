@@ -9,6 +9,9 @@
 #include "RayPipelineCache.h"
 #include "RayShaderCompileHints.h"
 #include "RayTextureImage.h"
+#if defined(ENGINE_NRD)
+#include "RayNrdDenoiser.h"
+#endif
 #include <set>
 
 #ifndef VK_NO_PROTOTYPES
@@ -57,6 +60,7 @@ public:
         glm::vec4 material;
         glm::ivec4 timing;
         std::array<glm::ivec4,2> cascadePools{};
+        glm::vec4 ddgiOrigin{};glm::ivec4 ddgiCounts{};glm::vec4 ddgiOptions{};
     };
     static std::unique_ptr<HardwareRayTracing> Create(const std::filesystem::path& path) {
         auto result = std::unique_ptr<HardwareRayTracing>(new HardwareRayTracing);
@@ -68,9 +72,12 @@ public:
         if(pipelineBuild_.valid())try{pipelineBuild_.get();}catch(const std::exception& e){std::cerr<<"Ray shader preparation failed: "<<e.what()<<'\n';}
         if (device_) {
             if(!deviceLost_)glFinish(); vkDeviceWaitIdle(device_);
+#if defined(ENGINE_NRD)
+            nrd_.reset();nrdSpecular_.reset();nrdTransmission_.reset();
+#endif
             ReleaseOutput();ReleaseSampledTextures();ReleaseSampledImage(whiteImage_);for(auto sampler:raySamplers_)if(sampler)Load<PFN_vkDestroySampler>("vkDestroySampler")(device_,sampler,nullptr);
             for (auto& [key, mesh] : meshes_){ReleaseMesh(mesh);}
-            Release(top_); Release(scratch_); Release(instances_); Release(instanceData_); Release(triangles_);Release(triangleStaging_); Release(parameters_); Release(textureData_);Release(textureStaging_);Release(worldCache_);Release(probeQueue_);Release(cascadeRadiance_);Release(statsReadback_);
+            Release(top_); Release(scratch_); Release(instances_); Release(instanceData_); Release(triangles_);Release(triangleStaging_); Release(parameters_); Release(textureData_);Release(textureStaging_);Release(ddgiProbes_);Release(probeQueue_);Release(cascadeRadiance_);Release(statsReadback_);
             for (auto& b : history_)Release(b);
             for (auto p : pipelines_)if (p)vkDestroyPipeline(device_, p, nullptr);
             for(auto cache:pipelineCaches_)if(cache)vkDestroyPipelineCache(device_,cache,nullptr);
@@ -93,6 +100,7 @@ public:
     HardwareRayTracing& operator=(const HardwareRayTracing&) = delete;
     void ResetScene() {
         glFinish();Wait();ReleaseSampledTextures();UpdateSampledTextures({});
+        ddgiValid_=false;Release(ddgiProbes_);ddgiProbes_=Allocate(16,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_SRC_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT);
         Release(cascadeRadiance_);cascadePools_={4096,1024,256,64,16,8,8};cascadePoolDemand_.fill(0);
         Release(top_);
         for(auto& [key,mesh]:meshes_){ReleaseMesh(mesh);}
@@ -174,12 +182,12 @@ public:
     void SetTextureHeader(const glm::uvec4* data,std::size_t count){if(textureStaging_.mapped&&count*sizeof(glm::uvec4)<=textureData_.size)SetTextureRange(0,data,count);}
     // Vulkan pipeline compilation does not need the OpenGL context. Keep the
     // editor responsive while the driver prepares a newly used material path.
-    bool Prepare(bool basic,bool transmission,bool classic,bool soft,bool probes=false,bool queue=false,bool cascades=false,bool twoBounce=false,bool spatialLod=false,bool worldCache=true){
+    bool Prepare(bool basic,bool transmission,bool classic,bool soft,bool worldProbes=false,bool cascades=false,bool twoBounce=false,bool spatialLod=false){
         if(pipelineBuild_.valid()){
             if(pipelineBuild_.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return false;
             pipelineBuild_.get();
         }
-        auto requested=RequiredPipelines(basic,transmission,classic,soft,probes,queue,cascades,twoBounce,spatialLod,worldCache);
+        auto requested=RequiredPipelines(basic,transmission,classic,soft,worldProbes,cascades,twoBounce,spatialLod);
         if(std::all_of(requested.begin(),requested.end(),[this](int i){return pipelines_[i]!=VK_NULL_HANDLE;}))return true;
         pipelineBuild_=std::async(std::launch::async,[this,requested=std::move(requested)]{EnsurePipelines(requested);});return false;
     }
@@ -191,7 +199,7 @@ public:
     std::string TimingText()const {
         if(!timingEnabled_)return {};
         if(!queryPool_)return "Vulkan phase timing N/A (device timestamps unavailable)\n";
-        static constexpr const char* names[]={"Vulkan GPU total","TLAS update","Image acquire","Reflection","GI gather/trace","GI resolve/fallback","World cache update","Transmission","SoftShadow","Image release","GI classify","GI queue arguments","GI queued fallback"};
+        static constexpr const char* names[]={"Vulkan GPU total","TLAS update","Image acquire","Reflection","GI gather/trace","GI resolve/fallback","World probe update","Transmission","SoftShadow","Image release","GI classify","GI queue arguments","GI queued fallback"};
         std::string text="Vulkan GPU phases: AVG / P95 / MAX (completed frames)\n";
         for(int i=0;i<TimingCount;++i)text+=timingWindows_[i].format(i==Indirect&&cascadeTwoBounceTiming_?"GI gather/trace (includes intermediate RC resolve)":names[i])+"\n";
         if(queueStatsValid_)text+="GI queue last completed frame: visible "+std::to_string(queueStats_[2])+", resolved "+std::to_string(queueStats_[3])+", queued "+std::to_string(queueStats_[0])+", cold "+std::to_string(queueStats_[4])+", incompatible "+std::to_string(queueStats_[5])+", low support "+std::to_string(queueStats_[6])+", overflow "+std::to_string(queueStats_[11])+"\n";
@@ -207,10 +215,30 @@ public:
         return text+"GI resolve/fallback includes queue subphases when enabled; do not add twice.\nVulkan total includes phase barriers; excludes CPU waits and external semaphore wait.\n";
     }
     bool preparing()const noexcept{return pipelineBuild_.valid();}
+#if defined(ENGINE_NRD)
+    void SetNrdFrame(bool enabled,const RayNrdDenoiser::Frame& frame,std::span<const glm::vec4> motion){nrdEnabled_=enabled;nrdFrame_=frame;nrdMotion_=motion;}
+    bool NrdActive()const noexcept{return nrdActive_;}
+    bool NrdSpecularActive()const noexcept{return nrdSpecularActive_;}
+    bool NrdTransmissionActive()const noexcept{return nrdTransmissionActive_;}
+    const std::string& NrdError()const noexcept{return nrdError_;}
+#endif
     GLuint Draw(const std::vector<glm::vec4>& source, const Parameters& parameters,bool spatialLod=false) {
         Wait();cascadeTwoBounceTiming_=false;if(parameters.material.x!=2)cascadeCacheValid_=false;
-        if(!Prepare(parameters.dimensions.w!=0,parameters.dimensions.z!=0,parameters.timing.w!=0,parameters.eye.w>0,parameters.material.x==1,parameters.material.x==1&&parameters.material.z>0,parameters.material.x==2,parameters.material.x==2&&parameters.material.y>0,spatialLod,parameters.material.y>0))throw std::logic_error("Ray pipelines are not ready.");
-        Resize(parameters.dimensions.x, parameters.dimensions.y,parameters.eye.w>0,parameters.material.x==1,parameters.material.x==1&&parameters.material.z>0,parameters.material.x==2,std::clamp(int(parameters.sun.w),1,7),parameters.material.y>0);
+        if(!Prepare(parameters.dimensions.w!=0,parameters.dimensions.z!=0,parameters.timing.w!=0,parameters.eye.w>0,parameters.material.x==3,parameters.material.x==2,parameters.material.x==2&&parameters.material.y>0,spatialLod))throw std::logic_error("Ray pipelines are not ready.");
+        Resize(parameters.dimensions.x, parameters.dimensions.y,parameters.eye.w>0,parameters.material.x==2,std::clamp(int(parameters.sun.w),1,7),parameters.material.y>0,parameters.dimensions.z!=0);
+#if defined(ENGINE_NRD)
+        nrdActive_=nrdSpecularActive_=nrdTransmissionActive_=false;
+        if(!nrdEnabled_){nrd_.reset();nrdSpecular_.reset();nrdTransmission_.reset();nrdAttempted_=false;nrdError_.clear();}
+        else if(nrdSpecular_||!nrdAttempted_){
+            nrdAttempted_=true;
+            try{
+                if(!nrdSupported_)throw std::runtime_error("required Vulkan storage-image features are unavailable");
+                if(!nrdSpecular_)nrdSpecular_=std::make_unique<RayNrdDenoiser>(physical_,device_,shaderPath_,uint32_t(width_),uint32_t(height_),RayNrdDenoiser::Signal::Specular);
+                if(nrdFrame_.diffuseEnabled){if(!nrd_)nrd_=std::make_unique<RayNrdDenoiser>(physical_,device_,shaderPath_,uint32_t(width_),uint32_t(height_));}else nrd_.reset();
+                if(parameters.dimensions.z){if(!nrdTransmission_)nrdTransmission_=std::make_unique<RayNrdDenoiser>(physical_,device_,shaderPath_,uint32_t(width_),uint32_t(height_),RayNrdDenoiser::Signal::Transmission);}else nrdTransmission_.reset();
+            }catch(const std::exception& error){nrd_.reset();nrdSpecular_.reset();nrdTransmission_.reset();nrdError_=error.what();std::cerr<<"NRD initialization failed: "<<nrdError_<<'\n';}
+        }
+#endif
         const uint32_t count = static_cast<uint32_t>(source.size() / 10);
         const bool update = count == instanceCount_ && top_.handle;
         if (count != instanceCount_) {
@@ -239,7 +267,12 @@ public:
         }
         const bool rebuildTop=!top_.handle||topGeometryChanged_||previousInstances_.size()!=count||
             std::memcmp(previousInstances_.data(),descriptions,count*sizeof(VkAccelerationStructureInstanceKHR))!=0;
-        auto uploaded=parameters;for(int i=0;i<7;++i)uploaded.cascadePools[i/4][i%4]=int(cascadePools_[i]);
+        const bool worldProbes=parameters.material.x==3;
+        const auto probeCount=uint32_t(parameters.ddgiCounts.x*parameters.ddgiCounts.y*parameters.ddgiCounts.z);
+        const VkDeviceSize ddgiBytes=worldProbes?VkDeviceSize(probeCount)*74*2*std::clamp(int(parameters.material.y),1,4)*sizeof(glm::vec4):16;
+        if(ddgiBytes>storageLimit_)throw std::runtime_error("DDGI volume exceeds the device buffer limit");
+        if(ddgiProbes_.size!=ddgiBytes){Release(ddgiProbes_);ddgiProbes_=Allocate(ddgiBytes,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_SRC_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT);ddgiValid_=false;}
+        auto uploaded=parameters;if(worldProbes&&!ddgiValid_)uploaded.material.z=1.f;for(int i=0;i<7;++i)uploaded.cascadePools[i/4][i%4]=int(cascadePools_[i]);
         std::memcpy(parameters_.mapped, &uploaded, sizeof(uploaded));
         VkAccelerationStructureGeometryKHR geometry{ VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR };
         geometry.geometryType = VK_GEOMETRY_TYPE_INSTANCES_KHR;
@@ -247,7 +280,7 @@ public:
         geometry.geometry.instances.data.deviceAddress = Address(instances_);
         const glm::ivec4 timingConfig(parameters.dimensions.x,parameters.dimensions.y,
             parameters.dimensions.z+int(parameters.eye.w>0)*2+int(parameters.material.x)*4+int(parameters.material.y>0)*8,
-            parameters.dimensions.w+parameters.timing.w*2+int(parameters.material.x==1&&parameters.material.z>0)*4);
+            parameters.dimensions.w+parameters.timing.w*2);
         if(timingConfig!=timingConfig_){ResetTimings();timingConfig_=timingConfig;}
         if(!skinUpdates_.empty())ReserveScratch(geometry,count,true);
         Begin();
@@ -290,6 +323,25 @@ public:
                 vkCmdPipelineBarrier(command_,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,1,&order,0,nullptr,0,nullptr);}
             const int phase=pass==passCount?Shadows:pass==0?Reflection:pass==1?Indirect:Transmission;
             Stamp(phase,false);
+            if(pass==1&&worldProbes){
+                const bool reset=uploaded.material.z>.5f;
+                Barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_ACCESS_TRANSFER_WRITE_BIT|VK_ACCESS_TRANSFER_READ_BIT);
+                const VkDeviceSize bankBytes=ddgiBytes/2;
+                if(reset)fillBuffer_(command_,ddgiProbes_.handle,0,ddgiBytes,0);
+                else{VkBufferCopy copy{VkDeviceSize(1-parameters.timing.z)*bankBytes,VkDeviceSize(parameters.timing.z)*bankBytes,bankBytes};Load<PFN_vkCmdCopyBuffer>("vkCmdCopyBuffer")(command_,ddgiProbes_.handle,ddgiProbes_.handle,1,&copy);}
+                Barrier(VK_PIPELINE_STAGE_TRANSFER_BIT,VK_ACCESS_TRANSFER_WRITE_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
+                const int budget=reset||parameters.ddgiOptions.z<.5f?int(probeCount):std::min(int(probeCount),parameters.ddgiCounts.w);
+                for(int bounce=0;bounce<std::clamp(int(parameters.material.y),1,4);++bounce){
+                    if(bounce)Barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_WRITE_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
+                    pushConstants_(command_,pipelineLayout_,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(bounce),&bounce);
+                    vkCmdBindPipeline(command_,VK_PIPELINE_BIND_POINT_COMPUTE,pipelines_[parameters.dimensions.w!=0?28:26]);
+                    vkCmdDispatch(command_,budget,1,1);
+                }
+                ddgiValid_=true;Stamp(phase,true);Stamp(Resolve,false);
+                Barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_WRITE_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
+                vkCmdBindPipeline(command_,VK_PIPELINE_BIND_POINT_COMPUTE,pipelines_[parameters.dimensions.w!=0?29:27]);
+                vkCmdDispatch(command_,(width_+7)/8,(height_+7)/8,1);Stamp(Resolve,true);continue;
+            }
             if(pass==1&&parameters.material.x==2){
                 cascadeActiveLevels_=std::clamp(int(parameters.sun.w),1,7);
                 auto cascadePipeline=[&](int index){return pipelines_[CascadePipelineIndex(index,parameters.dimensions.w!=0)];};
@@ -319,78 +371,48 @@ public:
                     }
                     fillBuffer_(command_,probeQueue_.handle,(CascadeStatsOffset()+2)*sizeof(uint32_t),14*sizeof(uint32_t),0);
                     Barrier(VK_PIPELINE_STAGE_TRANSFER_BIT,VK_ACCESS_TRANSFER_WRITE_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
-                    vkCmdBindPipeline(command_,VK_PIPELINE_BIND_POINT_COMPUTE,cascadePipeline(29));
+                    vkCmdBindPipeline(command_,VK_PIPELINE_BIND_POINT_COMPUTE,cascadePipeline(17));
                     for(int level=0;level<levels;++level){
                         if(level)Barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_WRITE_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
                         dispatchBase_(command_,0,0,level,dx,level?rows(CascadeSlots(level-1)):(height_+7)/8,1);
                     }
                     Barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_WRITE_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
-                    vkCmdBindPipeline(command_,VK_PIPELINE_BIND_POINT_COMPUTE,cascadePipeline(28));
+                    vkCmdBindPipeline(command_,VK_PIPELINE_BIND_POINT_COMPUTE,cascadePipeline(16));
                     for(int level=0;level<levels;++level)dispatchBase_(command_,0,0,level,dx,rows(CascadeSlots(level)),1);
                     Barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_WRITE_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
-                    vkCmdBindPipeline(command_,VK_PIPELINE_BIND_POINT_COMPUTE,cascadePipeline(36));vkCmdDispatch(command_,1,1,1);
+                    vkCmdBindPipeline(command_,VK_PIPELINE_BIND_POINT_COMPUTE,cascadePipeline(24));vkCmdDispatch(command_,1,1,1);
                     Barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_WRITE_BIT,VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT|VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_INDIRECT_COMMAND_READ_BIT|VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
-                    for(int level=0;level<levels;++level)dispatchCascade(20,level);
-                    for(int level=levels-2;level>=0;--level){Barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_WRITE_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);dispatchCascade(21,level);}
+                    for(int level=0;level<levels;++level)dispatchCascade(8,level);
+                    for(int level=levels-2;level>=0;--level){Barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_WRITE_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);dispatchCascade(9,level);}
                     Barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_WRITE_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
-                    for(int level=0;level<levels;++level)dispatchCascade(23,level,true);
+                    for(int level=0;level<levels;++level)dispatchCascade(11,level,true);
                     if(parameters.material.y>0.0f){
                         int level=std::clamp(int(parameters.previousEye.w),0,levels-1);
                         Barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_WRITE_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
-                        dispatchCascade(25,level);
+                        dispatchCascade(13,level);
                         Barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_WRITE_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
-                        dispatchCascade(26,level,true);
+                        dispatchCascade(14,level,true);
                     }
                     cascadeCacheValid_=true;
                 }
                 Stamp(phase,true);Stamp(Resolve,false);
                 Barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_WRITE_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
                 {fillBuffer_(command_,probeQueue_.handle,CascadeStatsOffset()*sizeof(uint32_t),2*sizeof(uint32_t),0);Barrier(VK_PIPELINE_STAGE_TRANSFER_BIT,VK_ACCESS_TRANSFER_WRITE_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);}
-                vkCmdBindPipeline(command_,VK_PIPELINE_BIND_POINT_COMPUTE,cascadePipeline(24));vkCmdDispatch(command_,(width_+7)/8,(height_+7)/8,1);
+                vkCmdBindPipeline(command_,VK_PIPELINE_BIND_POINT_COMPUTE,cascadePipeline(12));vkCmdDispatch(command_,(width_+7)/8,(height_+7)/8,1);
                 Stamp(Resolve,true);continue;
             }
-            vkCmdBindPipeline(command_,VK_PIPELINE_BIND_POINT_COMPUTE,pipelines_[pass==passCount?7:MainPipelineIndex(pass,parameters.dimensions.w!=0,parameters.timing.w!=0,parameters.material.x>0)]);
-            const bool gather=pass==1&&parameters.material.x>0;
-            const int dispatchWidth=gather?(width_+3)/4:width_,dispatchHeight=gather?(height_+3)/4:height_;
-            vkCmdDispatch(command_,(dispatchWidth+7)/8,(dispatchHeight+7)/8,1);
+            vkCmdBindPipeline(command_,VK_PIPELINE_BIND_POINT_COMPUTE,pipelines_[pass==passCount?7:MainPipelineIndex(pass,parameters.dimensions.w!=0,parameters.timing.w!=0)]);
+            vkCmdDispatch(command_,(width_+7)/8,(height_+7)/8,1);
             Stamp(phase,true);
-            if(pass==1&&parameters.material.x>0){
-                Stamp(Resolve,false);
-                Barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_WRITE_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
-                if(parameters.material.z>0){
-                    Stamp(Classify,false);
-                    Barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT|VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT|VK_ACCESS_INDIRECT_COMMAND_READ_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_ACCESS_TRANSFER_WRITE_BIT);
-                    fillBuffer_(command_,probeQueue_.handle,0,96,0);
-                    Barrier(VK_PIPELINE_STAGE_TRANSFER_BIT|VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_TRANSFER_WRITE_BIT|VK_ACCESS_SHADER_WRITE_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
-                    vkCmdBindPipeline(command_,VK_PIPELINE_BIND_POINT_COMPUTE,pipelines_[15]);
-                    vkCmdDispatch(command_,(width_+7)/8,(height_+7)/8,1);Stamp(Classify,true);
-                    Stamp(QueueArgs,false);
-                    Barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_WRITE_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
-                    vkCmdBindPipeline(command_,VK_PIPELINE_BIND_POINT_COMPUTE,pipelines_[16]);vkCmdDispatch(command_,1,1,1);Stamp(QueueArgs,true);
-                    Stamp(Fallback,false);
-                    Barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_WRITE_BIT,VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT|VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_INDIRECT_COMMAND_READ_BIT|VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
-                    vkCmdBindPipeline(command_,VK_PIPELINE_BIND_POINT_COMPUTE,pipelines_[parameters.timing.w!=0?19:parameters.dimensions.w!=0?18:17]);
-                    dispatchIndirect_(command_,probeQueue_.handle,32);
-                    // Only overflow dispatches the original full-screen resolver.
-                    // Keeping it out of the ray queue shader avoids carrying the
-                    // probe resolver's register lifetime into every queued ray.
-                    Barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_WRITE_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
-                    vkCmdBindPipeline(command_,VK_PIPELINE_BIND_POINT_COMPUTE,pipelines_[parameters.timing.w!=0?10:parameters.dimensions.w!=0?9:8]);
-                    dispatchIndirect_(command_,probeQueue_.handle,64);Stamp(Fallback,true);
-                }else{
-                    vkCmdBindPipeline(command_,VK_PIPELINE_BIND_POINT_COMPUTE,pipelines_[parameters.timing.w!=0?10:parameters.dimensions.w!=0?9:8]);
-                    vkCmdDispatch(command_,(width_+7)/8,(height_+7)/8,1);
-                }
-                Stamp(Resolve,true);
-                if(parameters.material.y>0){
-                    Stamp(Cache,false);
-                    Barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_WRITE_BIT|VK_ACCESS_SHADER_READ_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
-                    vkCmdBindPipeline(command_,VK_PIPELINE_BIND_POINT_COMPUTE,pipelines_[14]);
-                    vkCmdDispatch(command_,(dispatchWidth+7)/8,(dispatchHeight+7)/8,1);
-                    Stamp(Cache,true);
-                }
-            }
         }
+#if defined(ENGINE_NRD)
+        if(nrdEnabled_&&nrdSpecular_){
+            Barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_WRITE_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
+            if(nrd_){nrd_->record(command_,outputView_,nrdFrame_,nrdMotion_);nrdActive_=true;}
+            nrdSpecular_->record(command_,outputView_,nrdFrame_,nrdMotion_);nrdSpecularActive_=true;
+            if(nrdTransmission_){nrdTransmission_->record(command_,outputView_,nrdFrame_,nrdMotion_);nrdTransmissionActive_=true;}
+        }
+#endif
         Stamp(ReleasePhase,false);
         VkImageMemoryBarrier release{ VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER };
         release.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT; release.srcQueueFamilyIndex = family_; release.dstQueueFamilyIndex = VK_QUEUE_FAMILY_EXTERNAL;
@@ -398,7 +420,7 @@ public:
         vkCmdPipelineBarrier(command_, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr, 1, &release);
         Stamp(ReleasePhase,true);
         Stamp(Total,true);
-        if(parameters.material.x==2||(parameters.material.x==1&&parameters.material.z>0&&timingEnabled_)){
+        if(parameters.material.x==2){
             Barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_WRITE_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_ACCESS_TRANSFER_READ_BIT);
             VkBufferCopy copy{parameters.material.x==2?VkDeviceSize(CascadeStatsOffset())*sizeof(uint32_t):0,0,parameters.material.x==2?80*sizeof(uint32_t):sizeof(queueStats_)};
             Load<PFN_vkCmdCopyBuffer>("vkCmdCopyBuffer")(command_,probeQueue_.handle,statsReadback_.handle,1,&copy);
@@ -410,7 +432,7 @@ public:
         submit.commandBufferCount = 1; submit.pCommandBuffers = &command_;
         if (handedOff_) { submit.waitSemaphoreCount = 1; submit.pWaitSemaphores = &glReady_; submit.pWaitDstStageMask = &stage; }
         submit.signalSemaphoreCount = 1; submit.pSignalSemaphores = &vkReady_;
-        Check(vkQueueSubmit(queue_, 1, &submit, fence_), "submit hardware frame"); pending_ = true;timingPending_=timingEnabled_&&queryPool_;queueStatsPending_=parameters.material.x==1&&parameters.material.z>0&&timingEnabled_;cascadeStatsPending_=parameters.material.x==2;
+        Check(vkQueueSubmit(queue_, 1, &submit, fence_), "submit hardware frame"); pending_ = true;timingPending_=timingEnabled_&&queryPool_;queueStatsPending_=false;cascadeStatsPending_=parameters.material.x==2;
         const GLenum layout = 0x958D;
         // Do not enqueue an OpenGL wait on a semaphore from a failed Vulkan job.
         // Verify completion here so the same frame can return to raster rendering.
@@ -424,8 +446,9 @@ public:
         glSignalSemaphore_(glGlReady_, 0, nullptr, 1, &sharedTexture_, &layout); glFlush(); handedOff_ = true;
     }
     bool Dedicated()const noexcept{return dedicated_;}
-    GLuint Inputs(int width,int height,bool soft=false,bool probes=false,bool cascades=false,int cascadeCount=3,bool twoBounce=false) {
-        Wait();bool changed=width!=width_||height!=height_||outputLayers_!=uint32_t(cascades?CascadeLayers(width,height,soft,cascadeCount,twoBounce):probes?ScreenProbeLayout(width,height,soft).layers():soft?15:13);Resize(width,height,soft,probes,false,cascades,cascadeCount,twoBounce);
+    int MotionLayer()const noexcept{return outputMotionLayer_;}
+    GLuint Inputs(int width,int height,bool soft=false,bool cascades=false,int cascadeCount=3,bool twoBounce=false,bool transmission=false) {
+        Wait();bool changed=width!=width_||height!=height_||outputLayers_!=OutputLayers(width,height,soft,cascades,cascadeCount,twoBounce,transmission);Resize(width,height,soft,cascades,cascadeCount,twoBounce,transmission);
         if(changed) {
             Begin();VkImageMemoryBarrier release{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
             release.oldLayout=VK_IMAGE_LAYOUT_UNDEFINED;release.newLayout=VK_IMAGE_LAYOUT_GENERAL;
@@ -695,6 +718,12 @@ private:
         VkDeviceQueueCreateInfo queue{ VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO }; queue.queueFamilyIndex = family_; queue.queueCount = 1; queue.pQueuePriorities = &priority;
         const char* extensions[] = { VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME,VK_KHR_RAY_QUERY_EXTENSION_NAME,VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME,VK_KHR_EXTERNAL_MEMORY_WIN32_EXTENSION_NAME,VK_KHR_EXTERNAL_SEMAPHORE_WIN32_EXTENSION_NAME };
         VkPhysicalDeviceFeatures coreFeatures{};coreFeatures.shaderSampledImageArrayDynamicIndexing=sampledTexturesSupported_;
+#if defined(ENGINE_NRD)
+        nrdSupported_=features.features.shaderStorageImageExtendedFormats&&features.features.shaderStorageImageWriteWithoutFormat;
+        coreFeatures.shaderStorageImageExtendedFormats=features.features.shaderStorageImageExtendedFormats;
+        coreFeatures.shaderStorageImageWriteWithoutFormat=features.features.shaderStorageImageWriteWithoutFormat;
+        coreFeatures.shaderStorageImageReadWithoutFormat=features.features.shaderStorageImageReadWithoutFormat;
+#endif
         VkDeviceCreateInfo create{ VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO }; create.pEnabledFeatures=&coreFeatures;create.pNext = &address; create.queueCreateInfoCount = 1; create.pQueueCreateInfos = &queue;
         create.enabledExtensionCount = static_cast<uint32_t>(std::size(extensions)); create.ppEnabledExtensionNames = extensions;
         Check(vkCreateDevice(physical_, &create, nullptr, &device_), "create hardware RT device"); vkGetDeviceQueue(device_, family_, 0, &queue_);
@@ -723,7 +752,7 @@ private:
         VkFenceCreateInfo fence{ VK_STRUCTURE_TYPE_FENCE_CREATE_INFO }; Check(vkCreateFence(device_, &fence, nullptr, &fence_), "create fence");
         pushConstants_=Load<PFN_vkCmdPushConstants>("vkCmdPushConstants");dispatchBase_=Load<PFN_vkCmdDispatchBase>("vkCmdDispatchBase");fillBuffer_=Load<PFN_vkCmdFillBuffer>("vkCmdFillBuffer");dispatchIndirect_=Load<PFN_vkCmdDispatchIndirect>("vkCmdDispatchIndirect");
         parameters_ = Allocate(sizeof(Parameters), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, true);
-        worldCache_=Allocate(65536*96,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,true);std::memset(worldCache_.mapped,0,size_t(worldCache_.size));
+        ddgiProbes_=Allocate(16,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_SRC_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT);
         CreatePipelines();
         std::cout << "Hardware ray tracing active: " << deviceName_ << " (Vulkan Ray Query)\n";
     }
@@ -832,7 +861,7 @@ private:
 
         InitializeSampledTextures();InitializeShaderCaches(bindings);
     }
-    inline static constexpr std::array<const char*,38> ShaderNames{"RayReflection.spv","RayIndirect.spv","RayTransmission.spv","RayReflectionBasic.spv","RayIndirectBasic.spv","RayReflectionClassic.spv","RayIndirectClassic.spv","RaySoftShadows.spv","RayProbeResolve.spv","RayProbeResolveBasic.spv","RayProbeResolveClassic.spv","RayProbeIndirect.spv","RayProbeIndirectBasic.spv","RayProbeIndirectClassic.spv","RayWorldUpdate.spv","RayProbeClassify.spv","RayProbeArgs.spv","RayProbeFallback.spv","RayProbeFallbackBasic.spv","RayProbeFallbackClassic.spv","RayProbeCascadeTrace.spv","RayProbeCascadeMergeFar.spv","RayProbeCascadeMergeNear.spv","RayProbeCascadeIntegrate.spv","RayProbeCascadeResolve.spv","RayProbeCascadeBounceTrace.spv","RayProbeCascadeBounceIntegrate.spv","RayProbeCascadeBounceResolve.spv","RayProbeCascadePrepare.spv","RayProbeCascRequest.spv","RayProbeCascadeTraceBasic.spv","RayProbeCascadeMergeFarBasic.spv","RayProbeCascadeIntegrateBasic.spv","RayProbeCascadeResolveBasic.spv","RayProbeCascadeBounceTraceBasic.spv","RayProbeCascadePrepareBasic.spv","RayProbeCascadeArgs.spv","RayTransmissionBasic.spv"};
+    inline static constexpr std::array<const char*,30> ShaderNames{"RayReflection.spv","RayIndirect.spv","RayTransmission.spv","RayReflectionBasic.spv","RayIndirectBasic.spv","RayReflectionClassic.spv","RayIndirectClassic.spv","RaySoftShadows.spv","RayProbeCascadeTrace.spv","RayProbeCascadeMergeFar.spv","RayProbeCascadeMergeNear.spv","RayProbeCascadeIntegrate.spv","RayProbeCascadeResolve.spv","RayProbeCascadeBounceTrace.spv","RayProbeCascadeBounceIntegrate.spv","RayProbeCascadeBounceResolve.spv","RayProbeCascadePrepare.spv","RayProbeCascRequest.spv","RayProbeCascadeTraceBasic.spv","RayProbeCascadeMergeFarBasic.spv","RayProbeCascadeIntegrateBasic.spv","RayProbeCascadeResolveBasic.spv","RayProbeCascadeBounceTraceBasic.spv","RayProbeCascadePrepareBasic.spv","RayProbeCascadeArgs.spv","RayTransmissionBasic.spv","RayDDGIUpdate.spv","RayDDGIResolve.spv","RayDDGIUpdateBasic.spv","RayDDGIResolveBasic.spv"};
     struct CachedShader {std::filesystem::path file,cacheFile;std::vector<uint32_t> code;std::string error;};
     std::filesystem::path ResolveShaderFile(const char* name)const{
         auto file=ShaderAssets::rayBinary(shaderPath_,name);std::error_code error;
@@ -865,11 +894,11 @@ private:
             RayCacheFingerprint layout;layout.text("HardwareRayTracing pipeline layout v2, cascade int push constant");layout.number(1);layout.number(0);layout.number(bindings.size());
             for(const auto& binding:bindings){layout.number(binding.binding);layout.number(binding.descriptorType);layout.number(binding.descriptorCount);layout.number(binding.stageFlags);layout.number(0);}
             layout.number(sizeof(Parameters));
-            for(size_t offset:{offsetof(Parameters,inverseVP),offsetof(Parameters,viewProjection),offsetof(Parameters,previousVP),offsetof(Parameters,previousInverseVP),offsetof(Parameters,eye),offsetof(Parameters,sun),offsetof(Parameters,previousEye),offsetof(Parameters,dimensions),offsetof(Parameters,material),offsetof(Parameters,timing),offsetof(Parameters,cascadePools)})layout.number(offset);
+            for(size_t offset:{offsetof(Parameters,inverseVP),offsetof(Parameters,viewProjection),offsetof(Parameters,previousVP),offsetof(Parameters,previousInverseVP),offsetof(Parameters,eye),offsetof(Parameters,sun),offsetof(Parameters,previousEye),offsetof(Parameters,dimensions),offsetof(Parameters,material),offsetof(Parameters,timing),offsetof(Parameters,cascadePools),offsetof(Parameters,ddgiOrigin),offsetof(Parameters,ddgiCounts),offsetof(Parameters,ddgiOptions)})layout.number(offset);
             layout.text("main");layout.number(VK_SHADER_STAGE_COMPUTE_BIT);layout.number(0);layout.number(0);const auto layoutKey=layout.key();
             RayCacheFingerprint device;device.number(cacheDevice_.vendorID);device.number(cacheDevice_.deviceID);device.number(cacheDevice_.driverVersion);device.number(cacheDevice_.apiVersion);device.bytes(cacheDevice_.pipelineCacheUUID);const auto deviceKey=device.key();
             for(size_t i=0;i<ShaderNames.size();++i){auto& shader=cachedShaders_[i];if(shader.code.empty())continue;
-                RayCacheFingerprint version;version.text("RayPipelineCache v1");if(i>=20)version.number(UsesDispatchBase(i)?VK_PIPELINE_CREATE_DISPATCH_BASE_BIT:0);version.text(ShaderNames[i]);version.text(layoutKey);version.text(deviceKey);version.bytes({reinterpret_cast<const unsigned char*>(shader.code.data()),shader.code.size()*sizeof(uint32_t)});
+                RayCacheFingerprint version;version.text("RayPipelineCache v1");if(i>=8)version.number(UsesDispatchBase(i)?VK_PIPELINE_CREATE_DISPATCH_BASE_BIT:0);version.text(ShaderNames[i]);version.text(layoutKey);version.text(deviceKey);version.bytes({reinterpret_cast<const unsigned char*>(shader.code.data()),shader.code.size()*sizeof(uint32_t)});
                 shader.cacheFile=cacheStore_->path(std::filesystem::path(ShaderNames[i]).stem().string(),version.key());currentCacheNames_.insert(shader.cacheFile.filename().string());
             }
         }catch(const std::exception& e){cacheStore_.reset();std::cerr<<"Ray pipeline disk cache disabled: "<<e.what()<<'\n';}
@@ -893,34 +922,25 @@ private:
     }
     static int CascadePipelineIndex(int index,bool basic){
         if(!basic)return index;
-        switch(index){case 20:return 30;case 21:return 31;case 23:return 32;case 24:return 33;case 25:return 34;case 28:return 35;default:return index;}
+        switch(index){case 8:return 18;case 9:return 19;case 11:return 20;case 12:return 21;case 13:return 22;case 16:return 23;default:return index;}
     }
-    static constexpr bool UsesDispatchBase(std::size_t index){
-        return index>=20&&index<=36&&index!=22&&index!=24&&index!=27&&index!=33;
-    }
-    static int MainPipelineIndex(int pass,bool basic,bool classic,bool probes){
+    static constexpr bool UsesDispatchBase(std::size_t index){return index>=8&&index<=24&&index!=10&&index!=12&&index!=15&&index!=21;}
+    static int MainPipelineIndex(int pass,bool basic,bool classic){
         if(pass==0)return classic?5:basic?3:0;
-        if(pass==1)return probes?(classic?13:basic?12:11):(classic?6:basic?4:1);
-        if(pass==2)return basic?37:2; // Plain dielectrics do not need the layered material path.
+        if(pass==1)return classic?6:basic?4:1;
+        if(pass==2)return basic?25:2;
         throw std::logic_error("Invalid main ray pass");
     }
-    static std::vector<int> RequiredPipelines(bool basic,bool transmission,bool classic,bool soft,bool probes,bool queue,bool cascades,bool twoBounce,bool spatialLod,bool worldCache){
-        std::vector<int> requested{MainPipelineIndex(0,basic,classic,probes)};
-        if(transmission&&!classic)requested.push_back(MainPipelineIndex(2,basic,classic,probes));
+    static std::vector<int> RequiredPipelines(bool basic,bool transmission,bool classic,bool soft,bool worldProbes,bool cascades,bool twoBounce,bool /*spatialLod*/){
+        std::vector<int> requested{MainPipelineIndex(0,basic,classic)};
+        if(transmission&&!classic)requested.push_back(MainPipelineIndex(2,basic,classic));
         if(soft)requested.push_back(7);
         if(cascades){
-            for(int i:{20,21,23,24})requested.push_back(CascadePipelineIndex(i,basic));
-            requested.push_back(CascadePipelineIndex(28,basic));
-            if(twoBounce){requested.push_back(CascadePipelineIndex(25,basic));requested.push_back(26);}
-            requested.push_back(29);requested.push_back(36);
-        }else{
-            requested.push_back(MainPipelineIndex(1,basic,classic,probes));
-            if(probes){
-                requested.push_back(classic?10:basic?9:8);
-                if(worldCache)requested.push_back(14);
-                if(queue){requested.push_back(15);requested.push_back(16);requested.push_back(classic?19:basic?18:17);}
-            }
-        }
+            for(int i:{8,9,11,12,16})requested.push_back(CascadePipelineIndex(i,basic));
+            if(twoBounce){requested.push_back(CascadePipelineIndex(13,basic));requested.push_back(14);}
+            requested.push_back(17);requested.push_back(24);
+        }else if(worldProbes){requested.push_back(basic?28:26);requested.push_back(basic?29:27);}
+        else requested.push_back(MainPipelineIndex(1,basic,classic));
         return requested;
     }
     void EnsurePipelines(const std::vector<int>& requested){
@@ -963,7 +983,7 @@ private:
     void UpdateDescriptors() {
         VkWriteDescriptorSetAccelerationStructureKHR acceleration{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR }; acceleration.accelerationStructureCount = 1; acceleration.pAccelerationStructures = &top_.handle;
         std::array<VkWriteDescriptorSet, 8> writes{};
-        const Buffer* buffers[] = { &triangles_,&instanceData_,nullptr,&textureData_,&worldCache_,&parameters_,&probeQueue_ };
+        const Buffer* buffers[] = { &triangles_,&instanceData_,nullptr,&textureData_,&ddgiProbes_,&parameters_,&probeQueue_ };
         std::array<VkDescriptorBufferInfo, 7> infos{};
         VkDescriptorImageInfo image{ VK_NULL_HANDLE,outputView_,VK_IMAGE_LAYOUT_GENERAL };
         for (uint32_t i = 0; i < writes.size(); ++i) {
@@ -997,7 +1017,11 @@ private:
         glGenSemaphores_(1, &glSemaphore);CheckGlInterop("semaphore creation");
         glImportSemaphore_(glSemaphore, 0x9587, handle);CheckGlInterop("semaphore import");
     }
+    int outputMotionLayer_=13;
     void ReleaseOutput() {
+#if defined(ENGINE_NRD)
+        nrd_.reset();nrdSpecular_.reset();nrdTransmission_.reset();nrdAttempted_=false;nrdActive_=nrdSpecularActive_=nrdTransmissionActive_=false;
+#endif
         if (sharedTexture_)glDeleteTextures(1, &sharedTexture_);
 
         if (sharedMemory_)glDeleteMemory_(1, &sharedMemory_);
@@ -1033,7 +1057,7 @@ private:
         return (entries+sh+(twoBounce?bounce:0))*sizeof(glm::vec4);
     }
     void ResizeCascadePool(bool cascades,int levels,bool twoBounce){
-        if(!cascades){if(!cascadeRadiance_.handle)cascadeRadiance_=Allocate(16,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);return;}
+        if(!cascades){if(cascadeRadiance_.size!=16){Release(cascadeRadiance_);cascadeRadiance_=Allocate(16,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);cascadeCacheValid_=false;}return;}
         auto next=cascadePools_;
         const VkDeviceSize budget=std::min<VkDeviceSize>(storageLimit_,256ull*1024*1024);
         for(int i=0;i<levels;++i){
@@ -1055,18 +1079,24 @@ private:
         }
         cascadePoolDemand_.fill(0);
     }
-    void Resize(int width,int height,bool soft,bool probes=false,bool queue=false,bool cascades=false,int cascadeCount=3,bool twoBounce=false) {
+    static uint32_t OutputLayers(int width,int height,bool soft,bool cascades,int cascadeCount,bool twoBounce,bool transmission){
+        // RC metadata starts at 13/15; its skeletal-motion guide must follow
+        // metadata. Transmission receiver guides occupy two immutable tail banks.
+        return (cascades?CascadeLayers(width,height,soft,cascadeCount,twoBounce)+1:soft?16:14)+(transmission?4:0);
+    }
+    void Resize(int width,int height,bool soft,bool cascades=false,int cascadeCount=3,bool twoBounce=false,bool transmission=false) {
         // Header: counters [0..13], normal dispatch [8..10], overflow
         // dispatch [16..18]; packed pixel payload starts at word 24.
-        const VkDeviceSize queueBytes=std::max<VkDeviceSize>(96+(queue?VkDeviceSize(width)*VkDeviceSize(height)*sizeof(uint32_t):0),cascades?(CascadeStatsOffset(width,height)+88+14*CascadeStateOffset(width,height))*sizeof(uint32_t):96);
+        const VkDeviceSize queueBytes=std::max<VkDeviceSize>(96,cascades?(CascadeStatsOffset(width,height)+88+14*CascadeStateOffset(width,height))*sizeof(uint32_t):96);
         if(queueBytes>storageLimit_)throw std::runtime_error("GI fallback queue exceeds Vulkan storage limit");
-        if(probeQueue_.size<queueBytes){Release(probeQueue_);probeQueue_=Allocate(queueBytes,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT|VK_BUFFER_USAGE_TRANSFER_SRC_BIT);}
+        if(probeQueue_.size!=queueBytes){cascadeCacheValid_=false;Release(probeQueue_);probeQueue_=Allocate(queueBytes,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT|VK_BUFFER_USAGE_TRANSFER_SRC_BIT);}
 
         ResizeCascadePool(cascades,cascadeCount,twoBounce);
         if(!statsReadback_.handle)statsReadback_=Allocate(80*sizeof(uint32_t),VK_BUFFER_USAGE_TRANSFER_DST_BIT,true,true);
-        const uint32_t layers=cascades?CascadeLayers(width,height,soft,cascadeCount,twoBounce):probes?ScreenProbeLayout(width,height,soft).layers():soft?15:13;
+        const uint32_t layers=OutputLayers(width,height,soft,cascades,cascadeCount,twoBounce,transmission);
+        outputMotionLayer_=cascades?CascadeLayers(width,height,soft,cascadeCount,twoBounce):soft?15:13;
         if (width == width_ && height == height_ && outputLayers_==layers)return;
-        
+
         // GL errors persist across unrelated renderer calls and scene switches.
         // Record them before this boundary instead of attributing them to import.
         for(GLenum error;(error=glGetError())!=GL_NO_ERROR;)
@@ -1130,8 +1160,12 @@ private:
     std::map<int, Mesh> meshes_;
     Structure top_;
     std::array<uint32_t,7> cascadePools_{4096,1024,256,64,16,8,8},cascadePoolDemand_{};
-    Buffer cascadeRadiance_;
-    Buffer textureStaging_,statsReadback_,triangleStaging_;std::vector<VkBufferCopy> textureCopies_;Buffer probeQueue_,worldCache_,textureData_,triangles_, instances_, instanceData_, scratch_, parameters_, history_[2];
+    Buffer cascadeRadiance_;bool ddgiValid_=false;
+    Buffer textureStaging_,statsReadback_,triangleStaging_;std::vector<VkBufferCopy> textureCopies_;Buffer probeQueue_,ddgiProbes_,textureData_,triangles_, instances_, instanceData_, scratch_, parameters_, history_[2];
+#if defined(ENGINE_NRD)
+    std::unique_ptr<RayNrdDenoiser> nrd_,nrdSpecular_,nrdTransmission_;RayNrdDenoiser::Frame nrdFrame_;std::span<const glm::vec4> nrdMotion_{};
+    bool nrdEnabled_=false,nrdActive_=false,nrdSpecularActive_=false,nrdTransmissionActive_=false,nrdAttempted_=false,nrdSupported_=false;std::string nrdError_;
+#endif
     VkImage outputImage_ = VK_NULL_HANDLE;
     VkImageView outputView_ = VK_NULL_HANDLE;
     VkDeviceMemory outputMemory_ = VK_NULL_HANDLE;

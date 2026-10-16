@@ -25,9 +25,9 @@ layout(std430,binding=0) buffer Results {vec4 results[];};
 int surfaces=0,history=1,momentsImage=2,colorImage=3,motionTransforms=0;
 bool objectMotionAvailable=false;int motionTransformCount=0;
 mat4 previousVP=mat4(1),currentVP=mat4(1);vec2 viewport=vec2(1);
-bool historyValid=true,cameraMoving=false,geometryMoving=false,lightingMoving=false,screenProbeGI=false,probeHistoryValid=true;
+bool historyValid=true,cameraMoving=false,geometryMoving=false,lightingMoving=false;
 int stepWidth=1,guideBank=0,momentOffset=TEST_SIGNALS;
-bool firstPass=false,radianceCascadesGI=false,neeGI=false,roughReflectionReuse=false;
+bool firstPass=false,radianceCascadesGI=false,worldProbeGI=false,roughReflectionReuse=false;
 vec4 texelFetch(int image,int offset){return vec4(0);}
 vec4 texelFetch(int image,ivec3 address,int lod){
  int layer=address.z;

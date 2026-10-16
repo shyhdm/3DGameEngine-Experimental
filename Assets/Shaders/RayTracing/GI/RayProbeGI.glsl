@@ -1,25 +1,4 @@
 #extension GL_ARB_shading_language_packing : enable
-#if defined(PASS_PROBEFALLBACKCLASSIC)
-#define PASS_PROBERESOLVECLASSIC 1
-#define QUEUE_FALLBACK 1
-#elif defined(PASS_PROBEFALLBACKBASIC)
-#define PASS_PROBERESOLVEBASIC 1
-#define QUEUE_FALLBACK 1
-#elif defined(PASS_PROBEFALLBACK)
-#define PASS_PROBERESOLVE 1
-#define QUEUE_FALLBACK 1
-#endif
-#if defined(PASS_PROBECLASSIFY) || defined(PASS_PROBEARGS) || defined(QUEUE_FALLBACK)
-#define ENABLE_PROBE_QUEUE 1
-#endif
-#if defined(PASS_PROBERESOLVECLASSIC)
-#define BASIC_PBR 1
-#define CLASSIC_RAYS 1
-#define PASS_PROBERESOLVE 1
-#elif defined(PASS_PROBERESOLVEBASIC)
-#define BASIC_PBR 1
-#define PASS_PROBERESOLVE 1
-#endif
 #if defined(PASS_REFLECTIONCLASSIC)
 #define BASIC_PBR 1
 #define CLASSIC_RAYS 1
@@ -61,16 +40,12 @@ layout(local_size_x=8,local_size_y=8) in;
 layout(set=0,binding=0) uniform accelerationStructureEXT sceneAcceleration;
 layout(std430,set=0,binding=1) readonly buffer Triangles {vec4 triangleData[];};
 layout(std430,set=0,binding=4) readonly buffer TextureData {uvec4 textureData[];};
-struct WorldEntry {vec4 position,normal,radiance;uvec4 metadata;vec4 dependencyLow,dependencyHigh;};
-layout(std430,set=0,binding=5) readonly buffer WorldCache {WorldEntry worldEntries[];};
 layout(std430,set=0,binding=2) readonly buffer Instances {vec4 instanceData[];};
 layout(rgba32f,set=0,binding=3) uniform image2DArray surfaces;
-#if defined(ENABLE_PROBE_QUEUE)
-layout(std430,set=0,binding=7) buffer ProbeFallbackQueue {uint queueWords[];};
-#endif
 layout(std140,set=0,binding=6) uniform Parameters {
     mat4 inverseVP,viewProjection,previousVP,previousInverseVP;
     vec4 eye,sun,previousEye;ivec4 dimensions;vec4 material;ivec4 timing;ivec4 cascadePools[2];
+    vec4 ddgiOrigin;ivec4 ddgiCounts;vec4 ddgiOptions;
 };
 vec4 triangleAt(int index){return triangleData[index];}
 uvec4 textureAt(int index){return textureData[index];}
@@ -88,16 +63,13 @@ void main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(p*2.0
 int layerIndex(int layer);
 uniform int guideBank;
 uniform samplerBuffer triangles,instances,nodes,topNodes;
-uniform sampler2DArray surfaces,worldCache;
+uniform sampler2DArray surfaces;
 uniform usamplerBuffer surfaceTexels;
 uniform mat4 viewProjection,previousVP;
 uniform bool reuseValid,classicLighting;
 uniform vec4 eye,sun,previousEye;
 uniform vec2 viewport;
 layout(location=0) out vec4 outputColor;layout(location=1) out vec4 outputLighting;layout(location=2) out vec4 outputTransmission;layout(location=3) out vec4 outputReservoir;layout(location=4) out vec4 outputReservoirWeight;
-#if defined(PASS_INDIRECT) && defined(ENABLE_NEE_GI)
-layout(location=5) out vec4 outputDependencyLow;layout(location=6) out vec4 outputDependencyHigh;
-#endif
 uniform int frameIndex;
 int frameNumber(){return frameIndex;}
 bool canReuse(){return reuseValid;}
@@ -186,17 +158,27 @@ float vertexAlpha(Hit h){int p=h.triangleIndex*16;return dot(vec3(triangleAt(p+1
 int materialIndex(Hit h){return int(triangleAt(h.triangleIndex*16+9).w);}
 float animatedRotation(int curve,float fallback){if(curve<0)return fallback;vec4 info=dataFloat(curve);int count=int(info.x);float t=info.y>0.0?mod(dataFloat(2).z,info.y):0.0;int lo=0,hi=count-1;RAY_LOOP for(int i=0;i<16;++i){if(lo>=hi)break;int mid=(lo+hi)/2;if(dataFloat(curve+1+mid).x<=t)lo=mid+1;else hi=mid;}int right=lo,left=max(right-1,0);vec2 a=dataFloat(curve+1+left).xy,b=dataFloat(curve+1+right).xy;return mix(a.y,b.y,b.x>a.x?clamp((t-a.x)/(b.x-a.x),0.0,1.0):0.0);}
 vec2 mappedUv(Hit h,int slot,int vertex){int offset=materialIndex(h)+12+slot*3;vec4 map=dataFloat(offset),transform=dataFloat(offset+1);float rotation=animatedRotation(int(dataFloat(offset+2).x),map.w);vec2 v=rawUv(h,clamp(int(map.y),0,2),vertex)*transform.xy;float c=cos(rotation),s=sin(rotation);return vec2(c*v.x-s*v.y,s*v.x+c*v.y)+transform.zw;}
-vec2 hitUv(Hit h,int slot){return mappedUv(h,slot,0)*(1.0-h.bary.x-h.bary.y)+mappedUv(h,slot,1)*h.bary.x+mappedUv(h,slot,2)*h.bary.y;}
+void mappedTriangleUv(Hit h,int slot,out vec2 t0,out vec2 t1,out vec2 t2){
+    int offset=materialIndex(h)+12+slot*3;
+    vec4 map=dataFloat(offset),transform=dataFloat(offset+1);
+    float rotation=animatedRotation(int(dataFloat(offset+2).x),map.w);
+    float c=cos(rotation),s=sin(rotation);int set=clamp(int(map.y),0,2);
+    vec2 v0=rawUv(h,set,0)*transform.xy,v1=rawUv(h,set,1)*transform.xy,v2=rawUv(h,set,2)*transform.xy;
+    t0=vec2(c*v0.x-s*v0.y,s*v0.x+c*v0.y)+transform.zw;
+    t1=vec2(c*v1.x-s*v1.y,s*v1.x+c*v1.y)+transform.zw;
+    t2=vec2(c*v2.x-s*v2.y,s*v2.x+c*v2.y)+transform.zw;
+}
+vec2 hitUv(Hit h,int slot){vec2 t0,t1,t2;mappedTriangleUv(h,slot,t0,t1,t2);return t0*(1.0-h.bary.x-h.bary.y)+t1*h.bary.x+t2*h.bary.y;}
 mat3 worldFrame(Hit hit,vec3 normal,int slot){int p=hit.triangleIndex*16,i=hit.instanceIndex*10;mat4 model=mat4(instanceAt(i+5),instanceAt(i+6),instanceAt(i+7),instanceAt(i+8));vec3 e1=mat3(model)*(triangleAt(p+1).xyz-triangleAt(p).xyz),e2=mat3(model)*(triangleAt(p+2).xyz-triangleAt(p).xyz);vec2 a=mappedUv(hit,slot,1)-mappedUv(hit,slot,0),b=mappedUv(hit,slot,2)-mappedUv(hit,slot,0);float det=a.x*b.y-a.y*b.x;if(abs(det)<1e-12){vec3 t=SafeNormalize(cross(abs(normal.y)<.9?vec3(0,1,0):vec3(1,0,0),normal));return mat3(t,cross(normal,t),normal);}vec3 t=(e1*b.y-e2*a.y)/det;t=SafeNormalize(t-normal*dot(normal,t));vec3 bitangent=(e2*a.x-e1*b.x)/det;return mat3(t,SafeNormalize(cross(normal,t))*sign(dot(cross(normal,t),bitangent)),normal);}
-float mapLod(Hit hit,int slot,float footprint,vec3 ray){int offset=int(dataFloat(materialIndex(hit)+12+slot*3).x);if(offset<0)return 0.0;int p=hit.triangleIndex*16,i=hit.instanceIndex*10;mat3 model=mat3(mat4(instanceAt(i+5),instanceAt(i+6),instanceAt(i+7),instanceAt(i+8)));vec3 e1=model*(triangleAt(p+1).xyz-triangleAt(p).xyz),e2=model*(triangleAt(p+2).xyz-triangleAt(p).xyz);vec2 a=mappedUv(hit,slot,1)-mappedUv(hit,slot,0),b=mappedUv(hit,slot,2)-mappedUv(hit,slot,0);float x=dot(e1,e1),y=dot(e1,e2),z=dot(e2,e2),det=max(x*z-y*y,1e-30);vec3 u=(e1*(a.x*z-b.x*y)+e2*(b.x*x-a.x*y))/det,v=(e1*(a.y*z-b.y*y)+e2*(b.y*x-a.y*y))/det;uvec4 header=textureAt(offset);float size=max(length(u)*float(header.x),length(v)*float(header.y));return max(log2(max(size*footprint/max(abs(dot(SafeNormalize(cross(e1,e2)),ray)),.025),1.0)),0.0);}
-vec4 mapSample(Hit hit,int slot,float footprint,vec3 ray){vec4 mapping=dataFloat(materialIndex(hit)+12+slot*3);if(mapping.x<0.0)return vec4(1);return baseSample(int(mapping.x),hitUv(hit,slot),mapping.z>.5,mapLod(hit,slot,footprint,ray),ivec2(dataFloat(materialIndex(hit)+14+slot*3).zw));}
+float mapLod(Hit hit,int offset,vec2 a,vec2 b,float footprint,vec3 ray){int p=hit.triangleIndex*16,i=hit.instanceIndex*10;mat3 model=mat3(mat4(instanceAt(i+5),instanceAt(i+6),instanceAt(i+7),instanceAt(i+8)));vec3 e1=model*(triangleAt(p+1).xyz-triangleAt(p).xyz),e2=model*(triangleAt(p+2).xyz-triangleAt(p).xyz);float x=dot(e1,e1),y=dot(e1,e2),z=dot(e2,e2),det=max(x*z-y*y,1e-30);vec3 u=(e1*(a.x*z-b.x*y)+e2*(b.x*x-a.x*y))/det,v=(e1*(a.y*z-b.y*y)+e2*(b.y*x-a.y*y))/det;uvec4 header=textureAt(offset);float size=max(length(u)*float(header.x),length(v)*float(header.y));return max(log2(max(size*footprint/max(abs(dot(SafeNormalize(cross(e1,e2)),ray)),.025),1.0)),0.0);}
+vec4 mapSample(Hit hit,int slot,float footprint,vec3 ray){vec4 mapping=dataFloat(materialIndex(hit)+12+slot*3);if(mapping.x<0.0)return vec4(1);vec2 t0,t1,t2;mappedTriangleUv(hit,slot,t0,t1,t2);vec2 uv=t0*(1.0-hit.bary.x-hit.bary.y)+t1*hit.bary.x+t2*hit.bary.y;return baseSample(int(mapping.x),uv,mapping.z>.5,mapLod(hit,int(mapping.x),t1-t0,t2-t0,footprint,ray),ivec2(dataFloat(materialIndex(hit)+14+slot*3).zw));}
 bool hasMap(Hit hit,int slot){return dataFloat(materialIndex(hit)+12+slot*3).x>=0.0;}
 vec3 mappedNormal(Hit hit,vec3 n,int slot,float scale,float footprint,vec3 ray){if(!hasMap(hit,slot))return n;vec3 value=mapSample(hit,slot,footprint,ray).xyz*2.0-1.0;value.xy*=scale;return SafeNormalize(worldFrame(hit,n,slot)*SafeNormalize(value));}
 vec3 mappedNormalValue(Hit hit,vec3 n,int slot,float scale,vec4 sampleValue){if(!hasMap(hit,slot))return n;vec3 value=sampleValue.xyz*2.0-1.0;value.xy*=scale;return SafeNormalize(worldFrame(hit,n,slot)*SafeNormalize(value));}
 vec4 hdrPixel(int offset,ivec2 p,int size){p=clamp(p,ivec2(0),ivec2(size-1));return dataFloat(offset+p.y*size+p.x);}
 vec4 hdrSample(int offset,int size,vec2 uv){vec2 p=uv*float(size)-.5;ivec2 lo=ivec2(floor(p));vec2 f=fract(p);return mix(mix(hdrPixel(offset,lo,size),hdrPixel(offset,lo+ivec2(1,0),size),f.x),mix(hdrPixel(offset,lo+ivec2(0,1),size),hdrPixel(offset,lo+ivec2(1,1),size),f.x),f.y);}
 vec3 cubeLevel(int offset,vec3 d,int level){uvec4 h=textureAt(offset);int size=int(h.x),base=offset+1;RAY_LOOP for(int l=0;l<8;++l){if(l>=level)break;base+=size*size*6;size=max(size/2,1);}vec3 a=abs(d);int face;vec2 uv;if(a.x>=a.y&&a.x>=a.z){face=d.x>0.0?0:1;uv=vec2(d.x>0.0?-d.z:d.z,-d.y)/max(a.x,1e-20);}else if(a.y>=a.z){face=d.y>0.0?2:3;uv=vec2(d.x,d.y>0.0?d.z:-d.z)/max(a.y,1e-20);}else{face=d.z>0.0?4:5;uv=vec2(d.z>0.0?d.x:-d.x,-d.y)/max(a.z,1e-20);}return hdrSample(base+face*size*size,size,uv*.5+.5).rgb;}
-vec3 cubeSample(int offset,vec3 direction,float rough){float lod=clamp(rough,0.0,1.0)*float(textureAt(offset).w-1u);int level=int(floor(lod));return mix(cubeLevel(offset,direction,level),cubeLevel(offset,direction,min(level+1,int(textureAt(offset).w)-1)),fract(lod));}
+vec3 cubeSample(int offset,vec3 direction,float rough){float lod=clamp(rough,0.0,1.0)*float(textureAt(offset).w-1u);int level=int(floor(lod));vec3 lower=cubeLevel(offset,direction,level);float blend=fract(lod);if(blend==0.0)return lower;return mix(lower,cubeLevel(offset,direction,min(level+1,int(textureAt(offset).w)-1)),blend);}
 vec2 brdfSample(int offset,vec2 uv){return hdrSample(offset+1,int(textureAt(offset).x),uv).rg;}
 vec3 environmentRadiance(vec3 direction,float rough){return cubeSample(int(textureAt(0).z),direction,rough)*dataFloat(2).x;}
 
@@ -445,7 +427,7 @@ float rayVisibilityPolicy(vec3 position,vec3 normal,vec3 direction,float distanc
     RAY_LOOP for(int skip=0;skip<12;++skip){
         Hit hit;if(!trace(origin+direction*traveled,direction,min(10000.0,distance-traveled),hit)||hit.t+traveled>=distance)return visibility;
         int m=materialIndex(hit);vec4 alpha=dataFloat(m+8);
-        float transmission=classicMode()?0.0:dataFloat(m+4).z*mapSample(hit,16,.0002,direction).r;
+        float transmission=classicMode()?0.0:dataFloat(m+4).z;if(transmission!=0.0)transmission*=mapSample(hit,16,.0002,direction).r;
         if(transmission<=.001&&alpha.z<1.5)return 0.0;
         // Forward photons own sunlight that has crossed supported smooth glass.
         // Only the primary sun shadow query changes; sky, local lights and
@@ -511,15 +493,34 @@ vec3 shadeHit(Hit hit,vec3 ray,float footprint,vec3 origin){return shadeSurface(
 
 uint randomState;
 float randomFloat(){randomState=randomState*747796405u+2891336453u;uint word=((randomState>>((randomState>>28u)+4u))^randomState)*277803737u;return float((word>>22u)^word)/4294967296.0;}
+// Fixed translations retain the STBN spatial/temporal sequence. Do not hash
+// the pixel/frame coordinates or rotate individual samples independently.
+bool rayBlueActive=false;
+uvec2 rayBluePixel=uvec2(0);
+uint rayBlueDimension=0u,rayBlueSample=0u;
+void beginRaySamples(ivec2 pixel,uint stream){
+    rayBluePixel=uvec2(pixel);rayBlueDimension=stream;rayBlueSample=0u;
+    rayBlueActive=dataFloat(95).x>0.0;
+}
+vec2 raySample2(){
+    if(!rayBlueActive){float u=randomFloat();return vec2(u,randomFloat());}
+    uint dimension=rayBlueDimension++;
+    uvec2 xy=(rayBluePixel+dimension*uvec2(37u,73u))&uvec2(127u);
+    uint slice=(uint(frameNumber())+rayBlueSample*19u+dimension*17u)&63u;
+    uint index=(slice*128u+xy.y)*128u+xy.x;
+    uint sampleBits=textureAt(int(dataFloat(95).x)+int(index>>2u))[int(index&3u)];
+    return (vec2(sampleBits&255u,(sampleBits>>8u)&255u)+0.5)/256.0;
+}
+float raySample1(){return rayBlueActive?raySample2().x:randomFloat();}
 mat3 basis(vec3 n){vec3 t=SafeNormalize(cross(abs(n.z)<.999?vec3(0,0,1):vec3(1,0,0),n));return mat3(t,cross(n,t),n);}
-vec3 cosineDirection(vec3 n){float r=sqrt(randomFloat()),phi=2.0*M_PI*randomFloat();return basis(n)*vec3(r*cos(phi),r*sin(phi),sqrt(max(1.0-r*r,0.0)));}
+vec3 cosineDirection(vec3 n){vec2 sampleUV=raySample2();float r=sqrt(sampleUV.x),phi=2.0*M_PI*sampleUV.y;return basis(n)*vec3(r*cos(phi),r*sin(phi),sqrt(max(1.0-r*r,0.0)));}
 vec3 roughDirection(Surface s,vec3 V){
     if(classicMode()){float cosine=pow(randomFloat(),1.0/(s.classicExponent+1.0)),phi=2.0*M_PI*randomFloat();float sine=sqrt(max(1.0-cosine*cosine,0.0));return reflect(-V,basis(s.N)*vec3(sine*cos(phi),sine*sin(phi),cosine));}
     if(s.r<=.045&&s.aniso<=0.0)return reflect(-V,s.N);
     mat3 frame=mat3(s.T,s.B,s.N);vec3 local=transpose(frame)*V;float alpha=max(s.r*s.r,.001),at=mix(alpha,1.0,s.aniso*s.aniso),ab=alpha;
     vec3 vh=SafeNormalize(vec3(at*local.x,ab*local.y,max(local.z,.00001)));float length2=vh.x*vh.x+vh.y*vh.y;
     vec3 t1=length2>0.0?vec3(-vh.y,vh.x,0)*inversesqrt(length2):vec3(1,0,0),t2=cross(vh,t1);
-    float r=sqrt(randomFloat()),phi=2.0*M_PI*randomFloat(),x=r*cos(phi),y=r*sin(phi),blend=.5*(1.0+vh.z);
+    vec2 sampleUV=raySample2();float r=sqrt(sampleUV.x),phi=2.0*M_PI*sampleUV.y,x=r*cos(phi),y=r*sin(phi),blend=.5*(1.0+vh.z);
     y=(1.0-blend)*sqrt(max(1.0-x*x,0.0))+blend*y;vec3 nh=x*t1+y*t2+sqrt(max(1.0-x*x-y*y,0.0))*vh;
     vec3 h=frame*SafeNormalize(vec3(at*nh.x,ab*nh.y,max(nh.z,0.0)));return reflect(-V,h);
 }
@@ -533,26 +534,54 @@ float SpectralIor(float nd,float dispersionValue,int channel){
 }
 vec3 SafeRefract(vec3 ray,vec3 normal,float eta){float cosine=clamp(dot(-ray,normal),-1.0,1.0);float k=1.0-eta*eta*max(1.0-cosine*cosine,0.0);if(k<0.0)return vec3(0);return SafeNormalize(eta*ray+(eta*cosine-sqrt(max(k,0.0)))*normal);}
 // Sample the projected emitter disk. A zero size follows the original hard ray.
-vec2 shadowDisk(){float r=sqrt(randomFloat()),a=2.0*M_PI*randomFloat();return vec2(cos(a),sin(a))*r;}
+vec2 shadowDisk(){vec2 sampleUV=raySample2();float r=sqrt(sampleUV.x),a=2.0*M_PI*sampleUV.y;return vec2(cos(a),sin(a))*r;}
 float sunVisibility(vec3 position,vec3 normal,vec3 direction){float slope=dataFloat(3).x;if(slope>0.0){vec2 disk=shadowDisk()*slope;direction=SafeNormalize(direction+basis(direction)*vec3(disk,0));}return rayVisibility(position,normal,direction,10000.0);}
 float localVisibility(vec3 position,vec3 normal,int index){int m=4+index*4;vec3 delta=dataFloat(m).xyz-position;float distance=length(delta),radius=dataFloat(m+3).z;vec3 direction=SafeNormalize(delta);if(radius>0.0){vec2 disk=shadowDisk()*radius;delta+=basis(direction)*vec3(disk,0);distance=length(delta);direction=SafeNormalize(delta);}return rayVisibility(position,normal,direction,max(distance-.0002,0.0));}
 // Three quantized visibilities fit exactly into the 24-bit mantissa of a float.
 float packShadow(vec3 value){uvec3 q=uvec3(clamp(value,0.0,1.0)*255.0+.5);return float(q.x|(q.y<<8)|(q.z<<16));}
+#if defined(PASS_SOFTSHADOWS)
+// Spend fresh samples only where a moving caster invalidates shadow history.
+bool movingShadowReceiver(vec3 position,vec3 direction,float reach,float radius,float angularRadius){
+    int count=clamp(int(dataFloat(70).x),0,12);
+    RAY_LOOP for(int region=0;region<count;++region){
+        vec3 low=dataFloat(71+region*2).xyz,high=dataFloat(72+region*2).xyz;
+        float padding=radius+angularRadius*(distance(position,(low+high)*.5)+length(high-low)*.5);
+        low-=vec3(padding);high+=vec3(padding);float begin=0.0,end=reach;
+        bool intersects=true;
+        for(int axis=0;axis<3;++axis){
+            if(direction[axis]==0.0){if(position[axis]<low[axis]||position[axis]>high[axis]){intersects=false;break;}}
+            else{float a=(low[axis]-position[axis])/direction[axis],b=(high[axis]-position[axis])/direction[axis];begin=max(begin,min(a,b));end=min(end,max(a,b));if(begin>end){intersects=false;break;}}
+        }
+        if(intersects)return true;
+    }
+    return false;
+}
 void evaluateShadows(ivec2 pixel,ivec2 size,out vec4 first,out vec4 second){
     first=vec4(0);second=vec4(0);vec4 position=inputAt(pixel,0);if(position.a<=0.0)return;
     vec3 normal=SafeNormalize(inputAt(pixel,2).xyz);randomState=uint(pixel.x)+uint(pixel.y)*uint(size.x)+uint(frameNumber())*9781u+0x735a2d97u;
+    beginRaySamples(pixel,64u);
     uint hard=uint(inputAt(pixel,4).a);float value[18];for(int i=0;i<18;++i)value[i]=1.0;
-    value[0]=dataFloat(3).x>0.0?primarySunVisibility(position.xyz,normal,SafeNormalize(sun.xyz)):float(hard>>16)/255.0;
+    float solarRadius=dataFloat(3).x;
+    if(solarRadius>0.0){
+        int count=movingShadowReceiver(position.xyz,SafeNormalize(sun.xyz),10000.0,0.0,solarRadius)?4:1;
+        float visibility=0.0;uint dimension=rayBlueDimension;
+        RAY_LOOP for(int sampleIndex=0;sampleIndex<count;++sampleIndex){rayBlueDimension=dimension;rayBlueSample=uint(sampleIndex);visibility+=primarySunVisibility(position.xyz,normal,SafeNormalize(sun.xyz));}
+        rayBlueDimension=dimension+1u;rayBlueSample=0u;value[0]=visibility/float(count);
+    }else value[0]=float(hard>>16)/255.0;
     RAY_LOOP for(int i=0;i<min(int(textureAt(0).x),16);++i){vec4 light=dataFloat(4+i*4),kind=dataFloat(7+i*4);vec3 delta=light.xyz-position.xyz;float distance=length(delta);bool within=light.w<=0.0||distance<light.w;bool cone=kind.y<1.5||dot(-SafeNormalize(delta),dataFloat(6+i*4).xyz)>dataFloat(6+i*4).w;
-        value[i+1]=kind.z>0.0&&within&&cone?localVisibility(position.xyz,normal,i):((hard&(1u<<uint(i)))!=0u?1.0:0.0);
+        if(kind.z>0.0&&within&&cone){
+            int count=movingShadowReceiver(position.xyz,SafeNormalize(delta),distance,kind.z,0.0)?4:1;
+            float visibility=0.0;uint dimension=rayBlueDimension;
+            RAY_LOOP for(int sampleIndex=0;sampleIndex<count;++sampleIndex){rayBlueDimension=dimension;rayBlueSample=uint(sampleIndex);visibility+=localVisibility(position.xyz,normal,i);}
+            rayBlueDimension=dimension+1u;rayBlueSample=0u;value[i+1]=visibility/float(count);
+        }else value[i+1]=((hard&(1u<<uint(i)))!=0u?1.0:0.0);
     }
     first=vec4(packShadow(vec3(value[0],value[1],value[2])),packShadow(vec3(value[3],value[4],value[5])),packShadow(vec3(value[6],value[7],value[8])),1);
     second=vec4(packShadow(vec3(value[9],value[10],value[11])),packShadow(vec3(value[12],value[13],value[14])),packShadow(vec3(value[15],value[16],value[17])),1);
 }
+#endif
 float averageColor(vec3 value){return dot(value,vec3(.2126,.7152,.0722));}
 vec3 absorb(vec3 color,float distance,float attenuationDistance){return attenuationDistance>0.0?exp(log(clamp(color,vec3(.00001),vec3(1)))*distance/attenuationDistance):vec3(1);}
-bool probeMode(){return dataFloat(69).x>.5;}
-vec3 cachedDiffuseTail(RaySurface surface,vec3 ray);
 vec3 tracePathCached(vec3 origin,vec3 ray,float footprint,float initialIor,vec3 initialAbsorption,float initialDistance,int spectralChannel,bool mirrorPath,bool terminalEnvironment,bool reuseFirstRadiance,vec3 firstRadiance,uint firstRandomState){
     vec3 result=vec3(0),throughput=vec3(1),mediumColor=initialAbsorption;float mediumDistance=initialDistance,currentIor=initialIor;
     int bounceLimit=clamp(int(dataFloat(68).y),1,4);RAY_LOOP for(int bounce=0;bounce<4;++bounce){if(bounce>=bounceLimit)break;Hit hit;
@@ -562,7 +591,6 @@ vec3 tracePathCached(vec3 origin,vec3 ray,float footprint,float initialIor,vec3 
         if(surface.alphaMode>1.5&&randomFloat()>surface.alpha){origin=surface.position+ray*.0003;continue;}
         bool terminal=bounce==bounceLimit-1||(mirrorPath&&surface.s.trans<=.001&&(surface.s.metal<.95||surface.s.r>.045));
         bool cached=bounce==0&&reuseFirstRadiance;result+=throughput*(cached?firstRadiance:shadeSurface(surface,ray,terminal&&terminalEnvironment));if(cached)randomState=firstRandomState;
-        if(terminal&&!terminalEnvironment&&!mirrorPath&&!surface.unlit)result+=throughput*cachedDiffuseTail(surface,ray);
         if(surface.unlit||terminal)break;
         Surface s=surface.s;vec3 V=-ray,F=classicMode()?vec3(clamp(s.classicSpec,0.0,1.0)):Fresnel(s,max(dot(s.N,V),0.0));float coatF=s.coat*F_Schlick(.04,max(dot(s.C,V),0.0));
         vec3 kd=(1.0-F)*(1.0-s.metal)*(1.0-s.trans)*s.base*(1.0-s.dt)*(1.0-coatF);
@@ -598,11 +626,11 @@ vec3 candidateLighting(vec3 origin,vec3 normal,vec3 geometric,vec4 candidate,flo
     return incoming*(cosine/M_PI);
 }
 float targetValue(vec3 color,vec3 diffuseWeight){return max(averageColor(color*diffuseWeight),.001);}
-#if defined(ENABLE_NEE_GI) && defined(BASIC_PBR) && !defined(CLASSIC_RAYS)
+#if defined(ENABLE_NEE_GI) && !defined(CLASSIC_RAYS)
 vec3 sampledIndirect(Surface surface,vec3 geometric,vec3 position,vec3 origin,float footprint,out vec4 selected);
 #endif
 vec3 resampledDiffuse(ivec2 pixel,ivec2 size,Hit primary,Surface surface,vec3 geometric,vec3 position,vec3 origin,float footprint,out vec4 selected,out vec4 weights){
-#if defined(ENABLE_NEE_GI) && defined(BASIC_PBR) && !defined(CLASSIC_RAYS)
+#if defined(ENABLE_NEE_GI) && !defined(CLASSIC_RAYS)
     weights=vec4(1.0,max(dataFloat(95).w,1.0),float(materialIndex(primary)+1),float(primary.instanceIndex+1));
     return sampledIndirect(surface,geometric,position,origin,footprint,selected);
 #else
@@ -651,30 +679,6 @@ vec3 resampledDiffuse(ivec2 pixel,ivec2 size,Hit primary,Surface surface,vec3 ge
     return selectedColor*weight;
 #endif
 }
-// Sparse screen probes use the full-resolution guides. Each cell traces at
-// one representative surface; incompatible pixels fall back to per-pixel GI.
-const int probeSpacing=4;
-ivec2 probeAnchor(ivec2 cell,ivec2 size){return min(cell*probeSpacing+ivec2(probeSpacing/2),size-1);}
-bool isProbe(ivec2 p,ivec2 size){return all(equal(p,probeAnchor(p/probeSpacing,size)));}
-// Six components: radiance, reservoir, weights, statistics and dependency bounds.
-ivec3 probeAddress(ivec2 p,int bank,int component){
-#if defined(HARDWARE_RAY_QUERY)
-    ivec2 size=dimensions.xy;
-#else
-    ivec2 size=ivec2(viewport);
-#endif
-    ivec2 grid=(size+probeSpacing-1)/probeSpacing,tiles=size/grid;
-    int capacity=tiles.x*tiles.y,slot=bank*6+component,tile=slot%capacity;
-    return ivec3(p/probeSpacing+ivec2(tile%tiles.x,tile/tiles.x)*grid,int(dataFloat(69).z)+slot/capacity);
-}
-vec4 probeAt(ivec2 p,int bank,int component){
-#if defined(HARDWARE_RAY_QUERY)
-    return imageLoad(surfaces,probeAddress(p,bank,component));
-#else
-    return texelFetch(surfaces,probeAddress(p,bank,component),0);
-#endif
-}
-
 bool probeEnvelopeDirty(vec4 low,vec4 high){
     if(low.w<.5||high.w<.5||any(isnan(low))||any(isnan(high))||any(isinf(low))||any(isinf(high))||any(greaterThan(low.xyz,high.xyz)))return true;
     for(int i=0;i<clamp(int(dataFloat(70).x),0,12);++i)
@@ -686,190 +690,27 @@ void probeIncludeEnvelope(vec4 low,vec4 high){
     if(rcRecordingDependencies&&low.w>.5&&high.w>.5){rcTraceLow=min(rcTraceLow,low.xyz);rcTraceHigh=max(rcTraceHigh,high.xyz);}
 #endif
 }
-void worldEnvelope(uint slot,out vec4 low,out vec4 high){
-#if defined(HARDWARE_RAY_QUERY)
-    low=worldEntries[slot].dependencyLow;high=worldEntries[slot].dependencyHigh;
-#else
-    ivec2 address=ivec2(int(slot&255u),int(slot>>8u));
-    low=texelFetch(worldCache,ivec3(address,3),0);high=texelFetch(worldCache,ivec3(address,4),0);
-#endif
-}
-
-vec4 probeGeometric(ivec2 p,bool old){
-    int layer=(old?1-surfaceBank():surfaceBank())*6+2;
-#if defined(HARDWARE_RAY_QUERY)
-    return imageLoad(surfaces,ivec3(p,layer));
-#else
-    return texelFetch(surfaces,ivec3(p,layer),0);
-#endif
-}
-float probeCompatibility(ivec2 p,ivec2 q,bool old,ivec2 size){
-    vec4 a=inputAt(p,0),b=inputAt(q,old?10:0),n=inputAt(p,1),m=inputAt(q,old?11:1);
-    vec4 face=inputAt(p,2),other=probeGeometric(q,old);
-    if(b.a<=0.0||abs(face.a-other.a)>.1||dot(n.xyz,m.xyz)<.98||dot(face.xyz,other.xyz)<.98||abs(n.w-m.w)>.04)return 0.0;
-    vec4 neighbor=inputAt(min(p+ivec2(1,0),size-1),0);
-    float footprint=neighbor.a>0.0?distance(neighbor.xyz,a.xyz):0.0;
-    float pixelSize=max(distance(a.xyz,eye.xyz)/float(size.y),.0005);
-    footprint=clamp(footprint,pixelSize*.25,pixelSize*4.0);
-    vec3 delta=b.xyz-a.xyz;
-    if(abs(dot(face.xyz,delta))>max(.002,footprint*.4)||length(delta)>footprint*probeSpacing*2.0)return 0.0;
-    return exp(-length(delta)/max(footprint*probeSpacing,.0001))*pow(max(dot(n.xyz,m.xyz),0.0),32.0);
-}
-bool probeDirty(vec3 position){
-    int count=clamp(int(dataFloat(70).x),0,12);
-    RAY_LOOP for(int i=0;i<count;++i){
-        vec3 low=dataFloat(71+i*2).xyz,high=dataFloat(72+i*2).xyz;
-        if(all(greaterThanEqual(position,low))&&all(lessThanEqual(position,high)))return true;
-    }
-    return false;
-}
-uint worldHash(vec3 position,vec3 normal){
- uvec3 p=uvec3(ivec3(floor(position*8.0))),n=uvec3(ivec3(round(normal*8.0)));
- return (p.x*73856093u^p.y*19349663u^p.z*83492791u^n.x*2654435761u^n.y*1597334677u^n.z*3812015801u)&65535u;
-}
-bool worldProbe(ivec2 p,out vec4 color,out vec4 statistics){
- color=vec4(0);statistics=vec4(0);vec4 position=inputAt(p,0),normal=inputAt(p,1);
- if(dataFloat(95).x<.5||dataFloat(69).w<.5||position.w<=0||probeDirty(position.xyz))return false;
- uint surfaceKey=(uint(inputAt(p,2).w+.5)-1u)>>4u;if(surfaceKey==0u)return false;
- uint slot=worldHash(position.xyz,normal.xyz);vec4 oldPosition,oldNormal,oldColor;uint oldKey;float oldAge;
-#if defined(HARDWARE_RAY_QUERY)
- oldPosition=worldEntries[slot].position;oldNormal=worldEntries[slot].normal;oldColor=worldEntries[slot].radiance;oldKey=worldEntries[slot].metadata.y;oldAge=oldColor.w;
-#else
- ivec2 address=ivec2(int(slot&255u),int(slot>>8u));
- oldPosition=texelFetch(worldCache,ivec3(address,0),0);oldNormal=texelFetch(worldCache,ivec3(address,1),0);oldColor=texelFetch(worldCache,ivec3(address,2),0);oldKey=uint(oldColor.w+.5);oldAge=4;
-#endif
- float elapsed=float(frameNumber())-oldPosition.w;
- if(oldKey!=surfaceKey||oldPosition.w<=0||oldNormal.w!=dataFloat(95).y||elapsed<0||elapsed>64.0||distance(oldPosition.xyz,position.xyz)>.06||dot(oldNormal.xyz,normal.xyz)<.995||abs(dot(normal.xyz,oldPosition.xyz-position.xyz))>.0025||oldColor.w<1)return false;
- vec4 dependencyLow,dependencyHigh;worldEnvelope(slot,dependencyLow,dependencyHigh);if(probeEnvelopeDirty(dependencyLow,dependencyHigh))return false;
- probeIncludeEnvelope(dependencyLow,dependencyHigh);
- color=vec4(oldColor.rgb,max(oldAge,4.0));float l=dot(max(color.rgb,vec3(0)),vec3(.2126,.7152,.0722));statistics=vec4(l,0,oldPosition.w,4);return true;
-}
-vec3 cachedDiffuseTail(RaySurface surface,vec3 ray){
-#if defined(PASS_INDIRECT) || defined(PASS_PROBERESOLVE)
-    if(classicMode()||!canReuse()||dataFloat(95).x<.5||dataFloat(69).y<.5||surface.s.metal>=.95||surface.s.trans>0.0||surface.s.dt>0.0||probeDirty(surface.position))return vec3(0);
-    vec4 clip=previousVP*vec4(surface.position,1);
-    if(clip.w<=0.0)return vec3(0);
-    vec2 uv=clip.xy/clip.w*.5+.5;
-    if(any(lessThan(uv,vec2(0)))||any(greaterThanEqual(uv,vec2(1))))return vec3(0);
-#if defined(HARDWARE_RAY_QUERY)
-    ivec2 size=dimensions.xy;
-#else
-    ivec2 size=ivec2(viewport);
-#endif
-    ivec2 p=ivec2(uv*vec2(size));vec4 previousPosition=inputAt(p,10),previousNormal=inputAt(p,11);
-    uint key=(uint(inputAt(p,12).a+.5)-1u)>>4u;
-    float tolerance=max(.003,length(surface.position-eye.xyz)*.001);
-    if(key==0u||previousPosition.a<=0.0||distance(previousPosition.xyz,surface.position)>tolerance||dot(previousNormal.xyz,surface.s.N)<.995||dot(inputAt(p,12).xyz,surface.geometric)<.995)return vec3(0);
-    uint slot=worldHash(surface.position,surface.s.N);vec4 oldPosition,oldNormal,radiance;uint oldKey;float age;
-#if defined(HARDWARE_RAY_QUERY)
-    oldPosition=worldEntries[slot].position;oldNormal=worldEntries[slot].normal;radiance=worldEntries[slot].radiance;oldKey=worldEntries[slot].metadata.y;age=radiance.w;
-#else
-    ivec2 address=ivec2(int(slot&255u),int(slot>>8u));oldPosition=texelFetch(worldCache,ivec3(address,0),0);oldNormal=texelFetch(worldCache,ivec3(address,1),0);radiance=texelFetch(worldCache,ivec3(address,2),0);oldKey=uint(radiance.w+.5);age=4.0;
-#endif
-    float elapsed=float(frameNumber())-oldPosition.w;
-    if(oldKey!=key||oldNormal.w!=dataFloat(95).y||age<4.0||elapsed<0.0||elapsed>16.0||distance(oldPosition.xyz,surface.position)>.06||dot(oldNormal.xyz,surface.s.N)<.995||abs(dot(surface.geometric,oldPosition.xyz-surface.position))>.0025||any(isnan(radiance))||any(isinf(radiance)))return vec3(0);
-    vec4 dependencyLow,dependencyHigh;worldEnvelope(slot,dependencyLow,dependencyHigh);if(probeEnvelopeDirty(dependencyLow,dependencyHigh))return vec3(0);
-    probeIncludeEnvelope(dependencyLow,dependencyHigh);
-    vec3 F=classicMode()?vec3(clamp(surface.s.classicSpec,0.0,1.0)):Fresnel(surface.s,max(dot(surface.s.N,-ray),0.0));
-    vec3 diffuse=classicMode()?surface.s.base*surface.s.classicDiffuse:(1.0-F)*(1.0-surface.s.metal)*surface.s.base;
-    return max(radiance.rgb,vec3(0))*diffuse;
-#else
-    return vec3(0);
-#endif
-}
-bool reprojectProbe(ivec2 p,ivec2 size,out vec4 color,out vec4 candidate,out vec4 weights,out vec4 statistics){
-    color=vec4(0);candidate=vec4(0);weights=vec4(0);statistics=vec4(0);
-    if(!canReuse()||dataFloat(69).y<.5||dataFloat(69).w<.5||probeDirty(inputAt(p,0).xyz))return false;
-    vec4 clip=previousVP*vec4(inputAt(p,0).xyz,1);if(clip.w<=0.0)return false;
-    vec2 uv=clip.xy/clip.w*.5+.5;if(any(lessThan(uv,vec2(0)))||any(greaterThanEqual(uv,vec2(1))))return false;
-    vec2 grid=(uv*vec2(size)-.5-vec2(probeSpacing/2))/float(probeSpacing);
-    ivec2 cell=ivec2(floor(grid));vec2 blend=fract(grid);float total=0.0,best=0.0;
-    RAY_LOOP for(int y=0;y<2;++y)RAY_LOOP for(int x=0;x<2;++x){
-        ivec2 c=cell+ivec2(x,y);if(any(lessThan(c,ivec2(0)))||any(greaterThanEqual(c,(size+probeSpacing-1)/probeSpacing)))continue;
-        ivec2 q=probeAnchor(c,size);vec4 old=probeAt(q,1-surfaceBank(),0);if(old.a<=0.0)continue;
-        float w=probeCompatibility(p,q,true,size)*(x==0?1.0-blend.x:blend.x)*(y==0?1.0-blend.y:blend.y);
-        if(w<=0.0)continue;
-        vec4 low=probeAt(q,1-surfaceBank(),4),high=probeAt(q,1-surfaceBank(),5);
-        probeIncludeEnvelope(low,high);if(probeEnvelopeDirty(low,high))return false;
-        color+=old*w;total+=w;if(w>best){best=w;candidate=probeAt(q,1-surfaceBank(),1);weights=probeAt(q,1-surfaceBank(),2);statistics=probeAt(q,1-surfaceBank(),3);}
-    }
-    if(total<.2)return false;color/=total;return true;
-}
-bool resolveProbe(ivec2 p,ivec2 size,out vec4 color,out vec4 candidate,out vec4 weights){
-    color=vec4(0);candidate=vec4(0);weights=vec4(0);float total=0.0,best=0.0,freshTotal=0.0;vec3 freshColor=vec3(0);
-    vec2 grid=(vec2(p)-vec2(probeSpacing/2))/float(probeSpacing);ivec2 cell=ivec2(floor(grid));vec2 blend=fract(grid);
-    RAY_LOOP for(int y=0;y<2;++y)RAY_LOOP for(int x=0;x<2;++x){
-        ivec2 c=cell+ivec2(x,y);if(any(lessThan(c,ivec2(0)))||any(greaterThanEqual(c,(size+probeSpacing-1)/probeSpacing)))continue;
-        ivec2 q=probeAnchor(c,size);vec4 value=probeAt(q,surfaceBank(),0);if(value.a<=0.0)continue;
-        float w=probeCompatibility(p,q,false,size)*(x==0?1.0-blend.x:blend.x)*(y==0?1.0-blend.y:blend.y);
-        vec4 meta=probeAt(q,surfaceBank(),2);
-        if(meta.y>0.0){freshColor+=value.rgb*w;freshTotal+=w;}
-        color.rgb+=value.rgb*w;total+=w;if(w>best){best=w;candidate=probeAt(q,surfaceBank(),1);weights=probeAt(q,surfaceBank(),2);}
-    }
-    if(total<.05)return false;
-    // Accumulate freshly traced donors only. Reusing an already integrated
-    // estimate as a new sample creates correlated noise and false confidence.
-    bool fresh=freshTotal>.01;
-    color.rgb=fresh?freshColor/freshTotal:color.rgb/total;
-    weights.y=(fresh?1.0:-1.0)*max(abs(weights.y),1.0);
-    color.a=1.0;return true;
-}
-// Stable probes can spend fewer rays, but periodic refresh bounds staleness.
-// New/disoccluded/dirty probes trace immediately. Remote receivers refresh
-// within four frames after a rigid edit, even when their surfaces are static.
-int probeUpdateInterval(vec4 statistics){
-    if(statistics.w<4.0)return 4;
-    float relativeNoise=sqrt(max(statistics.y,0.0))/max(statistics.x,.02);
-    if(statistics.w>=8.0&&relativeNoise<.15)return 16;
-    if(statistics.w>=4.0&&relativeNoise<.35)return 8;
-    if(relativeNoise>1.0)return 2;
-    return 4;
-}
-vec4 updateProbeStatistics(vec3 color,vec4 previous,bool valid){
-    float value=dot(max(color,vec3(0)),vec3(.2126,.7152,.0722));
-    if(!valid)return vec4(value,0.0,float(frameNumber()),1.0);
-    float delta=value-previous.x,alpha=.2;
-    return vec4(previous.x+alpha*delta,(1.0-alpha)*(max(previous.y,0.0)+alpha*delta*delta),float(frameNumber()),min(previous.w+1.0,48.0));
-}
 void evaluateRays(ivec2 pixel,ivec2 size,out vec4 reflected,out vec4 lighting,out vec4 transmitted,out vec4 reservoir,out vec4 reservoirWeight){
     reflected=vec4(0);lighting=vec4(0);transmitted=vec4(0);reservoir=vec4(0);reservoirWeight=vec4(0);
-#if defined(QUEUE_FALLBACK)
-    lighting=vec4(inputAt(pixel,4).rgb,0);
-    reservoir=inputAt(pixel,6);reservoirWeight=inputAt(pixel,7);
-#endif
     vec4 position=inputAt(pixel,0);if(position.a<=0.0)return;
     uint flags=uint(inputAt(pixel,2).a+.5)-1u;
-#if defined(PASS_INDIRECT)
-    if(probeMode()){
-        if(!isProbe(pixel,size))return;
-        vec4 cached,candidate,weights,statistics;
-        bool valid=reprojectProbe(pixel,size,cached,candidate,weights,statistics);
-        bool worldValid=!valid&&worldProbe(pixel,cached,statistics);
-        if(worldValid){valid=true;candidate=vec4(0);weights=vec4(0,-1,0,0);}
-        int interval=probeUpdateInterval(statistics);
-        ivec2 cell=pixel/probeSpacing;
-        uint hash=uint(cell.x)*73856093u^uint(cell.y)*19349663u;
-        int phase=int(hash&uint(interval-1));
-        float elapsed=float(frameNumber())-statistics.z;
-        if(valid&&(frameNumber()&(interval-1))!=phase&&elapsed<(worldValid?64.0:float(interval*2))&&elapsed>=0.0){
-            lighting=cached;reservoir=candidate;reservoirWeight=weights;reservoirWeight.y=-abs(weights.y);reflected=statistics;return;
-        }
-    }
-#elif defined(PASS_PROBERESOLVE) && !defined(QUEUE_FALLBACK)
-    if(resolveProbe(pixel,size,lighting,reservoir,reservoirWeight)){
-        lighting.a=inputAt(pixel,4).a;return;
-    }
-#endif
     if((flags&2u)!=0u)return; // Primary unlit surfaces do not consume ray lighting.
 #if defined(PASS_TRANSMISSION)
     if((flags&1u)==0u)return;
 #endif
     randomState=uint(pixel.x)+uint(pixel.y)*uint(size.x)+uint(frameNumber())*9781u+1u;
+#if !defined(PASS_TRANSMISSION)
+    beginRaySamples(pixel,32u);
+#endif
     vec3 cameraRay=SafeNormalize(position.xyz-eye.xyz);
     // Rasterization already chose the visible surface. Recover its material
     // locally so culled geometry between the camera and this pixel cannot mask it.
     vec3 primaryOrigin=position.xyz-cameraRay*max(.001,length(position.xyz)*.00001);
-    Hit primary;if(!trace(primaryOrigin,cameraRay,primary))return;
+    // The raster input already passed alpha testing at its screen-space LOD.
+    // Re-testing alpha here at a different LOD can reject the visible leaf/chain
+    // and turn a valid raster pixel into an invalid lighting sample.
+    // Recover only the local geometric hit; the position check below verifies it.
+    Hit primary;if(!rawTrace(primaryOrigin,cameraRay,max(.01,length(position.xyz)*.0001),primary))return;
     RaySurface surface=loadSurface(primary,primaryOrigin,cameraRay,.0001);if(distance(surface.position,position.xyz)>max(length(position.xyz)*.0001,.003))return;
     Surface s=surface.s;vec3 V=-cameraRay;s.N=SafeNormalize(inputAt(pixel,1).xyz);s.r=inputAt(pixel,1).w;
     mat3 frame=basis(s.N);if(s.aniso<=0.0){s.T=frame[0];s.B=frame[1];}else{s.T=SafeNormalize(s.T-s.N*dot(s.N,s.T));s.B=SafeNormalize(cross(s.N,s.T));}
@@ -880,15 +721,6 @@ void evaluateRays(ivec2 pixel,ivec2 size,out vec4 reflected,out vec4 lighting,ou
     randomState+=0x9e3779b9u;
     vec3 diffuse=resampledDiffuse(pixel,size,primary,s,geometric,position.xyz,origin,footprint,reservoir,reservoirWeight);
     lighting=vec4(diffuse,inputAt(pixel,4).a);
-#if defined(PASS_INDIRECT)
-    if(probeMode()){
-        vec4 cached,candidate,weights,statistics;float age=1.0;
-        bool valid=reprojectProbe(pixel,size,cached,candidate,weights,statistics);
-        if(valid)age=min(cached.a+1.0,48.0);
-        reflected=updateProbeStatistics(diffuse,statistics,valid);
-        lighting=vec4(diffuse,age);
-    }
-#endif
 #elif defined(PASS_TRANSMISSION)
     if(s.trans<=0.0)return;vec3 transmission=vec3(0);int channels=surface.dispersion>0.0?3:1;
     RAY_LOOP for(int c=0;c<channels;++c){int channel=surface.dispersion>0.0?c:-1;
@@ -919,116 +751,16 @@ void evaluateRays(ivec2 pixel,ivec2 size,out vec4 reflected,out vec4 lighting,ou
     lighting.a=float(visibility);
 #endif
 }
-#if defined(HARDWARE_RAY_QUERY) && defined(PASS_PROBECLASSIFY)
-shared uint tileCounts[14],tilePixels[64],tileBase;
-uint probeFailureReason(ivec2 p){
-    bool donor=false,compatible=false;ivec2 size=dimensions.xy;
-    ivec2 cell=ivec2(floor((vec2(p)-vec2(probeSpacing/2))/float(probeSpacing)));
-    for(int y=0;y<2;++y)for(int x=0;x<2;++x){
-        ivec2 c=cell+ivec2(x,y);
-        if(any(lessThan(c,ivec2(0)))||any(greaterThanEqual(c,(size+probeSpacing-1)/probeSpacing)))continue;
-        ivec2 q=probeAnchor(c,size);if(probeAt(q,surfaceBank(),0).a<=0.0)continue;
-        donor=true;compatible=compatible||probeCompatibility(p,q,false,size)>0.0;
-    }
-    return !donor?1u:!compatible?2u:3u;
-}
-void classifyProbe(ivec2 pixel){
-    if(any(greaterThanEqual(pixel,dimensions.xy)))return;
-    vec4 lighting=vec4(0),candidate=vec4(0),weights=vec4(0);
-    vec4 position=inputAt(pixel,0);bool diagnostic=material.w>.5;
-    if(position.a>0.0){
-        if(diagnostic)atomicAdd(tileCounts[2],1u);
-        if(resolveProbe(pixel,dimensions.xy,lighting,candidate,weights)){
-            lighting.a=inputAt(pixel,4).a;
-            if(diagnostic)atomicAdd(tileCounts[3],1u);
-        }else if(((uint(inputAt(pixel,2).a+.5)-1u)&2u)==0u){
-            // Preserve even a rejected probe's partial estimate and candidates:
-            // the reference path returns those when primary recovery fails.
-            float hardVisibility=inputAt(pixel,4).a;
-            imageStore(surfaces,ivec3(pixel,layerIndex(6)),candidate);
-            imageStore(surfaces,ivec3(pixel,layerIndex(7)),weights);
-            imageStore(surfaces,ivec3(pixel,4),vec4(lighting.rgb,hardVisibility));
-            uint slot=atomicAdd(tileCounts[0],1u);
-            tilePixels[slot]=uint(pixel.y)*uint(dimensions.x)+uint(pixel.x);
-            if(diagnostic)atomicAdd(tileCounts[3u+probeFailureReason(pixel)],1u);
-            return; // The queue pass writes all three outputs at this pixel.
-        }else if(diagnostic)atomicAdd(tileCounts[13],1u);
-    }else if(diagnostic)atomicAdd(tileCounts[12],1u);
-    imageStore(surfaces,ivec3(pixel,layerIndex(6)),candidate);
-    imageStore(surfaces,ivec3(pixel,layerIndex(7)),weights);
-    imageStore(surfaces,ivec3(pixel,4),lighting);
-}
-#endif
 void main(){
 #if defined(HARDWARE_RAY_QUERY)
-#if defined(PASS_PROBEARGS)
-    if(gl_GlobalInvocationID.x!=0u||gl_GlobalInvocationID.y!=0u)return;
-    uint capacity=uint(dimensions.x)*uint(dimensions.y);
-    if(queueWords[11]!=0u||queueWords[0]>capacity){
-        queueWords[11]=1u;queueWords[8]=0u;queueWords[9]=1u;
-        queueWords[16]=uint((dimensions.x+7)/8);queueWords[17]=uint((dimensions.y+7)/8);
-    }else{
-        uint groups=(queueWords[0]+63u)/64u;
-        queueWords[8]=min(groups,65535u);queueWords[9]=groups==0u?1u:(groups+queueWords[8]-1u)/queueWords[8];
-        queueWords[16]=0u;queueWords[17]=1u;
-    }
-    queueWords[10]=1u;queueWords[18]=1u;return;
-#elif defined(PASS_PROBECLASSIFY)
-    // Compact within an 8x8 tile first: one global append per occupied tile,
-    // spatially grouped rays, and optional statistics without per-pixel global
-    // counter contention. Out-of-viewport lanes still reach both barriers.
-    uint lane=gl_LocalInvocationIndex;
-    if(lane<14u)tileCounts[lane]=0u;
-    barrier();
-    classifyProbe(ivec2(gl_GlobalInvocationID.xy));
-    barrier();
-    if(lane==0u)tileBase=tileCounts[0]>0u?atomicAdd(queueWords[0],tileCounts[0]):0u;
-    barrier();
-    if(lane<tileCounts[0]){
-        uint index=tileBase+lane,capacity=uint(dimensions.x)*uint(dimensions.y);
-        if(index<capacity)queueWords[24u+index]=tilePixels[lane];
-        else atomicExchange(queueWords[11],1u);
-    }
-    if(material.w>.5&&lane>0u&&lane<14u&&tileCounts[lane]>0u)atomicAdd(queueWords[lane],tileCounts[lane]);
-    return;
-#endif
     ivec2 pixel=ivec2(gl_GlobalInvocationID.xy),size=dimensions.xy;
-#if defined(QUEUE_FALLBACK)
-    uint index=(gl_WorkGroupID.x+gl_WorkGroupID.y*gl_NumWorkGroups.x)*64u+gl_LocalInvocationIndex;
-    if(index>=min(queueWords[0],uint(size.x)*uint(size.y)))return;
-    uint address=queueWords[24u+index];pixel=ivec2(int(address%uint(size.x)),int(address/uint(size.x)));
-#endif
-#if defined(PASS_INDIRECT)
-    if(probeMode()){
-        if(any(greaterThanEqual(pixel,(size+probeSpacing-1)/probeSpacing)))return;
-        pixel=probeAnchor(pixel,size);
-    }
-#endif
     if(any(greaterThanEqual(pixel,size)))return;
 #if defined(PASS_SOFTSHADOWS)
     vec4 first,second;evaluateShadows(pixel,size,first,second);imageStore(surfaces,ivec3(pixel,13),first);imageStore(surfaces,ivec3(pixel,14),second);return;
 #endif
-#if defined(PASS_INDIRECT) && defined(ENABLE_NEE_GI)
-    if(probeMode()){rcRecordingDependencies=true;rcTraceLow=inputAt(pixel,0).xyz;rcTraceHigh=rcTraceLow;}
-#endif
-    vec4 reflected,lighting,transmitted,reservoir,weights;evaluateRays(pixel,size,reflected,lighting,transmitted,reservoir,weights);
+    vec4 reflected,lighting,transmitted,reservoir,weights;
+    evaluateRays(pixel,size,reflected,lighting,transmitted,reservoir,weights);
 #if defined(PASS_INDIRECT)
-    if(probeMode()){
-        if(isProbe(pixel,size)){
-            imageStore(surfaces,probeAddress(pixel,surfaceBank(),0),lighting);
-            imageStore(surfaces,probeAddress(pixel,surfaceBank(),1),reservoir);
-            imageStore(surfaces,probeAddress(pixel,surfaceBank(),2),weights);
-            imageStore(surfaces,probeAddress(pixel,surfaceBank(),3),reflected);
-#if defined(ENABLE_NEE_GI)
-            float valid=inputAt(pixel,0).a>0.0&&lighting.a>0.0?1.0:0.0;
-            imageStore(surfaces,probeAddress(pixel,surfaceBank(),4),vec4(rcTraceLow,valid));
-            imageStore(surfaces,probeAddress(pixel,surfaceBank(),5),vec4(rcTraceHigh,valid));
-#endif
-        }
-        return;
-    }
-#endif
-#if defined(PASS_INDIRECT) || defined(PASS_PROBERESOLVE)
     imageStore(surfaces,ivec3(pixel,layerIndex(6)),reservoir);imageStore(surfaces,ivec3(pixel,layerIndex(7)),weights);imageStore(surfaces,ivec3(pixel,4),lighting);
 #elif defined(PASS_TRANSMISSION)
     imageStore(surfaces,ivec3(pixel,5),transmitted);
@@ -1039,19 +771,7 @@ void main(){
 #if defined(PASS_SOFTSHADOWS)
     evaluateShadows(ivec2(gl_FragCoord.xy),ivec2(viewport),outputColor,outputLighting);return;
 #endif
-    ivec2 pixel=ivec2(gl_FragCoord.xy),size=ivec2(viewport);
-#if defined(PASS_INDIRECT)
-    if(probeMode())pixel=probeAnchor(pixel,size);
-#endif
-#if defined(PASS_INDIRECT) && defined(ENABLE_NEE_GI)
-    if(probeMode()){rcRecordingDependencies=true;rcTraceLow=inputAt(pixel,0).xyz;rcTraceHigh=rcTraceLow;}
-#endif
-    evaluateRays(pixel,size,outputColor,outputLighting,outputTransmission,outputReservoir,outputReservoirWeight);
-#if defined(PASS_INDIRECT) && defined(ENABLE_NEE_GI)
-    float valid=probeMode()&&inputAt(pixel,0).a>0.0&&outputLighting.a>0.0?1.0:0.0;
-    outputDependencyLow=vec4(rcTraceLow,valid);outputDependencyHigh=vec4(rcTraceHigh,valid);
-#endif
+    evaluateRays(ivec2(gl_FragCoord.xy),ivec2(viewport),outputColor,outputLighting,outputTransmission,outputReservoir,outputReservoirWeight);
 #endif
 }
-
 #endif

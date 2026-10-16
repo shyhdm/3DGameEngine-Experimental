@@ -240,7 +240,11 @@ private:
         }
     }
     void release() noexcept {
-        for (const auto& [name,program] : passes_) { (void)name; gl::DeleteProgram(program); }
+        // Unbind an owned program before deletion. Otherwise GL keeps it alive
+        // until the next bind, and a nested state guard may later restore its
+        // now-deleted name when a new scene compiles its first shader.
+        GLint bound=0;if(!passes_.empty())glGetIntegerv(gl::CurrentProgram,&bound);
+        for (const auto& [name,program] : passes_) { (void)name;if(GLuint(bound)==program)gl::UseProgram(0);gl::DeleteProgram(program); }
         passes_.clear(); locations_.clear(); values_.clear(); samplers_.clear(); current_=0; currentName_.clear();
     }
     void swap(Shader& other) noexcept {

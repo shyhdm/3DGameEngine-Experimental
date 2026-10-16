@@ -38,7 +38,7 @@ int main(int argc,char** argv)try{
  std::cout<<"GPU "<<glGetString(GL_RENDERER)<<"; benchmark display 1440x900, trace 360x225, 1 sample, 1 bounce, frozen animations/seeds, reuse/denoise disabled"<<std::endl;
  {
  engine::StandardScene scene(engine::ShaderAssets::lighting(root/"Shaders"),root/"Scripts/Scene/Examples.lua",true);scene.onEnter();scene.setDebugOptions(false,true);scene.light()->angularDiameter=0;
- engine::RenderSettings settings;settings.rayTracing=true;settings.rayParameters.hardware=true;settings.rayParameters.resolution=.25f;settings.rayParameters.samples=1;settings.rayParameters.bounces=1;settings.rayParameters.reuse=false;settings.rayParameters.denoise=false;settings.rayParameters.screenProbeGI=false;settings.volumetricFog.enabled=false;settings.bloom.enabled=false;settings.lensFlare.enabled=false;
+ engine::RenderSettings settings;settings.rayTracing=true;settings.rayParameters.hardware=true;settings.rayParameters.resolution=.25f;settings.rayParameters.samples=1;settings.rayParameters.bounces=1;settings.rayParameters.reuse=false;settings.rayParameters.denoise=false;settings.rayParameters.worldProbes=false;settings.volumetricFog.enabled=false;settings.bloom.enabled=false;settings.lensFlare.enabled=false;
  engine::DrawCalls calls;std::vector<uint8_t> reference;uint64_t expectedTriangles=0;
  #if defined(BENCH_ORIGINAL_ONLY)
  const int blocks=1;

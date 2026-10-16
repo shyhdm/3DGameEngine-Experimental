@@ -33,7 +33,7 @@ public:
     void finish(const BloomSettings& settings,const LensFlareSettings& flare,glm::vec4 sun,glm::vec3 sunRadiance){
         if(!saved_)return;
         glDisable(GL_DEPTH_TEST);glDepthMask(GL_FALSE);glDisable(GL_BLEND);glDisable(GL_CULL_FACE);glDisable(GL_SCISSOR_TEST);glDisable(GL_STENCIL_TEST);glDisable(0x8DB9);glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);glPolygonMode(GL_FRONT_AND_BACK,GL_FILL);gl::BindVertexArray(vao_);
-        GLuint source=color_;
+        const GLuint scene=color_;GLuint source=scene;
         const bool bloomActive=settings.enabled&&settings.strength>0,flareActive=flare.enabled&&flare.strength>0;
         if(bloomActive){shader_->usePass("Down");shader_->setInt("sourceImage",0);shader_->setFloat("threshold",std::max(settings.threshold,0.f));
         for(size_t i=0;i<levels_.size();++i){auto& level=levels_[i];target(level.textures[0],level.width,level.height);bind(0,source);shader_->setBool("extract",i==0);draw("BloomDownsample");source=level.textures[0];}
@@ -49,7 +49,7 @@ public:
             target(flareTextures_[1],w,h);flareShader_->usePass("Generate");flareShader_->setInt("sourceImage",0);flareShader_->setInt("visibilityImage",2);bind(2,visibility_);flareShader_->setVector4("sun",sun);flareShader_->setVector3("sunRadiance",sunRadiance);flareShader_->setFloat("threshold",std::max(flare.threshold,0.f));
             flareShader_->setFloat("starStrength",std::clamp(flare.starStrength,0.f,2.f));flareShader_->setFloat("starLength",std::clamp(flare.starLength,.02f,.3f));flareShader_->setFloat("rotation",glm::radians(flare.rotation));flareShader_->setInt("apertureShape",std::clamp(flare.apertureShape,0,1));flareShader_->setFloat("apertureSoftness",std::clamp(flare.apertureSoftness,.05f,1.f));flareShader_->setFloat("ghostSpacing",std::clamp(flare.ghostSpacing,.1f,1.f));flareShader_->setFloat("haloRadius",std::clamp(flare.haloRadius,.05f,.6f));flareShader_->setFloat("chromaticAberration",std::clamp(flare.chromaticAberration,0.f,.02f));flareShader_->setFloat("aspect",float(width_)/height_);bind(0,flareTextures_[0]);draw("LensFlareGenerate");
         }
-        gl::BindFramebuffer(0x8CA9,saved_->draw);glViewport(saved_->viewport[0],saved_->viewport[1],width_,height_);shader_->usePass("Composite");shader_->setInt("sourceImage",0);shader_->setInt("baseImage",1);shader_->setFloat("strength",bloomActive?std::max(settings.strength,0.f):0.f);shader_->setInt("flareImage",2);shader_->setFloat("flareStrength",flareActive?std::max(flare.strength,0.f):0.f);bind(0,color_);bind(1,bloomActive?source:color_);bind(2,flareActive?flareTextures_[1]:color_);draw("LightingComposite");
+        gl::BindFramebuffer(0x8CA9,saved_->draw);glViewport(saved_->viewport[0],saved_->viewport[1],width_,height_);shader_->usePass("Composite");shader_->setInt("sourceImage",0);shader_->setInt("baseImage",1);shader_->setFloat("strength",bloomActive?std::max(settings.strength,0.f):0.f);shader_->setInt("flareImage",2);shader_->setFloat("flareStrength",flareActive?std::max(flare.strength,0.f):0.f);bind(0,scene);bind(1,bloomActive?source:scene);bind(2,flareActive?flareTextures_[1]:scene);draw("LightingComposite");
         gl::BindFramebuffer(0x8CA8,framebuffer_);gl::BindFramebuffer(0x8CA9,saved_->draw);gl::BlitFramebuffer(0,0,width_,height_,saved_->viewport[0],saved_->viewport[1],saved_->viewport[0]+width_,saved_->viewport[1]+height_,GL_DEPTH_BUFFER_BIT,GL_NEAREST);cancel();
     }
 private:

@@ -83,6 +83,7 @@ if(WIN32)
 endif()
 target_link_libraries(3DGameEngineDemo PRIVATE 3DGameEngine::Engine)
 include(cmake/RayTracing.cmake)
+include(cmake/Nrd.cmake)
 engine_copy_physx_runtime(3DGameEngineDemo)
 target_compile_definitions(3DGameEngineDemo PRIVATE ENGINE_ASSET_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets")
 add_custom_command(TARGET 3DGameEngineDemo POST_BUILD

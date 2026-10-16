@@ -16,20 +16,20 @@ uniform bool objectMotionAvailable;
 uniform int motionTransformCount;
 uniform mat4 previousVP,currentVP;
 uniform vec2 viewport;
-uniform bool historyValid,cameraMoving,geometryMoving,lightingMoving,screenProbeGI,probeHistoryValid;
+uniform bool historyValid,cameraMoving,geometryMoving,lightingMoving;
 uniform int stepWidth,guideBank,momentOffset;
-uniform bool firstPass,radianceCascadesGI,neeGI;
+uniform bool firstPass,radianceCascadesGI,worldProbeGI,nrdDiffuse,nrdSpecular,nrdTransmission;
 uniform bool roughReflectionReuse;
 layout(location=0) out vec4 reflected;
 layout(location=1) out vec4 lighting;
 layout(location=2) out vec4 transmitted;
 float luminance(vec3 c){return dot(c,vec3(.2126,.7152,.0722));}
 vec4 guide(ivec2 p,int layer){int actual=layer<3?layer+guideBank*6:layer>=10&&layer<=12?(1-guideBank)*6+layer-10:(layer==6||layer==7)?9+guideBank*2+layer-6:layer;return texelFetch(surfaces,ivec3(p,actual),0);}
-bool sharedGI(){return screenProbeGI||radianceCascadesGI;}
-int giSpacing(){return radianceCascadesGI?1:4;}
+bool sharedGI(){return radianceCascadesGI||worldProbeGI;}
+int giSpacing(){return 1;}
 // RC resolve writes fallback in Z and supported world reconstruction in W.
 // This is a spatial reconstruction result, not a stochastic pixel estimate.
-bool directCascade(ivec2 p){vec4 state=guide(p,7);return radianceCascadesGI&&state.z<.5&&state.w>=.0001&&guide(p,0).a>0.0;}
+bool directCascade(ivec2 p){vec4 state=guide(p,7);return sharedGI()&&state.z<.5&&state.w>=.0001&&guide(p,0).a>0.0;}
 
 bool sharedReflection(ivec2 p){return roughReflectionReuse&&guide(p,1).w>=.75&&((uint(guide(p,2).a+.5)-1u)&4u)!=0u;}
 bool compatible(ivec2 p,ivec2 q){vec4 a=guide(p,0),b=guide(q,0);vec4 n=guide(p,1),m=guide(q,1);return b.a>0.0&&dot(guide(p,2).xyz,guide(q,2).xyz)>.95&&dot(n.xyz,m.xyz)>.85&&abs(n.w-m.w)<.1;}
@@ -48,37 +48,17 @@ layout(location=5) out vec4 transmittedMoments;
 vec4 accumulate(ivec2 p,int layer,out vec4 moments){
     vec4 current=guide(p,layer+3),position=guide(p,0),normal=guide(p,1);float l=luminance(current.rgb);vec2 m=vec2(l,l*l);float age=1.0;
     moments=vec4(m,0,age);
-    if(layer==1&&directCascade(p)){moments.w=0.0;return current;}
-    if(layer==0&&sharedReflection(p))return current;
+    if(layer==1&&(nrdDiffuse||directCascade(p))){moments.w=0.0;return current;}
+    if(layer==0&&(nrdSpecular||sharedReflection(p)))return current;
+    if(layer==2&&nrdTransmission)return current;
     if(position.a<=0.0||((layer==0||layer==2)&&current.a<=0.0))return current;
-    if(screenProbeGI&&layer==1){
-        // Sparse donors correlate neighboring pixels. Reject isolated path
-        // fireflies using compatible surfaces one donor period apart, while
-        // retaining coherent bright indirect illumination.
-        if(!neeGI){
-        float values[9];int samples=0;float probeTolerance=toleranceAt(position.xyz);
-        for(int y=-1;y<=1;++y)for(int x=-1;x<=1;++x){
-            ivec2 q=clamp(p+ivec2(x,y)*8,ivec2(0),ivec2(viewport)-1);
-            if(!compatible(p,q))continue;
-            vec3 delta=guide(q,0).xyz-position.xyz;
-            if(abs(dot(guide(p,2).xyz,delta))>max(probeTolerance*.5,.002))continue;
-            values[samples++]=luminance(guide(q,4).rgb);
-        }
-        for(int i=1;i<samples;++i){float value=values[i];int j=i-1;while(j>=0&&values[j]>value){values[j+1]=values[j];--j;}values[j+1]=value;}
-        if(samples>=5){float median=values[samples/2];float limit=max(median*4.0,median+.02);current.rgb*=min(1.0,limit/max(l,1e-6));}
-        }
-        l=luminance(current.rgb);m=vec2(l,l*l);moments=vec4(m,0,age);
-        // Moving geometry invalidates raw probe radiance, not every validated
-        // pixel history. Keep a short, clipped history on matching surfaces;
-        // bounded light motion has its own clipped history; other edits reset.
-        if(!probeHistoryValid&&!geometryMoving&&!lightingMoving)return current;
-    }
     vec3 previousPosition=position.xyz,previousNormal=normal.xyz,previousFace=guide(p,2).xyz;
     float previousId=position.a;
     if(objectMotionAvailable){
         int id=int(position.a+.5);if(id<=0||id>=motionTransformCount)return current;
         int offset=id*5;vec4 metadata=texelFetch(motionTransforms,offset+4);
-        if(metadata.x<.5)return current;
+        // Legacy transmission/software filtering has no per-vertex pose guide.
+        if(metadata.x<.5||metadata.w>0.0)return current;
         mat4 transform=mat4(texelFetch(motionTransforms,offset),texelFetch(motionTransforms,offset+1),texelFetch(motionTransforms,offset+2),texelFetch(motionTransforms,offset+3));
         previousPosition=(transform*vec4(position.xyz,1)).xyz;
         mat3 normalTransform=transpose(inverse(mat3(transform)));
@@ -99,17 +79,12 @@ vec4 accumulate(ivec2 p,int layer,out vec4 moments){
             if(oldPosition.a<=0.0||(objectMotionAvailable&&oldPosition.a!=previousId)||distance(oldPosition.xyz,previousPosition)>tolerance*2.5||dot(oldNormal.xyz,previousNormal)<.9||dot(guide(q,12).xyz,previousFace)<.95||abs(oldNormal.w-normal.w)>.1||((layer==0||layer==2)&&old.a<=0.0))continue;
             float w=(x==0?1.0-blend.x:blend.x)*(y==0?1.0-blend.y:blend.y);vec4 hm=texelFetch(history,ivec3(q,layer+momentOffset),0);
             // A clean world-space result must not seed pixel-space fallback history.
-            if(layer==1&&radianceCascadesGI&&hm.w<=0.0)continue;
+            if(layer==1&&sharedGI()&&hm.w<=0.0)continue;
             oldColor+=old.rgb*w;oldMoments+=hm.xy*w;count+=hm.w*w;total+=w;
         }
     }
     if(total>.05){
         oldColor/=total;oldMoments/=total;count/=total;
-        if(screenProbeGI&&layer==1&&probeHistoryValid&&guide(p,7).y<0.0){
-            current.rgb=oldColor;
-            moments=vec4(oldMoments,max(oldMoments.y-oldMoments.x*oldMoments.x,0.0)/max(count,1.0),count);
-            return current;
-        }
         bool signalChanged=false;
         if(lightingMoving||geometryMoving||(cameraMoving&&!(sharedGI()&&layer==1))){
         vec3 mean=vec3(0),square=vec3(0);float samples=0.0;
@@ -183,13 +158,13 @@ void main(){
 #endif
     vec4 position=guide(p,0),normal=guide(p,1);float tolerance=toleranceAt(position.xyz);
     if(position.a<=0.0)return;
-    bool filterLighting=!directCascade(p);
+    bool filterLighting=!nrdDiffuse&&!directCascade(p);
     bool smoothGlass=((uint(guide(p,2).a+.5)-1u)&1u)!=0u&&normal.w<.12;
-    bool filterReflection=!sharedReflection(p)&&reflected.a>0.0&&(normal.w>.045||smoothGlass)&&!(normal.w<.12&&stepWidth>1);
+    bool filterReflection=!nrdSpecular&&!sharedReflection(p)&&reflected.a>0.0&&(normal.w>.045||smoothGlass)&&!(normal.w<.12&&stepWidth>1);
 #if defined(NO_TRANSMISSION)
     const bool filterTransmission=false;
 #else
-    bool filterTransmission=transmitted.a>0.0&&!(normal.w<.12&&stepWidth>1);
+    bool filterTransmission=!nrdTransmission&&transmitted.a>0.0&&!(normal.w<.12&&stepWidth>1);
 #endif
     if(!filterLighting&&!filterReflection&&!filterTransmission)return;
     // All three signals use the same position/normal/roughness tests. Share

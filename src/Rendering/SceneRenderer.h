@@ -226,6 +226,8 @@ public:
             staticShadowState_=std::move(fixed);dynamicShadowState_=std::move(moving);hadDynamicShadow_=hasMoving;shadowValid_=true;
         }
         const bool probeLodDebug=usesPbr()&&settings.rayTracing&&settings.rayParameters.radianceCascades&&settings.rayParameters.probeLodDebug;
+        const auto view=scene_.camera()->view();
+        const auto projection=scene_.camera()->projection(float(width)/height);
         const bool hdr=bloom_.begin(width,height,!probeLodDebug&&!settings.wireframe&&((settings.bloom.enabled&&settings.bloom.strength>0)||(settings.lensFlare.enabled&&settings.lensFlare.strength>0)),settings.lensFlare.enabled&&settings.lensFlare.strength>0);
         struct BloomGuard{BloomEffect& effect;~BloomGuard(){effect.cancel();}} bloomGuard{bloom_};
         material_.set("hdrOutput",hdr);
@@ -233,15 +235,15 @@ public:
         const auto background=hdr?BloomEffect::inverseDisplay(settings.background):settings.background;
         glClearColor(background.x,background.y,background.z,1);
         glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);bloom_.clearEmission();
-        const auto viewProjection=(*scene_.camera()).projection(static_cast<float>(width)/static_cast<float>(height))*(*scene_.camera()).view();
+        const auto viewProjection=projection*view;
         auto fogSettings=settings.volumetricFog;fogSettings.enabled=fogSettings.enabled&&!settings.wireframe&&!probeLodDebug;
         const bool fogLocalShadows=fogSettings.enabled&&!punctualLights.empty();
         if(fogLocalShadows)renderPunctualShadows(punctualLights,cubeStyle,preview);
         material_.set("hasPunctualShadowMap",false);
-        fog_.prepare(width,height,scene_.camera()->projection(float(width)/height),scene_.camera()->view(),cameraPosition,direction,radiance,lightSpace,shadow_.textureId(),fogSettings,punctualLights,punctualShadowInfo_,punctualShadowMatrices_,fogLocalShadows?punctualShadows_.textureId():0);fog_.bind(material_);
+        fog_.prepare(width,height,projection,view,cameraPosition,direction,radiance,lightSpace,shadow_.textureId(),fogSettings,punctualLights,punctualShadowInfo_,punctualShadowMatrices_,fogLocalShadows?punctualShadows_.textureId():0);fog_.bind(material_);
         bloom_.emissionOutput(false);
         environment_.update(skybox_,direction,rayShaderPath_/"Environment"/"EnvironmentFilter.glsl");
-        if(settings.skybox)skybox_.draw(scene_.camera()->projection(float(width)/height),scene_.camera()->view(),direction,hdr);
+        if(settings.skybox)skybox_.draw(projection,view,direction,hdr);
         bloom_.emissionOutput(true);
         if(settings.depthTest) glEnable(GL_DEPTH_TEST); else glDisable(GL_DEPTH_TEST);
         glDepthMask(settings.depthWrite?GL_TRUE:GL_FALSE);
@@ -282,7 +284,7 @@ public:
             std::vector<RayReflections::Entry> entries;
             const auto collectRay=[&](const Object& object){if(!object.meshRenderer)return;
                 visitDrawMeshes(object,[&](const Mesh& mesh,const glm::mat4& matrix,const ImportedPart* part,bool){
-                    if(std::abs(glm::determinant(matrix))<0.0000001f)return;
+                    if(!rayTransformInvertible(matrix))return;
                     const auto& renderer=*object.meshRenderer;const auto index=part?static_cast<std::size_t>(part-renderer.importedModel->parts.data()):0;
                     const auto* slot=part&&index<renderer.materialSlots.size()?&renderer.materialSlots[index]:nullptr;
                     const auto& m=slot?slot->material:part?part->material:renderer.material;
@@ -294,6 +296,7 @@ public:
             };
             for(const auto& object:scene_.objects())collectRay(*object);if(preview)collectRay(*preview);
             reflections_->setEnvironment(environment_.filtered(),environment_.revision());
+            reflections_->setCameraMatrices(view,projection);
             if(reflections_->render(entries,width,height,viewProjection,cameraPosition,direction,radiance,[&]{drawBodies(viewProjection,"RayInputs",cubeStyle,preview);},DrawCalls::Stage::Scene,scenePunctualLights(scene_),settings.lighting().environmentStrength,!usesPbr(),source?source->angularDiameter:0.f,settings.rayParameters,settings.caustics.enabled&&!causticFailed_&&usesPbr()&&caustics_.ready()?std::clamp(settings.caustics.strength,0.f,1.f):0.f,settings.caustics.maxDistance)){traced=true;rayMotion_.commit();reflections_->bind(material_);
                 if(settings.caustics.enabled&&!causticFailed_&&usesPbr()&&settings.caustics.strength>0){try{caustics_.prepare(rayShaderPath_,entries,*reflections_,width,height,viewProjection,direction,radiance,settings.caustics);caustics_.bind(material_);}catch(const std::exception& e){causticFailed_=true;material_.set("hasCaustics",false);std::cerr<<"Glass caustics unavailable: "<<e.what()<<char(10);}}
             }
@@ -306,7 +309,7 @@ public:
         drawBodies(viewProjection,"Lit",cubeStyle,preview);
         if(!probeLodDebug&&!scatterDraws_.empty()&&settings.depthTest&&settings.depthWrite) {
             bloom_.emissionOutput(false);
-            subsurface_.apply(width,height,scene_.camera()->projection(float(width)/height),settings.lighting().exposureEV,hdr,[&]{
+            subsurface_.apply(width,height,projection,settings.lighting().exposureEV,hdr,[&]{
                 for(const auto& draw:scatterDraws_){materialTextures_.apply(material_,*draw.settings,draw.color,true);material_.set("thicknessScale",std::max({glm::length(glm::vec3(draw.matrix[0])),glm::length(glm::vec3(draw.matrix[1])),glm::length(glm::vec3(draw.matrix[2]))}));if(draw.settings->doubleSided)glDisable(GL_CULL_FACE);else if(settings.cullBackFaces)glEnable(GL_CULL_FACE);glFrontFace(glm::determinant(glm::mat3(draw.matrix))<0?GL_CW:GL_CCW);DrawCalls::Scope scope(DrawCalls::Stage::Scene,"Scatter",draw.object->name,draw.meshName,draw.object->id());captureScatterThickness(*draw.mesh,draw.matrix,viewProjection,draw.style);graphics_.DrawMesh(*draw.mesh,material_,draw.matrix,viewProjection,"Scatter",draw.style);}
             });
         }
@@ -441,7 +444,7 @@ private:
             draw.canInstance=canReorder&&!prepared.animated&&!mesh.skinned()&&!(!shadow&&!rayInputs&&prepared.scatter);
             bodyDraws_.push_back(draw);
         }
-        if(rayInputs){rayMotion_.prepare(bodyDraws_);reflections_->setMotionTransforms(rayMotion_.texture(),rayMotion_.count());material_.set("rayMotionLookup",9);gl::ActiveTexture(gl::Texture0+9);glBindTexture(0x8C2A,rayMotion_.texture());gl::BindSampler(9,0);}
+        if(rayInputs){rayMotion_.prepare(bodyDraws_);reflections_->setMotionTransforms(rayMotion_.texture(),rayMotion_.count(),rayMotion_.records());material_.set("rayMotionLookup",9);gl::ActiveTexture(gl::Texture0+9);glBindTexture(0x8C2A,rayMotion_.texture());gl::BindSampler(9,0);}
         instanceBatches_.draw(graphics_,bodyDraws_,shadow,[&](const SceneMeshDraw& draw,GpuDrawBatch* batch,std::string_view sources) {
             const auto& settings=*draw.settings;
             if(rayInputs)material_.set("raySurfaceId",float(draw.raySurfaceId));

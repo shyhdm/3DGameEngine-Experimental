@@ -226,12 +226,13 @@ vec4 rcParent(int probe,int direction,int level){
     if(total<.0001)return rcInterval(meta.xyz,rcDirection(direction,level),rcEnd(level,rcProbeLod(meta)),10000.0);
     return sum/total;
 }
-vec3 rcFallback(ivec2 pixel,int bounces){
+vec3 rcFallback(ivec2 pixel,int bounces,out float hitDistance){
+    hitDistance=0.0;
     vec3 position=inputAt(pixel,0).xyz,normal=SafeNormalize(inputAt(pixel,2).xyz);float epsilon=max(.0002,length(position)*.000004);vec3 origin=position+normal*epsilon,ray=SafeNormalize(position-eye.xyz);Hit primary;vec3 start=position-ray*max(.001,length(position)*.00001);
     if(!trace(start,ray,primary))return vec3(0);RaySurface surface=loadSurface(primary,start,ray,.0001);if(distance(surface.position,position)>max(length(position)*.0001,.003))return vec3(0);
     surface.s.N=SafeNormalize(inputAt(pixel,1).xyz);surface.s.r=inputAt(pixel,1).w;mat3 frame=basis(surface.s.N);surface.s.T=frame[0];surface.s.B=frame[1];
     randomState=uint(pixel.x)+uint(pixel.y)*uint(dimensions.x)+uint(frameNumber())*9781u+0x735a2d97u;vec4 selected;
-    return sampledIndirectBudget(surface.s,normal,position,origin,.0001,int(dataFloat(95).w),bounces,selected);
+    vec3 value=sampledIndirectBudget(surface.s,normal,position,origin,.0001,int(dataFloat(95).w),bounces,selected);hitDistance=selected.w;return value;
 }
 int rcEmitterSH(vec3 origin,inout vec3 coefficients[9]){
     int offset=int(textureAt(1).z),count=int(textureAt(1).w);if(count<=0)return 0;
@@ -275,6 +276,7 @@ int rcEmitterSH(vec3 origin,inout vec3 coefficients[9]){
 #if defined(PASS_PROBECASCADERESOLVE) || defined(PASS_PROBECASCADEBOUNCERESOLVE)
 shared uint rcVisibleCount,rcFallbackCount,rcEvaluationCount,rcFallbackEvaluationCount,rcShared2Count,rcShared4Count;
 shared vec4 rcPositions[64],rcNormals[64],rcFaces[64],rcResults[64];
+shared float rcHitDistances[64];
 shared uint rcOwners[64],rcRates[64],rcFallbacks[64];
 int rcResolveRate(vec3 position){
     if(dataFloat(93).w<=0.0)return 1;
@@ -453,13 +455,13 @@ void main(){
         if(unassigned&&rcUniformBlock(local,2))rcAssignBlock(local,2);
     }
     barrier();
-    uint owner=rcOwners[lane];vec3 value=vec3(0);float probeSupport=0.0,fallback=0.0;
+    uint owner=rcOwners[lane];vec3 value=vec3(0);float probeSupport=0.0,fallback=0.0,hitDistance=0.0;
     // Only the representative traces visibility or fallback paths. All lanes,
     // including partial viewport groups, must participate in the barriers.
     if(owner==lane){
         if(position.a>0.0){value=rcIrradiance(position.xyz,SafeNormalize(rcFaces[lane].xyz),false,probeSupport);if(probeSupport<.0001)fallback=1.0;}
         if(any(isnan(value))||any(isinf(value)))value=vec3(0);
-        rcResults[lane]=vec4(value,probeSupport);rcFallbacks[lane]=uint(fallback);
+        rcResults[lane]=vec4(value,probeSupport);rcFallbacks[lane]=uint(fallback);rcHitDistances[lane]=0.0;
     }
     barrier();
     value=rcResults[owner].rgb;probeSupport=rcResults[owner].a;fallback=float(rcFallbacks[owner]);
@@ -470,13 +472,13 @@ void main(){
     bool evaluated=owner==lane||ownFallback;
     // Keep one fallback call site to avoid duplicating the large tracing path.
     if(evaluated&&position.a>0.0&&fallback>.5){
-        value=rcFallback(pixel,material.y>0.0?2:1);
+        value=rcFallback(pixel,material.y>0.0?2:1,hitDistance);
         if(any(isnan(value))||any(isinf(value)))value=vec3(0);
-        if(owner==lane)rcResults[lane]=vec4(value,probeSupport);
+        if(owner==lane){rcResults[lane]=vec4(value,probeSupport);rcHitDistances[lane]=hitDistance;}
     }
     barrier();
-    if(!ownFallback)value=rcResults[owner].rgb;
-    if(validPixel){imageStore(surfaces,ivec3(pixel,4),vec4(max(value,vec3(0)),visibility));imageStore(surfaces,ivec3(pixel,layerIndex(6)),vec4(0));imageStore(surfaces,ivec3(pixel,layerIndex(7)),vec4(0,1,fallback,probeSupport));}
+    if(!ownFallback){value=rcResults[owner].rgb;hitDistance=rcHitDistances[owner];}
+    if(validPixel){imageStore(surfaces,ivec3(pixel,4),vec4(max(value,vec3(0)),visibility));imageStore(surfaces,ivec3(pixel,layerIndex(6)),vec4(0,0,0,hitDistance));imageStore(surfaces,ivec3(pixel,layerIndex(7)),vec4(0,1,fallback,probeSupport));}
     if(material.w>0.0){
         if(lane==0u){rcVisibleCount=0u;rcFallbackCount=0u;rcEvaluationCount=0u;rcFallbackEvaluationCount=0u;rcShared2Count=0u;rcShared4Count=0u;}barrier();
         if(position.a>0.0){
