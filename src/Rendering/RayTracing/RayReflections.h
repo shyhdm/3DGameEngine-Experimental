@@ -23,6 +23,7 @@
 #endif
 namespace engine {
 class RayReflections final {
+    struct State;
 public:
     struct Entry {const Mesh* mesh;glm::mat4 matrix;glm::vec3 color;float metallic,roughness;const MaterialSettings* settings;const Texture* baseTexture;std::array<const Texture*,materialMapCount> maps{};glm::vec2 classicSurface{.25f,32};std::uint64_t owner=0;};
     static auto materialMaps(const MaterialSettings& m,MaterialTextures& cache){std::array<const Texture*,materialMapCount> result{};const std::array<const std::filesystem::path*,6> paths{&m.texture,&m.normalTexture,&m.metallicTexture,&m.roughnessTexture,&m.aoTexture,&m.emissiveTexture};for(std::size_t i=0;i<materialMapCount;++i){const auto& path=i<6?*paths[i]:m.extraTextures[i-6];if(m.images[i])result[i]=&cache.get(m.images[i]);else if(!path.empty())result[i]=&cache.get(path);}return result;}
@@ -63,6 +64,22 @@ public:
     }
     void setMotionTransforms(GLuint texture,int count){motionTexture_=texture;motionCount_=count;}
     void resetHistory(){historyValid_=false;denoiseHistoryValid_=false;lightingRefreshFrames_=0;historyFrames_=0;++worldEpoch_;}
+    void releaseDenoiseTargets(){
+        if(historyImages_[0]||filterImages_[0]||shadowHistory_[0]||shadowFilter_[0]){
+            // Deleting a texture leaves references in unbound framebuffers.
+            // Detach our targets so disabling ray tracing really releases storage.
+            GLint draw=0,read=0;glGetIntegerv(0x8CA6,&draw);glGetIntegerv(0x8CAA,&read);
+            gl::BindFramebuffer(gl::Framebuffer,framebuffer_);
+            for(int i=0;i<7;++i)gl::FramebufferTextureLayer(gl::Framebuffer,0x8CE0+i,0,0,0);
+            gl::BindFramebuffer(0x8CA9,GLuint(draw));gl::BindFramebuffer(0x8CA8,GLuint(read));
+        }
+        if(historyImages_[0]||filterImages_[0]){
+            glDeleteTextures(2,historyImages_.data());glDeleteTextures(2,filterImages_.data());
+            historyImages_.fill(0);filterImages_.fill(0);
+        }
+        denoiseSignals_=denoiseWidth_=denoiseHeight_=0;denoiseHistoryValid_=false;
+        if(shadowHistory_[0]||shadowFilter_[0])releaseShadowTargets();
+    }
     bool accumulating()const{return (ready_&&historyFrames_<48)
 #if defined(ENGINE_VULKAN_RT)
         ||(hardwareSelected_&&hardware_&&hardware_->preparing())
@@ -81,7 +98,7 @@ public:
 #if defined(ENGINE_VULKAN_RT)
         if(hardware_)hardware_->ResetScene();
 #endif
-        resetHistory();ready_=false;probeUpdates_.clear();resetDiagnostics();resetMaterialCache();
+        releaseDenoiseTargets();resetHistory();ready_=false;probeUpdates_.clear();resetDiagnostics();resetMaterialCache();
         for(auto buffer:buffers_){gl::BindBuffer(0x8C2A,buffer);gl::BufferData(0x8C2A,0,nullptr,0x88E8);}
         gl::BindBuffer(0x8C2A,0);
 #if defined(ENGINE_VULKAN_RT)
@@ -206,8 +223,6 @@ public:
         gl::ActiveTexture(gl::Texture0+31);glBindTexture(GL_TEXTURE_2D,depth_);
         if(width!=width_||height!=height_){glTexImage2D(GL_TEXTURE_2D,0,gl::DepthComponent24,width,height,0,GL_DEPTH_COMPONENT,GL_UNSIGNED_INT,nullptr);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);}
         if(!reflectionTargets_[0])glGenTextures(7,reflectionTargets_.data());
-        if(!historyImages_[0])glGenTextures(2,historyImages_.data());
-        if(!filterImages_[0])glGenTextures(2,filterImages_.data());
         if(width!=width_||height!=height_||!reflectionAllocated_){
             resetDiagnostics();
             bool allocateSoftwareTargets=true;
@@ -215,10 +230,9 @@ public:
             allocateSoftwareTargets=!hardwareSelected_;
 #endif
             if(allocateSoftwareTargets)for(auto target:reflectionTargets_){glBindTexture(GL_TEXTURE_2D,target);glTexImage2D(GL_TEXTURE_2D,0,0x8814,width,height,0,GL_RGBA,GL_FLOAT,nullptr);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);}
-            for(auto target:historyImages_){glBindTexture(0x8C1A,target);gl::TexImage3D(0x8C1A,0,0x8814,width,height,6,0,GL_RGBA,GL_FLOAT,nullptr);glTexParameteri(0x8C1A,GL_TEXTURE_MIN_FILTER,GL_NEAREST);glTexParameteri(0x8C1A,GL_TEXTURE_MAG_FILTER,GL_NEAREST);}resetHistory();reflectionAllocated_=true;
-            for(auto target:filterImages_){glBindTexture(0x8C1A,target);gl::TexImage3D(0x8C1A,0,0x8814,width,height,3,0,GL_RGBA,GL_FLOAT,nullptr);glTexParameteri(0x8C1A,GL_TEXTURE_MIN_FILTER,GL_NEAREST);glTexParameteri(0x8C1A,GL_TEXTURE_MAG_FILTER,GL_NEAREST);}
-
+            resetHistory();reflectionAllocated_=true;
         }
+        ensureDenoiseTargets(width,height,next.denoise,restore);
         width_=width;height_=height;
         gl::FramebufferTexture2D(gl::Framebuffer,gl::DepthAttachment,GL_TEXTURE_2D,depth_,0);
         const GLenum outputs[]={0x8CE0,0x8CE1,0x8CE2,0x8CE3,0x8CE4,0x8CE5,0x8CE6};
@@ -329,6 +343,37 @@ public:
     void bind(Material& material)const{gl::ActiveTexture(gl::Texture0+31);glBindTexture(0x8C1A,image_);gl::BindSampler(31,0);material.set("rayReflectionImage",31);material.set("showProbeLodPatches",ready_&&rayParameters_.radianceCascades&&rayParameters_.probeLodDebug);material.set("probeCascadeCount",rayParameters_.cascadeCount);material.set("probeKeyLayer",rayParameters_.radianceCascades?cascadeKeyLayer():0);material.set("probeGatherCascade",rayParameters_.gatherCascade);material.set("probeLodFocal",glm::uintBitsToFloat(texels_[93]).w);material.set("probeLodTarget",rayParameters_.probeLodPixels);material.set("probeLodLow",glm::vec3(glm::uintBitsToFloat(texels_[93])));material.set("probeLodExtent",glm::vec3(glm::uintBitsToFloat(texels_[94])));material.set("raySurfaceLayer",currentBank_*6);material.set("rayViewport",displaySize_);material.set("rayPixelScale",displaySize_.y/height_);material.set("hasRayReflections",ready_);material.set("hasRayRoughReflectionReuse",ready_&&rayParameters_.roughReflectionReuse);material.set("hasRaySoftShadows",ready_&&softShadows_);}
 private:
     int cascadeKeyLayer()const {return softShadows_?15:13;}
+    void releaseShadowTargets(){
+        glDeleteTextures(2,shadowHistory_.data());glDeleteTextures(2,shadowFilter_.data());
+        shadowHistory_.fill(0);shadowFilter_.fill(0);shadowWidth_=shadowHeight_=0;shadowValid_=false;
+    }
+    void ensureDenoiseTargets(int width,int height,bool enabled,State& restore){
+        // Pack colors first, then moments. Opaque passes never read or write
+        // transmission, so they need four history layers and two filter layers.
+        const int signals=enabled?(transmissionActive_?3:2):0;
+        if((!enabled||!softShadows_)&&(shadowHistory_[0]||shadowFilter_[0])){
+            for(auto texture:shadowHistory_)restore.forgetTexture(texture);
+            for(auto texture:shadowFilter_)restore.forgetTexture(texture);
+            releaseShadowTargets();
+        }
+        if(signals==denoiseSignals_&&(!signals||(width==denoiseWidth_&&height==denoiseHeight_)))return;
+        for(auto texture:historyImages_)restore.forgetTexture(texture);
+        for(auto texture:filterImages_)restore.forgetTexture(texture);
+        glDeleteTextures(2,historyImages_.data());glDeleteTextures(2,filterImages_.data());
+        historyImages_.fill(0);filterImages_.fill(0);
+        denoiseSignals_=signals;denoiseWidth_=width;denoiseHeight_=height;denoiseHistoryValid_=false;
+        if(!signals)return;
+        glGenTextures(2,historyImages_.data());glGenTextures(2,filterImages_.data());
+        const auto allocate=[&](GLuint texture,int layers){
+            glBindTexture(0x8C1A,texture);gl::TexImage3D(0x8C1A,0,0x8814,width,height,layers,0,GL_RGBA,GL_FLOAT,nullptr);
+            glTexParameteri(0x8C1A,GL_TEXTURE_MIN_FILTER,GL_NEAREST);glTexParameteri(0x8C1A,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
+        };
+        for(auto texture:historyImages_)allocate(texture,signals*2);
+        for(auto texture:filterImages_)allocate(texture,signals);
+        // Configuration/size changes already reset the ray history above.
+        // New storage must also start with no temporal history.
+        historyValid_=false;historyFrames_=0;
+    }
     void resolve(const glm::mat4& vp,DrawCalls::Stage stage){
         if(!rayParameters_.denoise){if(vp!=previousVP_||sceneChanged_)historyFrames_=0;previousVP_=vp;historyValid_=true;historyFrames_=std::min(historyFrames_+1,48);return;}
         RayGpuTimer::Scope timing(diagnostics_.timer(RayTracingDiagnostics::Denoise));
@@ -336,18 +381,19 @@ private:
         const GLuint currentHistory=historyImages_[currentBank_],previousHistory=historyImages_[1-currentBank_];
         const GLenum outputs[]={0x8CE0,0x8CE1,0x8CE2,0x8CE3,0x8CE4,0x8CE5};
         gl::BindFramebuffer(gl::Framebuffer,framebuffer_);
-        for(int i=0;i<3;++i){gl::FramebufferTextureLayer(gl::Framebuffer,outputs[i],currentHistory,0,i);gl::FramebufferTextureLayer(gl::Framebuffer,outputs[i+3],currentHistory,0,i+3);}
+        for(int i=0;i<6;++i)gl::FramebufferTextureLayer(gl::Framebuffer,outputs[i],0,0,0);
+        for(int i=0;i<denoiseSignals_;++i){gl::FramebufferTextureLayer(gl::Framebuffer,outputs[i],currentHistory,0,i);gl::FramebufferTextureLayer(gl::Framebuffer,outputs[i+3],currentHistory,0,i+denoiseSignals_);}
         const GLenum temporalOutputs[]={outputs[0],outputs[1],GL_NONE,outputs[3],outputs[4]};
         gl::DrawBuffers(transmissionActive_?6:5,transmissionActive_?outputs:temporalOutputs);glViewport(0,0,width_,height_);glDisable(GL_DEPTH_TEST);glDisable(GL_CULL_FACE);glDisable(GL_BLEND);glDisable(GL_SCISSOR_TEST);
         if(gl::CheckFramebufferStatus(gl::Framebuffer)!=gl::FramebufferComplete)throw std::runtime_error("Ray denoise framebuffer is incomplete");
-        denoise_.usePass(transmissionActive_?"Temporal":"TemporalOpaque");denoise_.setBool("roughReflectionReuse",rayParameters_.roughReflectionReuse);denoise_.setBool("neeGI",neeGiActive_);denoise_.setInt("surfaces",5);denoise_.setInt("history",6);denoise_.setInt("guideBank",currentBank_);denoise_.setBool("historyValid",historyValid_||denoiseHistoryValid_);denoise_.setBool("lightingMoving",lightingRefreshFrames_>0);denoise_.setBool("screenProbeGI",rayParameters_.screenProbeGI);denoise_.setBool("radianceCascadesGI",rayParameters_.radianceCascades);denoise_.setBool("probeHistoryValid",probeHistoryValid_);denoise_.setBool("cameraMoving",vp!=previousVP_);denoise_.setBool("geometryMoving",sceneChanged_);denoise_.setMatrix4("previousVP",previousVP_);denoise_.setVector2("viewport",glm::vec2(width_,height_));
+        denoise_.usePass(transmissionActive_?"Temporal":"TemporalOpaque");denoise_.setBool("roughReflectionReuse",rayParameters_.roughReflectionReuse);denoise_.setBool("neeGI",neeGiActive_);denoise_.setInt("surfaces",5);denoise_.setInt("history",6);denoise_.setInt("momentOffset",denoiseSignals_);denoise_.setInt("guideBank",currentBank_);denoise_.setBool("historyValid",historyValid_||denoiseHistoryValid_);denoise_.setBool("lightingMoving",lightingRefreshFrames_>0);denoise_.setBool("screenProbeGI",rayParameters_.screenProbeGI);denoise_.setBool("radianceCascadesGI",rayParameters_.radianceCascades);denoise_.setBool("probeHistoryValid",probeHistoryValid_);denoise_.setBool("cameraMoving",vp!=previousVP_);denoise_.setBool("geometryMoving",sceneChanged_);denoise_.setMatrix4("previousVP",previousVP_);denoise_.setVector2("viewport",glm::vec2(width_,height_));
         denoise_.setBool("objectMotionAvailable",motionTexture_!=0);denoise_.setInt("motionTransforms",9);denoise_.setInt("motionTransformCount",motionCount_);
         if(motionTexture_){gl::ActiveTexture(gl::Texture0+9);glBindTexture(0x8C2A,motionTexture_);gl::BindSampler(9,0);}
         gl::ActiveTexture(gl::Texture0+5);glBindTexture(0x8C1A,image_);gl::BindSampler(5,0);gl::ActiveTexture(gl::Texture0+6);glBindTexture(0x8C1A,previousHistory);gl::BindSampler(6,0);gl::BindVertexArray(vao_);
         {DrawCalls::Scope scope(stage,"RayTemporal","World","Fullscreen");glDrawArrays(GL_TRIANGLES,0,3);}
         // Temporal color and moments are already in the next history bank.
         // Spatial filtering reads that estimate without copying or blurring it.
-        denoise_.usePass(transmissionActive_?"Filter":"FilterOpaque");denoise_.setMatrix4("currentVP",vp);denoise_.setBool("screenProbeGI",rayParameters_.screenProbeGI);denoise_.setBool("radianceCascadesGI",rayParameters_.radianceCascades);denoise_.setInt("guideBank",currentBank_);denoise_.setBool("roughReflectionReuse",rayParameters_.roughReflectionReuse);denoise_.setInt("surfaces",5);denoise_.setInt("momentsImage",7);denoise_.setInt("momentOffset",3);denoise_.setInt("colorImage",8);denoise_.setVector2("viewport",glm::vec2(width_,height_));
+        denoise_.usePass(transmissionActive_?"Filter":"FilterOpaque");denoise_.setMatrix4("currentVP",vp);denoise_.setBool("screenProbeGI",rayParameters_.screenProbeGI);denoise_.setBool("radianceCascadesGI",rayParameters_.radianceCascades);denoise_.setInt("guideBank",currentBank_);denoise_.setBool("roughReflectionReuse",rayParameters_.roughReflectionReuse);denoise_.setInt("surfaces",5);denoise_.setInt("momentsImage",7);denoise_.setInt("momentOffset",denoiseSignals_);denoise_.setInt("colorImage",8);denoise_.setVector2("viewport",glm::vec2(width_,height_));
         gl::ActiveTexture(gl::Texture0+7);glBindTexture(0x8C1A,currentHistory);gl::BindSampler(7,0);gl::BindSampler(8,0);gl::DrawBuffers(transmissionActive_?3:2,outputs);
         // Only rasterized geometry can carry denoised lighting. Project a
         // conservative union of world bounds; near-plane intersections use
@@ -374,7 +420,7 @@ private:
         const int filterPasses=rayParameters_.screenProbeGI?5:3;
         for(int iteration=0;iteration<filterPasses;++iteration){
             GLuint target=filterImages_[iteration%2];
-            for(int i=0;i<3;++i)gl::FramebufferTextureLayer(gl::Framebuffer,outputs[i],target,0,i);
+            for(int i=0;i<3;++i)gl::FramebufferTextureLayer(gl::Framebuffer,outputs[i],i<denoiseSignals_?target:0,0,i<denoiseSignals_?i:0);
             // Moments are sampled in this pass: detach their render targets.
             for(int i=3;i<6;++i)gl::FramebufferTextureLayer(gl::Framebuffer,outputs[i],0,0,0);
             if(clipped){glDisable(GL_SCISSOR_TEST);glClearColor(0,0,0,0);glClear(GL_COLOR_BUFFER_BIT);glEnable(GL_SCISSOR_TEST);glScissor(filterRect.x,filterRect.y,filterRect.z,filterRect.w);}
@@ -466,6 +512,12 @@ private:
         GLboolean depth=glIsEnabled(GL_DEPTH_TEST),cull=glIsEnabled(GL_CULL_FACE),blend=glIsEnabled(GL_BLEND),scissor=glIsEnabled(GL_SCISSOR_TEST),depthWrite=0;GLfloat clear[4]{};
         State(){glGetIntegerv(0x8CA6,&drawFramebuffer);glGetIntegerv(0x8CAA,&readFramebuffer);glGetIntegerv(GL_VIEWPORT,viewport);glGetIntegerv(GL_SCISSOR_BOX,scissorBox);glGetIntegerv(gl::CurrentProgram,&program);glGetIntegerv(gl::VertexArrayBinding,&vao);glGetIntegerv(0x84E0,&active);glGetIntegerv(0x8C2A,&arrayBuffer);glGetIntegerv(GL_CULL_FACE_MODE,&cullMode);glGetIntegerv(GL_FRONT_FACE,&front);glGetIntegerv(GL_DEPTH_FUNC,&depthFunc);glGetBooleanv(GL_DEPTH_WRITEMASK,&depthWrite);glGetFloatv(GL_COLOR_CLEAR_VALUE,clear);
             for(int i=0;i<10;++i){gl::ActiveTexture(gl::Texture0+i);glGetIntegerv(0x8C2C,&textures[i][0]);glGetIntegerv(0x8C1D,&textures[i][1]);glGetIntegerv(0x8919,&samplers[i]);}gl::ActiveTexture(gl::Texture0+31);glGetIntegerv(0x8C1D,&array31);glGetIntegerv(GL_TEXTURE_BINDING_2D,&texture31);glGetIntegerv(0x8919,&sampler31);}
+        void forgetTexture(GLuint texture){
+            if(!texture)return;
+            // Resource retirement must not restore bindings to deleted names.
+            for(auto& unit:textures)for(auto& saved:unit)if(GLuint(saved)==texture)saved=0;
+            if(GLuint(array31)==texture)array31=0;if(GLuint(texture31)==texture)texture31=0;
+        }
         ~State(){glScissor(scissorBox[0],scissorBox[1],scissorBox[2],scissorBox[3]);gl::BindFramebuffer(0x8CA9,drawFramebuffer);gl::BindFramebuffer(0x8CA8,readFramebuffer);glViewport(viewport[0],viewport[1],viewport[2],viewport[3]);gl::UseProgram(program);gl::BindVertexArray(vao);gl::BindBuffer(0x8C2A,arrayBuffer);glCullFace(cullMode);glFrontFace(front);glDepthFunc(depthFunc);glDepthMask(depthWrite);glClearColor(clear[0],clear[1],clear[2],clear[3]);for(auto [cap,on]:{std::pair{GL_DEPTH_TEST,depth},std::pair{GL_CULL_FACE,cull},std::pair{GL_BLEND,blend},std::pair{GL_SCISSOR_TEST,scissor}})if(on)glEnable(cap);else glDisable(cap);
             for(int i=0;i<10;++i){gl::ActiveTexture(gl::Texture0+i);glBindTexture(0x8C2A,textures[i][0]);glBindTexture(0x8C1A,textures[i][1]);gl::BindSampler(i,samplers[i]);}gl::ActiveTexture(gl::Texture0+31);glBindTexture(0x8C1A,array31);glBindTexture(GL_TEXTURE_2D,texture31);gl::BindSampler(31,sampler31);gl::ActiveTexture(active);}
     };
@@ -854,7 +906,7 @@ private:
     bool softShadows_=false,shadowValid_=false,shadowSceneCompatible_=false;float previousAngularDiameter_=-1;int shadowWidth_=0,shadowHeight_=0;std::array<GLuint,2> shadowHistory_{},shadowFilter_{};std::unique_ptr<Shader> shadowTrace_,shadowDenoise_;
     std::unique_ptr<Shader> probeDebugShader_;
     std::unique_ptr<Shader> shader_,basicShader_,classicShader_,probeShader_,basicProbeShader_,classicProbeShader_;Shader denoise_;std::array<GLuint,5> buffers_{},bufferTextures_{};GLuint framebuffer_=0,depth_=0,vao_=0,softwareImage_=0,image_=0;int width_=0,height_=0,softwareLayers_=0;bool ready_=false,geometryDirty_=true,softwareAllocated_=false,reflectionAllocated_=false;
-    std::array<GLuint,7> reflectionTargets_{};std::array<GLuint,2> filterImages_{},historyImages_{};int currentBank_=0;glm::mat4 previousVP_{1};glm::vec3 previousSun_{0},previousRadiance_{0};float previousEnvironmentStrength_=-1;int frameIndex_=0,historyFrames_=0;bool denoiseHistoryValid_=false;int lightingRefreshFrames_=0;bool historyValid_=false,sceneChanged_=false,probeHistoryValid_=false;std::size_t previousPose_=0,probeLodSignature_=0;RayProbeUpdates probeUpdates_;RayWorldCache worldCache_;std::uint32_t worldEpoch_=1;
+    std::array<GLuint,7> reflectionTargets_{};std::array<GLuint,2> filterImages_{},historyImages_{};int denoiseSignals_=0,denoiseWidth_=0,denoiseHeight_=0;int currentBank_=0;glm::mat4 previousVP_{1};glm::vec3 previousSun_{0},previousRadiance_{0};float previousEnvironmentStrength_=-1;int frameIndex_=0,historyFrames_=0;bool denoiseHistoryValid_=false;int lightingRefreshFrames_=0;bool historyValid_=false,sceneChanged_=false,probeHistoryValid_=false;std::size_t previousPose_=0,probeLodSignature_=0;RayProbeUpdates probeUpdates_;RayWorldCache worldCache_;std::uint32_t worldEpoch_=1;
     std::vector<InstanceCache> instanceCache_;bool softwareInstancesDirty_=true;
     std::map<std::pair<std::uintptr_t,int>,Geometry,KeyLess> geometry_;bool gpuPoseChanged_=false;std::vector<glm::vec4> nodes_,triangles_,instances_,top_;std::map<int,std::pair<uint32_t,uint32_t>> ranges_;std::vector<int> changedRoots_;
 #if defined(ENGINE_VULKAN_RT)

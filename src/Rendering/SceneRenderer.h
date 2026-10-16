@@ -273,7 +273,7 @@ public:
         }
         shadow_.bindTexture(1);
         if(usesPbr())environment_.bind();
-        if(!usesPbr()||!settings.rayTracing){rayFailed_=false;if(reflections_)reflections_->resetHistory();}
+        if(!usesPbr()||!settings.rayTracing){rayFailed_=false;if(reflections_){reflections_->resetHistory();reflections_->releaseDenoiseTargets();}}
         bool traced=false;
         if(usesPbr()&&settings.rayTracing&&!rayFailed_&&settings.depthTest&&settings.depthWrite) {
           try {

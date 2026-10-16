@@ -97,7 +97,7 @@ vec4 accumulate(ivec2 p,int layer,out vec4 moments){
         for(int y=0;y<2;++y)for(int x=0;x<2;++x){ivec2 q=base+ivec2(x,y);if(any(lessThan(q,ivec2(0)))||any(greaterThanEqual(q,ivec2(viewport))))continue;
             vec4 oldPosition=guide(q,10),oldNormal=guide(q,11),old=texelFetch(history,ivec3(q,layer),0);
             if(oldPosition.a<=0.0||(objectMotionAvailable&&oldPosition.a!=previousId)||distance(oldPosition.xyz,previousPosition)>tolerance*2.5||dot(oldNormal.xyz,previousNormal)<.9||dot(guide(q,12).xyz,previousFace)<.95||abs(oldNormal.w-normal.w)>.1||((layer==0||layer==2)&&old.a<=0.0))continue;
-            float w=(x==0?1.0-blend.x:blend.x)*(y==0?1.0-blend.y:blend.y);vec4 hm=texelFetch(history,ivec3(q,layer+3),0);
+            float w=(x==0?1.0-blend.x:blend.x)*(y==0?1.0-blend.y:blend.y);vec4 hm=texelFetch(history,ivec3(q,layer+momentOffset),0);
             // A clean world-space result must not seed pixel-space fallback history.
             if(layer==1&&radianceCascadesGI&&hm.w<=0.0)continue;
             oldColor+=old.rgb*w;oldMoments+=hm.xy*w;count+=hm.w*w;total+=w;
