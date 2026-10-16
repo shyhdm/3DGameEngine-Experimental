@@ -883,7 +883,9 @@ void main()
     if(lightingModel==0){float exponent=dynamicBatch?i.surface.y:shininess;rayNormal.w=clamp(pow(2.0/(max(exponent,1.0)+2.0),.25),.04,1.0);}
     vec3 faceCross=cross(dFdx(i.worldPosition),dFdy(i.worldPosition));
     vec3 faceNormal=dot(faceCross,faceCross)>1e-30?faceCross*inversesqrt(dot(faceCross,faceCross)):geometric;if(dot(faceNormal,geometric)<0.0)faceNormal=-faceNormal;
-    bool roughReusable=lightingModel!=0&&!unlit&&metallic<=.05&&transmission<=0.0&&clearcoat<=0.0&&dot(sheenColor,sheenColor)<=0.0&&anisotropy<=0.0&&iridescence<=0.0&&diffuseTransmission<=0.0&&retroreflection<=0.0&&volumeScatter<=0.0;
+    // Match PBR shading: the metallic factor alone does not describe textured materials.
+    float rayMetallic=clamp(metallic*(hasMetallicTexture?texture(metallicTexture,MapUV(2))[clamp(metallicChannel,0,3)]:1.0),0.0,1.0);
+    bool roughReusable=lightingModel!=0&&!unlit&&rayMetallic<=.05&&transmission<=0.0&&clearcoat<=0.0&&dot(sheenColor,sheenColor)<=0.0&&anisotropy<=0.0&&iridescence<=0.0&&diffuseTransmission<=0.0&&retroreflection<=0.0&&volumeScatter<=0.0;
     outputColor=vec4(faceNormal,1.0+(roughReusable?4.0:0.0)+(lightingModel!=0&&transmission>0.0?1.0:0.0)+(unlit?2.0:0.0)+16.0*rayCacheToken);return;
 #endif
     vec3 L=SafeNormalize(-lightDirection),V=SafeNormalize(cameraPosition-i.worldPosition);float shadow=CalculateShadow(geometric,L);

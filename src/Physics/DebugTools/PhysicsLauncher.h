@@ -2,6 +2,7 @@
 #include "Scene/Scene.h"
 #include "Scene/Prefab.h"
 #include "Tools/Input.h"
+#include "Editor/EditorHistory.h"
 
 namespace engine {
 // 物理调试发射器：读取调试面板参数，不依赖游戏脚本。
@@ -25,7 +26,14 @@ public:
     }
     const std::string& error()const noexcept{return error_;}
     bool fire(Scene& scene,const PhysicsSettings& settings) {
-        try {error_.clear();return fireObject(scene,settings);}
+        try {
+            error_.clear();
+            auto before=EditorState::selection(scene);
+            const auto firstIndex=scene.objectCount();
+            if(!fireObject(scene,settings))return false;
+            EditorHistory::finishCreation(scene,std::move(before),firstIndex);
+            return true;
+        }
         catch(const std::exception& e){error_=e.what();firing_=false;return false;}
     }
 private:

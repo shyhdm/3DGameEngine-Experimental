@@ -90,6 +90,8 @@ public:
         scene->setRenderResources(renderResources_);
         auto& result=*scene;
         scenes_.emplace(name,std::move(scene));
+        try { sceneOrder_.push_back(name); }
+        catch (...) { scenes_.erase(name); throw; }
         return result;
     }
     void registerScene(const std::string& name,std::function<std::unique_ptr<Scene>()> factory) {
@@ -97,12 +99,11 @@ public:
         if(name.empty()||!factory)throw std::invalid_argument("Scene name and factory are required.");
         if(scenes_.contains(name)||factories_.contains(name))throw std::invalid_argument("Scene already registered: "+name);
         factories_.emplace(name,std::move(factory));
+        try { sceneOrder_.push_back(name); }
+        catch (...) { factories_.erase(name); throw; }
     }
     [[nodiscard]] std::vector<std::string> names() const {
-        std::vector<std::string> result;result.reserve(scenes_.size()+factories_.size());
-        for(const auto& [name,scene]:scenes_)if(!factories_.contains(name))result.push_back(name);
-        for(const auto& [name,factory]:factories_)result.push_back(name);
-        std::sort(result.begin(),result.end());return result;
+        return sceneOrder_;
     }
     [[nodiscard]] Scene* find(const std::string& name) const noexcept {
         const auto it=scenes_.find(name);
@@ -111,10 +112,8 @@ public:
     [[nodiscard]] Scene* current() const noexcept { return current_; }
     [[nodiscard]] int currentIndex() const noexcept {
         if(!current_)return -1;
-        auto index=std::distance(factories_.begin(),factories_.lower_bound(currentName_));
-        for(auto it=scenes_.begin();it!=scenes_.lower_bound(currentName_);++it)
-            if(!factories_.contains(it->first))++index;
-        return static_cast<int>(index);
+        const auto it=std::find(sceneOrder_.begin(),sceneOrder_.end(),currentName_);
+        return it==sceneOrder_.end()?-1:static_cast<int>(it-sceneOrder_.begin());
     }
     [[nodiscard]] double renderGpuMilliseconds() const noexcept {
         return renderTimer_ && renderTimer_->HasResult()?renderTimer_->Milliseconds():-1;
@@ -180,6 +179,7 @@ public:
         const auto instances=scenes_.erase(name);
         const auto factories=factories_.erase(name);
         if(!instances&&!factories)throw std::out_of_range("Unknown scene: "+name);
+        std::erase(sceneOrder_,name);
     }
     void clear() {
         requireIdle();
@@ -187,12 +187,14 @@ public:
         busy_=true;
         deactivate();
         pending_.clear();pendingReload_=false;
-        factories_.clear();scenes_.clear();
+        factories_.clear();scenes_.clear();sceneOrder_.clear();
         renderResources_=std::make_shared<SceneRenderResources>();
         busy_=false;
     }
 private:
     std::shared_ptr<SceneRenderResources> renderResources_=std::make_shared<SceneRenderResources>();
+    // Preserve Lua registration order independently of the lookup maps.
+    std::vector<std::string> sceneOrder_;
     std::map<std::string,std::unique_ptr<Scene>> scenes_;
     std::map<std::string,std::function<std::unique_ptr<Scene>()>> factories_;
     Scene* realize(const std::string& name) {

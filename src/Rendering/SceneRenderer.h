@@ -99,7 +99,7 @@ public:
         else {rayCapabilityChecked_=false;glFinish();}
         for(const auto* name:materialMapNames)material_.clearTexture(name);
         materialTextures_.clear();
-        transparentDraws_.clear();scatterDraws_.clear();bodyDraws_.clear();
+        transparentDraws_.clear();scatterDraws_.clear();bodyDraws_.clear();preparedMainDraws_.clear();preparedShadowDraws_.clear();
         instanceBatches_.clear();staticBatches_.clear();models_.clearImported();
         staticShadowState_={};dynamicShadowState_={};punctualShadowStates_.clear();
         shadowValid_=staticShadowValid_=hadDynamicShadow_=false;
@@ -186,6 +186,7 @@ public:
         const glm::vec3 up=std::abs(direction[1])>0.99f?glm::vec3{0,0,1}:glm::vec3{0,1,0};
         const auto lightSpace=glm::orthoRH_NO(-18.0f,18.0f,-18.0f,18.0f,1.0f,100.0f)*glm::lookAtRH(eye,glm::vec3{0},up);
         const DrawStyle cubeStyle{{1,1},0.4f,48.0f};
+        instanceBatches_.beginFrame();
         std::vector<const Object*> softObjects;
         for(const auto& object:scene_.objects())if(object->softBody&&object->meshRenderer)softObjects.push_back(object.get());
         if(preview&&preview->softBody&&preview->meshRenderer)softObjects.push_back(preview);
@@ -195,6 +196,7 @@ public:
         const auto punctualLights=scenePunctualLights(scene_);setPunctualLights(material_,punctualLights);
         material_.set("hasPunctualShadowMap",false);material_.set("punctualShadowMap",31);material_.set("radialShadow",false);
         lightSpace_=lightSpace;
+        prepareBodyDraws(cubeStyle,preview);
         if(!settings.wireframe) {
             auto [fixed,moving]=shadowStates(preview);
             const bool fixedChanged=!shadowValid_||fixed!=staticShadowState_;
@@ -426,40 +428,19 @@ private:
         bodyDraws_.clear();
         const bool shadow=pass=="Shadow",rayInputs=pass=="RayInputs";
         const bool canReorder=shadow||(scene_.renderSettings().depthTest&&scene_.renderSettings().depthWrite);
-        const auto collect=[&](const Object& item) {
-            if(!item.meshRenderer)return;
-            auto objectStyle=style;
-            objectStyle.textureTiling=item.meshRenderer->material.tiling;
-            objectStyle.specularStrength=item.meshRenderer->surface.x;objectStyle.shininess=item.meshRenderer->surface.y;
-            visitDrawMeshes(item,[&](const Mesh& mesh,const glm::mat4& matrix,const ImportedPart* part,bool batched) {
-                if(!mesh.visible(shadow?lightSpace_:viewProjection,matrix))return;
-                const auto& renderer=*item.meshRenderer;
-                const auto& data=renderer.importedModel;
-                const std::string_view meshName=batched?std::string_view("StaticBatch"):part&&data&&part->node<data->nodes.size()?std::string_view(data->nodes[part->node].name):std::string_view(renderer.modelLabel);
-                const auto slotIndex=part?static_cast<std::size_t>(part-data->parts.data()):0;
-                const auto* slot=part&&slotIndex<renderer.materialSlots.size()?&renderer.materialSlots[slotIndex]:nullptr;
-                const auto& settings=slot?slot->material:(part?part->material:renderer.material);
-                const auto color=part?(slot?slot->color:part->color)*renderer.color:renderer.color;
-                auto drawStyle=objectStyle;drawStyle.textureTiling=settings.tiling;
-                if(slot){drawStyle.specularStrength=slot->surface.x;drawStyle.shininess=slot->surface.y;}
-                if(shadow&&settings.transparent(usesPbr()))return;
-                const bool moving=dynamicShadow(item,mesh,part)||&item==preview||(settings.alphaMode==1&&settings.mappings[0].animation);
-                if(shadow&&subset!=ShadowSubset::All&&(moving!=(subset==ShadowSubset::Dynamic)))return;
-                
-                // Count each main-view instance once, after frustum rejection.
-                // Transparent draws are queued below; preview objects are not scene objects.
-                if(pass=="Lit"&& &item!=preview)renderedTriangles_+=std::uint64_t(mesh.indexCount()?mesh.indexCount():mesh.vertexCount())/3;
-                if(!shadow&&!rayInputs&&settings.transparent(usesPbr())) {
-                    const auto center=matrix*glm::vec4(mesh.center(),1);const auto camera=scene_.camera()->view()*center;
-                    transparentDraws_.push_back({&item,&mesh,matrix,&settings,color,drawStyle,meshName,-camera.z});return;
-                }
-                const bool scatter=!shadow&&!rayInputs&&usesPbr()&&settings.volumeScatter>0&&settings.thickness>0&&!settings.unlit&&settings.metallic<1;
-                const bool animated=part&&data&&data->animation&&renderer.pose()->animatedParts[slotIndex];
-                bodyDraws_.push_back({&item,&mesh,matrix,&settings,color,drawStyle,meshName,canReorder&&!scatter&&!animated&&!mesh.skinned(),0,slotIndex});
-            },shadow);
-        };
-        for(const auto& item:scene_.objects())collect(*item);
-        if(preview)collect(*preview);
+        for(const auto& prepared:shadow?preparedShadowDraws_:preparedMainDraws_){
+            auto draw=prepared.draw;const auto& item=*draw.object;const auto& mesh=*draw.mesh;const auto& settings=*draw.settings;
+            if(!mesh.visible(shadow?lightSpace_:viewProjection,draw.matrix))continue;
+            if(shadow&&prepared.transparent)continue;
+            if(shadow&&subset!=ShadowSubset::All&&(prepared.moving!=(subset==ShadowSubset::Dynamic)))continue;
+            if(pass=="Lit"&& &item!=preview)renderedTriangles_+=std::uint64_t(mesh.indexCount()?mesh.indexCount():mesh.vertexCount())/3;
+            if(!shadow&&!rayInputs&&prepared.transparent){
+                const auto center=draw.matrix*glm::vec4(mesh.center(),1);const auto camera=scene_.camera()->view()*center;
+                transparentDraws_.push_back({&item,&mesh,draw.matrix,&settings,draw.color,draw.style,draw.meshName,-camera.z});continue;
+            }
+            draw.canInstance=canReorder&&!prepared.animated&&!mesh.skinned()&&!(!shadow&&!rayInputs&&prepared.scatter);
+            bodyDraws_.push_back(draw);
+        }
         if(rayInputs){rayMotion_.prepare(bodyDraws_);reflections_->setMotionTransforms(rayMotion_.texture(),rayMotion_.count());material_.set("rayMotionLookup",9);gl::ActiveTexture(gl::Texture0+9);glBindTexture(0x8C2A,rayMotion_.texture());gl::BindSampler(9,0);}
         instanceBatches_.draw(graphics_,bodyDraws_,shadow,[&](const SceneMeshDraw& draw,GpuDrawBatch* batch,std::string_view sources) {
             const auto& settings=*draw.settings;
@@ -480,6 +461,34 @@ private:
             else graphics_.DrawMesh(*draw.mesh,drawMaterial,draw.matrix,viewProjection,pass,draw.style);
             glFrontFace(GL_CCW);if(cull)glEnable(GL_CULL_FACE);
         },rayInputs);
+    }
+    struct PreparedDraw {SceneMeshDraw draw;bool moving=false,transparent=false,scatter=false,animated=false;};
+    std::vector<PreparedDraw> preparedMainDraws_,preparedShadowDraws_;
+    // Resolve scene/part transforms and material slots once per frame. Imported
+    // models retain their distinct shadow geometry; primitives share one record.
+    void prepareBodyDraws(const DrawStyle& style,const Object* preview){
+        preparedMainDraws_.clear();preparedShadowDraws_.clear();
+        const auto collect=[&](const Object& item){
+            if(!item.meshRenderer)return;
+            const auto& renderer=*item.meshRenderer;const auto& data=renderer.importedModel;
+            const auto append=[&](auto& target,const Mesh& mesh,const glm::mat4& matrix,const ImportedPart* part,bool batched){
+                const auto index=part?static_cast<std::size_t>(part-data->parts.data()):0;
+                const auto* slot=part&&index<renderer.materialSlots.size()?&renderer.materialSlots[index]:nullptr;
+                const auto& settings=slot?slot->material:part?part->material:renderer.material;
+                const auto color=part?(slot?slot->color:part->color)*renderer.color:renderer.color;
+                auto drawStyle=style;drawStyle.textureTiling=settings.tiling;
+                drawStyle.specularStrength=slot?slot->surface.x:renderer.surface.x;drawStyle.shininess=slot?slot->surface.y:renderer.surface.y;
+                const std::string_view name=batched?std::string_view("StaticBatch"):part&&data&&part->node<data->nodes.size()?std::string_view(data->nodes[part->node].name):std::string_view(renderer.modelLabel);
+                const bool moving=dynamicShadow(item,mesh,part)||&item==preview||(settings.alphaMode==1&&settings.mappings[0].animation);
+                const bool scatter=usesPbr()&&settings.volumeScatter>0&&settings.thickness>0&&!settings.unlit&&settings.metallic<1;
+                const bool animated=part&&data&&data->animation&&renderer.pose()->animatedParts[index];
+                target.push_back({{&item,&mesh,matrix,&settings,color,drawStyle,name,false,0,index},moving,settings.transparent(usesPbr()),scatter,animated});
+            };
+            visitDrawMeshes(item,[&](const Mesh& mesh,const glm::mat4& matrix,const ImportedPart* part,bool batched){append(preparedMainDraws_,mesh,matrix,part,batched);});
+            if(!data)preparedShadowDraws_.push_back(preparedMainDraws_.back());
+            else visitDrawMeshes(item,[&](const Mesh& mesh,const glm::mat4& matrix,const ImportedPart* part,bool batched){append(preparedShadowDraws_,mesh,matrix,part,batched);},true);
+        };
+        for(const auto& item:scene_.objects())collect(*item);if(preview)collect(*preview);
     }
     RayMotionHistory rayMotion_;
     std::vector<SceneMeshDraw> bodyDraws_;
@@ -509,20 +518,15 @@ private:
     std::pair<ShadowState,ShadowState> shadowStates(const Object* preview,bool allCasters=false) {
         ShadowState fixed;fixed.lightSpace=lightSpace_;fixed.program=shader_.passes().at("PASS_SHADOW");fixed.cull=glIsEnabled(GL_CULL_FACE)!=0;
         ShadowState dynamic=fixed;
-        const auto append=[&](const Object& object){if(!object.meshRenderer)return;
-            visitDrawMeshes(object,[&](const Mesh& mesh,const glm::mat4& matrix,const ImportedPart* part,bool){
-                if(!allCasters&&!mesh.visible(lightSpace_,matrix))return;
-                const auto& renderer=*object.meshRenderer;const auto index=part?static_cast<std::size_t>(part-renderer.importedModel->parts.data()):0;
-                const auto& settings=part?(index<renderer.materialSlots.size()?renderer.materialSlots[index].material:part->material):renderer.material;
-                if(settings.transparent(usesPbr()))return;
-                const bool moving=dynamicShadow(object,mesh,part)||&object==preview||(settings.alphaMode==1&&settings.mappings[0].animation);
-                auto& state=moving?dynamic:fixed;
-                ShadowItem item;item.mesh=&mesh;item.geometry=mesh.geometryRevision();item.pose=mesh.poseRevision();item.matrix=matrix;item.doubleSided=settings.doubleSided;item.alpha=settings.alphaMode;
-                if(settings.alphaMode==1){item.opacity=settings.opacity;item.cutoff=settings.alphaCutoff;item.tiling=settings.tiling;item.mapping=settings.mappings[0];item.texture=settings.texture;item.image=settings.images[0].get();state.animated|=bool(item.mapping.animation);}
-                state.draws.push_back(std::move(item));
-            },true);
-        };
-        for(const auto& object:scene_.objects())append(*object);if(preview)append(*preview);return {std::move(fixed),std::move(dynamic)};
+        for(const auto& prepared:preparedShadowDraws_){
+            const auto& draw=prepared.draw;const auto& mesh=*draw.mesh;const auto& matrix=draw.matrix;const auto& settings=*draw.settings;
+            if(prepared.transparent||(!allCasters&&!mesh.visible(lightSpace_,matrix)))continue;
+            auto& state=prepared.moving?dynamic:fixed;
+            ShadowItem item;item.mesh=&mesh;item.geometry=mesh.geometryRevision();item.pose=mesh.poseRevision();item.matrix=matrix;item.doubleSided=settings.doubleSided;item.alpha=settings.alphaMode;
+            if(settings.alphaMode==1){item.opacity=settings.opacity;item.cutoff=settings.alphaCutoff;item.tiling=settings.tiling;item.mapping=settings.mappings[0];item.texture=settings.texture;item.image=settings.images[0].get();state.animated|=bool(item.mapping.animation);}
+            state.draws.push_back(std::move(item));
+        }
+        return {std::move(fixed),std::move(dynamic)};
     }
     // Use the same conservative visibility test as the actual shadow draw.
     // Entering/leaving casters change this list, even outside the main camera.

@@ -71,6 +71,17 @@ public:
         result.objects.emplace(object.id(),EditorState::object(object,indexOf(scene,object.id())));
         return result;
     }
+    // Viewport creation happens after the panel's history frame has ended.
+    // Capture new objects before simulation advances, then commit next frame.
+    static void finishCreation(Scene& scene,EditorState::SceneData before,std::size_t firstIndex){
+        auto after=EditorState::selection(scene);
+        std::size_t index=0;
+        for(const auto& object:scene.objects()){
+            if(index>=firstIndex)after.objects.emplace(object->id(),EditorState::object(*object,index));
+            ++index;
+        }
+        if(!after.objects.empty())pending_.push_back({scene.editorIdentity(),std::move(before),std::move(after)});
+    }
     static void finishInteraction(Scene& scene,EditorState::SceneData before){
         if(before.objects.empty())return;
         auto after=EditorState::selection(scene);bool changed=false;

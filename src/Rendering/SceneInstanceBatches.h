@@ -21,12 +21,12 @@ struct SceneMeshDraw {
     int raySurfaceId=0;std::size_t rayPart=0;
 };
 
-// Build pass-local groups after individual visibility tests. Keep stable GPU
-// transform storage independently for main and shadow submissions.
+// Cache pass-local membership after visibility tests. Share transform storage
+// between main and shadow submissions with identical ordered membership.
 class SceneInstanceBatches final {
 public:
     ~SceneInstanceBatches(){clear();}
-    void clear(){softPlans_={};soft_.clear();sharedGpu_.reset();sharedMesh_.reset();sharedSources_.clear();sharedOffsets_.clear();preparedMaterials_.clear();sharedPrepared_=false;main_.clear();shadow_.clear();ray_.clear();groups_.clear();candidates_.clear();bounds_.clear();order_.clear();}
+    void clear(){softPlans_={};soft_.clear();sharedGpu_.reset();sharedMesh_.reset();sharedSources_.clear();sharedOffsets_.clear();preparedMaterials_.clear();sharedPrepared_=false;main_.clear();ray_.clear();instancePlans_={};latestPlans_={};materialRecords_.clear();candidates_.clear();bounds_.clear();order_.clear();}
     // Prepare the scene's full soft vertex storage once before any render pass.
     // Each pass keeps its own index subsets and order/visibility decisions.
     void prepareSoftBodies(std::span<const Object* const> objects){prepareSharedSoft(objects);}
@@ -36,49 +36,27 @@ public:
         std::vector<SoftBody*> individuals;
         for(const auto& draw:draws)if(draw.object->softBody&&draw.mesh==&draw.object->softBody->GetMesh())individuals.push_back(draw.object->softBody.get());
         SoftBody::SyncBatch(individuals);
-        activeGroups_=0;candidates_.clear();bounds_.resize(draws.size());boundsValid_.assign(draws.size(),false);order_.clear();
-        for(std::size_t i=0;i<draws.size();++i) {
-            const auto& draw=draws[i];
-            auto found=activeGroups_;
-            if(draw.canInstance) {
-                auto& candidates=candidates_[draw.mesh];
-                for(const auto index:candidates)if(compatible(draw,draws[groups_[index].first])&&preservesOrder(draws,index,i)){found=index;break;}
-                if(found==activeGroups_)candidates.push_back(found);
-            } else candidates_.clear(); // Preserve order across special render paths.
-            order_.push_back(found);
-            if(found==activeGroups_){
-                if(activeGroups_==groups_.size())groups_.emplace_back();
-                auto& group=groups_[activeGroups_++];group.first=i;group.models.clear();group.objects.clear();group.colors.clear();group.members.clear();
-            }
-            else {
-                auto& group=groups_[found];
-                if(group.models.empty()) {
-                    const auto& first=draws[group.first];
-                    group.models.push_back(first.matrix);group.objects.push_back(first.object);group.members.push_back(group.first);
-                    if(rayInputs)group.colors.push_back({1,1,1,float(first.raySurfaceId)});
-                }
-                group.models.push_back(draw.matrix);group.objects.push_back(draw.object);group.members.push_back(i);
-                if(rayInputs)group.colors.push_back({1,1,1,float(draw.raySurfaceId)});
-            }
-        }
-        auto& cache=rayInputs?ray_:shadow?shadow_:main_;
+        auto& plan=instancePlan(draws,shadow,rayInputs);
+        auto& cache=rayInputs?ray_:main_;
         ++instanceAge_;trimCache(cache);
-        for(std::size_t groupIndex=0;groupIndex<activeGroups_;++groupIndex) {
-            const auto& group=groups_[groupIndex];
+        for(const auto& group:plan.groups) {
             const auto& first=draws[group.first];
-            if(group.models.size()<2){submit(first,nullptr,std::string_view{});continue;}
-            instanceKey_.mesh=reinterpret_cast<std::uintptr_t>(first.mesh);instanceKey_.members.clear();
-            for(const auto index:group.members)instanceKey_.members.emplace_back(draws[index].object->id(),draws[index].rayPart);
-            auto& stored=cache[instanceKey_];stored.last=instanceAge_;
-            if(stored.models!=group.models||stored.colors!=group.colors) {
-                graphics.UploadInstances(stored.gpu,group.models,group.colors);
-                stored.models=group.models;stored.colors=group.colors;
+            if(group.members.size()<2){submit(first,nullptr,std::string_view{});continue;}
+            auto& stored=cache[group.key];stored.last=instanceAge_;
+            modelsScratch_.resize(group.members.size());objectsScratch_.resize(group.members.size());colorsScratch_.clear();
+            for(std::size_t i=0;i<group.members.size();++i){
+                const auto& draw=draws[group.members[i]];modelsScratch_[i]=draw.matrix;objectsScratch_[i]=draw.object;
+                if(rayInputs)colorsScratch_.push_back({1,1,1,float(draw.raySurfaceId)});
             }
-            bool renamed=stored.names.size()!=group.objects.size();
-            if(!renamed)for(std::size_t i=0;i<group.objects.size();++i)if(stored.names[i]!=group.objects[i]->name){renamed=true;break;}
+            if(stored.models!=modelsScratch_||stored.colors!=colorsScratch_) {
+                graphics.UploadInstances(stored.gpu,modelsScratch_,colorsScratch_);++instanceStats_.uploads;
+                stored.models=modelsScratch_;stored.colors=colorsScratch_;
+            }
+            bool renamed=stored.names.size()!=objectsScratch_.size();
+            if(!renamed)for(std::size_t i=0;i<objectsScratch_.size();++i)if(stored.names[i]!=objectsScratch_[i]->name){renamed=true;break;}
             if(renamed){
                 stored.names.clear();stored.sources.clear();std::set<Object::Id> named;
-                for(const auto* object:group.objects){
+                for(const auto* object:objectsScratch_){
                     stored.names.push_back(object->name);if(!named.insert(object->id()).second)continue;
                     if(!stored.sources.empty())stored.sources+=" | ";stored.sources+=object->name;
                 }
@@ -86,6 +64,12 @@ public:
             submit(first,&stored.gpu,std::string_view(stored.sources));
         }
     }
+    // Explicit frame boundary permits one material validation across all passes.
+    // Callers without a frame boundary still validate on every draw.
+    void beginFrame(){++instanceFrame_;if(materialRecords_.size()>8192)std::erase_if(materialRecords_,[&](const auto& p){return p.second.frame+120<instanceFrame_;});}
+    struct InstanceBatchStats {std::uint64_t planBuilds=0,planReuses=0,materialChecks=0,orderTests=0,uploads=0;};
+    static InstanceBatchStats instanceBatchStats(){return instanceStats_;}
+    static void resetInstanceBatchStats(){instanceStats_={};}
     struct SoftBatchStats {std::uint64_t draws=0,bodies=0,planBuilds=0,planReuses=0,orderTests=0,sharedUpdates=0,sharedSkips=0;};
     static SoftBatchStats softBatchStats(){return softStats_;}
     static void resetSoftBatchStats(){softStats_={};}
@@ -301,22 +285,6 @@ private:
         if(!boundsValid_[index]){bounds_[index]=draws[index].mesh->worldBounds(draws[index].matrix);boundsValid_[index]=true;}
         return bounds_[index];
     }
-    bool preservesOrder(std::span<const SceneMeshDraw> draws,std::size_t group,std::size_t next) {
-        // Moving a later instance ahead of intersecting, incompatible geometry
-        // can change which coplanar surface wins the depth test.
-        const auto& stored=groups_[group];
-        const auto count=stored.models.empty()?1:stored.models.size();
-        if(next-stored.first==count)return true; // Nothing is crossed in a contiguous run.
-        const auto& bounds=drawBounds(draws,next);
-        for(std::size_t i=groups_[group].first+1;i<next;++i) {
-            if(order_[i]<=group)continue;
-            const auto& other=drawBounds(draws,i);
-            if(glm::all(glm::lessThanEqual(bounds.first,other.second+glm::vec3(.00001f)))&&
-               glm::all(glm::lessThanEqual(other.first,bounds.second+glm::vec3(.00001f)))&&
-               !compatible(draws[next],draws[i]))return false;
-        }
-        return true;
-    }
     static bool compatible(const SceneMeshDraw& a,const SceneMeshDraw& b) {
         return a.mesh==b.mesh&&a.settings->renderEquivalent(*b.settings)&&a.color==b.color&&
             a.style.textureTiling==b.style.textureTiling&&a.style.specularStrength==b.style.specularStrength&&
@@ -324,23 +292,92 @@ private:
             a.style.uniformScaleInstances==b.style.uniformScaleInstances&&
             (glm::determinant(glm::mat3(a.matrix))<0)==(glm::determinant(glm::mat3(b.matrix))<0);
     }
-    struct Group {std::size_t first=0;std::vector<glm::mat4> models;std::vector<const Object*> objects;std::vector<glm::vec4> colors;std::vector<std::size_t> members;};
-    struct Cached {std::vector<glm::mat4> models;std::vector<glm::vec4> colors;GpuDrawBatch gpu;std::vector<std::string> names;std::string sources;std::uint64_t last=0;};
     struct InstanceKey {
         std::uintptr_t mesh=0;std::vector<std::pair<Object::Id,std::size_t>> members;
         bool operator<(const InstanceKey& other)const{return std::tie(mesh,members)<std::tie(other.mesh,other.members);}
     };
-    // Visibility changes reuse cached storage. Bound accumulated visibility
-    // combinations without evicting a batch after a few off-screen passes.
+    struct InstanceInput {
+        Object::Id id=0;const Mesh* mesh=nullptr;std::size_t part=0;std::uint64_t material=0;
+        glm::vec3 color{1};DrawStyle style;bool eligible=false,negative=false;
+        bool operator==(const InstanceInput& b)const{
+            return id==b.id&&mesh==b.mesh&&part==b.part&&material==b.material&&color==b.color&&eligible==b.eligible&&negative==b.negative&&
+                style.textureTiling==b.style.textureTiling&&style.specularStrength==b.style.specularStrength&&style.shininess==b.style.shininess&&
+                style.instanceRotation==b.style.instanceRotation&&style.uniformScaleInstances==b.style.uniformScaleInstances;
+        }
+    };
+    struct InstanceGroup {std::size_t first=0;std::vector<std::size_t> members;InstanceKey key;};
+    struct InstanceOrderTest {std::size_t first=0,second=0;bool hit=false;};
+    struct InstancePlan {std::vector<InstanceInput> inputs;std::vector<InstanceGroup> groups;std::vector<InstanceOrderTest> tests;std::uint64_t last=0;};
+    struct MaterialRecord {MaterialSettings value;std::uint64_t token=0,frame=0;};
+    std::uint64_t materialToken(const MaterialSettings& settings){
+        auto& record=materialRecords_[&settings];
+        if(!instanceFrame_||record.frame!=instanceFrame_||!record.token){
+            ++instanceStats_.materialChecks;
+            if(!record.token||!record.value.renderEquivalent(settings)){record.value=settings;record.token=++materialToken_;}
+            record.frame=instanceFrame_;
+        }
+        return record.token;
+    }
+    bool validOrder(const InstancePlan& plan,std::span<const SceneMeshDraw> draws){
+        for(const auto& test:plan.tests){++instanceStats_.orderTests;if(overlaps(drawBounds(draws,test.first),drawBounds(draws,test.second))!=test.hit)return false;}
+        return true;
+    }
+    bool preservesOrder(InstancePlan& plan,std::span<const SceneMeshDraw> draws,std::size_t group,std::size_t next){
+        const auto& stored=plan.groups[group];
+        if(next-stored.first==stored.members.size())return true;
+        for(std::size_t i=stored.first+1;i<next;++i){
+            if(order_[i]<=group||compatible(draws[next],draws[i]))continue;
+            const bool hit=overlaps(drawBounds(draws,next),drawBounds(draws,i));
+            plan.tests.push_back({next,i,hit});++instanceStats_.orderTests;if(hit)return false;
+        }
+        return true;
+    }
+    InstancePlan& instancePlan(std::span<const SceneMeshDraw> draws,bool shadow,bool ray){
+        inputsScratch_.clear();inputsScratch_.reserve(draws.size());
+        bounds_.resize(draws.size());boundsValid_.assign(draws.size(),false);
+        for(const auto& draw:draws)inputsScratch_.push_back({draw.object->id(),draw.mesh,draw.rayPart,materialToken(*draw.settings),draw.color,draw.style,draw.canInstance,glm::determinant(glm::mat3(draw.matrix))<0});
+        const std::size_t channel=ray?2:shadow?1:0;auto& plans=instancePlans_[channel];
+        const auto valid=[&](const InstancePlan& plan){return plan.inputs==inputsScratch_&&validOrder(plan,draws);};
+        auto* latest=latestPlans_[channel];
+        if(latest&&valid(*latest)){latest->last=++planAge_;++instanceStats_.planReuses;return *latest;}
+        for(auto& stored:plans)if(stored.get()!=latest&&valid(*stored)){
+            latestPlans_[channel]=stored.get();stored->last=++planAge_;++instanceStats_.planReuses;return *stored;
+        }
+        ++instanceStats_.planBuilds;
+        // Different views retain independent plans; bound accumulated combinations.
+        if(plans.size()>=16){auto oldest=std::min_element(plans.begin(),plans.end(),[](const auto& a,const auto& b){return a->last<b->last;});plans.erase(oldest);}
+        plans.push_back(std::make_unique<InstancePlan>());auto& plan=*plans.back();latestPlans_[channel]=&plan;
+        plan.inputs=inputsScratch_;plan.last=++planAge_;candidates_.clear();order_.clear();
+        for(std::size_t i=0;i<draws.size();++i){
+            const auto& draw=draws[i];auto found=plan.groups.size();
+            if(draw.canInstance){
+                auto& candidates=candidates_[draw.mesh];
+                for(auto index:candidates)if(compatible(draw,draws[plan.groups[index].first])&&preservesOrder(plan,draws,index,i)){found=index;break;}
+                if(found==plan.groups.size())candidates.push_back(found);
+            }else candidates_.clear();
+            order_.push_back(found);
+            if(found==plan.groups.size()){plan.groups.emplace_back();plan.groups.back().first=i;}
+            plan.groups[found].members.push_back(i);
+        }
+        for(auto& group:plan.groups){group.key.mesh=reinterpret_cast<std::uintptr_t>(draws[group.first].mesh);
+            for(auto index:group.members)group.key.members.emplace_back(draws[index].object->id(),draws[index].rayPart);}
+        return plan;
+    }
+    struct Cached {std::vector<glm::mat4> models;std::vector<glm::vec4> colors;GpuDrawBatch gpu;std::vector<std::string> names;std::string sources;std::uint64_t last=0;};
     template<class Cache>static void trimCache(Cache& cache){
         while(cache.size()>128){auto oldest=std::min_element(cache.begin(),cache.end(),[](const auto& a,const auto& b){return a.second.last<b.second.last;});cache.erase(oldest);}
     }
-    InstanceKey instanceKey_;std::size_t activeGroups_=0;std::uint64_t instanceAge_=0;
+    inline static InstanceBatchStats instanceStats_{0,0,0,0,0};
+    std::array<std::vector<std::unique_ptr<InstancePlan>>,3> instancePlans_;
+    std::array<InstancePlan*,3> latestPlans_{};
+    std::unordered_map<const MaterialSettings*,MaterialRecord> materialRecords_;
+    std::vector<InstanceInput> inputsScratch_;
+    std::vector<glm::mat4> modelsScratch_;std::vector<const Object*> objectsScratch_;std::vector<glm::vec4> colorsScratch_;
+    std::uint64_t instanceAge_=0,instanceFrame_=0,materialToken_=0,planAge_=0;
     std::vector<bool> boundsValid_;
     std::vector<std::pair<glm::vec3,glm::vec3>> bounds_;
     std::vector<std::size_t> order_;
-    std::vector<Group> groups_;
     std::unordered_map<const Mesh*,std::vector<std::size_t>> candidates_;
-    std::map<InstanceKey,Cached> main_,shadow_,ray_;
+    std::map<InstanceKey,Cached> main_,ray_;
 };
 }

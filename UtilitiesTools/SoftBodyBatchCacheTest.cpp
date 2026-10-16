@@ -139,6 +139,29 @@ in vec3 n;out vec4 color;void main(){color=vec4(normalize(n)*.5+.5,1);}
   for(std::size_t i=0;i<input.size();++i)require(uploaded[i]==input[i].matrix,"Persistent rigid instance buffer retained an old transform");
   rigidObjects[0]->name="Renamed rigid";bool renamed=false;
   rigidBatches.draw(graphics,input,false,[&](const SceneMeshDraw&,GpuDrawBatch*,std::string_view names){renamed=names.find("Renamed rigid")!=std::string_view::npos;});require(renamed,"Cached batch labels ignored an object rename");
+  rigidBatches.beginFrame();
+  const auto submitShared=[&](const SceneMeshDraw&,GpuDrawBatch* batch,std::string_view){require(batch&&batch->instanceBuffer()==originalBuffer,"Main/shadow transforms were not shared");};
+  rigidBatches.draw(graphics,input,false,submitShared);rigidBatches.draw(graphics,input,true,submitShared);
+  SceneInstanceBatches::resetInstanceBatchStats();
+  for(int frame=0;frame<60;++frame){
+   rigidBatches.beginFrame();for(auto& item:input)item.matrix[3].x+=.001f;
+   rigidBatches.draw(graphics,input,true,submitShared);rigidBatches.draw(graphics,input,false,submitShared);
+  }
+  auto rigidStats=SceneInstanceBatches::instanceBatchStats();
+  require(rigidStats.planBuilds==0&&rigidStats.planReuses==120&&rigidStats.orderTests==0,"Stable moving rigid members rebuilt plans or repeated crossing tests");
+  require(rigidStats.uploads==60,"Main/shadow uploaded the same moving transforms more than once per frame");
+  require(rigidStats.materialChecks==60*input.size(),"Material validation was repeated across passes");
+  std::cout<<"PASS 120 moving rigid submissions: zero regrouping, one material validation and one shared GPU transform upload per frame\n";
+  const auto countDraws=[&](std::span<const SceneMeshDraw> visible){std::size_t count=0;rigidBatches.draw(graphics,visible,false,[&](const SceneMeshDraw&,GpuDrawBatch*,std::string_view){++count;});return count;};
+  rigidObjects[0]->meshRenderer->material.mappings[13].rotation=.71f;rigidBatches.beginFrame();require(countDraws(input)==2,"Advanced in-place material edit did not split cached rigid group");
+  rigidObjects[0]->meshRenderer->material.mappings[13].rotation=0;rigidBatches.beginFrame();require(countDraws(input)==1,"Restored rigid material did not merge");
+  input[0].matrix[0]*=-1.f;rigidBatches.beginFrame();require(countDraws(input)==2,"Mirrored instance reused a group with different winding");
+  input[0].matrix[0]*=-1.f;rigidBatches.beginFrame();require(countDraws(input)==1,"Restored winding did not merge");
+  const auto beforeVisibility=SceneInstanceBatches::instanceBatchStats().planBuilds;countDraws(std::span(input).first(8));
+  const auto afterVisibility=SceneInstanceBatches::instanceBatchStats().planBuilds;require(afterVisibility==beforeVisibility+1,"Visibility subset did not get a separate plan");
+  for(int i=0;i<20;++i)countDraws({});countDraws(input);countDraws(std::span(input).first(8));
+  require(SceneInstanceBatches::instanceBatchStats().planBuilds==afterVisibility,"Off-screen/main visibility changes discarded cached membership");
+  std::cout<<"PASS rigid material edits, mirrored winding, distinct visibility and retained membership\n";
   // Reordering the third draw across an overlapping incompatible second draw
   // must still be rejected, even if compatible draws form a later contiguous run.
   auto mixed=std::vector<SceneMeshDraw>(input.begin(),input.begin()+4);
@@ -146,6 +169,10 @@ in vec3 n;out vec4 color;void main(){color=vec4(normalize(n)*.5+.5,1);}
   mixed[1].color={1,0,0};mixed[2].matrix=glm::translate(glm::mat4(1),glm::vec3(20,0,0));
   std::size_t calls=0;rigidBatches.draw(graphics,mixed,false,[&](const SceneMeshDraw&,GpuDrawBatch*,std::string_view){++calls;});
   require(calls==3,"Rigid batching reordered a later overlapping draw across an incompatible object");
+  mixed[2].matrix=glm::mat4(1);rigidBatches.beginFrame();const Object* grouped=nullptr;
+  rigidBatches.draw(graphics,mixed,false,[&](const SceneMeshDraw& first,GpuDrawBatch* batch,std::string_view){if(batch)grouped=first.object;});
+  require(grouped==mixed[2].object,"Moving overlap did not invalidate cached rigid crossing decisions");
+
   require(glGetError()==GL_NO_ERROR,"GL error during persistent rigid instancing");
   std::cout<<"PASS rigid instancing, 20 off-screen passes, moving-buffer reuse, rename and mixed-depth order\n";
  }
