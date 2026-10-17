@@ -40,6 +40,7 @@ public:
     Shader& shader() noexcept { return shader_; }
     const Mesh& objectMesh(const Object& object) {
         if(object.softBody)return object.softBody->GetMesh();
+        if(object.meshRenderer->terrainEnabled&&object.meshRenderer->terrain)return object.meshRenderer->terrainMesh();
         if(object.meshRenderer->groundSlab) return plane_;
         if(object.meshRenderer->importedModel) return models_.Get(object.meshRenderer->importedModel);
         return object.meshRenderer->model==ModelType::Box?cube_:models_.Get(object.meshRenderer->model);
@@ -87,7 +88,7 @@ public:
     }
     static glm::mat4 objectMatrix(const Object& object) {
         auto matrix=object.matrix();
-        if(object.meshRenderer->groundSlab) {
+        if(object.meshRenderer->groundSlab&&!object.meshRenderer->terrainEnabled) {
             // The reusable plane is 200 units wide; the collider is a one-unit-thick box.
             matrix=glm::translate(matrix,glm::vec3{0,0.5f,0});
             matrix=glm::scale(matrix,glm::vec3{0.005f,1,0.005f});

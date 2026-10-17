@@ -30,6 +30,7 @@
 
 #include <PxPhysicsAPI.h>
 #include "Physics/RigidBody/CollisionMesh.h"
+#include "Physics/RigidBody/HeightFieldCollision.h"
 #include <memory>
 #include <algorithm>
 #include <glm/glm.hpp>
@@ -87,6 +88,17 @@ public:
         }
     }
 
+    void AttachHeightField(physx::PxRigidActor& actor,glm::vec3 scale,physx::PxMaterial& material,const TerrainData& terrain) {
+        using namespace physx;
+        if(!actor.is<PxRigidStatic>())throw std::invalid_argument("Terrain heightfield requires a static actor.");
+        HeightFieldCollision field(physics,terrain,scale.y);
+        const float cells=static_cast<float>(terrain.resolution-1);
+        const PxHeightFieldGeometry geometry(field.get(),PxMeshGeometryFlag::eDOUBLE_SIDED,field.step()*scale.y,scale.x/cells,scale.z/cells);
+        if(!geometry.isValid())throw std::invalid_argument("Terrain scale is below PhysX heightfield limits.");
+        Add(actor,geometry,material,PxTransform(PxVec3(-.5f*scale.x,(.5f+field.offset())*scale.y,-.5f*scale.z)));
+        PxShape* shape=nullptr;actor.getShapes(&shape,1,actor.getNbShapes()-1);
+        shape->setSimulationFilterData(PxFilterData(0,0,0,HeightFieldCollision::filterTag));
+    }
     void AttachTriangles(physx::PxRigidActor& actor,glm::vec3 scale,physx::PxMaterial& material,
                          std::span<const glm::vec3> vertices,std::span<const std::uint32_t> indices,bool buildGPUData=true) {
         using namespace physx;

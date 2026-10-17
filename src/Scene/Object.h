@@ -71,6 +71,17 @@ public:
         if(light) {light->elevation=-value.rotationDegrees.x;light->azimuth=value.rotationDegrees.y;}
         transform_=value;
     }
+    void setTerrain(std::shared_ptr<const TerrainData> data,bool enabled) {
+        if(!meshRenderer||!meshRenderer->groundSlab||!body)throw std::logic_error("Terrain requires a ground object.");
+        if(enabled&&!data)throw std::invalid_argument("Missing terrain data.");
+        body->SetTerrainGeometry(enabled?data:nullptr);
+        meshRenderer->terrain=std::move(data);meshRenderer->terrainEnabled=enabled;
+        meshRenderer->terrainGpu.reset();meshRenderer->terrainGpuSource.reset();
+    }
+    void syncTerrainCollision() {
+        if(meshRenderer&&meshRenderer->terrainEnabled&&meshRenderer->terrain&&body)
+            body->SetTerrainGeometry(meshRenderer->terrain);
+    }
     [[nodiscard]] glm::mat4 matrix() const {
         if(parent_)return parent_->matrix()*transform_.matrix();
         return body?body->GetMatrix():transform().matrix();

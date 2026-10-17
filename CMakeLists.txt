@@ -107,8 +107,7 @@ add_dependencies(3DGameEngineDemo EngineShaderAssets)
 
 # Keep all asset attributions beside the executable, outside model assets.
 add_custom_target(EngineLicenseAssets ALL
-    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/Licenses" "$<TARGET_FILE_DIR:3DGameEngineDemo>/Licenses"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty/ImGui/LICENSE.txt" "$<TARGET_FILE_DIR:3DGameEngineDemo>/Licenses/ImGui.txt")
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/Licenses" "$<TARGET_FILE_DIR:3DGameEngineDemo>/Licenses")
 add_dependencies(3DGameEngineDemo EngineLicenseAssets)
 
 # GPU soft-body integration test; requires a supported NVIDIA GPU and GL context.
@@ -141,4 +140,18 @@ if(ENGINE_BUILD_SOFTBODY_TESTS)
         "${CMAKE_CURRENT_BINARY_DIR}/softbody-batch-cache-tests" "${CMAKE_CURRENT_SOURCE_DIR}/Assets")
     add_test(NAME Physics.SoftBody COMMAND 3DGameEngineSoftBodyTests
         "${CMAKE_CURRENT_BINARY_DIR}/softbody-tests" "${CMAKE_CURRENT_SOURCE_DIR}/Assets")
+endif()
+
+# Heightfield editor, CPU collision, asset and Lua regression coverage.
+option(ENGINE_BUILD_TERRAIN_TESTS "Build terrain integration tests" OFF)
+if(ENGINE_BUILD_TERRAIN_TESTS)
+    enable_testing()
+    add_executable(3DGameEngineTerrainTests UtilitiesTools/TerrainTests.cpp)
+    target_link_libraries(3DGameEngineTerrainTests PRIVATE 3DGameEngine::Engine)
+    engine_copy_physx_runtime(3DGameEngineTerrainTests)
+    if(MSVC)
+        target_compile_options(3DGameEngineTerrainTests PRIVATE /W4 /utf-8 /bigobj)
+    endif()
+    set_property(SOURCE UtilitiesTools/TerrainTests.cpp APPEND PROPERTY OBJECT_DEPENDS "${_engine_headers}")
+    add_test(NAME Editor.Terrain COMMAND 3DGameEngineTerrainTests "${CMAKE_CURRENT_BINARY_DIR}/terrain-tests")
 endif()

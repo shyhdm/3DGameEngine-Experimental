@@ -1,5 +1,6 @@
 #pragma once
 #include "Rendering/Material.h"
+#include "Rendering/TerrainMesh.h"
 #include "Animation/SkeletalAnimation.h"
 #include "Rendering/Models/ModelLibrary.h"
 #include <glm/gtc/quaternion.hpp>
@@ -23,6 +24,14 @@ struct MeshRenderer {
     std::shared_ptr<const ModelData> importedModel;
     std::vector<MaterialSlot> materialSlots; // Instance-owned; imported resources remain shared and immutable.
     bool groundSlab=false;
+    bool terrainEnabled=false;
+    std::shared_ptr<const TerrainData> terrain;
+    mutable std::shared_ptr<Mesh> terrainGpu;
+    mutable std::weak_ptr<const TerrainData> terrainGpuSource;
+    const Mesh& terrainMesh()const {
+        if(!terrainGpu||terrainGpuSource.lock()!=terrain){terrainGpu=buildTerrainMesh(*terrain);terrainGpuSource=terrain;}
+        return *terrainGpu;
+    }
     AnimatorSettings animator;
     mutable std::shared_ptr<AnimationPose> animationPose;
     AnimationPose* pose(float dt=0)const {

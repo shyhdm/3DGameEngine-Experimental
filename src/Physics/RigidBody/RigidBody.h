@@ -20,6 +20,7 @@ struct RigidBodyDesc {
     CollisionSettings generation;
     ConvexDecomposition::Result generatedHulls,authoredHulls;
     bool triangleCollision=false;
+    std::shared_ptr<const TerrainData> terrain;
     bool primitiveCollision=false;
     std::uint64_t collisionFamily=0;
     bool excludeFamilyContacts=false;
@@ -54,7 +55,8 @@ private:
         physics_detail::Owner<PxMaterial> material(physics_detail::Require(
             physics.createMaterial(desc.staticFriction,desc.dynamicFriction,desc.restitution)));
         if(desc.createCollisionShape && desc.generation.mode!=CollisionMode::None) {
-            if(desc.generation.mode==CollisionMode::Authored) {
+            if(desc.terrain)state_->collisions->AttachHeightField(*actor_,size_,*material,*desc.terrain);
+            else if(desc.generation.mode==CollisionMode::Authored) {
                 if(!sourceDesc_.authoredHulls)sourceDesc_.authoredHulls=desc.generatedHulls;
                 if(!desc.generatedHulls||desc.generatedHulls->empty())throw std::runtime_error("No authored collision proxies for this model node.");
                 // Authored geometry is independent of the automatic-generation simplification limit.
@@ -70,7 +72,7 @@ private:
             else state_->collisions->Attach(*actor_,desc.shape,size_,*material,desc.collisionVertices,desc.collisionMaxVertices,desc.collisionGPUData);
         }
         if(desc.collisionFamily) {
-            const PxFilterData filter(static_cast<PxU32>(desc.collisionFamily),static_cast<PxU32>(desc.collisionFamily>>32),desc.excludeFamilyContacts?1u:0u,0);
+            const PxFilterData filter(static_cast<PxU32>(desc.collisionFamily),static_cast<PxU32>(desc.collisionFamily>>32),desc.excludeFamilyContacts?1u:0u,desc.terrain?HeightFieldCollision::filterTag:0);
             for(PxU32 i=0;i<actor_->getNbShapes();++i){PxShape* shape=nullptr;actor_->getShapes(&shape,1,i);shape->setSimulationFilterData(filter);}
         }
         if(auto* dynamic=actor_->is<PxRigidDynamic>()) {
@@ -140,6 +142,7 @@ public:
     }
     // Build first; callers release constraints before replacing an actor.
     std::unique_ptr<RigidBody> replacement(bool isStatic) const {
+        if(sourceDesc_.terrain&&!isStatic)throw std::logic_error("Terrain heightfield must remain static.");
         auto desc=sourceDesc_;const auto p=GetProperties();
         desc.isStatic=isStatic;desc.position=p.position;
         desc.rotation=glm::quat(glm::radians(p.rotationDegrees));
@@ -166,7 +169,7 @@ public:
     }
     bool supportsCollisionGeneration() const {return !sourceDesc_.collisionIndices.empty();}
     bool hasAuthoredCollision() const {return bool(sourceDesc_.authoredHulls);}
-    bool hasPrimitiveCollision() const {return sourceDesc_.primitiveCollision||sourceDesc_.shape!=BodyShape::ConvexMesh;}
+    bool hasPrimitiveCollision() const {return !sourceDesc_.terrain&&(sourceDesc_.primitiveCollision||sourceDesc_.shape!=BodyShape::ConvexMesh);}
     const CollisionSettings& collisionSettings() const {return collisionJob_.valid()?requestedCollision_:sourceDesc_.generation;}
     bool collisionPending() const {return collisionJob_.valid();}
     const std::string& collisionError() const {return collisionError_;}
@@ -215,9 +218,27 @@ public:
         sourceDesc_.collisionFamily=0;sourceDesc_.excludeFamilyContacts=false;
         for(physx::PxU32 i=0;i<actor_->getNbShapes();++i) {
             physx::PxShape* shape=nullptr;actor_->getShapes(&shape,1,i);
-            shape->setSimulationFilterData(physx::PxFilterData{});
+            shape->setSimulationFilterData(physx::PxFilterData(0,0,0,sourceDesc_.terrain?HeightFieldCollision::filterTag:0));
         }
         if(actor_->getScene())actor_->getScene()->resetFiltering(*actor_);
+    }
+    // Replace only the shapes, preserving actor identity, pose and physical material.
+    void SetTerrainGeometry(std::shared_ptr<const TerrainData> terrain) {
+        if(!GetProperties().isStatic)throw std::logic_error("Terrain requires a static body.");
+        if(terrain&&sourceDesc_.terrain&&actor_->getNbShapes()==1) {
+            physx::PxShape* shape=nullptr;actor_->getShapes(&shape,1);
+            if(HeightFieldCollision::update(*shape,*terrain,*sourceDesc_.terrain,size_)) {
+                sourceDesc_.terrain=std::move(terrain);collisionError_.clear();++poseRevision_;return;
+            }
+        }
+        auto desc=sourceDesc_;const auto current=GetProperties();
+        desc.position=current.position;const auto q=actor_->getGlobalPose().q;desc.rotation={q.w,q.x,q.y,q.z};
+        desc.staticFriction=current.staticFriction;desc.dynamicFriction=current.dynamicFriction;desc.restitution=current.restitution;
+        desc.generation.mode=CollisionMode::Primitive;desc.createCollisionShape=true;
+        desc.generatedHulls.reset();desc.authoredHulls.reset();
+        desc.terrain=std::move(terrain);desc.triangleCollision=false;desc.primitiveCollision=!desc.terrain;
+        desc.shape=BodyShape::Box;desc.collisionVertices.clear();desc.collisionIndices.clear();
+        replaceGeometry(std::move(desc));collisionJob_={};collisionError_.clear();++poseRevision_;
     }
     void SetScale(glm::vec3 value) {
         if(value==size_)return;

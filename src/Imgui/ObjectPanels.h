@@ -6,6 +6,7 @@
 #include "Editor/SelectionMaterials.h"
 #include "Imgui/CheckboxFlow.h"
 #include "Imgui/ScaleEditor.h"
+#include "Imgui/TerrainPanel.h"
 #include "Scene/Scene.h"
 #include "Scene/Object.h"
 #include <imgui.h>
@@ -445,7 +446,7 @@ private:
         ImGui::SameLine(); ImGui::TextWrapped("%s",label);
         ImGui::PopID(); return changed && std::isfinite(value);
     }
-    static bool bodyProperties(RigidBody& body,bool editablePose=true,bool anchor=false,Object* scaleOwner=nullptr,bool disableScale=false) {
+    static bool bodyProperties(RigidBody& body,bool editablePose=true,bool anchor=false,Object* scaleOwner=nullptr,bool disableScale=false,Scene* scene=nullptr) {
             ImGui::PushID("RigidBody");
             auto p=body.GetProperties();
             if(editablePose) {
@@ -462,6 +463,7 @@ private:
             ImGui::EndDisabled();
             if(!scaleError_.empty())ImGui::TextWrapped("%s",scaleError_.c_str());
             } else readOnlyVector("缩放",p.scale);
+            if(scene&&scaleOwner)TerrainPanel::draw(*scene,*scaleOwner);
             if(anchor||!ImGui::CollapsingHeader("物理参数",ImGuiTreeNodeFlags_DefaultOpen)){ImGui::PopID();return false;}
             if(!p.isStatic&&!anchor) {
                 if(editFloat("质量（kg）",p.mass,0.001f,1000000.0f,0.1f)) body.SetMass(p.mass);
@@ -515,11 +517,12 @@ private:
         if(!object.body&&!object.softBody)multiSelectionControl(scene,object);
         if(object.body) {
             staticControl(scene,&object);
-            const bool physicsOpen=bodyProperties(*object.body,true,object.assembly!=nullptr,&object,scene->manipulatingObject()&&scene->mouseTool()==Scene::MouseTool::Scale);
-            if(physicsOpen&&!object.assembly)CollisionEditor::body(*object.body,scene,object.id());
+            const bool physicsOpen=bodyProperties(*object.body,true,object.assembly!=nullptr,&object,scene->manipulatingObject()&&scene->mouseTool()==Scene::MouseTool::Scale,scene);
+            if(physicsOpen&&!object.assembly&&!(object.meshRenderer&&object.meshRenderer->terrainEnabled))CollisionEditor::body(*object.body,scene,object.id());
         }
         if(object.softBody) {
-            staticControl(scene,&object);auto transform=object.transform();bool changed=editVector("位置",transform.position);
+            staticControl(scene,&object);
+            auto transform=object.transform();bool changed=editVector("位置",transform.position);
             changed|=editVector("旋转（度）",transform.rotationDegrees,.5f);
             ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x*.60f);
             bool scaling=false;const bool scaleChanged=ScaleEditor::draw("缩放",transform.scale,false,false,&scaling);
@@ -616,6 +619,7 @@ private:
             changed|=editVector("缩放",transform.scale);
             if(changed)object.setTransform(transform);
         }
+
         animationControls(object);
         ImGui::PopItemWidth();
         ImGui::PopID();

@@ -5,6 +5,7 @@
 #include "Rendering/SceneRenderer.h"
 #include "Editor/BoxSelection.h"
 #include "Editor/SceneInteraction.h"
+#include "Editor/TerrainInteraction.h"
 #include "Editor/SceneObjectGizmos.h"
 #include "Editor/PrefabPlacement.h"
 #include "Physics/DebugTools/PhysicsLauncher.h"
@@ -16,20 +17,19 @@ namespace engine {
 class StandardScene : public Scene {
 public:
     explicit StandardScene(const std::filesystem::path& shaderPath,const std::filesystem::path& scriptPath={},bool useGpu=true,std::shared_ptr<SceneRenderResources> resources={})
-        :renderer_(*this,shaderPath,std::move(resources)),interaction_(*this),placement_(*this,renderer_),scriptPath_(scriptPath) {
-        auto prefabPath=scriptPath.parent_path()/"Prefabs.lua";
-        if(!scriptPath.empty()&&!std::filesystem::exists(prefabPath))prefabPath=scriptPath.parent_path().parent_path()/"Prefabs.lua";
-        if(scriptPath.empty()||!std::filesystem::exists(prefabPath))prefabPath=ShaderAssets::rootFromLighting(shaderPath).parent_path()/"Scripts"/"Prefabs.lua";
-        Prefab::ensureLoaded(prefabPath,prefabPath.parent_path().parent_path());
+        :renderer_(*this,shaderPath,std::move(resources)),interaction_(*this),terrainInteraction_(*this),placement_(*this,renderer_),scriptPath_(scriptPath) {
+        auto scripts=scriptPath.empty()?ShaderAssets::rootFromLighting(shaderPath).parent_path()/"Scripts":LuaPaths::scripts(scriptPath);
+        if(!std::filesystem::exists(scripts/"Config"/"Prefabs.lua"))scripts=ShaderAssets::rootFromLighting(shaderPath).parent_path()/"Scripts";
+        Prefab::ensureLoaded(scripts/"Config"/"Prefabs.lua",scripts.parent_path());
         physics_=std::make_unique<PhysicsWorld>(useGpu);settings_.useGpu=useGpu;
         ensureDefaults();
     }
     void setRenderResources(const std::shared_ptr<SceneRenderResources>& resources) override {renderer_.setRenderResources(resources);}
     void releaseRenderSceneResources() override {renderer_.resetRayTracingScene();}
     ~StandardScene() override { onExit();objects_.clear(); }
-    void onEnter() override { if(!loadScript({}))throw std::runtime_error(script_.error()); }
+    void onEnter() override { if(!loadScript({}))throw std::runtime_error(scriptError()); }
     void onExit() noexcept override {
-        placement_.cancel();interaction_.clear();launcher_.reset();script_.stop();Scene::selectObject(nullptr);
+        terrainInteraction_.clear();terrainEditor().editing=false;placement_.cancel();interaction_.clear();launcher_.reset();script_.stop();Scene::selectObject(nullptr);
         for(const auto& object:objects_)if(object->camera)object->camera->reset();
     }
     void configurePhysics(PhysicsSettings& settings) override {
@@ -99,11 +99,12 @@ public:
     }
     void handleInput(const Input& input,bool mouseBlocked) override {
         if(input.keyPressed(GLFW_KEY_F9))saveSoftDiagnostics("manual F9");
-        script_.setInput(input,mouseBlocked,ImGui::GetCurrentContext()&&ImGui::GetIO().WantCaptureKeyboard);
         const auto* payload=ImGui::GetCurrentContext()?ImGui::GetDragDropPayload():nullptr;
         const bool placing=payload&&payload->IsDataType("ENGINE_PREFAB");
-        launcher_.handleInput(*this,settings_,input,mouseBlocked||placing);
-        interaction_.handleInput(input,mouseBlocked||placing,*physics_);
+        const bool terrainMode=terrainInteraction_.handleInput(input,mouseBlocked||placing);
+        script_.setInput(input,mouseBlocked||terrainMode,ImGui::GetCurrentContext()&&ImGui::GetIO().WantCaptureKeyboard);
+        launcher_.handleInput(*this,settings_,input,mouseBlocked||placing||terrainMode);
+        interaction_.handleInput(input,mouseBlocked||placing||terrainMode,*physics_);
     }
     void update(float dt) override {
         script_.input(dt);
@@ -139,10 +140,10 @@ public:
         for(auto id:invalid)destroyObject(id);
     }
     void render(float,int width,int height) override {
-        renderer_.render(*physics_,width,height,placement_.object());SceneObjectGizmos::draw(*this);interaction_.drawMoveGizmo();
+        renderer_.render(*physics_,width,height,placement_.object());SceneObjectGizmos::draw(*this);if(!terrainEditor().editing)interaction_.drawMoveGizmo();terrainInteraction_.draw();
     }
     void selectObject(Object* object) noexcept override {
-        interaction_.clear();Scene::selectObject(object);
+        terrainInteraction_.clear();interaction_.clear();Scene::selectObject(object);
     }
     void saveSoftDiagnostics(std::string_view reason) noexcept {
         softFailureSaved_=true;
@@ -209,19 +210,20 @@ public:
     }
     bool destroyObject(Object::Id id) override {
         auto* object=findObject(id);if(!object)return false;
-        interaction_.forget(*object);return Scene::destroyObject(id);
+        if(terrainEditor().target==id)terrainInteraction_.clear();interaction_.forget(*object);return Scene::destroyObject(id);
     }
     void cancelPrefabPreview() noexcept override { placement_.cancel(); }
     bool previewPrefab(std::string_view name,float x,float y,int w,int h) override { return placement_.preview(*physics_,name,x,y,w,h); }
     bool dropPrefab(std::string_view name,float x,float y,int w,int h) override { return placement_.drop(*physics_,name,x,y,w,h); }
-    bool manipulatingObject() const noexcept override { return interaction_.active(); }
+    bool manipulatingObject() const noexcept override { return interaction_.active()||terrainInteraction_.active(); }
     PhysicsWorld* editorPhysicsWorld() noexcept override {return physics_.get();}
     std::pair<Object::Id,Object::Id> editorDefaults() const noexcept override {return {defaultCamera_,defaultLight_};}
     void restoreEditorDefaults(std::pair<Object::Id,Object::Id> ids) noexcept override {defaultCamera_=ids.first;defaultLight_=ids.second;}
     bool loadScript(const std::filesystem::path& path) override {
         if(!path.empty())scriptPath_=path;
         clearContents();softFailureSaved_=false;ensureDefaults();renderer_.resetRayTracingScene();
-        return scriptPath_.empty()||script_.load(scriptPath_);
+        if(!scriptPath_.empty()&&!script_.load(scriptPath_))return false;
+        return true;
     }
     void stopScript() noexcept override { script_.stop(); }
     const std::string& scriptError() const noexcept override { return script_.error(); }
@@ -240,6 +242,7 @@ private:
     SceneRenderer renderer_;
     std::unique_ptr<PhysicsWorld> physics_;
     SceneInteraction interaction_;
+    TerrainInteraction terrainInteraction_;
     PrefabPlacement placement_;
     PhysicsSettings settings_;
     PhysicsLauncher launcher_;

@@ -1,5 +1,6 @@
 #pragma once
 #include "Scripting/SceneBindings.h"
+#include "Scripting/LuaPaths.h"
 #include <lua.hpp>
 #include <fstream>
 #include <iterator>
@@ -21,8 +22,8 @@ public:
         const std::string source{std::istreambuf_iterator<char>(file),std::istreambuf_iterator<char>()};
         state_=luaL_newstate();
         if(!state_) { error_="Cannot create Lua state."; return false; }
-        luaL_openlibs(state_);
-        bindings_.registerAll(state_);
+        luaL_openlibs(state_);LuaPaths::configure(state_,path);
+        bindings_.setScriptPath(path);bindings_.registerAll(state_);
         const std::string chunkName="@"+path.generic_string();
         if(luaL_loadbuffer(state_,source.data(),source.size(),chunkName.c_str())!=LUA_OK || lua_pcall(state_,0,0,0)!=LUA_OK) return fail();
         running_=true;

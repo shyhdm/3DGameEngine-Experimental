@@ -1,6 +1,9 @@
 #pragma once
 #include "Scene/Scene.h"
 #include "Scene/Prefab.h"
+#include "Scripting/LuaPaths.h"
+#include <nlohmann/json.hpp>
+#include <fstream>
 #include "Tools/Input.h"
 #include <lua.hpp>
 #include <limits>
@@ -10,11 +13,15 @@ class SceneBindings final {
 public:
     explicit SceneBindings(Scene& scene):scene_(scene){}
     void setInput(const Input& input,bool mouseBlocked,bool keyboardBlocked){input_=&input;mouseBlocked_=mouseBlocked;keyboardBlocked_=keyboardBlocked;}
+    void setScriptPath(const std::filesystem::path& path){assets_=LuaPaths::scripts(path).parent_path();}
     void clearInput() noexcept { input_=nullptr; }
     void registerAll(lua_State* L){
         lua_newtable(L);
         bind(L,"spawn",guarded<spawn,true>);
         bind(L,"spawn_soft",guarded<spawnSoft,true>);
+        bind(L,"set_terrain",guarded<setTerrain,true>);
+        bind(L,"read_terrain",guarded<readTerrain>);
+        bind(L,"terrain_height",guarded<terrainHeight>);
         bind(L,"prefabs",guarded<prefabs>);
         bind(L,"destroy",guarded<destroy,true>);
         bind(L,"remove_point_lights",guarded<removePointLights,true>);
@@ -49,6 +56,7 @@ public:
         lua_setglobal(L,"input");
     }
 private:
+    std::filesystem::path assets_=Prefab::assetsDirectory();
     Scene& scene_;const Input* input_=nullptr;bool mouseBlocked_=true,keyboardBlocked_=true;
     void bind(lua_State* L,const char* name,lua_CFunction fn){
         lua_pushlightuserdata(L,this);lua_pushstring(L,name);lua_pushcclosure(L,fn,2);lua_setfield(L,-2,name);
@@ -64,10 +72,133 @@ private:
         const auto p=vector(L,2);
         const float size=static_cast<float>(luaL_optnumber(L,5,1));
         try {
-            if(auto* object=scene(L).spawnPrefab(name,p,size,lua_isnoneornil(L,6)||lua_toboolean(L,6))) { lua_pushinteger(L,static_cast<lua_Integer>(object->id())); return 1; }
+            bool collision=lua_isnoneornil(L,6)||lua_toboolean(L,6);
+            if(lua_istable(L,6)){lua_getfield(L,6,"collision");collision=lua_isnil(L,-1)||lua_toboolean(L,-1);lua_pop(L,1);}
+            if(auto* item=scene(L).spawnPrefab(name,p,size,collision)) {
+                try {
+                    if(lua_istable(L,6)) {
+                        lua_getfield(L,6,"terrain");
+                        if(lua_istable(L,-1))configureTerrain(L,*item,lua_gettop(L));
+                        else if(lua_isboolean(L,-1)){if(lua_toboolean(L,-1))configureTerrain(L,*item,6);}
+                        else if(!lua_isnil(L,-1))throw std::invalid_argument("terrain must be boolean or a table.");
+                        lua_pop(L,1);
+                    } else if(!lua_isnoneornil(L,7))configureTerrain(L,*item,7);
+                }catch(...){scene(L).destroyObject(item->id());throw;}
+                lua_pushinteger(L,static_cast<lua_Integer>(item->id()));return 1;
+            }
             lua_pushnil(L); lua_pushliteral(L,"Unknown prefab or unsupported scene.");
         } catch(const std::exception& e) { lua_pushnil(L); lua_pushstring(L,e.what()); }
         return 2;
+    }
+    static void configureTerrain(lua_State* L,Object& item,int table) {
+        if(!item.meshRenderer||!item.meshRenderer->groundSlab||!item.body)throw std::invalid_argument("Terrain requires a Ground prefab.");
+        table=lua_absindex(L,table);auto& mesh=*item.meshRenderer;
+        bool enabled=true;int resolution=mesh.terrain?mesh.terrain->resolution:129;
+        float height=0;bool setHeight=false;
+        if(lua_isboolean(L,table))enabled=lua_toboolean(L,table)!=0;
+        else if(lua_istable(L,table)) {
+            lua_getfield(L,table,"enabled");if(!lua_isnil(L,-1)){if(!lua_isboolean(L,-1))throw std::invalid_argument("enabled must be boolean.");enabled=lua_toboolean(L,-1)!=0;}lua_pop(L,1);
+            const float requested=numberField(L,"resolution",float(resolution),17,257,table);
+            if(std::floor(requested)!=requested)throw std::invalid_argument("Terrain resolution must be an integer.");resolution=int(requested);
+            lua_getfield(L,table,"height");setHeight=!lua_isnil(L,-1);lua_pop(L,1);
+            height=numberField(L,"height",0,-10000,10000,table);
+        }else throw std::invalid_argument("Terrain options must be boolean or a table.");
+        std::shared_ptr<const TerrainData> data=mesh.terrain;
+        if(!data||setHeight||data->resolution!=resolution) {
+            auto next=std::make_shared<TerrainData>(data?data->resampled(resolution):TerrainData(resolution));
+            if(setHeight)std::fill(next->heights.begin(),next->heights.end(),height/item.transform().scale.y);data=std::move(next);
+        }
+        if(lua_istable(L,table)) {
+            lua_getfield(L,table,"heights");
+            if(!lua_isnil(L,-1)) {
+                if(!lua_istable(L,-1)||lua_rawlen(L,-1)!=std::size_t(resolution)*resolution)throw std::invalid_argument("Terrain heights must contain resolution squared numbers.");
+                if(setHeight)throw std::invalid_argument("Use either height or heights for terrain.");
+                auto next=std::make_shared<TerrainData>(*data);
+                for(std::size_t i=0;i<next->heights.size();++i) {
+                    lua_rawgeti(L,-1,static_cast<lua_Integer>(i+1));
+                    if(lua_type(L,-1)!=LUA_TNUMBER)throw std::invalid_argument("Terrain heights must be numbers.");
+                    const auto height=lua_tonumber(L,-1);lua_pop(L,1);
+                    const auto localHeight=height/item.transform().scale.y;
+                    if(!std::isfinite(height)||std::abs(height)>10000||!std::isfinite(localHeight)||std::abs(localHeight)>10000)throw std::invalid_argument("Terrain height is out of range.");
+                    next->heights[i]=static_cast<float>(localHeight);
+                }
+                data=std::move(next);
+            }
+            lua_pop(L,1);
+            lua_getfield(L,table,"colors");
+            if(!lua_isnil(L,-1)) {
+                if(!lua_istable(L,-1)||lua_rawlen(L,-1)!=data->colors.size())throw std::invalid_argument("Invalid terrain color count.");
+                auto next=std::make_shared<TerrainData>(*data);
+                for(std::size_t i=0;i<next->colors.size();++i) {
+                    lua_rawgeti(L,-1,static_cast<lua_Integer>(i+1));
+                    if(!lua_istable(L,-1)||lua_rawlen(L,-1)!=3)throw std::invalid_argument("Invalid terrain color.");
+                    for(int channel=0;channel<3;++channel) {
+                        lua_rawgeti(L,-1,channel+1);
+                        if(lua_type(L,-1)!=LUA_TNUMBER)throw std::invalid_argument("Terrain colors must be numbers.");
+                        const auto value=lua_tonumber(L,-1);lua_pop(L,1);
+                        if(!std::isfinite(value)||value<0||value>1)throw std::invalid_argument("Terrain color is out of range.");
+                        next->colors[i][channel]=static_cast<float>(value);
+                    }
+                    lua_pop(L,1);
+                }
+                data=std::move(next);
+            }
+            lua_pop(L,1);
+
+        }
+
+        item.setTerrain(std::move(data),enabled);
+    }
+    static int setTerrain(lua_State* L){auto& item=object(L);configureTerrain(L,item,2);return success(L);}
+    static int readTerrain(lua_State* L) {
+        const auto file=std::filesystem::u8path(luaL_checkstring(L,1));
+        const auto* bindings=static_cast<SceneBindings*>(lua_touserdata(L,lua_upvalueindex(1)));
+        const auto path=file.is_absolute()?file:bindings->assets_/file;
+        if(std::filesystem::file_size(path)>16*1024*1024)throw std::invalid_argument("Terrain JSON is too large.");
+        std::ifstream input(path,std::ios::binary);if(!input)throw std::runtime_error("Cannot open terrain JSON.");
+        const auto data=nlohmann::json::parse(input);
+        if(!data.is_object()||data.at("version")!=1)throw std::invalid_argument("Unsupported terrain JSON version.");
+        const auto& size=data.at("resolution");
+        if(!size.is_number_integer()||size.get<int>()<17||size.get<int>()>257)throw std::invalid_argument("Invalid terrain JSON resolution.");
+        const int resolution=size.get<int>();const auto count=std::size_t(resolution)*resolution;
+        const auto& heights=data.at("heights");
+        if(!heights.is_array()||heights.size()!=count)throw std::invalid_argument("Invalid terrain JSON height count.");
+        if(data.contains("enabled")&&!data.at("enabled").is_boolean())throw std::invalid_argument("Invalid terrain JSON enabled state.");
+        lua_createtable(L,0,4);lua_pushinteger(L,resolution);lua_setfield(L,-2,"resolution");
+        lua_pushboolean(L,data.value("enabled",true));lua_setfield(L,-2,"enabled");
+        lua_createtable(L,static_cast<int>(count),0);
+        for(std::size_t i=0;i<count;++i) {
+            if(!heights[i].is_number())throw std::invalid_argument("Terrain heights must be numbers.");
+            const auto height=heights[i].get<double>();
+            if(!std::isfinite(height)||std::abs(height)>10000)throw std::invalid_argument("Terrain height is out of range.");
+            lua_pushnumber(L,height);lua_rawseti(L,-2,static_cast<lua_Integer>(i+1));
+        }
+        lua_setfield(L,-2,"heights");
+        if(data.contains("colors")) {
+            const auto& colors=data.at("colors");
+            if(!colors.is_array()||colors.size()!=count)throw std::invalid_argument("Invalid terrain JSON color count.");
+            lua_createtable(L,static_cast<int>(count),0);
+            for(std::size_t i=0;i<count;++i) {
+                const auto& color=colors[i];if(!color.is_array()||color.size()!=3)throw std::invalid_argument("Invalid terrain color.");
+                lua_createtable(L,3,0);
+                for(int channel=0;channel<3;++channel) {
+                    if(!color[channel].is_number())throw std::invalid_argument("Terrain colors must be numbers.");
+                    const auto value=color[channel].get<double>();
+                    if(!std::isfinite(value)||value<0||value>1)throw std::invalid_argument("Terrain color is out of range.");
+                    lua_pushnumber(L,value);lua_rawseti(L,-2,channel+1);
+                }
+                lua_rawseti(L,-2,static_cast<lua_Integer>(i+1));
+            }
+            lua_setfield(L,-2,"colors");
+        }
+        return 1;
+    }
+
+    static int terrainHeight(lua_State* L) {
+        auto& item=object(L);if(!item.meshRenderer||!item.meshRenderer->terrainEnabled)throw std::invalid_argument("Object has no enabled terrain.");
+        const float x=static_cast<float>(luaL_checknumber(L,2)),z=static_cast<float>(luaL_checknumber(L,3));
+        if(!std::isfinite(x)||!std::isfinite(z)||x<0||x>1||z<0||z>1)throw std::invalid_argument("Terrain coordinates must be normalized between 0 and 1.");
+        lua_pushnumber(L,item.meshRenderer->terrain->sample(x-.5f,z-.5f)*item.transform().scale.y);return 1;
     }
     static int spawnSoft(lua_State* L) {
         const std::string_view name=luaL_checkstring(L,1);ModelType type=ModelType::Imported;
@@ -225,6 +356,7 @@ private:
         luaL_checktype(L,2,LUA_TBOOLEAN);auto& item=object(L);
         if(!item.body)throw std::runtime_error("Rigid body is unavailable.");
         const bool value=lua_toboolean(L,2)!=0;
+        if(!value&&item.meshRenderer&&item.meshRenderer->groundSlab)throw std::invalid_argument("Ground must remain static.");
         if(item.assembly)item.assembly->setStatic(value);else item.body->SetStatic(value);
         return success(L);
     }

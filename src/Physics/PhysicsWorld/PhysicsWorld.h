@@ -108,11 +108,15 @@ inline physx::PxFilterFlags Filter(physx::PxFilterObjectAttributes a,physx::PxFi
         flags=physx::PxPairFlag::eTRIGGER_DEFAULT;
     else {
         flags=physx::PxPairFlag::eCONTACT_DEFAULT;
+        if(fa.word3==HeightFieldCollision::filterTag||fb.word3==HeightFieldCollision::filterTag)flags|=physx::PxPairFlag::eMODIFY_CONTACTS;
         if(physx::PxGetFilterObjectType(a)!=physx::PxFilterObjectType::eDEFORMABLE_VOLUME&&
            physx::PxGetFilterObjectType(b)!=physx::PxFilterObjectType::eDEFORMABLE_VOLUME)flags|=physx::PxPairFlag::eDETECT_CCD_CONTACT;
     }
     return physx::PxFilterFlag::eDEFAULT;
 }
+class TerrainContacts final:public physx::PxContactModifyCallback {
+    void onContactModify(physx::PxContactModifyPair*,physx::PxU32)override{}
+};
 struct WorldState {
     std::shared_ptr<Context> context=Context::Shared();
     std::unique_ptr<CollisionLibrary> collisions=std::make_unique<CollisionLibrary>(*context->physics);
@@ -121,12 +125,13 @@ struct WorldState {
     physx::PxDeformableVolumeMaterial* acquireSoftMaterial(){return context->acquireSoftMaterial();}
     void returnSoftMaterial(physx::PxDeformableVolumeMaterial* value)noexcept{context->returnSoftMaterial(value);}
     Owner<physx::PxDefaultCpuDispatcher> dispatcher{Require(physx::PxDefaultCpuDispatcherCreate(2))};
+    TerrainContacts terrainContacts;
     Owner<physx::PxScene> scene;
     explicit WorldState(bool useGpu) {
         physx::PxSceneDesc desc(context->physics->getTolerancesScale());
         desc.gravity={0,PhysicsDefaults::gravity,0};
         desc.cpuDispatcher=dispatcher.get();
-        desc.filterShader=Filter;
+        desc.filterShader=Filter;desc.contactModifyCallback=&terrainContacts;
         desc.flags|=physx::PxSceneFlag::eENABLE_CCD;
         // Match Opengl_Physx Scene: GPU scenes use the PGS solver.
         desc.solverType=useGpu?physx::PxSolverType::ePGS:physx::PxSolverType::eTGS;

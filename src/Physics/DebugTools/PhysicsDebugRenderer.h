@@ -165,6 +165,21 @@ private:
             }
             break;
         }
+        case PxGeometryType::eHEIGHTFIELD: {
+            const auto& field=static_cast<const PxHeightFieldGeometry&>(geometry);
+            const auto& data=*field.heightField;const auto rows=data.getNbRows(),columns=data.getNbColumns();
+            const auto point=[&](PxU32 row,PxU32 column){return PxVec3(float(row)*field.rowScale,float(data.getSample(row,column).height)*field.heightScale,float(column)*field.columnScale);};
+            for(PxU32 row=0;row<rows;++row)for(PxU32 column=0;column<columns;++column) {
+                const auto a=point(row,column);
+                if(row+1<rows)line(pose,a,point(row+1,column));
+                if(column+1<columns)line(pose,a,point(row,column+1));
+                if(row+1<rows&&column+1<columns) {
+                    if(data.getSample(row,column).tessFlag())line(pose,a,point(row+1,column+1));
+                    else line(pose,point(row+1,column),point(row,column+1));
+                }
+            }
+            break;
+        }
         case PxGeometryType::eTRIANGLEMESH: {
             const auto& geometryMesh=static_cast<const PxTriangleMeshGeometry&>(geometry);
             const auto& mesh=*geometryMesh.triangleMesh;

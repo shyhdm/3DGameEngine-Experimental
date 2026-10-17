@@ -20,7 +20,7 @@ copy "%ROOT%\Include\*" "%SDK%\Include"
 copy "%ROOT%\Integration\*" "%SDK%\Integration"
 copy "%ROOT%\Shaders\NRD.hlsli" "%SDK%\Shaders"
 copy "%ROOT%\Shaders\NRDConfig.hlsli" "%SDK%\Shaders"
-copy "%ROOT%\LICENSE.txt" "%SDK%"
+copy "%ROOT%\..\..\Licenses\ThirdParty\NRD\LICENSE.txt" "%SDK%"
 copy "%ROOT%\README.md" "%SDK%"
 copy "%ROOT%\UPDATE.md" "%SDK%"
 

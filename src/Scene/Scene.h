@@ -14,6 +14,7 @@ class Scene {
     friend class EditorState;
 public:
     enum class MouseTool { Drag,Move,Rotate,Scale,BoxSelect };
+    TerrainEditorSettings& terrainEditor() noexcept{return terrainEditor_;}
     struct SelectionItem {Object::Id id=0;std::size_t node=static_cast<std::size_t>(-1);bool operator==(const SelectionItem&)const=default;};
     struct MouseOptions {
         bool localSpace=false;
@@ -29,7 +30,7 @@ public:
     virtual std::pair<Object::Id,Object::Id> editorDefaults() const noexcept {return {};}
     virtual void restoreEditorDefaults(std::pair<Object::Id,Object::Id>) noexcept {}
     std::uint64_t editorIdentity() const noexcept {return editorIdentity_;}
-    void setMouseTool(MouseTool tool,bool visible) noexcept { const bool enteringBox=tool==MouseTool::BoxSelect&&mouseTool_!=tool;mouseTool_=tool; toolsVisible_=visible;if(enteringBox)selectObjects(selectedIds_); }
+    void setMouseTool(MouseTool tool,bool visible) noexcept { if(tool!=mouseTool_||!visible)terrainEditor_.editing=false;const bool enteringBox=tool==MouseTool::BoxSelect&&mouseTool_!=tool;mouseTool_=tool; toolsVisible_=visible;if(enteringBox)selectObjects(selectedIds_); }
     MouseTool mouseTool() const noexcept { return mouseTool_; }
     bool toolsVisible() const noexcept { return toolsVisible_; }
     void setShowIcons(bool visible) noexcept { showIcons_=visible; }
@@ -284,6 +285,7 @@ private:
     std::size_t selectedNode_=noNode;
     Object::Id activeCameraId_=0,activeLightId_=0;
     MouseOptions mouseOptions_;
+    TerrainEditorSettings terrainEditor_;
     MouseTool mouseTool_=MouseTool::Drag;
     bool toolsVisible_=true,showIcons_=true;
     RenderSettings renderSettings_;

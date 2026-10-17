@@ -1,5 +1,6 @@
 #pragma once
 #include <lua.hpp>
+#include "Scripting/LuaPaths.h"
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -21,7 +22,7 @@ struct LuaGameConfig {
         const std::string source{std::istreambuf_iterator<char>(file),{}};
         std::unique_ptr<lua_State,decltype(&lua_close)> state(luaL_newstate(),lua_close);
         if(!state)throw std::runtime_error("Cannot create game configuration Lua state.");
-        auto* L=state.get();luaL_openlibs(L);
+        auto* L=state.get();luaL_openlibs(L);LuaPaths::configure(L,path);
         const auto chunk="@"+path.generic_string();
         if(luaL_loadbuffer(L,source.data(),source.size(),chunk.c_str())!=LUA_OK||lua_pcall(L,0,1,0)!=LUA_OK)
             throw std::runtime_error(lua_isstring(L,-1)?lua_tostring(L,-1):"Game configuration failed.");
@@ -45,7 +46,7 @@ struct LuaGameConfig {
             if(relative.is_absolute()||relative.has_root_name()||relative.extension()!=".lua")
                 throw std::runtime_error("Scene scripts must be relative .lua paths.");
             for(const auto& part:relative)if(part=="..")throw std::runtime_error("Scene script cannot leave the scripts directory.");
-            auto script=path.parent_path()/relative;
+            auto script=LuaPaths::scripts(path)/relative;
             if(!std::filesystem::is_regular_file(script))throw std::runtime_error("Scene script not found: "+script.string());
             if(!names.insert(name).second)throw std::runtime_error("Duplicate scene name: "+name);
             result.scenes.push_back({std::move(name),std::move(script)});lua_pop(L,1);

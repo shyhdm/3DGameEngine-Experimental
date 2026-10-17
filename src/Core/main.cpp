@@ -23,8 +23,8 @@ int main() {
 #endif
         // Development scripts take precedence over packaged scripts.
         auto scripts=std::filesystem::path(ENGINE_ASSET_DIR)/"Scripts";
-        if(!std::filesystem::exists(scripts/"Game.lua"))scripts=assets/"Scripts";
-        const auto game=engine::LuaGameConfig::load(scripts/"Game.lua");
+        if(!std::filesystem::exists(scripts/"Config"/"Game.lua"))scripts=assets/"Scripts";
+        const auto game=engine::LuaGameConfig::load(scripts/"Config"/"Game.lua");
         const auto shader=engine::ShaderAssets::lighting(assets/"Shaders");
         const auto renderResources=app.scenes().renderResources();
         for(const auto& entry:game.scenes) {

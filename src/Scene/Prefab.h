@@ -167,7 +167,7 @@ struct Prefab {
         const auto config=std::filesystem::weakly_canonical(path);
         const auto directory=std::filesystem::weakly_canonical(assets);
         auto materialPath=path.parent_path()/"Materials.lua";
-        if(!std::filesystem::exists(materialPath)) materialPath=assets/"Scripts"/"Materials.lua";
+        if(!std::filesystem::exists(materialPath)) materialPath=assets/"Scripts"/"Config"/"Materials.lua";
         auto materials=MaterialLibrary::read(materialPath,assets);
         auto base=read(path,assets,materials);
         auto effective=merge(base,{});

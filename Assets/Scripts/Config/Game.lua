@@ -3,6 +3,7 @@ return {
     startup = "Default",
     scenes = {
         {name = "Default", script = "Scene/Default.lua"},
+        {name = "TerrainDemo", script = "Scene/TerrainDemo.lua"},
         {name = "Examples", script = "Scene/Examples.lua"},
         {name = "GITestRoom", script = "Scene/GITestRoom.lua"},
         {name = "GIWallRoom", script = "Scene/GIWallRoom.lua"},
