@@ -2,6 +2,7 @@
 #include "Rendering/Preview/PrefabPreviewRenderer.h"
 #include "Editor/EditorHistory.h"
 #include "Imgui/MaterialEditor.h"
+#include "Imgui/CheckboxFlow.h"
 #include "Imgui/CollisionEditor.h"
 #include "Imgui/PrefabPhysicsEditor.h"
 #include "Imgui/ScaleEditor.h"
@@ -130,25 +131,25 @@ public:
                         }
                         if(selectedNode_>=static_cast<int>(draft_.nodePhysics.size()))selectedNode_=-1;
                         if(selectedNode_<0) {
-                            multiSelectionControl();
+                            CheckboxFlow flags;flags.next("禁止多选");multiSelectionControl();flags.next("静态");
                             bool value=draft_.isStatic;if(EditWidgets::Checkbox("静态",&value))draft_.setStatic(value);
                             EditWidgets::ColorEdit3("整体颜色",&draft_.color.x,ImGuiColorEditFlags_Float);
                         } else {
                             auto& physics=draft_.nodePhysics[selectedNode_];
-                            multiSelectionControl();
+                            CheckboxFlow flags;flags.next("禁止多选");multiSelectionControl();flags.next("静态");
                             EditWidgets::Checkbox("静态",&physics.isStatic);
                             collisionOptions(physics.collision,selectedNode_);
                             PrefabPhysicsEditor::draw(physics,PrefabAssembly::hingeDescription(draft_.imported->nodes[selectedNode_],glm::vec3(1)).has_value());
                             for(std::size_t i=0;i<draft_.materialSlots.size();++i)if(draft_.imported->parts[i].node==static_cast<std::size_t>(selectedNode_)) {
                                 ImGui::PushID(static_cast<int>(i));auto& slot=draft_.materialSlots[i];
                                 if(ImGui::TreeNodeEx("Material",ImGuiTreeNodeFlags_DefaultOpen,"%s",draft_.imported->parts[i].material.name.c_str())) {
-                                    MaterialEditor::draw(slot.material,slot.color,slot.surface,lighting==LightingModel::CookTorranceGGX,&draft_.imported->parts[i]);ImGui::TreePop();
+                                    MaterialEditor::draw(slot.material,slot.color,slot.surface,lighting==LightingModel::CookTorranceGGX,&draft_.imported->parts[i],true);ImGui::TreePop();
                                 }
                                 ImGui::PopID();
                             }
                         }
                     } else {
-                        multiSelectionControl();
+                        CheckboxFlow flags;flags.next("禁止多选");multiSelectionControl();flags.next("静态");
                         ImGui::BeginDisabled(draft_.groundSlab);
                         EditWidgets::Checkbox("静态",&draft_.isStatic);ImGui::EndDisabled();
                         draft_.physics.isStatic=draft_.isStatic||draft_.groundSlab;draft_.physics.density=draft_.density;
@@ -159,7 +160,7 @@ public:
                         if(EditWidgets::Combo("基础碰撞体",&collision,"方盒\0球体\0平面\0圆柱\0圆锥\0胶囊\0圆环\0三棱柱\0"))draft_.collision=static_cast<BodyShape>(collision);
                         }
                         draft_.maxVertices=static_cast<physx::PxU16>(draft_.physics.collision.maxVertices);
-                        MaterialEditor::draw(draft_.material,draft_.color,draft_.surface,lighting==LightingModel::CookTorranceGGX);
+                        MaterialEditor::draw(draft_.material,draft_.color,draft_.surface,lighting==LightingModel::CookTorranceGGX,nullptr,true);
                     }
                     ImGui::PopItemWidth();
                 }
@@ -225,7 +226,7 @@ private:
         auto* pose=renderer_->animationPose();const auto& clips=pose->source->animation->clips;if(clips.empty())return;
         auto& settings=renderer_->animationSettings();const auto index=std::clamp(settings.clip,0,int(clips.size())-1);
         if(ImGui::BeginCombo("动画",clips[index].name.c_str())){for(std::size_t i=0;i<clips.size();++i)if(ImGui::Selectable(clips[i].name.c_str(),int(i)==index)){settings.clip=int(i);settings.seek=0;++settings.seekSerial;renderDirty_=true;}ImGui::EndCombo();}
-        if(ImGui::Checkbox("播放",&settings.playing))renderDirty_=true;ImGui::SameLine();ImGui::Checkbox("循环",&settings.loop);
+        CheckboxFlow flags;flags.next("播放");if(ImGui::Checkbox("播放",&settings.playing))renderDirty_=true;flags.next("循环");ImGui::Checkbox("循环",&settings.loop);
         ImGui::DragFloat("播放速度",&settings.speed,.01f,0.f,4.f,"%.2f",ImGuiSliderFlags_AlwaysClamp);
         float time=pose->time;if(ImGui::SliderFloat("动画时间",&time,0,clips[index].duration,"%.2f s")){settings.seek=time;++settings.seekSerial;renderer_->tickAnimation(0);renderDirty_=true;}
     }
