@@ -110,7 +110,7 @@ public:
                 parts.push_back(Json::array({p.node,p.name,p.fixedParent,matrix(p.meshTransform),r.assembly->parts.back().rigidBody.key,hinge(joint),matrix(p.restTransform),hinge(p.restHinge)}));
             }
         }
-        r.key=Json::array({reinterpret_cast<std::uintptr_t>(r.softBody.get()),r.softBody?r.softBody->GetMass():0,r.softBody?r.softBody->GetBaseStiffness():0,r.softBody?r.softBody->GetPhysicalMaterial().getPoissons():0,r.disableMultiSelection,r.parentId,r.name,vector(r.transform.position),vector(r.transform.rotationDegrees),vector(r.transform.scale),mesh,camera,light,point,spot,r.rigidBody?r.rigidBody->key:Json(nullptr),parts});
+        r.key=Json::array({reinterpret_cast<std::uintptr_t>(r.softBody.get()),r.softBody?r.softBody->GetMass():0,r.softBody?r.softBody->IsStatic():false,r.softBody?r.softBody->GetBaseStiffness():0,r.softBody?r.softBody->GetPhysicalMaterial().getPoissons():0,r.softBody?r.softBody->GetActor().getLinearDamping():0,r.softBody?r.softBody->GetPhysicalMaterial().getDynamicFriction():0,r.softBody?r.softBody->GetPhysicalMaterial().getElasticityDamping():0,r.disableMultiSelection,r.parentId,r.name,vector(r.transform.position),vector(r.transform.rotationDegrees),vector(r.transform.scale),mesh,camera,light,point,spot,r.rigidBody?r.rigidBody->key:Json(nullptr),parts});
         return r;
     }
     static void restoreObject(Scene& scene,Object::Id id,const std::optional<ObjectData>& s) {

@@ -36,6 +36,7 @@ public:
     void setRenderResources(const std::shared_ptr<SceneRenderResources>& resources) {if(!resources_)resources_=resources;}
     std::string volumetricFogStatus()const{return fog_.status();}
     std::uint64_t triangleCount()const{return renderedTriangles_;}
+    nlohmann::json softDiagnostics()const{return instanceBatches_.softDiagnostics();}
     Shader& shader() noexcept { return shader_; }
     const Mesh& objectMesh(const Object& object) {
         if(object.softBody)return object.softBody->GetMesh();
@@ -281,6 +282,11 @@ public:
           try {
             if(!reflections_)ensureRayTracing();
             reflections_->setDiagnosticsEnabled(rayDiagnostics_);
+            // Vulkan consumes the individual PhysX position buffers. Synchronize
+            // them together before building ray entries, preserving CUDA batching.
+            if(GpuCompute::supported()||(settings.rayParameters.hardware&&reflections_->hardwareSupported())){
+                std::vector<SoftBody*> soft;for(const auto* object:softObjects)soft.push_back(object->softBody.get());SoftBody::SyncBatch(soft);
+            }
             std::vector<RayReflections::Entry> entries;
             const auto collectRay=[&](const Object& object){if(!object.meshRenderer)return;
                 visitDrawMeshes(object,[&](const Mesh& mesh,const glm::mat4& matrix,const ImportedPart* part,bool){

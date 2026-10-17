@@ -15,7 +15,7 @@ namespace engine {
 class Debuger final {
 public:
     enum Metric { Frame, Cpu, Update, DrawCpu, Present, Physics, Submit, Fetch, ParticleFetch, Upload, SoftSync, Blast, RenderWait, MetricCount };
-    struct Sample { std::array<double,MetricCount> ms{}; unsigned steps=0; double rayCpuMs=-1; };
+    struct Sample { std::array<double,MetricCount> ms{}; unsigned steps=0; double rayCpuMs=-1; std::size_t softBodies=0,softTetrahedra=0; };
     void Reset() { samples.clear(); graph_.clear(); elapsed=refresh=0; copyText.clear(); sceneName.clear(); fps_=0; }
     void Record(const std::string& scene,unsigned rigid,int width,int height,const Sample& sample,int sceneIndex=0,double renderGpuMs=-1,bool useGpu=false) {
         for(double value:sample.ms) if(!std::isfinite(value) || value<0) return;
@@ -29,7 +29,7 @@ public:
             elapsed-=samples.front().ms[Frame]; samples.pop_front();
         }
         if(refresh<500 && !copyText.empty()) return;
-        refresh=0; fps_=1000*samples.size()/elapsed; Build(rigid);
+        refresh=0; fps_=1000*samples.size()/elapsed; Build(rigid,sample.softBodies,sample.softTetrahedra);
     }
     [[nodiscard]] double fps() const noexcept { return fps_; }
     [[nodiscard]] const char* GetText() const noexcept { return copyText.c_str(); }
@@ -96,7 +96,7 @@ private:
         copyText += line;
     }
 
-    void Build(unsigned rigid)
+    void Build(unsigned rigid,std::size_t softBodies,std::size_t softTetrahedra)
     {
         constexpr bool isolated=false;
         unsigned totalSteps = 0, over16 = 0, over33 = 0;
@@ -108,8 +108,8 @@ private:
         std::snprintf(line, sizeof(line), "Scene %d | %s%s | %dx%d | Window %.2f s (%zu frames) | FPS %.1f\n",
             sceneIndex_ + 1, gpu_?"GPU":"CPU", "", width_, height_, elapsed / 1000, samples.size(), fps_);
         copyText = line;
-        std::snprintf(line, sizeof(line), "Rigid %zu | Soft %zu | Blast %u / Chunks %u / Bonds %u | Water %u / Sand %u / Particle %u\n",
-            static_cast<size_t>(rigid), size_t{0}, 0u, 0u, 0u, 0u, 0u, 0u);
+        std::snprintf(line, sizeof(line), "Rigid %zu | Soft %zu (%zu tets) | Blast %u / Chunks %u / Bonds %u | Water %u / Sand %u / Particle %u\n",
+            static_cast<size_t>(rigid), softBodies, softTetrahedra, 0u, 0u, 0u, 0u, 0u, 0u);
         copyText += line;
         copyText += "CPU wall time: AVG / P95 / MAX (overlapping scopes; do not add)\n";
         AddStats("Frame", Frame);

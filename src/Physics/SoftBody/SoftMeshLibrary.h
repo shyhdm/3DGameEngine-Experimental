@@ -3,6 +3,11 @@
 #include <PxPhysicsAPI.h>
 #include <extensions/PxDeformableVolumeExt.h>
 #include <extensions/PxRemeshingExt.h>
+#include <extensions/PxTetMakerExt.h>
+#include <algorithm>
+#include <cstdint>
+#include <cstring>
+#include <vector>
 #include <array>
 #include <map>
 #include <tuple>
@@ -13,11 +18,12 @@ class SoftMeshLibrary
 {
 public:
     explicit SoftMeshLibrary(physx::PxPhysics& physics) : physics(physics) {}
-    ~SoftMeshLibrary() { for (auto& entry : meshes) if (entry.second) entry.second->release(); }
+    ~SoftMeshLibrary() = default;
     SoftMeshLibrary(const SoftMeshLibrary&) = delete;
     SoftMeshLibrary& operator=(const SoftMeshLibrary&) = delete;
 
-    physx::PxDeformableVolumeMesh* Get(ModelType type, unsigned int resolution = 4, float scale = 1.0f)
+    // The caller owns this instance; only immutable cooked bytes are shared.
+    physx::PxDeformableVolumeMesh* CreateInstance(ModelType type, unsigned int resolution = 4, float scale = 1.0f)
     {
         using namespace physx;
         auto index = static_cast<std::size_t>(type);
@@ -26,7 +32,7 @@ public:
         float cookedScale = static_cast<float>(scaleKey) * 0.001f;
         auto key = std::make_tuple(index, resolution, scaleKey);
         auto found = meshes.find(key);
-        if (found != meshes.end()) return found->second;
+        if (found != meshes.end()) return instantiate(found->second);
         ModelData data = ModelBuilder::Create(type == ModelType::Plane ? ModelType::Box : type, 20, 10);
         PxArray<PxVec3> vertices;
         PxArray<PxU32> triangles;
@@ -51,13 +57,47 @@ public:
         params.buildGPUData = true;
         params.meshWeldTolerance = 0.00001f;
         params.meshPreprocessParams = PxMeshPreprocessingFlag::eWELD_VERTICES;
-        meshes[key] = PxDeformableVolumeExt::createDeformableVolumeMesh(params, surface, resolution, physics.getPhysicsInsertionCallback());
-        if (!meshes[key]) { meshes.erase(key); throw std::runtime_error("Cannot cook PhysX soft-body mesh."); }
-        return meshes[key];
+        // Cache immutable cooked bytes, never the mutable FEM rest matrices.
+        // Each actor owns a separately loaded mesh so editor transforms cannot
+        // alter existing bodies or corrupt bodies launched later.
+        PxArray<PxVec3> collisionPoints,simulationPoints;
+        PxArray<PxU32> collisionTets,simulationTets;
+        if(!PxTetMaker::createConformingTetrahedronMesh(surface,collisionPoints,collisionTets,true))
+            throw std::runtime_error("Cannot tetrahedralize soft-body mesh.");
+        PxTetrahedronMeshDesc collisionDesc(collisionPoints,collisionTets);
+        PxArray<PxI32> mapping;mapping.resize(collisionPoints.size());
+        PxTetMaker::createVoxelTetrahedronMesh(collisionDesc,resolution,simulationPoints,simulationTets,mapping.begin());
+        PxTetrahedronMeshDesc simulationDesc(simulationPoints,simulationTets,PxTetrahedronMeshDesc::PxMeshFormat::eHEX_MESH);
+        PxDeformableVolumeSimulationDataDesc simulationData(mapping);
+        CookedOutput output;
+        if(!PxCookDeformableVolumeMesh(params,simulationDesc,collisionDesc,simulationData,output))
+            throw std::runtime_error("Cannot cook PhysX soft-body mesh.");
+        auto& bytes=meshes[key];bytes=std::move(output.bytes);
+        return instantiate(bytes);
     }
 private:
+    struct CookedOutput final : physx::PxOutputStream {
+        std::vector<physx::PxU8> bytes;
+        uint64_t write(const void* data,uint64_t count) override {
+            const auto* begin=static_cast<const physx::PxU8*>(data);bytes.insert(bytes.end(),begin,begin+count);return count;
+        }
+    };
+    struct CookedInput final : physx::PxInputStream {
+        const std::vector<physx::PxU8>& bytes;std::size_t position=0;
+        explicit CookedInput(const std::vector<physx::PxU8>& value):bytes(value){}
+        uint64_t read(void* data,uint64_t count) override {
+            count=std::min<std::size_t>(count,bytes.size()-position);
+            if(count)std::memcpy(data,bytes.data()+position,count);position+=count;return count;
+        }
+    };
     physx::PxPhysics& physics;
-    std::map<std::tuple<std::size_t, unsigned int, int>, physx::PxDeformableVolumeMesh*> meshes;
+    std::map<std::tuple<std::size_t, unsigned int, int>, std::vector<physx::PxU8>> meshes;
+    physx::PxDeformableVolumeMesh* instantiate(const std::vector<physx::PxU8>& bytes) {
+        CookedInput input(bytes);
+        auto* mesh=physics.createDeformableVolumeMesh(input);
+        if(!mesh)throw std::runtime_error("Cannot load PhysX soft-body mesh.");
+        return mesh;
+    }
 };
 
 

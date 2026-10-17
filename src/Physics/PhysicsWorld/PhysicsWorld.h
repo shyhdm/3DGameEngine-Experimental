@@ -56,6 +56,21 @@ struct Context {
     Owner<physx::PxPhysics> physics;
     std::mutex cudaMutex;
     Owner<physx::PxCudaContextManager> cuda;
+    // FEM kernels index the scene GPU table with PxPhysics material handles.
+    // Releasing a world's materials can leave holes in that global table while
+    // another world/history still owns higher handles; a newly created scene
+    // then packs GPU slots differently and the first body reads the wrong FEM
+    // coefficients. Keep handles dense for the shared PxPhysics lifetime and
+    // recycle coefficients through one pool instead of releasing scene slots.
+    std::vector<Owner<physx::PxDeformableVolumeMaterial>> softMaterials;
+    std::vector<physx::PxDeformableVolumeMaterial*> freeSoftMaterials;
+    physx::PxDeformableVolumeMaterial* acquireSoftMaterial(){
+        if(!freeSoftMaterials.empty()){auto* value=freeSoftMaterials.back();freeSoftMaterials.pop_back();value->setYoungsModulus(20000.f);value->setPoissons(.35f);value->setDynamicFriction(.2f);value->setElasticityDamping(.05f);return value;}
+        if(freeSoftMaterials.capacity()<softMaterials.size()+1)freeSoftMaterials.reserve(std::max<std::size_t>(8,freeSoftMaterials.capacity()*2));
+        Owner<physx::PxDeformableVolumeMaterial> value(Require(physics->createDeformableVolumeMaterial(20000.f,.35f,.2f,.05f)));
+        auto* result=value.get();softMaterials.push_back(std::move(value));return result;
+    }
+    void returnSoftMaterial(physx::PxDeformableVolumeMaterial* value)noexcept{if(value)freeSoftMaterials.push_back(value);}
     physx::PxCudaContextManager* gpuContext(){
         std::lock_guard lock(cudaMutex);
         if(!cuda){
@@ -80,6 +95,12 @@ struct Context {
 inline physx::PxFilterFlags Filter(physx::PxFilterObjectAttributes a,physx::PxFilterData fa,
                                   physx::PxFilterObjectAttributes b,physx::PxFilterData fb,
                                   physx::PxPairFlags& flags,const void*,physx::PxU32) {
+    // An exceptional recovery pair supplies its own local contact constraints.
+    // The tag is unique to that pair; rigid/world contacts are unaffected.
+    if((fa.word3&0x80000000u)&&fa.word3==fb.word3&&
+       physx::PxGetFilterObjectType(a)==physx::PxFilterObjectType::eDEFORMABLE_VOLUME&&
+       physx::PxGetFilterObjectType(b)==physx::PxFilterObjectType::eDEFORMABLE_VOLUME)
+        return physx::PxFilterFlag::eSUPPRESS;
     // A family may exclude contacts against its static supports while retaining external contacts.
     if((fa.word0||fa.word1)&&fa.word0==fb.word0&&fa.word1==fb.word1&&(fa.word2||fb.word2))
         return physx::PxFilterFlag::eSUPPRESS;
@@ -97,15 +118,8 @@ struct WorldState {
     std::unique_ptr<CollisionLibrary> collisions=std::make_unique<CollisionLibrary>(*context->physics);
     std::unique_ptr<SoftMeshLibrary> softMeshes=std::make_unique<SoftMeshLibrary>(*context->physics);
     std::uint64_t revision=0;
-    std::vector<Owner<physx::PxDeformableVolumeMaterial>> softMaterials;
-    std::vector<physx::PxDeformableVolumeMaterial*> freeSoftMaterials;
-    physx::PxDeformableVolumeMaterial* acquireSoftMaterial(){
-        if(!freeSoftMaterials.empty()){auto* value=freeSoftMaterials.back();freeSoftMaterials.pop_back();value->setYoungsModulus(20000.f);value->setPoissons(.35f);value->setDynamicFriction(.2f);value->setElasticityDamping(.05f);return value;}
-        if(freeSoftMaterials.capacity()<softMaterials.size()+1)freeSoftMaterials.reserve(std::max<std::size_t>(8,freeSoftMaterials.capacity()*2));
-        Owner<physx::PxDeformableVolumeMaterial> value(Require(context->physics->createDeformableVolumeMaterial(20000.f,.35f,.2f,.05f)));
-        auto* result=value.get();softMaterials.push_back(std::move(value));return result;
-    }
-    void returnSoftMaterial(physx::PxDeformableVolumeMaterial* value)noexcept{if(value)freeSoftMaterials.push_back(value);}
+    physx::PxDeformableVolumeMaterial* acquireSoftMaterial(){return context->acquireSoftMaterial();}
+    void returnSoftMaterial(physx::PxDeformableVolumeMaterial* value)noexcept{context->returnSoftMaterial(value);}
     Owner<physx::PxDefaultCpuDispatcher> dispatcher{Require(physx::PxDefaultCpuDispatcherCreate(2))};
     Owner<physx::PxScene> scene;
     explicit WorldState(bool useGpu) {
@@ -114,7 +128,8 @@ struct WorldState {
         desc.cpuDispatcher=dispatcher.get();
         desc.filterShader=Filter;
         desc.flags|=physx::PxSceneFlag::eENABLE_CCD;
-        desc.solverType=physx::PxSolverType::eTGS;
+        // Match Opengl_Physx Scene: GPU scenes use the PGS solver.
+        desc.solverType=useGpu?physx::PxSolverType::ePGS:physx::PxSolverType::eTGS;
         if(useGpu) {
             // Keep CUDA modules/context alive across scene replacements. Each
             // world owns its PxScene; the shared foundation owns the GPU context.
@@ -143,6 +158,7 @@ public:
     }
     [[nodiscard]] physx::PxScene& GetScene() noexcept { return *state_->scene; }
     [[nodiscard]] physx::PxPhysics& GetPhysics() noexcept { return *state_->context->physics; }
+    std::uint64_t SimulationRevision()const noexcept{return state_->revision;}
     void ClearAccumulator() noexcept { accumulator_=0; }
     // Read after Update has completed; includes each shape's local pose.
     template<class Visitor> void ForEachCollisionShape(Visitor&& visitor) const {
@@ -181,16 +197,17 @@ public:
     static void ResetFrameTiming() noexcept { timing()={}; }
     [[nodiscard]] static double FrameMilliseconds() noexcept { return timing().milliseconds; }
     [[nodiscard]] static FrameTiming CurrentFrameTiming() noexcept { return timing(); }
-    void Update(float deltaTime,const std::function<void(float)>& beforeStep={},bool sourceSoftTiming=false) {
+    void Update(float deltaTime,const std::function<void(float)>& beforeStep={}) {
         ++timing().worlds;
         timing().gpuWorlds+=UsesGpu()?1u:0u;
         timing().rigid+=state_->scene->getNbActors(physx::PxActorTypeFlag::eRIGID_STATIC|physx::PxActorTypeFlag::eRIGID_DYNAMIC);
         if(!std::isfinite(deltaTime) || deltaTime<=0) return;
-        accumulator_+=std::min(static_cast<double>(deltaTime),sourceSoftTiming?step_:0.25);
-        unsigned steps=0;
+        // Match the source project's clock: admit at most one 60 Hz tick per
+        // draw frame, without additional soft-body substeps or catch-up bursts.
+        accumulator_+=std::min(static_cast<double>(deltaTime),step_);
         if(accumulator_<step_) return;
         const auto begin=std::chrono::steady_clock::now();
-        while(accumulator_>=step_ && steps<8) {
+        while(accumulator_>=step_) {
             if(beforeStep)beforeStep(static_cast<float>(step_));
             const auto submitBegin=std::chrono::steady_clock::now();
             state_->scene->simulate(static_cast<float>(step_));
@@ -201,13 +218,9 @@ public:
             const auto fetchEnd=std::chrono::steady_clock::now();
             timing().submit+=std::chrono::duration<double,std::milli>(fetchBegin-submitBegin).count();
             timing().fetch+=std::chrono::duration<double,std::milli>(fetchEnd-fetchBegin).count();
-            ++state_->revision;
-            ++timing().steps;
-            accumulator_-=step_; ++steps;
+            ++state_->revision;++timing().steps;accumulator_-=step_;
         }
         timing().milliseconds+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begin).count();
-        // Bound catch-up work after a breakpoint or a long frame.
-        if(accumulator_>=step_) accumulator_=std::fmod(accumulator_,step_);
     }
 private:
     friend class RigidBody;

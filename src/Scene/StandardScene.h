@@ -8,6 +8,8 @@
 #include "Editor/SceneObjectGizmos.h"
 #include "Editor/PrefabPlacement.h"
 #include "Physics/DebugTools/PhysicsLauncher.h"
+#include <fstream>
+#include "Physics/SoftBody/SoftContactRecovery.h"
 
 namespace engine {
 // 通用可运行场景：默认相机和灯光，场景内容及游戏逻辑由 Lua 创建。
@@ -96,6 +98,7 @@ public:
         return raycastModel(origin,direction,distance)!=nullptr;
     }
     void handleInput(const Input& input,bool mouseBlocked) override {
+        if(input.keyPressed(GLFW_KEY_F9))saveSoftDiagnostics("manual F9");
         script_.setInput(input,mouseBlocked,ImGui::GetCurrentContext()&&ImGui::GetIO().WantCaptureKeyboard);
         const auto* payload=ImGui::GetCurrentContext()?ImGui::GetDragDropPayload():nullptr;
         const bool placing=payload&&payload->IsDataType("ENGINE_PREFAB");
@@ -112,11 +115,14 @@ public:
             for(const auto& object:objects_)if(object->softBody)object->softBody->StopDrag();
             physics_->ClearAccumulator();physicsPaused_=paused();
         }
-        const bool hasSoft=physics_->GetScene().getNbDeformableVolumes()!=0;
         physics_->Update(paused()?0.f:dt,[this](float step){
             for(const auto& object:objects_)if(object->softBody&&object->softBody->IsDragging())object->softBody->UpdateDrag(step);
-        },hasSoft);
+        });
         for(const auto& object:objects_)if(object->softBody)object->softBody->PrepareFrame();
+        if(!paused()&&softContactRecovery_.due(*physics_)){
+            std::vector<SoftBody*> softBodies;for(const auto& object:objects_)if(object->softBody)softBodies.push_back(object->softBody.get());
+            softContactRecovery_.update(*physics_,softBodies);
+        }
         placement_.update(*physics_);
         std::vector<Object::Id> invalid;
         for(const auto& object:objects_)if(object->body){
@@ -125,6 +131,9 @@ public:
         }
         for(const auto& object:objects_)if(object->softBody){
             const auto p=object->softBody->GetPosition();
+            const auto bounds=object->softBody->GetBounds();
+            const auto extent=glm::length(bounds.second-bounds.first);
+            if(!softFailureSaved_&&(!std::isfinite(extent)||extent>6.f*object->softBody->GetScale()))saveSoftDiagnostics("extreme soft-body bounds");
             if(!std::isfinite(p.x)||!std::isfinite(p.y)||!std::isfinite(p.z)||p.y < -30||glm::dot(p,p)>10000)invalid.push_back(object->id());
         }
         for(auto id:invalid)destroyObject(id);
@@ -134,6 +143,44 @@ public:
     }
     void selectObject(Object* object) noexcept override {
         interaction_.clear();Scene::selectObject(object);
+    }
+    void saveSoftDiagnostics(std::string_view reason) noexcept {
+        softFailureSaved_=true;
+        try {
+            using Json=nlohmann::json;Json report{{"reason",reason},{"scene",scriptPath_.string()},{"time",glfwGetTime()}};
+            // Capture the previous rendered GPU buffer before any individual refresh.
+            report["render"]=renderer_.softDiagnostics();report["bodies"]=Json::array();
+            const auto pack=[](const auto& points){Json data=Json::array();for(auto v:points)data.push_back({v.x,v.y,v.z,v.w});return data;};
+            for(const auto& object:objects_)if(object->softBody){
+                auto& body=*object->softBody;auto state=body.capture();const auto bounds=body.GetBounds();
+                Json item{{"id",object->id()},{"body",reinterpret_cast<std::uintptr_t>(&body)},{"model",int(body.GetModelType())},{"scale",body.GetScale()},{"mass",body.GetMass()},
+                    {"bounds",{{bounds.first.x,bounds.first.y,bounds.first.z},{bounds.second.x,bounds.second.y,bounds.second.z}}},
+                    {"simulation",pack(state.simulation)},{"velocity",pack(state.velocity)},{"collision",pack(state.collision)},{"rest",pack(state.rest)},
+                    {"surfaceIndices",body.GetIndices()},{"youngsModulus",body.GetPhysicalMaterial().getYoungsModulus()},{"dragging",body.IsDragging()},{"sleeping",body.GetActor().isSleeping()},
+                    {"bodyFlags",int(static_cast<physx::PxU8>(body.GetActor().getDeformableBodyFlags()))}};
+                auto* mesh=body.GetActor().getSimulationMesh();item["simulationRest"]=Json::array();for(physx::PxU32 i=0;i<mesh->getNbVertices();++i){auto v=mesh->getVertices()[i];item["simulationRest"].push_back({v.x,v.y,v.z});}
+                item["tetrahedra"]=Json::array();const auto* raw=mesh->getTetrahedrons();const bool shortIds=mesh->getTetrahedronMeshFlags().isSet(physx::PxTetrahedronMeshFlag::e16_BIT_INDICES);
+                for(physx::PxU32 i=0;i<mesh->getNbTetrahedrons()*4;++i)item["tetrahedra"].push_back(shortIds?physx::PxU32(static_cast<const physx::PxU16*>(raw)[i]):static_cast<const physx::PxU32*>(raw)[i]);
+                report["bodies"].push_back(std::move(item));
+            }
+            const auto file=std::filesystem::temp_directory_path()/("3DGameEngine-SoftFailure-"+std::to_string(GetCurrentProcessId())+".json");
+            std::ofstream output(file);output<<report.dump(2);if(!output)throw std::runtime_error("Cannot save soft-body diagnostic.");
+            std::cerr<<"Soft-body diagnostic saved: "<<file.string()<<'\n';
+        }catch(const std::exception& e){std::cerr<<"Soft-body diagnostic failed: "<<e.what()<<'\n';}
+    }
+    bool canLaunchSoftBody(ModelType type,glm::vec3 position,float scale) override {
+        // Match SoftMeshLibrary's collision surface, including the thin box
+        // used for a plane. This conservative volume query never downloads FEM vertices.
+        auto data=ModelBuilder::Create(type==ModelType::Plane?ModelType::Box:type,20,10);
+        glm::vec3 low(std::numeric_limits<float>::max()),high=-low;
+        for(const auto& vertex:data.vertices){auto p=vertex.position;if(type==ModelType::Plane)p.y=p.y*.12f-.06f;p=position+p*scale;low=glm::min(low,p);high=glm::max(high,p);}
+        constexpr float margin=.025f;low-=margin;high+=margin;
+        const auto center=(low+high)*.5f,half=(high-low)*.5f;
+        physx::PxOverlapBuffer hit;physx::PxQueryFilterData filter(physx::PxQueryFlag::eSTATIC|physx::PxQueryFlag::eDYNAMIC|physx::PxQueryFlag::eANY_HIT);
+        if(physics_->GetScene().overlap(physx::PxBoxGeometry(half.x,half.y,half.z),physx::PxTransform({center.x,center.y,center.z}),hit,filter))return false;
+        // FEM actors do not expose scene-query shapes; use their current GPU bounds.
+        for(const auto& object:objects_)if(object->softBody){object->softBody->PrepareFrame();const auto bounds=object->softBody->GetBounds();if(glm::all(glm::lessThan(low,bounds.second))&&glm::all(glm::greaterThan(high,bounds.first)))return false;}
+        return true;
     }
     Object* spawnSoftBody(ModelType type,glm::vec3 position,glm::vec3 velocity,float scale,float mass) override {
         auto object=std::make_unique<Object>(std::string("Soft ")+Object::ModelName(type));
@@ -173,7 +220,7 @@ public:
     void restoreEditorDefaults(std::pair<Object::Id,Object::Id> ids) noexcept override {defaultCamera_=ids.first;defaultLight_=ids.second;}
     bool loadScript(const std::filesystem::path& path) override {
         if(!path.empty())scriptPath_=path;
-        clearContents();ensureDefaults();renderer_.resetRayTracingScene();
+        clearContents();softFailureSaved_=false;ensureDefaults();renderer_.resetRayTracingScene();
         return scriptPath_.empty()||script_.load(scriptPath_);
     }
     void stopScript() noexcept override { script_.stop(); }
@@ -188,6 +235,8 @@ public:
     std::string rayTracingStatus()const override{return renderer_.rayTracingStatus();}
     Shader& shader() noexcept { return renderer_.shader(); }
 private:
+    SoftContactRecovery softContactRecovery_;
+    bool softFailureSaved_=false;
     SceneRenderer renderer_;
     std::unique_ptr<PhysicsWorld> physics_;
     SceneInteraction interaction_;
@@ -209,6 +258,7 @@ private:
         }
     }
     void clearContents() {
+        softContactRecovery_.clear();
         onExit();
         // 只保留两个默认对象；脚本额外创建的相机和灯光也随内容一起清理。
         std::erase_if(objects_,[this](const auto& object){

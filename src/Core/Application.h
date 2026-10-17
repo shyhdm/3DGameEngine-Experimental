@@ -31,7 +31,7 @@ class Application final {
 public:
     explicit Application(const WindowConfig& config = {}) : window_(config),input_(window_),imgui_(window_) {}
 
-    ~Application() { window_.makeCurrent(); scenes_.clear(); }
+    ~Application() { window_.makeCurrent(); ObjectPanels::releaseSoftScaleEdits();scenes_.clear(); }
 
     using FrameCallback = std::function<void(float, int, int)>;
     int run(const FrameCallback& render = {}) {
@@ -54,6 +54,7 @@ public:
             const auto [width, height] = window_.framebufferSize();
             if (window_.minimized() || width <= 0 || height <= 0) {
                 releaseActiveCamera();
+                ObjectPanels::releaseSoftScaleEdits();
                 window_.waitEvents();
                 previousTime=glfwGetTime();
                 debuger_.Reset();
@@ -64,6 +65,7 @@ public:
             drawCalls_.beginFrame();
             // Framebuffer pixels (rather than window coordinates) handle DPI and resizing.
             PhysicsWorld::ResetFrameTiming();
+            SoftGpuBuffer::resetFrameTiming();
             glViewport(0, 0, width, height);
             glClearColor(color_.red, color_.green, color_.blue, color_.alpha);
             glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
@@ -74,6 +76,7 @@ public:
             const auto editorBegin=std::chrono::steady_clock::now();
             auto sceneBegin=editorBegin,sceneEnd=editorBegin;
             imgui_.beginFrame();
+            ObjectPanels::beginSoftScaleFrame();
             try {
                 if(ImGui::IsKeyPressed(ImGuiKey_F1,false)) showDebug_=!showDebug_;
                 if(showDebug_) {
@@ -83,6 +86,7 @@ public:
                 }
                 if(showDebug_ && profilerOpen_) profilerPanel_.draw(profilerOpen_,profiler_,debuger_.fps());
                 if(showDebug_&&drawCallsOpen_)drawCallsPanel_.draw(drawCallsOpen_,drawCalls_);
+                ObjectPanels::endSoftScaleFrame(input_.focused()?scenes_.current():nullptr);
                 sceneBegin=std::chrono::steady_clock::now();
                 if (!showDebug_ && scenes_.current()) scenes_.current()->cancelPrefabPreview();
                 if (!scenes_.current()) releaseActiveCamera();
@@ -108,7 +112,7 @@ public:
                     draw->AddCircleFilled(center,2.f*dpi,IM_COL32(255,255,255,110),16);
                 }
                 imgui_.render();
-            } catch (...) { drawCalls_.cancelFrame();imgui_.cancelFrame(); releaseActiveCamera(); throw; }
+            } catch (...) { ObjectPanels::releaseSoftScaleEdits();drawCalls_.cancelFrame();imgui_.cancelFrame(); releaseActiveCamera(); throw; }
             drawCalls_.endFrame();
             const auto presentBegin=std::chrono::steady_clock::now();
             window_.swapBuffers();
@@ -124,10 +128,16 @@ public:
             if(auto* scene=scenes_.current();showDebug_&&debugPanel_.showDebugInfo()&&debugPanel_.renderSettings().rayTracing){
                 const auto samples=scene->rayTracingDebugSamples();if(!samples.empty())rayCpuMs=samples.back();
             }
-            debuger_.Record(scenes_.currentName(),physics.rigid,width,height,
-                {{frameMs,milliseconds(presentBegin-frameBegin),scenes_.updateMilliseconds(),scenes_.drawMilliseconds(),
-                    milliseconds(frameEnd-presentBegin),physics.milliseconds,physics.submit,physics.fetch},physics.steps,rayCpuMs},scenes_.currentIndex(),scenes_.renderGpuMilliseconds(),
-                    physics.worlds>0 && physics.gpuWorlds==physics.worlds);
+            const auto softTiming=SoftGpuBuffer::frameTiming();
+            const auto soft=scenes_.current()?scenes_.current()->softStatistics():Scene::SoftStatistics{};
+            Debuger::Sample sample;
+            sample.ms={frameMs,milliseconds(presentBegin-frameBegin),scenes_.updateMilliseconds(),scenes_.drawMilliseconds(),
+                milliseconds(frameEnd-presentBegin),physics.milliseconds,physics.submit,physics.fetch,0,
+                softTiming.uploadMs,softTiming.syncMs,0,0};
+            sample.steps=physics.steps;sample.rayCpuMs=rayCpuMs;
+            sample.softBodies=soft.bodies;sample.softTetrahedra=soft.tetrahedra;
+            debuger_.Record(scenes_.currentName(),physics.rigid,width,height,sample,scenes_.currentIndex(),scenes_.renderGpuMilliseconds(),
+                physics.worlds>0 && physics.gpuWorlds==physics.worlds);
             if(showDebug_ && profilerOpen_) {
                 const double update=scenes_.updateMilliseconds()/1000.0;
                 const double draw=scenes_.drawMilliseconds()/1000.0;

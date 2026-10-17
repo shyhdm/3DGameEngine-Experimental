@@ -7,6 +7,7 @@
 #include <map>
 #include <set>
 #include <tuple>
+#include <nlohmann/json.hpp>
 
 namespace engine {
 struct SceneMeshDraw {
@@ -30,6 +31,26 @@ public:
     // Prepare the scene's full soft vertex storage once before any render pass.
     // Each pass keeps its own index subsets and order/visibility decisions.
     void prepareSoftBodies(std::span<const Object* const> objects){prepareSharedSoft(objects);}
+    nlohmann::json softDiagnostics()const {
+        using Json=nlohmann::json;Json result;result["revision"]=sharedRevision_;result["sources"]=Json::array();
+        std::size_t count=0;
+        for(const auto& source:sharedSources_){result["sources"].push_back({{"body",reinterpret_cast<std::uintptr_t>(source.body)},{"offset",count},{"vertices",source.vertices}});count+=source.vertices;}
+        result["views"]=Json::array();
+        for(const auto& [ids,cache]:soft_)if(cache.mesh)result["views"].push_back({{"objects",ids},{"positionInput",cache.mesh->positionInputState()}});
+        if(!sharedMesh_)return result;
+        result["expectedPositionBuffer"]=sharedMesh_->gpuPositions();result["positionInput"]=sharedMesh_->positionInputState();
+        using Read=void(APIENTRY*)(GLenum,std::ptrdiff_t,std::ptrdiff_t,void*);
+        const auto read=reinterpret_cast<Read>(glfwGetProcAddress("glGetBufferSubData"));
+        if(read&&count){
+            GLint previous=0;glGetIntegerv(0x8F36,&previous);gl::BindBuffer(0x8F36,sharedMesh_->gpuPositions());
+            struct Restore{GLint buffer;~Restore(){gl::BindBuffer(0x8F36,buffer);}} restore{previous};
+            std::vector<physx::PxVec4> points(count);read(0x8F36,0,static_cast<std::ptrdiff_t>(points.size()*sizeof(points[0])),points.data());
+            result["positions"]=Json::array();for(auto v:points)result["positions"].push_back({v.x,v.y,v.z,v.w});
+            result["indices"]=Json::array();for(auto index:sharedMesh_->indices())result["indices"].push_back(index);
+        }
+        return result;
+    }
+
     template<class Submit>
     void draw(Graphics& graphics,std::span<const SceneMeshDraw> draws,bool shadow,Submit&& submit,bool rayInputs=false) {
         draws=mergeSoft(draws,shadow,rayInputs);
@@ -124,6 +145,7 @@ private:
         return found==preparedMaterials_.end()?0:found->second.revision;
     }
     void prepareSharedSoft(std::span<const Object* const> objects){
+        SoftGpuBuffer::SyncScope sync;
         ++preparedFrame_;
         auto& sources=sourceScratch_;sources.clear();sources.reserve(objects.size());
         for(const auto* object:objects)if(object->softBody&&object->meshRenderer){
@@ -243,6 +265,7 @@ private:
         if(rayInputs)return draws; // Per-object motion/material IDs remain distinct.
         // Rigid-only passes do not need soft plan validation or a draw-list copy.
         if(std::none_of(draws.begin(),draws.end(),[](const auto& draw){return draw.object->softBody&&draw.canInstance;}))return draws;
+        SoftGpuBuffer::SyncScope sync;
         const auto& plan=softPlan(draws,shadow);
         softDraws_.clear();softDraws_.reserve(draws.size());std::vector<SoftGpuBuffer::Update> updates;
         for(std::size_t i=0;i<draws.size();++i){

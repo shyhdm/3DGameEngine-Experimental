@@ -4,6 +4,7 @@
 #include <cudamanager/PxCudaContextManager.h>
 #include <array>
 #include <span>
+#include <chrono>
 
 namespace engine {
 // Port of Opengl_Physx's CUDA/OpenGL position and adjacency buffers. No host
@@ -16,6 +17,20 @@ public:
     static std::uint64_t liveBuffers(){return live_;}
     static Counters counters(){return counters_;}
     static void resetCounters(){counters_={};}
+    struct FrameTiming {double uploadMs=0,syncMs=0;};
+    static void resetFrameTiming() noexcept {frameTiming_={};}
+    static FrameTiming frameTiming() noexcept {return frameTiming_;}
+    // CPU wall time only. Nested batch/individual paths must not count twice.
+    class SyncScope final {
+    public:
+        explicit SyncScope(bool active=true) noexcept :active_(active) {
+            if(active_){outer_=syncDepth_++==0;if(outer_)start_=std::chrono::steady_clock::now();}
+        }
+        ~SyncScope(){if(active_){--syncDepth_;if(outer_)frameTiming_.syncMs+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start_).count();}}
+        SyncScope(const SyncScope&)=delete;SyncScope& operator=(const SyncScope&)=delete;
+    private:
+        bool active_=false,outer_=false;std::chrono::steady_clock::time_point start_{};
+    };
     SoftGpuBuffer(physx::PxCudaContextManager& cuda,Mesh& mesh,std::span<const Vertex> vertices,std::span<const std::uint32_t> indices)
         :cuda_(cuda),bytes_(vertices.size()*sizeof(physx::PxVec4)) {
         try {
@@ -37,7 +52,7 @@ public:
     ~SoftGpuBuffer(){release();}
     SoftGpuBuffer(const SoftGpuBuffer&)=delete;SoftGpuBuffer& operator=(const SoftGpuBuffer&)=delete;
     static void UpdateBatch(std::span<const Update> updates){
-        if(updates.empty())return;auto& first=*updates.front().buffer;
+        if(updates.empty())return;SyncScope sync;UploadScope upload;auto& first=*updates.front().buffer;
         physx::PxScopedCudaLock lock(first.cuda_);
         std::array<void*,32> inlineResources;std::vector<void*> overflow;
         if(updates.size()>inlineResources.size())overflow.resize(updates.size());
@@ -56,6 +71,12 @@ public:
         check(first.unmap_(count,resources.data(),nullptr),"Cannot release soft-body graphics buffers.");
     }
 private:
+    inline static FrameTiming frameTiming_{0,0};
+    inline static unsigned syncDepth_=0;
+    struct UploadScope {
+        std::chrono::steady_clock::time_point start=std::chrono::steady_clock::now();
+        ~UploadScope(){frameTiming_.uploadMs+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();}
+    };
     using Register=int(WINAPI*)(void**,unsigned,unsigned);using Unregister=int(WINAPI*)(void*);
     using Map=int(WINAPI*)(unsigned,void**,CUstream);using Pointer=int(WINAPI*)(CUdeviceptr*,std::size_t*,void*);
     physx::PxCudaContextManager& cuda_;std::size_t bytes_;

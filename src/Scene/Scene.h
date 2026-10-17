@@ -100,6 +100,12 @@ public:
         return addObject(std::move(value));
     }
     const auto& objects() const noexcept { return objects_; }
+    struct SoftStatistics {std::size_t bodies=0,tetrahedra=0;};
+    SoftStatistics softStatistics() const noexcept {
+        SoftStatistics result;
+        for(const auto& object:objects_)if(object->softBody){++result.bodies;result.tetrahedra+=object->softBody->GetSimulationTetrahedronCount();}
+        return result;
+    }
     virtual void configurePhysics(PhysicsSettings&) {}
     virtual void handleInput(const Input&,bool /*mouseBlocked*/) {}
     [[nodiscard]] virtual std::size_t objectCount() const noexcept { return objects_.size(); }
@@ -186,6 +192,7 @@ public:
         }
         return nullptr;
     }
+    virtual bool canLaunchSoftBody(ModelType,glm::vec3,float) { return true; }
     virtual Object* spawnSoftBody(ModelType,glm::vec3,glm::vec3,float,float) { return nullptr; }
     virtual Object* spawnPrefab(std::string_view,glm::vec3,float,bool=true) { return nullptr; }
     void detachObject(Object& object) {

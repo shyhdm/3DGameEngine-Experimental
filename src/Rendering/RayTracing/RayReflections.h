@@ -1,5 +1,6 @@
 #pragma once
 #include "Rendering/Mesh.h"
+#include "Rendering/RayTracing/RaySoftGeometry.h"
 #include "Rendering/RayTracing/RayProbeUpdates.h"
 #include "Rendering/RayTracing/RayTextureBudget.h"
 #include "Rendering/RayTracing/RayTextureImage.h"
@@ -109,7 +110,7 @@ public:
     }
     // Scene activation is a bounded retry point. Keep healthy pipelines warm.
     void resetScene() {
-        glFinish();
+        glFinish();softGeometry_.clear();
 #if defined(ENGINE_VULKAN_RT)
         if(hardware_)hardware_->ResetScene();
 #endif
@@ -233,12 +234,19 @@ public:
             std::vector<HardwareRayTracing::SkinEntry> skins;
             for(const auto& [key,g]:geometry_){const auto* mesh=reinterpret_cast<const Mesh*>(key.first);if(!mesh->jointPalette().empty())skins.push_back({g.root,g.revision,mesh->poseRevision(),mesh->vertices(),mesh->indices(),g.triangleOrder,mesh->jointPalette()});}
             hardware_->SetSkinning(skins);
+            std::vector<HardwareRayTracing::SoftEntry> soft;
+            for(const auto& [key,g]:geometry_)if(g.gpuSoft){const auto* mesh=reinterpret_cast<const Mesh*>(key.first);soft.push_back({g.root,g.revision,mesh->geometryRevision(),mesh->gpuPositions(),uint32_t(mesh->vertexCount()),mesh->indices(),g.triangleOrder});}
+            hardware_->SetSoftBodies(soft);
+            hardware_->SetEmitterSampling(neeGiActive_&&gpuEmitters_,texels_[1].z,texels_[1].w);
             image=hardware_->Inputs(width,height,softShadows_,next.radianceCascades,next.cascadeCount,next.bounces>=2,traceTransmission);
         }catch(const std::exception& e){if(dynamic_cast<const HardwareRayTracing::DeviceLostError*>(&e)){hardwareError_=e.what();hardware_.reset();hardwareSelected_=false;ready_=false;reflectionAllocated_=false;image_=0;throw;}std::cerr<<"Ray query fallback: "<<e.what()<<'\n';hardwareError_=e.what();hardware_.reset();hardwareSelected_=false;reflectionAllocated_=false;image_=0;pruneMaterialCache(entries);updateLights(lights,environmentStrength,angularDiameter);update(entries);if(neeGiActive_)updateLightSampling();uploadTextures();texturesDirty_=false;}
 #endif
         materialUpdates_.clear();materialDirty_=false;
-        environmentDirty_=samplingEnvironmentDirty_=samplingTableDirty_=false;geometryDirty_=false;diagnostics_.prepared(prepareBegin);
-        if(!image){updateSoftwareInstances();if(!softwareImage_)glGenTextures(1,&softwareImage_);image=softwareImage_;gl::ActiveTexture(gl::Texture0+31);glBindTexture(0x8C1A,image);
+        environmentDirty_=samplingEnvironmentDirty_=samplingTableDirty_=false;if(geometryDirty_)++softUploadEpoch_;geometryDirty_=false;diagnostics_.prepared(prepareBegin);
+        if(!image){updateSoftwareInstances();
+            std::vector<int> softRoots;for(const auto& [key,g]:geometry_)if(g.gpuSoft){softRoots.push_back(g.root);const auto* mesh=reinterpret_cast<const Mesh*>(key.first);softGeometry_.update(path_,g.root,*mesh,g.triangleOrder,g.nodes,ranges_.at(g.root).first,buffers_[1],buffers_[0],softUploadEpoch_);}softGeometry_.retain(softRoots);
+            if(neeGiActive_&&gpuEmitters_)softGeometry_.emitters(path_,texels_[1].z,texels_[1].w,buffers_[1],buffers_[2],buffers_[4]);
+            if(!softwareImage_)glGenTextures(1,&softwareImage_);image=softwareImage_;gl::ActiveTexture(gl::Texture0+31);glBindTexture(0x8C1A,image);
             if(width!=width_||height!=height_||!softwareAllocated_||softwareLayers_!=(softShadows_?15:13)){softwareLayers_=softShadows_?15:13;gl::TexImage3D(0x8C1A,0,0x8814,width,height,softwareLayers_,0,GL_RGBA,GL_FLOAT,nullptr);softwareAllocated_=true;}
             glTexParameteri(0x8C1A,GL_TEXTURE_MIN_FILTER,GL_NEAREST);glTexParameteri(0x8C1A,GL_TEXTURE_MAG_FILTER,GL_NEAREST);}
         image_=image;gl::BindFramebuffer(gl::Framebuffer,framebuffer_);
@@ -486,7 +494,7 @@ private:
     struct Bounds{glm::vec3 low{FLT_MAX},high{-FLT_MAX};void add(glm::vec3 p){low=glm::min(low,p);high=glm::max(high,p);}void add(const Bounds& b){add(b.low);add(b.high);}};
     struct InstanceCache {glm::mat4 matrix{1};glm::vec2 classic{0};int root=-1;Bounds local,world;};
     using Triangle=std::array<glm::vec4,16>;
-    struct Geometry{std::uint64_t revision=0,pose=0;glm::vec3 color{0};float metal=-1,rough=-1;MaterialSettings material;std::vector<Triangle> triangles;std::vector<glm::vec4> nodes,packed;std::vector<uint32_t> emissiveTriangles,triangleOrder;Bounds bounds;std::vector<Bounds> boneBounds;bool gpuPose=false;uint64_t cpuPose=UINT64_MAX;int root=0;};
+    struct Geometry{std::uint64_t revision=0,pose=0;glm::vec3 color{0};float metal=-1,rough=-1;MaterialSettings material;std::vector<Triangle> triangles;std::vector<glm::vec4> nodes,packed;std::vector<uint32_t> emissiveTriangles,triangleOrder;Bounds bounds;std::vector<Bounds> boneBounds;bool gpuPose=false,gpuSoft=false;uint64_t cpuPose=UINT64_MAX;int root=0;};
     // CNI Eq. 8. Compute once at geometry creation; weld position/normal
     // pairs across OBJ/UV duplicates while preserving intentional hard edges.
     static bool basicRayMaterial(const MaterialSettings& material){
@@ -614,7 +622,17 @@ private:
             const auto identity=std::pair{e.mesh,e.settings};
             if(auto checked=verifiedGeometry.find(key);checked!=verifiedGeometry.end()&&checked->second==identity)continue;
             verifiedGeometry.insert_or_assign(key,identity);auto& g=geometry_[key];
-            if(g.revision==e.mesh->geometryRevision()&&g.pose==e.mesh->poseRevision()&&(!g.gpuPose
+            const bool gpuSoft=e.mesh->gpuDeformed()&&(hardwareSelected_||GpuCompute::supported());
+            const auto geometryRevision=gpuSoft?e.mesh->gpuTopologyRevision():e.mesh->geometryRevision();
+            if(gpuSoft&&g.gpuSoft&&g.revision==geometryRevision&&!g.nodes.empty()){
+                const bool moved=g.pose!=e.mesh->geometryRevision();g.pose=e.mesh->geometryRevision();
+                const auto [low,high]=e.mesh->worldBounds(glm::mat4(1));g.bounds.low=low;g.bounds.high=high;
+                g.gpuPose=true;g.material=m;g.emissiveTriangles.clear();
+                if(glm::dot(linear(m.emissiveColor)*m.emissiveStrength,glm::vec3(.2126f,.7152f,.0722f))>0)for(uint32_t t=0;t<g.packed.size()/16;++t)g.emissiveTriangles.push_back(t);
+                gpuPoseChanged_|=moved;continue;
+            }
+            if(g.gpuSoft!=gpuSoft)g.revision=0; // Backend/emission changes need fresh CPU or GPU geometry.
+            if(g.revision==geometryRevision&&g.pose==e.mesh->poseRevision()&&(!g.gpuPose
 #if defined(ENGINE_VULKAN_RT)
                 ||hardwareSelected_
 #endif
@@ -632,7 +650,7 @@ private:
                 continue;
             }
 #if defined(ENGINE_VULKAN_RT)
-            if(hardwareSelected_&&hardware_&&g.revision==e.mesh->geometryRevision()&&!g.nodes.empty()&&!e.mesh->jointPalette().empty()){
+            if(hardwareSelected_&&hardware_&&g.revision==geometryRevision&&!g.nodes.empty()&&!e.mesh->jointPalette().empty()){
                 const auto palette=e.mesh->jointPalette();
                 if(g.boneBounds.size()!=palette.size()){
                     g.boneBounds.assign(palette.size(),Bounds{});
@@ -645,7 +663,7 @@ private:
                 continue;
             }
 #endif
-            if(g.revision==e.mesh->geometryRevision()&&!g.nodes.empty()){
+            if(g.revision==geometryRevision&&!g.nodes.empty()){
                 // Skin deformation preserves triangle order and BVH topology.
                 // Refit positions/normals and leaf bounds instead of sorting again.
                 refitCpuPose(g,*e.mesh);
@@ -654,8 +672,8 @@ private:
                 dirty=true;changedRoots_.push_back(g.root);continue;
             }
             const auto previousNodes=g.nodes.size(),previousPacked=g.packed.size();
-            dirty=true;layoutDirty|=g.revision==0;changedRoots_.push_back(g.root);g.revision=e.mesh->geometryRevision();g.pose=e.mesh->poseRevision();g.color=e.color;g.metal=e.metallic;g.rough=e.roughness;g.material=m;g.gpuPose=false;g.cpuPose=UINT64_MAX;g.boneBounds.clear();g.bounds={};g.triangles.clear();
-            auto vertices=e.mesh->vertices();auto indices=e.mesh->indices();auto palette=e.mesh->jointPalette();std::vector<Vertex> posed(vertices.begin(),vertices.end());
+            dirty=true;layoutDirty|=g.revision==0;changedRoots_.push_back(g.root);g.revision=geometryRevision;g.pose=e.mesh->poseRevision();g.color=e.color;g.metal=e.metallic;g.rough=e.roughness;g.material=m;g.gpuPose=false;g.gpuSoft=gpuSoft;g.cpuPose=UINT64_MAX;g.boneBounds.clear();g.bounds={};g.triangles.clear();
+            auto vertices=gpuSoft?e.mesh->topologyVertices():e.mesh->vertices();auto indices=e.mesh->indices();auto palette=e.mesh->jointPalette();std::vector<Vertex> posed(vertices.begin(),vertices.end());
             bool cpuSkin=true;
 #if defined(ENGINE_VULKAN_RT)
             cpuSkin=!hardwareSelected_;
@@ -687,6 +705,7 @@ private:
                 g.bounds={};for(std::size_t b=0;b<palette.size();++b){const auto& box=g.boneBounds[b];if(box.low.x>box.high.x)continue;for(int c=0;c<8;++c)g.bounds.add(glm::vec3(palette[b]*glm::vec4(c&1?box.high.x:box.low.x,c&2?box.high.y:box.low.y,c&4?box.high.z:box.low.z,1)));}gpuPoseChanged_=true;g.gpuPose=true;
             }
 #endif
+            if(gpuSoft){const auto [low,high]=e.mesh->worldBounds(glm::mat4(1));g.bounds.low=low;g.bounds.high=high;g.pose=e.mesh->geometryRevision();g.gpuPose=true;gpuPoseChanged_=true;}
             layoutDirty|=previousNodes!=g.nodes.size()||previousPacked!=g.packed.size();
             std::vector<Triangle>().swap(g.triangles);
 
@@ -834,7 +853,9 @@ private:
     bool neeGiActive_=false;
     std::size_t samplingOffset_=0,samplingCapacity_=0;bool samplingTableDirty_=false;
     std::vector<glm::vec4> samplingEmitterInstances_;
+    bool gpuEmitters_=false;RaySoftGeometry softGeometry_;uint64_t softUploadEpoch_=0;
     void updateLightSampling(){
+        gpuEmitters_=std::any_of(geometry_.begin(),geometry_.end(),[](const auto& item){return item.second.gpuSoft&&!item.second.emissiveTriangles.empty();});
         // A moving non-emitter changes visibility, not the source distribution.
         bool emittersChanged=false;
         if(sceneChanged_||geometryDirty_||gpuPoseChanged_||!samplingOffset_){
@@ -850,7 +871,7 @@ private:
             double sum=0;float previous=0;for(int i=0;i<1536;++i){sum+=weights[i];float cdf=i==1535?1.f:float(sum/total);texels_[samplingOffset_+i]=glm::floatBitsToUint(glm::vec4(cdf,cdf-previous,0,0));previous=cdf;}
             environmentSamplingAverage_=float(total/(64*4*3.141592653589793));samplingEnvironmentDirty_=true;
         }
-        if(emittersChanged||geometryDirty_||gpuPoseChanged_||materialDirty_||texturesDirty_||!samplingOffset_){
+        if(emittersChanged||geometryDirty_||(gpuPoseChanged_&&!gpuEmitters_)||materialDirty_||texturesDirty_||!samplingOffset_){
             std::vector<glm::vec4> payload(1537,glm::vec4(0));
             const int environment=int(texels_[0].z);int envSize=int(texels_[environment].x),envBase=environment+1;
             while(envSize>16){envBase+=envSize*envSize*6;envSize/=2;}
@@ -874,6 +895,9 @@ private:
                     const uint32_t j=range.first+localTriangle;
                     const int m=int(triangles_[j*16+9].w);const auto emission=glm::uintBitsToFloat(texels_[m+11]);
                     double power=std::max(double(glm::dot(glm::vec3(emission),glm::vec3(.2126f,.7152f,.0722f))),0.);if(!std::isfinite(power)||power<=0)continue;
+                    // GPU weights are rebuilt from the current triangles after deformation.
+                    // Keep zero-area rows too: a collapsed emitter may expand next frame.
+                    if(gpuEmitters_){emitterSum+=1;emitterWeights.push_back(1);payload.emplace_back(float(j),float(i),0,0);continue;}
                     const auto point=[&](int corner){glm::vec3 position(triangles_[j*16+corner]);
                         if(geometry->second.gpuPose){const auto* mesh=reinterpret_cast<const Mesh*>(geometry->first.first);const auto source=std::size_t(geometry->second.triangleOrder[localTriangle])*3+corner;const auto indices=mesh->indices();const auto& vertex=mesh->vertices()[indices.empty()?source:indices[source]];glm::mat4 skin(0);const auto palette=mesh->jointPalette();for(int k=0;k<4;++k)if(vertex.weights[k]>0&&std::size_t(vertex.joints[k])<palette.size())skin+=palette[std::size_t(vertex.joints[k])]*vertex.weights[k];position=glm::vec3(skin*glm::vec4(vertex.position,1));}
                         return glm::vec3(model*glm::vec4(position,1));};

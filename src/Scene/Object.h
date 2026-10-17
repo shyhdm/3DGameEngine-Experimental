@@ -43,7 +43,7 @@ public:
             const auto p=body->GetProperties();
             value.position=p.position;value.rotationDegrees=p.rotationDegrees;value.scale=p.scale;
         } else if(softBody) {
-            value.position=softBody->GetPosition();value.rotationDegrees=softBody->GetRotation();value.scale=glm::vec3(softBody->GetScale());
+            value.position=softBody->GetPosition();value.rotationDegrees=softBody->GetRotation();value.scale=softBody->GetScaleXYZ();
         } else if(camera) {
             value.position=camera->position;value.rotationDegrees={camera->pitch,-camera->yaw-90.f,0};
         } else if(light) value.rotationDegrees={-light->elevation,light->azimuth,0};

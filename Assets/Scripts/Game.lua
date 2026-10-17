@@ -9,5 +9,6 @@ return {
         {name = "GlassTest", script = "Scene/GlassTest.lua"},
         {name = "Castle", script = "Scene/GlobalIllumination.lua"},
         {name = "RayTracingTest", script = "Scene/RayTracing.lua"},
+        {name = "SoftPenetrationTest", script = "Scene/SoftPenetrationTest.lua"},
     },
 }

@@ -1,6 +1,7 @@
 #pragma once
 #include "Physics/PhysicsWorld/PhysicsWorld.h"
 #include "Physics/SoftBody/SoftGpuBuffer.h"
+#include "Physics/SoftBody/SoftTransform.h"
 #include <cudamanager/PxCudaContext.h>
 #include <extensions/PxCudaHelpersExt.h>
 #include <extensions/PxDeformableVolumeExt.h>
@@ -8,15 +9,17 @@
 #include <extensions/PxD6Joint.h>
 #include <array>
 #include <map>
+#include <limits>
 #include <glm/gtc/quaternion.hpp>
 
 namespace engine {
 // PhysX GPU volume simulation, with a shared engine mesh for all render passes.
 class SoftBody final {
 public:
+    struct CenterAnchor {physx::PxU32 tetrahedron;physx::PxVec4 target;};
     struct Snapshot {
         std::vector<physx::PxVec4> simulation,velocity,collision,rest;
-        glm::vec3 rotation{0};float scale=1,mass=1,stiffness=.2f,poisson=.35f;
+        glm::vec3 rotation{0},scale{1};float mass=1,stiffness=.2f,poisson=.35f,linearDamping=.05f,dynamicFriction=.2f,elasticityDamping=.05f;bool isStatic=false;std::vector<CenterAnchor> centerAnchors;
     };
     SoftBody(PhysicsWorld& world,ModelType type,glm::vec3 position,glm::vec3 velocity,float scale,float mass,unsigned resolution=4)
         :state_(world.state_),type_(type),scale_(scale),mass_(mass) {
@@ -26,8 +29,8 @@ public:
             throw std::invalid_argument("Invalid soft-body position, velocity, scale or mass.");
         cuda_=state_->context->gpuContext();
         try {
-            auto* cooked=state_->softMeshes->Get(type,resolution,scale);
-            material_=state_->acquireSoftMaterial();material_->setYoungsModulus(20000.f*scale);
+            cookedMesh_.reset(state_->softMeshes->CreateInstance(type,resolution,scale));auto* cooked=cookedMesh_.get();
+            material_=state_->acquireSoftMaterial();material_->setYoungsModulus(20000.f);
             actor_.reset(physics_detail::Require(world.GetPhysics().createDeformableVolume(*cuda_)));
             auto* material=material_;
             physics_detail::Owner<PxShape> shape(physics_detail::Require(world.GetPhysics().createShape(
@@ -74,7 +77,7 @@ public:
     const std::vector<Vertex>& GetVertices()const{const_cast<SoftBody*>(this)->RefreshCpuGeometry();return vertices_;}
     const std::vector<std::uint32_t>& GetIndices()const{return indices_;}
     glm::vec3 GetPosition()const{
-        if(state_->revision==birthRevision_)return center_;
+        if(state_->revision==birthRevision_||boundsOverride_)return (cpuLow_+cpuHigh_)*.5f;
         const auto p=actor_->getWorldBounds().getCenter();return {p.x,p.y,p.z};
     }
     std::pair<glm::vec3,glm::vec3> GetBounds()const{
@@ -94,23 +97,68 @@ public:
         return (std::size_t(simulation_!=nullptr)+std::size_t(velocity_!=nullptr))*actor_->getSimulationMesh()->getNbVertices()*sizeof(physx::PxVec4)+std::size_t(rest_!=nullptr)*actor_->getCollisionMesh()->getNbVertices()*sizeof(physx::PxVec4);
     }
     glm::vec3 GetRotation()const{return rotation_;}
-    float GetScale()const{return scale_;}
+    float GetScale()const{return std::max({scale_.x,scale_.y,scale_.z});}
+    glm::vec3 GetScaleXYZ()const{return scale_;}
     float GetMass()const{return mass_;}
     float GetBaseStiffness()const{return baseStiffness_;}
     physx::PxDeformableVolumeMaterial& GetPhysicalMaterial()const{return *material_;}
     std::size_t GetSimulationTetrahedronCount()const{return actor_->getSimulationMesh()->getNbTetrahedrons();}
     void SetMaterial(float stiffness,float poisson){
         if(!std::isfinite(stiffness)||!std::isfinite(poisson))return;
-        baseStiffness_=std::clamp(stiffness,.001f,10.f);material_->setYoungsModulus(baseStiffness_*100000.f*scale_);material_->setPoissons(std::clamp(poisson,0.f,.49f));actor_->setWakeCounter(.4f);
+        baseStiffness_=std::clamp(stiffness,.001f,10.f);material_->setYoungsModulus(baseStiffness_*100000.f);material_->setPoissons(std::clamp(poisson,0.f,.49f));actor_->setWakeCounter(.4f);
+    }
+    void SetLinearDamping(float value){
+        if(!std::isfinite(value)||value<0)throw std::invalid_argument("Invalid soft-body linear damping.");
+        actor_->setLinearDamping(value);actor_->setWakeCounter(.4f);
+    }
+    void SetDynamicFriction(float value){
+        if(!std::isfinite(value)||value<0)throw std::invalid_argument("Invalid soft-body dynamic friction.");
+        material_->setDynamicFriction(value);actor_->setWakeCounter(.4f);
+    }
+    void SetElasticityDamping(float value){
+        if(!std::isfinite(value)||value<0)throw std::invalid_argument("Invalid soft-body elasticity damping.");
+        material_->setElasticityDamping(value);actor_->setWakeCounter(.4f);
+    }
+    bool IsStatic()const noexcept{return static_;}
+    void SetStatic(bool value){
+        if(value==static_)return;
+        ClearContactRecovery();
+        StopDrag();EditMirrors edit(*this);download();
+        if(value){
+            physx::PxDeformableVolumeExt::setMass(*actor_,mass_,50,simulation_);selectCenterAnchors();for(physx::PxU32 i=0;i<actor_->getSimulationMesh()->getNbVertices();++i)velocity_[i]={0,0,0,simulation_[i].w};configureStatic(true);upload();
+        }else {
+            configureStatic(false);centerAnchors_.clear();physx::PxDeformableVolumeExt::setMass(*actor_,mass_,50,simulation_);
+            for(physx::PxU32 i=0;i<actor_->getSimulationMesh()->getNbVertices();++i)velocity_[i]={0,0,0,simulation_[i].w};
+            upload();
+        }
+        actor_->setWakeCounter(.4f);
     }
     physx::PxDeformableVolume& GetActor()const{return *actor_;}
+    // Independent owners let viewport and property controls safely overlap.
+    void BeginEditorMove(unsigned owner=1){
+        if(editorOwners_&owner)return;
+        ClearContactRecovery();
+        if(!editorOwners_){
+            StopDrag();EditMirrors edit(*this);download();UpdateSurface();boundsOverride_=true;
+            clearCenterAttachment();editorScene_=actor_->getScene();if(editorScene_)editorScene_->removeActor(*actor_);
+            adoptEditorRotation();
+        }
+        editorOwners_|=owner;
+    }
+    void EndEditorMove(unsigned owner=1){
+        if(!(editorOwners_&owner))return;
+        editorOwners_&=~owner;if(editorOwners_)return;
+        auto* scene=editorScene_;editorScene_=nullptr;
+        if(scene&&!actor_->getScene()){scene->addActor(*actor_);rebuildCenterAttachment();actor_->setWakeCounter(.4f);}
+    }
+    bool IsEditorMoving()const noexcept{return editorOwners_!=0;}
     void SetSceneEnabled(bool enabled){
-        if(!enabled){StopDrag();if(actor_->getScene())actor_->getScene()->removeActor(*actor_);gpu_.reset();mesh_.reset();return;}
+        if(!enabled){ClearContactRecovery();clearCenterAttachment();editorOwners_=0;editorScene_=nullptr;StopDrag();if(actor_->getScene())actor_->getScene()->removeActor(*actor_);gpu_.reset();mesh_.reset();return;}
         if(!mesh_){
             RefreshCpuGeometry();mesh_=std::make_unique<Mesh>(vertices_,indices_);gpu_=std::make_unique<SoftGpuBuffer>(*cuda_,*mesh_,vertices_,indices_);
             mesh_->setGeometryRefresh([this]{RefreshCpuGeometry();},[this]{Sync();});gpuRevision_=renderRevision_;UpdateBounds();
         }
-        if(!actor_->getScene())state_->scene->addActor(*actor_);
+        if(!actor_->getScene()&&!editorOwners_)state_->scene->addActor(*actor_);rebuildCenterAttachment();
     }
     void SetSimulationSettings(unsigned iterations,bool selfCollision){
         iterations=std::clamp(iterations,4u,16u);
@@ -121,13 +169,14 @@ public:
     // Simulation updates bounds/revisions only. GPU copies happen in batched
     // rendering or on demand for a selected/individually rendered body.
     void PrepareFrame(){
-        const bool advanced=simulationRevision_!=state_->revision;
+        const bool advanced=!editorOwners_&&simulationRevision_!=state_->revision;
         if(!advanced&&!edited_)return;
         if(advanced)boundsOverride_=false;
         simulationRevision_=state_->revision;edited_=false;++renderRevision_;++globalRenderRevision_;UpdateBounds();
     }
     void Sync(){SoftBody* body=this;SyncBatch(std::span<SoftBody*>(&body,1));}
     static void SyncBatch(std::span<SoftBody*> bodies){
+        SoftGpuBuffer::SyncScope sync(!bodies.empty());
         std::vector<SoftGpuBuffer::Update> updates;std::vector<SoftBody*> changed;
         for(auto* body:bodies){body->PrepareFrame();if(!body->gpu_||body->gpuRevision_==body->renderRevision_)continue;
             updates.push_back({body->gpu_.get(),{{body->GetGpuRenderPositions(),0,body->vertices_.size()*sizeof(physx::PxVec4)}}});changed.push_back(body);}
@@ -141,40 +190,88 @@ public:
     }
     Snapshot capture(){
         EditMirrors edit(*this);download();const auto n=actor_->getSimulationMesh()->getNbVertices(),c=actor_->getCollisionMesh()->getNbVertices();
-        return {{simulation_,simulation_+n},{velocity_,velocity_+n},{collision_,collision_+c},{rest_,rest_+c},rotation_,scale_,mass_,baseStiffness_,material_->getPoissons()};
+        return {{simulation_,simulation_+n},{velocity_,velocity_+n},{collision_,collision_+c},{rest_,rest_+c},rotation_,scale_,mass_,baseStiffness_,material_->getPoissons(),actor_->getLinearDamping(),material_->getDynamicFriction(),material_->getElasticityDamping(),static_,centerAnchors_};
     }
     void restore(const Snapshot& value){
-        EditMirrors edit(*this);StopDrag();std::copy(value.simulation.begin(),value.simulation.end(),simulation_);std::copy(value.velocity.begin(),value.velocity.end(),velocity_);
+        ClearContactRecovery();
+        EditMirrors edit(*this);StopDrag();download();
+        clearCenterAttachment();auto* scene=actor_->getScene();if(scene)scene->removeActor(*actor_);
+        // Restore the solver's rest matrices as well as the four vertex buffers.
+        const auto linear=scaleLinear(value.rotation,value.scale);
+        const auto ratio=value.scale/scale_;
+        soft_detail::transform(*actor_,pxMatrix(linear),physx::PxVec3(0),{ratio.x,ratio.y,ratio.z},simulation_,velocity_,collision_,rest_);
+        std::copy(value.simulation.begin(),value.simulation.end(),simulation_);std::copy(value.velocity.begin(),value.velocity.end(),velocity_);
         std::copy(value.collision.begin(),value.collision.end(),collision_);std::copy(value.rest.begin(),value.rest.end(),rest_);
-        rotation_=value.rotation;scale_=value.scale;mass_=value.mass;SetMaterial(value.stiffness,value.poisson);upload();actor_->setWakeCounter(.4f);
+        rotation_=value.rotation;scale_=value.scale;mass_=value.mass;SetMaterial(value.stiffness,value.poisson);SetLinearDamping(value.linearDamping);SetDynamicFriction(value.dynamicFriction);SetElasticityDamping(value.elasticityDamping);centerAnchors_=value.centerAnchors;configureStatic(value.isStatic);upload();if(scene)scene->addActor(*actor_);rebuildCenterAttachment();actor_->setWakeCounter(.4f);flowCollider_.reset();
     }
     void SetTransform(glm::vec3 position,glm::vec3 rotation,glm::vec3 scale){
-        if(!finite(position)||!finite(rotation)||!finite(scale)||scale.x<=0||std::abs(scale.x-scale.y)>1e-5f||std::abs(scale.x-scale.z)>1e-5f)
-            throw std::invalid_argument("Soft bodies require a positive uniform scale.");
+        if(!finite(position)||!finite(rotation)||!finite(scale)||glm::any(glm::lessThan(scale,glm::vec3(.001f)))||glm::any(glm::greaterThan(scale,glm::vec3(10000.f))))
+            throw std::invalid_argument("Soft-body scale must be between 0.001 and 10000 on every axis.");
+        ClearContactRecovery();
+        const auto ratio=scale/scale_;
+        const double scaledMass=double(mass_)*double(scale.x)/scale_.x*double(scale.y)/scale_.y*double(scale.z)/scale_.z;
+        if(!std::isfinite(scaledMass)||scaledMass>std::numeric_limits<float>::max()||static_cast<float>(scaledMass)<=0)
+            throw std::invalid_argument("Soft-body scale produces an invalid mass.");
         EditMirrors edit(*this);download();UpdateSurface();
-        const auto q=glm::normalize(glm::quat(glm::radians(rotation))*glm::inverse(glm::quat(glm::radians(rotation_))));
-        const float ratio=scale.x/scale_;
-        const auto offset=position-q*(GetPosition()*ratio);
-        physx::PxDeformableVolumeExt::transform(*actor_,physx::PxTransform({offset.x,offset.y,offset.z},{q.x,q.y,q.z,q.w}),ratio,simulation_,velocity_,collision_,rest_);
-        rotation_=rotation;scale_=scale.x;material_->setYoungsModulus(baseStiffness_*100000.f*scale_);physx::PxDeformableVolumeExt::setMass(*actor_,mass_,50,simulation_);upload();actor_->setWakeCounter(.4f);
+        const auto linear=scaleLinear(rotation,scale);
+        const auto offset=position-linear*((cpuLow_+cpuHigh_)*.5f);
+        StopDrag();clearCenterAttachment();auto* scene=actor_->getScene();if(scene)scene->removeActor(*actor_);
+        soft_detail::transform(*actor_,pxMatrix(linear),{offset.x,offset.y,offset.z},{ratio.x,ratio.y,ratio.z},simulation_,velocity_,collision_,rest_);
+        // Preserve material stiffness and density; mass follows the rest-volume ratio.
+        rotation_=rotation;scale_=scale;mass_=static_cast<float>(scaledMass);material_->setYoungsModulus(baseStiffness_*100000.f);
+        physx::PxDeformableVolumeExt::setMass(*actor_,mass_,50,simulation_);if(static_)selectCenterAnchors();upload();if(scene)scene->addActor(*actor_);rebuildCenterAttachment();actor_->setWakeCounter(.4f);flowCollider_.reset();
     }
+
     void SetVelocity(glm::vec3 value){
         if(!finite(value))throw std::invalid_argument("Invalid soft-body velocity.");
         EditMirrors edit(*this);download();for(physx::PxU32 i=0;i<actor_->getSimulationMesh()->getNbVertices();++i)velocity_[i]={value.x,value.y,value.z,0};
         actor_->setMaxLinearVelocity(std::max(20.f,glm::length(value)*1.25f));upload();actor_->setWakeCounter(.4f);
     }
+    struct ContactRecoveryMask {physx::PxU32 tag;bool active=true;};
+    bool HasContactRecovery()const noexcept{return contactRecoveryMask_&&contactRecoveryMask_->active;}
+    void ClearContactRecovery(){
+        if(!contactRecoveryMask_)return;
+        contactRecoveryMask_->active=false;contactRecoveryMask_.reset();
+        setRecoveryFilter(contactRecoveryOriginalFilter_);
+    }
+    void ClearInactiveContactRecovery(){if(contactRecoveryMask_&&!contactRecoveryMask_->active)ClearContactRecovery();}
+    std::shared_ptr<ContactRecoveryMask> BeginContactRecovery(SoftBody& other){
+        ClearInactiveContactRecovery();other.ClearInactiveContactRecovery();
+        if(contactRecoveryMask_||other.contactRecoveryMask_)return {};
+        static physx::PxU32 tag=0x80000000u;if(++tag==0)tag=0x80000001u;
+        auto mask=std::make_shared<ContactRecoveryMask>();mask->tag=tag;
+        for(auto* body:{this,&other}){body->contactRecoveryOriginalFilter_=body->actor_->getShape()->getSimulationFilterData();body->contactRecoveryMask_=mask;auto filter=body->contactRecoveryOriginalFilter_;filter.word3=tag;body->setRecoveryFilter(filter);}
+        return mask;
+    }
+    void ApplyContactState(const Snapshot& value){
+        if(editorOwners_||IsDragging())return;
+        const auto count=actor_->getSimulationMesh()->getNbVertices(),collisionCount=actor_->getCollisionMesh()->getNbVertices();
+        if(value.simulation.size()!=count||value.velocity.size()!=count||value.collision.size()!=collisionCount||value.rest.size()!=collisionCount)
+            throw std::invalid_argument("Invalid soft-body contact state.");
+        for(const auto& p:value.simulation)if(!std::isfinite(p.x)||!std::isfinite(p.y)||!std::isfinite(p.z))throw std::invalid_argument("Non-finite soft-body contact position.");
+        for(const auto& v:value.velocity)if(!std::isfinite(v.x)||!std::isfinite(v.y)||!std::isfinite(v.z))throw std::invalid_argument("Non-finite soft-body contact velocity.");
+        EditMirrors edit(*this);
+        std::copy(value.simulation.begin(),value.simulation.end(),simulation_);std::copy(value.velocity.begin(),value.velocity.end(),velocity_);
+        std::copy(value.collision.begin(),value.collision.end(),collision_);std::copy(value.rest.begin(),value.rest.end(),rest_);
+        // copyToDevice re-embeds collision vertices from the corrected FEM nodes.
+        // Material/rest matrices, center attachments, scale and mass stay intact.
+        clearCenterAttachment();auto* scene=actor_->getScene();if(scene)scene->removeActor(*actor_);
+        upload();if(scene)scene->addActor(*actor_);rebuildCenterAttachment();actor_->setWakeCounter(.4f);
+    }
     void SetMass(float value){
         if(!std::isfinite(value)||value<=0)throw std::invalid_argument("Invalid soft-body mass.");
         EditMirrors edit(*this);download();physx::PxDeformableVolumeExt::setMass(*actor_,value,50,simulation_);mass_=value;upload();actor_->setWakeCounter(.4f);
     }
-    void BeginDrag(glm::vec3 origin, glm::vec3 direction, float distance)
+    void BeginDrag(glm::vec3 origin, glm::vec3 direction, float distance, std::span<const physx::PxVec4> capturedPositions={})
     {
         using namespace physx;
+        ClearContactRecovery();
         StopDrag();
         const PxU32 count = actor_->getSimulationMesh()->getNbVertices();
         if (!dragPositions) dragPositions = PX_EXT_PINNED_MEMORY_ALLOC(PxVec4, *cuda_, count);
         if (!dragPositions) throw std::runtime_error("Cannot allocate soft picking buffer.");
-        {
+        if(capturedPositions.size()==count)std::copy(capturedPositions.begin(),capturedPositions.end(),dragPositions);
+        else {
             PxScopedCudaLock lock(*cuda_);
             ++readbacks_.calls; readbacks_.bytes += count * sizeof(PxVec4);
             if (cuda_->getCudaContext()->memcpyDtoH(dragPositions, reinterpret_cast<CUdeviceptr>(actor_->getSimPositionInvMassBufferD()), count * sizeof(PxVec4)) != 0)
@@ -271,6 +368,7 @@ public:
 
     bool Raycast(glm::vec3 origin, glm::vec3 direction, float& distance) const
     {
+        if(mesh_){glm::vec3 normal;return mesh_->raycast(glm::mat4(1),origin,direction,distance,normal);}
         const_cast<SoftBody*>(this)->RefreshCpuGeometry();
         bool found = false;
         for (std::size_t i = 0; i < indices_.size(); i += 3)
@@ -295,9 +393,10 @@ public:
 
 private:
     std::shared_ptr<physics_detail::WorldState> state_;
-    ModelType type_;float scale_,mass_,baseStiffness_=.2f;glm::vec3 center_{0},rotation_{0};
+    ModelType type_;glm::vec3 scale_{1};float mass_,baseStiffness_=.2f;glm::vec3 center_{0},rotation_{0};
     physx::PxCudaContextManager* cuda_=nullptr;
     physx::PxDeformableVolumeMaterial* material_=nullptr;
+    physics_detail::Owner<physx::PxDeformableVolumeMesh> cookedMesh_;
     physics_detail::Owner<physx::PxDeformableVolume> actor_;
     physics_detail::Owner<physx::PxMaterial> flowMaterial_;
     physics_detail::Owner<physx::PxRigidStatic> flowCollider_;
@@ -312,6 +411,8 @@ private:
     std::vector<Vertex> vertices_;std::vector<std::uint32_t> indices_;std::unique_ptr<Mesh> mesh_;
     std::unique_ptr<SoftGpuBuffer> gpu_;
     std::uint64_t simulationRevision_=0,birthRevision_=0,renderRevision_=1,gpuRevision_=0,cpuRevision_=0;
+    bool static_=false;std::vector<CenterAnchor> centerAnchors_;physx::PxDeformableAttachment* centerAttachment_=nullptr;physics_detail::Owner<physx::PxRigidStatic> centerAnchor_;
+    unsigned editorOwners_=0;physx::PxScene* editorScene_=nullptr;
     unsigned iterations_=0;bool selfCollision_=false,edited_=false,boundsOverride_=false;
     glm::vec3 cpuLow_{0},cpuHigh_{0};inline static ReadbackStats readbacks_{0,0};
     inline static std::uint64_t globalRenderRevision_=0;
@@ -319,6 +420,41 @@ private:
     void GeometryEdited(){
         UpdateSurface();if(mesh_)mesh_->updateCpuVertices(vertices_);simulationRevision_=state_->revision;edited_=true;boundsOverride_=true;PrepareFrame();cpuRevision_=renderRevision_;
     }
+    void adoptEditorRotation(){
+        // A soft body has no actor rotation: simulation can rotate all its vertices
+        // while the last edited Euler angles stay unchanged. Fit the current rigid
+        // frame only when editing begins; ordinary frames need no CPU readback.
+        const auto* mesh=actor_->getSimulationMesh();const auto count=mesh->getNbVertices();
+        glm::dvec3 restCenter(0),center(0);
+        for(physx::PxU32 i=0;i<count;++i){const auto r=mesh->getVertices()[i];const auto p=simulation_[i];restCenter+=glm::dvec3(r.x,r.y,r.z);center+=glm::dvec3(p.x,p.y,p.z);}
+        restCenter/=double(count);center/=double(count);
+        glm::dmat3 covariance(0),reference(0);
+        for(physx::PxU32 i=0;i<count;++i){
+            const auto r=mesh->getVertices()[i];const auto p=simulation_[i];
+            const auto x=glm::dvec3(r.x,r.y,r.z)-restCenter,y=glm::dvec3(p.x,p.y,p.z)-center;
+            covariance+=glm::outerProduct(y,x);reference+=glm::outerProduct(x,x);
+        }
+        if(glm::determinant(reference)<=0)return;
+        auto rotation=covariance*glm::inverse(reference);const double determinant=glm::determinant(rotation);
+        if(!std::isfinite(determinant)||determinant<=1e-12)return;
+        rotation/=std::cbrt(determinant);
+        for(int iteration=0;iteration<40;++iteration){
+            const auto next=(rotation+glm::transpose(glm::inverse(rotation)))*.5;
+            double error=0;for(int c=0;c<3;++c)error=std::max(error,glm::length(next[c]-rotation[c]));
+            rotation=next;if(error<1e-10)break;
+        }
+        for(int c=0;c<3;++c)for(int r=0;r<3;++r)if(!std::isfinite(rotation[c][r]))return;
+        const auto orientation=glm::normalize(glm::quat_cast(glm::mat3(rotation)));
+        const auto correction=glm::mat3_cast(orientation)*glm::transpose(glm::mat3_cast(glm::quat(glm::radians(rotation_))));
+        soft_detail::rotateRestFrame(*actor_,pxMatrix(correction));
+        rotation_=glm::degrees(glm::eulerAngles(orientation));
+    }
+    glm::mat3 scaleLinear(glm::vec3 rotation,glm::vec3 scale)const {
+        const auto ratio=scale/scale_;
+        const auto diagonal=glm::mat3(glm::scale(glm::mat4(1),ratio));
+        return glm::mat3_cast(glm::quat(glm::radians(rotation)))*diagonal*glm::transpose(glm::mat3_cast(glm::quat(glm::radians(rotation_))));
+    }
+    static physx::PxMat33 pxMatrix(const glm::mat3& m){return {{m[0].x,m[0].y,m[0].z},{m[1].x,m[1].y,m[1].z},{m[2].x,m[2].y,m[2].z}};}
     static bool finite(glm::vec3 v){return std::isfinite(v.x)&&std::isfinite(v.y)&&std::isfinite(v.z);}
     void releaseEditMirrors()noexcept{
         for(auto* buffer:{simulation_,velocity_,rest_})if(buffer)PX_EXT_PINNED_MEMORY_FREE(*cuda_,buffer);
@@ -340,8 +476,73 @@ private:
         EditMirrors(const EditMirrors&)=delete;
         EditMirrors& operator=(const EditMirrors&)=delete;
     };
+    void selectCenterAnchors(){
+        const auto* mesh=actor_->getSimulationMesh();const auto count=mesh->getNbVertices();
+        // Use material coordinates so rotation and temporary deformation do not
+        // move the sampling grid. Scale determines the physical sample spacing.
+        const auto point=[&](physx::PxU32 i){const auto p=mesh->getVertices()[i];return glm::vec3(p.x,p.y,p.z)*scale_;};
+        glm::vec3 low(std::numeric_limits<float>::max()),high(-std::numeric_limits<float>::max());
+        for(physx::PxU32 i=0;i<count;++i){low=glm::min(low,point(i));high=glm::max(high,point(i));}
+        const auto* raw=mesh->getTetrahedrons();
+        const bool shortIndices=mesh->getTetrahedronMeshFlags().isSet(physx::PxTetrahedronMeshFlag::e16_BIT_INDICES);
+        const auto index=[&](physx::PxU32 i){return shortIndices?physx::PxU32(static_cast<const physx::PxU16*>(raw)[i]):static_cast<const physx::PxU32*>(raw)[i];};
+        struct Tet {std::array<physx::PxU32,4> ids;glm::vec3 center;float volume;physx::PxU32 index;};
+        std::vector<Tet> tets;float meshSpan=0;
+        for(physx::PxU32 t=0;t<mesh->getNbTetrahedrons();++t){
+            const std::array<physx::PxU32,4> ids{index(t*4),index(t*4+1),index(t*4+2),index(t*4+3)};
+            const auto a=point(ids[0]),b=point(ids[1]),c=point(ids[2]),d=point(ids[3]);
+            const float volume=std::abs(glm::determinant(glm::mat3(b-a,c-a,d-a)))/6.f;if(volume<=1e-15f)continue;
+            const auto span=glm::max(glm::max(a,b),glm::max(c,d))-glm::min(glm::min(a,b),glm::min(c,d));
+            meshSpan=std::max(meshSpan,std::max({span.x,span.y,span.z}));tets.push_back({ids,(a+b+c+d)*.25f,volume,t});
+        }
+        if(tets.empty())throw std::runtime_error("Cannot find soft-body support volumes.");
+        const auto extent=high-low;
+        const float spacing=std::max(std::min({extent.x,extent.y,extent.z})*.5f,meshSpan*1.05f);
+        const auto divisions=glm::clamp(glm::ivec3(glm::ceil(extent/spacing)),glm::ivec3(1),glm::ivec3(8));
+        struct Region {std::vector<std::size_t> tets;glm::vec3 sum{0};float volume=0;};
+        std::map<std::array<int,3>,Region> regions;
+        for(std::size_t i=0;i<tets.size();++i){
+            const auto& tet=tets[i];const auto cell=glm::clamp(glm::ivec3((tet.center-low)/extent*glm::vec3(divisions)),glm::ivec3(0),divisions-glm::ivec3(1));
+            auto& region=regions[{cell.x,cell.y,cell.z}];region.tets.push_back(i);region.sum+=tet.center*tet.volume;region.volume+=tet.volume;
+        }
+        centerAnchors_.clear();
+        for(auto& [cell,region]:regions){
+            const auto localCenter=region.sum/region.volume;std::size_t selected=region.tets.front();float best=std::numeric_limits<float>::max();
+            for(auto i:region.tets){const auto delta=tets[i].center-localCenter;const float distance=glm::dot(delta,delta);if(distance<best){best=distance;selected=i;}}
+            physx::PxVec4 target(0.f);for(auto id:tets[selected].ids)target+=simulation_[id]*.25f;target.w=0;
+            centerAnchors_.push_back({tets[selected].index,target});
+        }
+    }
+    void clearCenterAttachment(){if(centerAttachment_){centerAttachment_->release();centerAttachment_=nullptr;}centerAnchor_.reset();}
+    void rebuildCenterAttachment(){
+        clearCenterAttachment();if(!static_||centerAnchors_.empty()||!actor_->getScene()||editorOwners_)return;
+        using namespace physx;std::vector<PxU32> indices;std::vector<PxVec4> centers,targets;
+        for(const auto& anchor:centerAnchors_){indices.push_back(anchor.tetrahedron);centers.emplace_back(.25f);targets.push_back(anchor.target);}
+        PxDeformableAttachmentData desc;desc.actor[0]=actor_.get();desc.type[0]=PxDeformableAttachmentTargetType::eTETRAHEDRON;
+        desc.indices[0].data=indices.data();desc.indices[0].count=static_cast<PxU32>(indices.size());
+        desc.coords[0].data=centers.data();desc.coords[0].count=static_cast<PxU32>(centers.size());
+        centerAnchor_.reset(physics_detail::Require(state_->context->physics->createRigidStatic(PxTransform(PxIdentity))));
+        actor_->getScene()->addActor(*centerAnchor_);desc.actor[1]=centerAnchor_.get();desc.type[1]=PxDeformableAttachmentTargetType::eRIGID;
+        desc.coords[1].data=targets.data();desc.coords[1].count=static_cast<PxU32>(targets.size());
+        centerAttachment_=state_->context->physics->createDeformableAttachment(desc);
+        if(!centerAttachment_)throw std::runtime_error("Cannot constrain soft-body centers.");
+    }
+    void configureStatic(bool value){
+        clearCenterAttachment();actor_->setKinematicTargetBufferD(nullptr);
+        actor_->setActorFlag(physx::PxActorFlag::eDISABLE_GRAVITY,value);
+        actor_->setDeformableBodyFlag(physx::PxDeformableBodyFlag::eKINEMATIC,false);
+        actor_->setDeformableVolumeFlag(physx::PxDeformableVolumeFlag::ePARTIALLY_KINEMATIC,false);static_=value;
+    }
+    std::shared_ptr<ContactRecoveryMask> contactRecoveryMask_;
+    physx::PxFilterData contactRecoveryOriginalFilter_;
+    void setRecoveryFilter(physx::PxFilterData filter){
+        clearCenterAttachment();auto* scene=actor_->getScene();if(scene)scene->removeActor(*actor_);
+        actor_->getShape()->setSimulationFilterData(filter);
+        if(scene)scene->addActor(*actor_);rebuildCenterAttachment();
+    }
     void release()noexcept{
-        StopDrag();flowCollider_.reset();flowMaterial_.reset();gpu_.reset();mesh_.reset();actor_.reset();
+        if(contactRecoveryMask_)contactRecoveryMask_->active=false;contactRecoveryMask_.reset();
+        clearCenterAttachment();StopDrag();flowCollider_.reset();flowMaterial_.reset();gpu_.reset();mesh_.reset();actor_.reset();cookedMesh_.reset();
         if(dragPositions)PX_EXT_PINNED_MEMORY_FREE(*cuda_,dragPositions);dragPositions=nullptr;
         for(auto* p:{simulation_,velocity_,collision_,rest_})if(p)PX_EXT_PINNED_MEMORY_FREE(*cuda_,p);
         simulation_=velocity_=collision_=rest_=nullptr;state_->returnSoftMaterial(material_);material_=nullptr;
@@ -349,16 +550,19 @@ private:
     void upload(){
         physx::PxDeformableVolumeExt::copyToDevice(*actor_,physx::PxDeformableVolumeDataFlag::eALL,simulation_,velocity_,collision_,rest_);
         {physx::PxScopedCudaLock lock(*cuda_);if(cuda_->getCudaContext()->streamSynchronize(nullptr)!=0)throw std::runtime_error("Soft-body GPU upload failed.");}
-        if(!vertices_.empty())GeometryEdited();
+        if(!vertices_.empty())GeometryEdited();rebuildCenterAttachment();
     }
     void download(){
         physx::PxScopedCudaLock lock(*cuda_);auto* context=cuda_->getCudaContext();
         const auto n=actor_->getSimulationMesh()->getNbVertices()*sizeof(physx::PxVec4),c=actor_->getCollisionMesh()->getNbVertices()*sizeof(physx::PxVec4);
         readbacks_.calls+=4;readbacks_.bytes+=2*n+2*c;
-        if(context->memcpyDtoH(simulation_,reinterpret_cast<CUdeviceptr>(actor_->getSimPositionInvMassBufferD()),n)||
-           context->memcpyDtoH(velocity_,reinterpret_cast<CUdeviceptr>(actor_->getSimVelocityBufferD()),n)||
-           context->memcpyDtoH(collision_,reinterpret_cast<CUdeviceptr>(actor_->getPositionInvMassBufferD()),c)||
-           context->memcpyDtoH(rest_,reinterpret_cast<CUdeviceptr>(actor_->getRestPositionBufferD()),c))throw std::runtime_error("Soft-body GPU readback failed.");
+        // Pinned mirrors let all four copies queue before a single completion wait.
+        const auto error=context->memcpyDtoHAsync(simulation_,reinterpret_cast<CUdeviceptr>(actor_->getSimPositionInvMassBufferD()),n,nullptr)||
+           context->memcpyDtoHAsync(velocity_,reinterpret_cast<CUdeviceptr>(actor_->getSimVelocityBufferD()),n,nullptr)||
+           context->memcpyDtoHAsync(collision_,reinterpret_cast<CUdeviceptr>(actor_->getPositionInvMassBufferD()),c,nullptr)||
+           context->memcpyDtoHAsync(rest_,reinterpret_cast<CUdeviceptr>(actor_->getRestPositionBufferD()),c,nullptr);
+        const auto completion=context->streamSynchronize(nullptr); // Also drain partial submission on failure.
+        if(error||completion)throw std::runtime_error("Soft-body GPU readback failed.");
     }
     void BuildSurface(){
         using namespace physx;const auto* mesh=actor_->getCollisionMesh();const auto* raw=mesh->getTetrahedrons();const auto* points=mesh->getVertices();

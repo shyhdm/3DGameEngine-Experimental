@@ -48,7 +48,8 @@ private:
             const auto data=ModelBuilder::Create(type);
             float squared=0;for(const auto& v:data.vertices)squared=std::max(squared,glm::dot(v.position,v.position));
             const float radius=std::sqrt(squared)*settings.launchSize;const auto direction=scene.camera()->forward();
-            auto* object=scene.spawnSoftBody(type,scene.camera()->position+direction*(radius+.25f),direction*settings.launchSpeed,settings.launchSize,0);
+            const auto position=scene.camera()->position+direction*(radius+.25f);
+            auto* object=scene.spawnSoftBody(type,position,direction*settings.launchSpeed,settings.launchSize,settings.launchMass);
             if(!object)return false;firing_=true;nextShot_=glfwGetTime()+std::clamp((radius*2+.25f)/std::max(settings.launchSpeed,1.f),.15f,.2f);return true;
         }
         const Prefab* prefab=nullptr;

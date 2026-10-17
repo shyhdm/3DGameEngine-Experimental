@@ -81,7 +81,7 @@ public:
             for(const auto& object:scene_.objects())if(object->softBody&&object->softBody->Raycast(origin,direction,softDistance))hitObject=object.get();
             if(hitObject&&hitObject->softBody){
                 scene_.selectObject(hitObject);scene_.markSceneSelection();
-                if(!scene_.paused()){dragBefore_=EditorHistory::captureInteraction(scene_,*hitObject);hitObject->softBody->BeginDrag(scene_.camera()->position,direction,softDistance);softDrag_=hitObject->id();}
+                if(!scene_.paused()){dragBefore_=EditorHistory::captureInteraction(scene_,*hitObject);hitObject->softBody->BeginDrag(scene_.camera()->position,direction,softDistance,dragBefore_.objects.at(hitObject->id()).softState->simulation);softDrag_=hitObject->id();}
                 leftWasDown_=leftDown;return;
             }
             picker_.Begin(physics,(*scene_.camera()).position,direction,[&](const physx::PxRaycastHit& hit)->physx::PxRigidDynamic* {
@@ -187,7 +187,7 @@ private:
             body->SetPose(value.position,value.rotationDegrees);
         } else object.setTransform(value);
     }
-    static void beginMove(Object& object){if(object.body)object.body->BeginEditorMove();object.forEachCollisionBody([](RigidBody& body){body.BeginEditorMove();});}
+    static void beginMove(Object& object){if(object.softBody)object.softBody->BeginEditorMove();if(object.body)object.body->BeginEditorMove();object.forEachCollisionBody([](RigidBody& body){body.BeginEditorMove();});}
     void move(Object& object,glm::vec3 position){const auto node=movingId_==object.id()?movingNode_:scene_.selectedNode();auto transform=targetTransform(object,node);transform.position=position;applyTarget(object,transform,node);}
     Scene& scene_;
     TranslationGizmo gizmo_;
@@ -214,6 +214,7 @@ private:
             for(auto* child:scene_.descendants(id)){auto nested=EditorHistory::captureInteraction(scene_,*child);moveBefore_.objects.merge(nested.objects);}
             beginMove(*object);
         }
+        for(auto& target:batchBefore_)if(auto* object=scene_.findObject(target.item.id))target.before=targetTransform(*object,target.item.node);
         return true;
     }
     void updateBatch(glm::vec3 worldTranslation,glm::quat worldRotation,glm::vec3 factor) {
@@ -237,14 +238,14 @@ private:
         if(!movingId_) { gizmo_.reset();transformGizmo_.reset(); return; }
         if(!batchBefore_.empty()) {
             for(const auto& target:batchBefore_)if(auto* object=scene_.findObject(target.item.id))try{if(cancel)SelectionGroup::apply(*object,target.item.node,target.before);if(target.item.node!=Scene::noNode&&object->assembly)object->assembly->finishPartEdit(target.item.node);}catch(...){}
-            for(const auto& [id,state]:moveBefore_.objects)if(auto* object=scene_.findObject(id)){if(object->body)object->body->EndEditorMove();object->forEachCollisionBody([](RigidBody& body){body.EndEditorMove();});}
+            for(const auto& [id,state]:moveBefore_.objects)if(auto* object=scene_.findObject(id)){if(object->softBody)object->softBody->EndEditorMove();if(object->body)object->body->EndEditorMove();object->forEachCollisionBody([](RigidBody& body){body.EndEditorMove();});}
             auto before=std::move(moveBefore_);moveBefore_={};batchBefore_.clear();batchSelection_.clear();movingId_=0;movingNode_=Scene::noNode;gizmo_.reset();transformGizmo_.reset();
             if(!cancel)try{EditorHistory::finishInteraction(scene_,std::move(before));}catch(const std::exception& e){std::fprintf(stderr,"Batch history: %s\n",e.what());}
             return;
         }
         if(auto* object=scene_.findObject(movingId_); object && editable(*object)) {
             try {if(cancel){if(transformGizmo_.active())applyTarget(*object,originalTransform_,movingNode_);else move(*object,gizmo_.original());}if(object->assembly){object->assembly->sync();if(movingNode_!=Scene::noNode)object->assembly->finishPartEdit(movingNode_);}}catch(...){}
-            if(object->body)object->body->EndEditorMove();object->forEachCollisionBody([](RigidBody& body){body.EndEditorMove();});
+            if(object->softBody)object->softBody->EndEditorMove();if(object->body)object->body->EndEditorMove();object->forEachCollisionBody([](RigidBody& body){body.EndEditorMove();});
         }
         auto before=std::move(moveBefore_);moveBefore_={};
         movingId_=0;movingNode_=Scene::noNode; gizmo_.reset();transformGizmo_.reset();
@@ -264,7 +265,7 @@ private:
         const float dpi=ImGui::GetStyle().FontScaleDpi;
         if(transformGizmo_.active()) {
             auto* object=scene_.findObject(movingId_);
-            if(!down||!valid||!object||!editable(*object)||scene_.selectedObject()!=object||scene_.selectedNode()!=movingNode_){finishMove();return;}
+            if(!down||!valid||!object||!editable(*object)||!scalable(*object)||scene_.selectedObject()!=object||scene_.selectedNode()!=movingNode_){finishMove();return;}
             glm::quat rotation;glm::vec3 factor;
             if(!batchBefore_.empty()&&scene_.selectionItems()!=batchSelection_){finishMove();return;}
             if(transformGizmo_.update(m,scene_.camera()->position,ray,rotation,factor,false,dpi)) {
@@ -280,9 +281,15 @@ private:
         auto* object=scene_.selectedObject();int handle=-1;RotationScaleGizmo::Layout shape;
         if(object&&editable(*object)&&scalable(*object)&&valid&&(scene_.selectionCount()<2||SelectionGroup::editable(scene_))){shape=RotationScaleGizmo::layout(*scene_.camera(),gizmoPosition(*object),{width,height},dpi,moveBasis(*object));handle=transformGizmo_.hover(shape,m,dpi,scene_.mouseTool()==Scene::MouseTool::Rotate);}
         if(!down||leftWasDown_||!valid)return;
-        if(!selectionModifier(input)&&object&&editable(*object)&&scalable(*object)&&handle>=0&&transformGizmo_.begin(handle,shape,moveBasis(*object),m,scene_.camera()->position,ray,scene_.mouseTool()==Scene::MouseTool::Rotate)) {
-            movingId_=object->id();activeTool_=scene_.mouseTool();movingNode_=scene_.selectedNode();originalTransform_=targetTransform(*object,movingNode_);
-            if(!beginBatch()){moveBefore_=EditorHistory::captureInteraction(scene_,*object);beginMove(*object);}return;
+        if(!selectionModifier(input)&&object&&editable(*object)&&scalable(*object)&&handle>=0) {
+            movingId_=object->id();activeTool_=scene_.mouseTool();movingNode_=scene_.selectedNode();
+            if(!beginBatch()){moveBefore_=EditorHistory::captureInteraction(scene_,*object);beginMove(*object);}
+            originalTransform_=targetTransform(*object,movingNode_);
+            // Freezing a soft body adopts its simulated orientation. Build the
+            // handle in that same frame rather than the stale edited frame.
+            shape=RotationScaleGizmo::layout(*scene_.camera(),gizmoPosition(*object),{width,height},dpi,moveBasis(*object));
+            if(!transformGizmo_.begin(handle,shape,moveBasis(*object),m,scene_.camera()->position,ray,scene_.mouseTool()==Scene::MouseTool::Rotate))finishMove(true);
+            return;
         }
         selectModel(ray,&input);
     }

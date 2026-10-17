@@ -265,6 +265,8 @@ private:
         auto settings=definition->settings;auto color=definition->color;auto surface=definition->surface;
         if(!lua_isnoneornil(L,3)) {
             color=vectorField(L,"color",color,0,1,3);
+            settings.tiling.x=numberField(L,"tilingX",settings.tiling.x,.001f,10000,3);
+            settings.tiling.y=numberField(L,"tilingY",settings.tiling.y,.001f,10000,3);
             settings.metallic=numberField(L,"metallic",settings.metallic,0,1,3);
             settings.roughness=numberField(L,"roughness",settings.roughness,0,1,3);
             settings.ambient=numberField(L,"ambient",settings.ambient,0,2,3);

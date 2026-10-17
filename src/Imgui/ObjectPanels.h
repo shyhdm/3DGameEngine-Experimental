@@ -15,6 +15,14 @@ namespace engine {
 // Content for the peer hierarchy/properties tabs; selection stays in the scene.
 class ObjectPanels final {
 public:
+    static void beginSoftScaleFrame(){for(auto& edit:softScaleEdits_)edit.renewed=false;}
+    static void endSoftScaleFrame(Scene* scene){
+        std::erase_if(softScaleEdits_,[&](auto& edit){
+            auto body=edit.body.lock();if(!body)return true;
+            if(!edit.renewed||edit.scene!=scene){body->EndEditorMove(2);return true;}return false;
+        });
+    }
+    static void releaseSoftScaleEdits(){for(auto& edit:softScaleEdits_)if(auto body=edit.body.lock())body->EndEditorMove(2);softScaleEdits_.clear();}
     static void deleteSelectedShortcut(Scene* scene) {
         if(!scene||scene->manipulatingObject())return;
         const auto& io=ImGui::GetIO();
@@ -202,6 +210,13 @@ private:
         if(ImGui::Checkbox("禁止多选",&value)){EditorHistory::touch(&object);object.setMultiSelectionDisabled(value);if(value&&scene&&scene->selectionCount()>1)scene->selectObject(&object);}
         ImGui::EndDisabled();
     }
+    struct SoftScaleEdit {std::weak_ptr<SoftBody> body;Scene* scene=nullptr;bool renewed=false;};
+    inline static std::vector<SoftScaleEdit> softScaleEdits_;
+    static void holdSoftScale(Scene& scene,Object& object){
+        if(!object.softBody)return;
+        for(auto& edit:softScaleEdits_)if(edit.body.lock()==object.softBody){edit.renewed=true;return;}
+        object.softBody->BeginEditorMove(2);softScaleEdits_.push_back({object.softBody,&scene,true});
+    }
     static void groupProperties(Scene& scene) {
         const auto selected=SelectionGroup::objects(scene);if(selected.empty())return;
         const bool childSelection=hasSelectedChildren(scene);
@@ -232,7 +247,9 @@ private:
                 SelectionGroup::transform(scene,glm::vec3(0),(scene.mouseOptions().localSpace?delta:glm::inverse(axes)*delta*axes),glm::vec3(1));
             }
             auto scale=initial.scale;
-            if(ScaleEditor::draw("缩放",scale,false,false))SelectionGroup::transform(scene,glm::vec3(0),glm::quat(1,0,0,0),glm::max(scale,glm::vec3(.001f))/glm::max(initial.scale,glm::vec3(.001f)));
+            bool scaling=false;const bool scaleChanged=ScaleEditor::draw("缩放",scale,false,false,&scaling);
+            if(scaling||scaleChanged)for(auto* object:selected)holdSoftScale(scene,*object);
+            if(scaleChanged)SelectionGroup::transform(scene,glm::vec3(0),glm::quat(1,0,0,0),glm::max(scale,glm::vec3(.001f))/glm::max(initial.scale,glm::vec3(.001f)));
             ImGui::EndDisabled();transformControlsOpen=false;staticError_.clear();
         }catch(const std::exception& e){if(transformControlsOpen)ImGui::EndDisabled();staticError_=e.what();}
         ImGui::EndDisabled();if(!staticError_.empty())ImGui::TextWrapped("%s",staticError_.c_str());
@@ -345,7 +362,11 @@ private:
     inline static std::string staticError_;
     inline static std::string scaleError_;
     static void staticControl(Scene* scene,Object* object) {
-        if(object&&object->softBody){readOnlyText("类型","动态软体");}
+        if(object&&object->softBody){
+            bool value=object->softBody->IsStatic();readOnlyText("类型",value?"静态软体":"动态软体");multiSelectionControl(scene,*object);
+            if(EditWidgets::Checkbox("静态",&value))try{object->softBody->SetStatic(value);staticError_.clear();}catch(const std::exception& e){staticError_=e.what();}
+            if(!staticError_.empty())ImGui::TextWrapped("%s",staticError_.c_str());
+        }
         if(object&&object->body) {
             const auto node=scene->selectedNode();
             const bool child=object->assembly&&node<object->assembly->parts().size();
@@ -469,7 +490,7 @@ private:
         readOnlyText("ID",id.c_str());
         animationControls(object);
         if(object.parentId())detachControl(*scene);
-        if(!object.body)multiSelectionControl(scene,object);
+        if(!object.body&&!object.softBody)multiSelectionControl(scene,object);
         if(object.body) {
             staticControl(scene,&object);
             bodyProperties(*object.body,true,object.assembly!=nullptr,&object,scene->manipulatingObject()&&scene->mouseTool()==Scene::MouseTool::Scale);
@@ -477,14 +498,25 @@ private:
         }
         if(object.softBody) {
             staticControl(scene,&object);auto transform=object.transform();bool changed=editVector("位置",transform.position);
-            changed|=editVector("旋转（度）",transform.rotationDegrees,.5f);float size=transform.scale.x;
-            if(editFloat("等比缩放",size,.001f,1000,.01f)){transform.scale=glm::vec3(size);changed=true;}
-            try {if(changed)object.setTransform(transform);float mass=object.softBody->GetMass();if(editFloat("质量 (kg)",mass,.01f,10000,.05f))object.softBody->SetMass(mass);scaleError_.clear();}
+            changed|=editVector("旋转（度）",transform.rotationDegrees,.5f);
+            ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x*.60f);
+            bool scaling=false;const bool scaleChanged=ScaleEditor::draw("缩放",transform.scale,false,false,&scaling);
+            if(scaling||scaleChanged){holdSoftScale(*scene,object);transform.rotationDegrees=object.softBody->GetRotation();}
+            changed|=scaleChanged;
+            try {if(changed)object.setTransform(transform);float mass=object.softBody->GetMass();if(editFloat("质量（kg）",mass,.001f,1000000.f,.1f))object.softBody->SetMass(mass);scaleError_.clear();}
             catch(const std::exception& e){scaleError_=e.what();}
             if(!scaleError_.empty())ImGui::TextWrapped("%s",scaleError_.c_str());
-            float stiffness=object.softBody->GetBaseStiffness(),poisson=object.softBody->GetPhysicalMaterial().getPoissons();
+            auto& body=*object.softBody;
+            float linearDamping=body.GetActor().getLinearDamping();
+            if(editFloat("线性阻尼",linearDamping,0,1000))body.SetLinearDamping(linearDamping);
+            readOnlyText("状态",body.IsEditorMoving()?"编辑中":(!body.GetActor().getScene()||body.GetActor().isSleeping()?"休眠":"活动"));
+            float friction=body.GetPhysicalMaterial().getDynamicFriction();
+            if(editFloat("动摩擦",friction,0,1000))body.SetDynamicFriction(friction);
+            float stiffness=body.GetBaseStiffness(),poisson=body.GetPhysicalMaterial().getPoissons();
             bool materialChanged=editFloat("硬度",stiffness,.001f,10,.005f);materialChanged|=editFloat("泊松比",poisson,0,.49f,.01f);
-            if(materialChanged)object.softBody->SetMaterial(stiffness,poisson);
+            if(materialChanged)body.SetMaterial(stiffness,poisson);
+            float elasticityDamping=body.GetPhysicalMaterial().getElasticityDamping();
+            if(editFloat("弹性阻尼",elasticityDamping,0,1000))body.SetElasticityDamping(elasticityDamping);
         }
         if(object.camera) {
             ImGui::PushID("Camera");
@@ -544,7 +576,7 @@ private:
                 if(!object.assembly)materialSlots(object,pbr);
             } else MaterialEditor::draw(mesh.material,mesh.color,mesh.surface,pbr);
             ImGui::PopID();
-        } else if(!object.body&&!object.camera&&!object.light&&!object.pointLight&&!object.spotLight) {
+        } else if(!object.body&&!object.softBody&&!object.camera&&!object.light&&!object.pointLight&&!object.spotLight) {
             readOnlyText("类型","对象");
             auto transform=object.transform();
             bool changed=editVector("位置",transform.position);

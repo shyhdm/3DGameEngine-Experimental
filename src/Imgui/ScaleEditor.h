@@ -7,7 +7,7 @@
 namespace engine {
 class ScaleEditor final {
 public:
-    static bool draw(const char* label,glm::vec3& scale,bool uniform,bool ground=false) {
+    static bool draw(const char* label,glm::vec3& scale,bool uniform,bool ground=false,bool* editing=nullptr) {
         ImGui::PushID(label);
         auto* storage=ImGui::GetStateStorage();
         const auto modeId=ImGui::GetID("UniformScale");
@@ -21,6 +21,7 @@ public:
             changed=EditWidgets::DragFloat2("##Value",values,.01f,.001f,10000.f,"%.3f",ImGuiSliderFlags_AlwaysClamp);
             next={values[0],scale.y,values[1]};
         } else changed=EditWidgets::DragFloat3("##Value",&next.x,.01f,.001f,10000.f,"%.3f",ImGuiSliderFlags_AlwaysClamp);
+        if(editing)*editing=ImGui::IsItemActive();
         ImGui::SameLine(0,ImGui::GetStyle().ItemInnerSpacing.x);
         ImGui::SetCursorPosY(ImGui::GetCursorPosY()+(ImGui::GetFrameHeight()-buttonSize)*.5f);
         if(linked)ImGui::PushStyleColor(ImGuiCol_Button,ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));

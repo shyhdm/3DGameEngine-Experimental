@@ -20,7 +20,7 @@ void highPrecisionDragRegression(){
   engine::physics_detail::Owner<PxRigidStatic> floor(world.GetPhysics().createRigidStatic(PxTransform(PxVec3(0,-.5f,0))));
   auto* shape=world.GetPhysics().createShape(PxBoxGeometry(20,.5f,20),*material,true);floor->attachShape(*shape);shape->release();world.GetScene().addActor(*floor);
   engine::SoftBody body(world,test.model,{0,test.scale*.5f+.5f,0},{0,0,0},test.scale,test.mass,test.resolution);
-  const auto step=[&]{world.Update(1.f/60,[&](float dt){body.UpdateDrag(dt);},true);};
+  const auto step=[&]{world.Update(1.f/60,[&](float dt){body.UpdateDrag(dt);});};
   for(int frame=0;frame<90;++frame)step();
   const auto initial=body.GetPosition();const auto origin=initial+glm::vec3(0,test.scale+2,0);float distance=100;
   require(body.Raycast(origin,{0,-1,0},distance),"High-precision soft surface could not be picked");
@@ -196,8 +196,11 @@ int main(int argc,char** argv)try {
  require(engine::SoftBody::readbackStats().calls==0,"Selection mask/collision overlay forced CPU readback");scene.selectObject(nullptr);
  auto* picked=scene.findObject(softIds[0]);auto origin=picked->softBody->GetPosition()+glm::vec3(0,4,0);float distance=20;glm::vec3 normal;
  engine::SoftBody::resetReadbackStats();require(picked->softBody->GetMesh().raycast(glm::mat4(1),origin,{0,-1,0},distance,normal),"Lazy soft surface could not be picked");
- require(engine::SoftBody::readbackStats().calls==1,"Picking did not request one current CPU surface");distance=20;picked->softBody->GetMesh().raycast(glm::mat4(1),origin,{0,-1,0},distance,normal);
- require(engine::SoftBody::readbackStats().calls==1,"Repeated picking redownloaded unchanged geometry");
+ require(engine::SoftBody::readbackStats().calls==0,"GPU picking downloaded the CPU surface");const float firstDistance=distance;distance=20;
+ require(picked->softBody->GetMesh().raycast(glm::mat4(1),origin,{0,-1,0},distance,normal)&&std::abs(distance-firstDistance)<1e-4f,"Repeated GPU picking changed the current hit");
+ require(engine::SoftBody::readbackStats().calls==0,"Repeated GPU picking downloaded CPU geometry");
+ require(!picked->softBody->GetVertices().empty()&&engine::SoftBody::readbackStats().calls==1,"Explicit CPU geometry access did not refresh the surface");
+ picked->softBody->GetVertices();require(engine::SoftBody::readbackStats().calls==1,"Repeated CPU access redownloaded unchanged geometry");
  for(int i=0;i<16;++i)scene.findObject(softIds[i])->meshRenderer->color=i<8?glm::vec3(.8f,.1f,.1f):glm::vec3(.1f,.3f,.8f);
  engine::SoftBody::resetReadbackStats();frame(false);require(engine::SoftBody::readbackStats().calls==0,"Material regrouping read back GPU data");
  for(int i=0;i<4;++i)scene.findObject(softIds[i])->meshRenderer->material.transmission=1;

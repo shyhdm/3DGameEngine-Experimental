@@ -1,6 +1,8 @@
 #pragma once
 #include "Rendering/OpenGL.h"
 #include "Rendering/Shader.h"
+#include "Rendering/GpuMeshQuery.h"
+#include <memory>
 #include <glm/glm.hpp>
 #include <array>
 #include <cmath>
@@ -75,7 +77,7 @@ public:
         gl::BufferSubData(gl::ArrayBuffer,0,static_cast<std::ptrdiff_t>(vertices.size_bytes()),vertices.data());gl::BindBuffer(gl::ArrayBuffer,previous);
     }
     void setGpuPositions(GLuint buffer,const std::array<GLuint,3>& textures){
-        gpuPositionBuffer_=buffer;softTextures_=textures;GLint vao=0,previous=0;
+        gpuPositionBuffer_=buffer;softTextures_=textures;gpuTopologyRevision_=geometryRevision_;GLint vao=0,previous=0;
         glGetIntegerv(gl::VertexArrayBinding,&vao);glGetIntegerv(gl::ArrayBufferBinding,&previous);
         gl::BindVertexArray(vao_);gl::BindBuffer(gl::ArrayBuffer,buffer);gl::VertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,4*sizeof(float),nullptr);
         gl::BindVertexArray(vao);gl::BindBuffer(gl::ArrayBuffer,previous);
@@ -98,6 +100,21 @@ public:
         replacement.setGpuPositions(source.gpuPositionBuffer_,source.softTextures_);swap(replacement);
     }
     bool gpuDeformed()const noexcept{return gpuPositionBuffer_!=0;}
+    // On-demand diagnostics only; the ordinary draw path performs no queries.
+    std::array<GLint,7> positionInputState()const {
+        using Query=void(APIENTRY*)(GLuint,GLenum,GLint*);
+        const auto query=reinterpret_cast<Query>(glfwGetProcAddress("glGetVertexAttribiv"));
+        std::array<GLint,7> value{};value[0]=static_cast<GLint>(vao_);if(!query)return value;
+        GLint previous=0;glGetIntegerv(gl::VertexArrayBinding,&previous);gl::BindVertexArray(vao_);
+        const GLenum fields[]={0x889F,0x8624,0x8623,0x8625,0x8622,0x88FE};
+        for(int i=0;i<6;++i)query(0,fields[i],&value[i+1]);
+        gl::BindVertexArray(previous);return value;
+    }
+
+    // Topology/attributes stay fixed while PhysX updates only positions.
+    std::uint64_t gpuTopologyRevision()const noexcept{return gpuTopologyRevision_;}
+    GLuint gpuPositions()const{if(gpuRefresh_)gpuRefresh_();return gpuPositionBuffer_;}
+    std::span<const Vertex> topologyVertices()const noexcept{return vertices_;}
     void setGeometryRefresh(std::function<void()> cpu,std::function<void()> gpu){cpuRefresh_=std::move(cpu);gpuRefresh_=std::move(gpu);}
     void refreshCpuGeometry()const{if(cpuRefresh_)cpuRefresh_();}
     void updateCpuVertices(std::span<const Vertex> vertices){
@@ -186,6 +203,9 @@ public:
                 if(a>b)std::swap(a,b);nearDistance=std::max(nearDistance,a);farDistance=std::min(farDistance,b);if(nearDistance>farDistance)return false;
             }
         }
+        if(gpuDeformed()&&GpuCompute::supported()&&!indices_.empty()){
+            if(!gpuQuery_)gpuQuery_=std::make_unique<GpuMeshQuery>();return gpuQuery_->raycast(gpuPositions(),ebo_,uint32_t(indices_.size()/3),model,origin,ray,distance,normal);
+        }
         refreshCpuGeometry();
         if(palette_.empty())return raycastTriangles(vertices_,indices_,model,origin,ray,distance,normal);
         auto posed=vertices_;for(auto& v:posed){glm::mat4 skin{0};for(int j=0;j<4;++j)if(v.weights[j]>0)skin+=palette_.at(static_cast<std::size_t>(v.joints[j]))*v.weights[j];v.position=glm::vec3(skin*glm::vec4(v.position,1));}
@@ -245,7 +265,7 @@ private:
     friend class detail::InstancedRenderer;
     friend class detail::IndirectRenderer;
     friend class detail::DynamicBatchRenderer;
-    GLuint gpuPositionBuffer_=0;std::array<GLuint,3> softTextures_{};
+    mutable std::unique_ptr<GpuMeshQuery> gpuQuery_;std::uint64_t gpuTopologyRevision_=0;GLuint gpuPositionBuffer_=0;std::array<GLuint,3> softTextures_{};
     std::function<void()> cpuRefresh_,gpuRefresh_;
     GLuint vao_=0,vbo_=0,ebo_=0,jointBuffer_=0,jointTexture_=0;glm::vec3 center_{0},halfSize_{0};float extent_=0;
     inline static std::uint64_t nextGeometryRevision_=0;std::uint64_t geometryRevision_=0;
@@ -305,10 +325,10 @@ private:
         if (vbo_) gl::DeleteBuffers(1,&vbo_);
         if (vao_) gl::DeleteVertexArrays(1,&vao_);
         vao_=vbo_=ebo_=0; vertexCount_=indexCount_=0;
-        vertices_.clear(); indices_.clear();boneBounds_.clear();skinBoundsValid_=false;cpuRefresh_={};gpuRefresh_={};gpuPositionBuffer_=0;softTextures_={};
+        gpuQuery_.reset();vertices_.clear(); indices_.clear();boneBounds_.clear();skinBoundsValid_=false;cpuRefresh_={};gpuRefresh_={};gpuPositionBuffer_=0;softTextures_={};
     }
     void swap(Mesh& other) noexcept {
-        std::swap(gpuPositionBuffer_,other.gpuPositionBuffer_);softTextures_.swap(other.softTextures_);cpuRefresh_.swap(other.cpuRefresh_);gpuRefresh_.swap(other.gpuRefresh_);
+        gpuQuery_.swap(other.gpuQuery_);std::swap(gpuTopologyRevision_,other.gpuTopologyRevision_);std::swap(gpuPositionBuffer_,other.gpuPositionBuffer_);softTextures_.swap(other.softTextures_);cpuRefresh_.swap(other.cpuRefresh_);gpuRefresh_.swap(other.gpuRefresh_);
         std::swap(vao_,other.vao_); std::swap(vbo_,other.vbo_); std::swap(ebo_,other.ebo_);std::swap(center_,other.center_);std::swap(halfSize_,other.halfSize_);std::swap(geometryRevision_,other.geometryRevision_);std::swap(extent_,other.extent_);
         std::swap(vertexCount_,other.vertexCount_); std::swap(indexCount_,other.indexCount_);
         boneBounds_.swap(other.boneBounds_);std::swap(skinCenter_,other.skinCenter_);std::swap(skinHalf_,other.skinHalf_);std::swap(skinBoundsValid_,other.skinBoundsValid_);vertices_.swap(other.vertices_); indices_.swap(other.indices_);palette_.swap(other.palette_);std::swap(poseRevision_,other.poseRevision_);std::swap(jointBuffer_,other.jointBuffer_);std::swap(jointTexture_,other.jointTexture_);
