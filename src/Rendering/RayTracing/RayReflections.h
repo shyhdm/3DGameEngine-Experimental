@@ -163,7 +163,7 @@ public:
         if(hardwareSelected_&&hardware_){
             const bool soft=angularDiameter>0||std::any_of(lights.begin(),lights.end(),[](const auto& light){return light.radius>0;});
             try{if(!hardware_->Prepare(basicScene,traceTransmission,classic,soft,next.worldProbes,next.radianceCascades,next.bounces>=2,next.spatialProbeLod)){resetHistory();return false;}}
-            catch(const std::exception& e){if(dynamic_cast<const HardwareRayTracing::DeviceLostError*>(&e)){hardwareError_=e.what();hardware_.reset();hardwareSelected_=false;ready_=false;reflectionAllocated_=false;image_=0;throw;}std::cerr<<"Ray shader fallback: "<<e.what()<<'\n';hardwareError_=e.what();hardware_.reset();hardwareSelected_=false;reflectionAllocated_=false;image_=0;}
+            catch(const std::exception& e){if(dynamic_cast<const HardwareRayTracing::DeviceLostError*>(&e)){hardwareError_=e.what();restore.forgetTexture(image_);hardware_.reset();hardwareSelected_=false;ready_=false;reflectionAllocated_=false;image_=0;throw;}std::cerr<<"Ray shader fallback: "<<e.what()<<'\n';hardwareError_=e.what();restore.forgetTexture(image_);hardware_.reset();hardwareSelected_=false;reflectionAllocated_=false;image_=0;}
         }
 #endif
         neeGiActive_=!classic;
@@ -238,8 +238,10 @@ public:
             for(const auto& [key,g]:geometry_)if(g.gpuSoft){const auto* mesh=reinterpret_cast<const Mesh*>(key.first);soft.push_back({g.root,g.revision,mesh->geometryRevision(),mesh->gpuPositions(),uint32_t(mesh->vertexCount()),mesh->indices(),g.triangleOrder});}
             hardware_->SetSoftBodies(soft);
             hardware_->SetEmitterSampling(neeGiActive_&&gpuEmitters_,texels_[1].z,texels_[1].w);
+            // Inputs may retire the shared texture when the GI layout changes.
+            if(hardware_->InputsChanged(width,height,softShadows_,next.radianceCascades,next.cascadeCount,next.bounces>=2,traceTransmission))restore.forgetTexture(image_);
             image=hardware_->Inputs(width,height,softShadows_,next.radianceCascades,next.cascadeCount,next.bounces>=2,traceTransmission);
-        }catch(const std::exception& e){if(dynamic_cast<const HardwareRayTracing::DeviceLostError*>(&e)){hardwareError_=e.what();hardware_.reset();hardwareSelected_=false;ready_=false;reflectionAllocated_=false;image_=0;throw;}std::cerr<<"Ray query fallback: "<<e.what()<<'\n';hardwareError_=e.what();hardware_.reset();hardwareSelected_=false;reflectionAllocated_=false;image_=0;pruneMaterialCache(entries);updateLights(lights,environmentStrength,angularDiameter);update(entries);if(neeGiActive_)updateLightSampling();uploadTextures();texturesDirty_=false;}
+        }catch(const std::exception& e){if(dynamic_cast<const HardwareRayTracing::DeviceLostError*>(&e)){hardwareError_=e.what();restore.forgetTexture(image_);hardware_.reset();hardwareSelected_=false;ready_=false;reflectionAllocated_=false;image_=0;throw;}std::cerr<<"Ray query fallback: "<<e.what()<<'\n';hardwareError_=e.what();restore.forgetTexture(image_);hardware_.reset();hardwareSelected_=false;reflectionAllocated_=false;image_=0;pruneMaterialCache(entries);updateLights(lights,environmentStrength,angularDiameter);update(entries);if(neeGiActive_)updateLightSampling();uploadTextures();texturesDirty_=false;}
 #endif
         materialUpdates_.clear();materialDirty_=false;
         environmentDirty_=samplingEnvironmentDirty_=samplingTableDirty_=false;if(geometryDirty_)++softUploadEpoch_;geometryDirty_=false;diagnostics_.prepared(prepareBegin);
@@ -288,7 +290,7 @@ public:
             nrdDiffuseActive_=hardware_->NrdActive();nrdSpecularActive_=hardware_->NrdSpecularActive();nrdTransmissionActive_=hardware_->NrdTransmissionActive();nrdError_=hardware_->NrdError();
 #endif
             resolve(vp,stage);ready_=true;return true;
-        }catch(const std::exception& e){if(dynamic_cast<const HardwareRayTracing::DeviceLostError*>(&e)){hardwareError_=e.what();hardware_.reset();hardwareSelected_=false;ready_=false;reflectionAllocated_=false;image_=0;throw;}std::cerr<<"Ray query frame failed: "<<e.what()<<'\n';hardwareError_=e.what();hardware_.reset();hardwareSelected_=false;reflectionAllocated_=false;image_=0;return false;}
+        }catch(const std::exception& e){if(dynamic_cast<const HardwareRayTracing::DeviceLostError*>(&e)){hardwareError_=e.what();restore.forgetTexture(image_);hardware_.reset();hardwareSelected_=false;ready_=false;reflectionAllocated_=false;image_=0;throw;}std::cerr<<"Ray query frame failed: "<<e.what()<<'\n';hardwareError_=e.what();restore.forgetTexture(image_);hardware_.reset();hardwareSelected_=false;reflectionAllocated_=false;image_=0;return false;}
 #endif
         gl::BindFramebuffer(gl::Framebuffer,framebuffer_);
         for(int i=0;i<7;++i)gl::FramebufferTexture2D(gl::Framebuffer,outputs[i],GL_TEXTURE_2D,reflectionTargets_[i],0);gl::DrawBuffers(5,outputs);glDisable(GL_DEPTH_TEST);glDisable(GL_CULL_FACE);

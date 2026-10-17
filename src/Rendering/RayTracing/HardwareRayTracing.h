@@ -172,7 +172,7 @@ public:
     // Copy PhysX/OpenGL positions into exported Vulkan memory on the GPU.
     // Static triangle order and adjacency are uploaded once, not on deformation.
     void SetSoftBodies(const std::vector<SoftEntry>& entries){
-        Wait();
+        Wait();RecordGlErrors("before soft-body position updates");
         for(auto& [root,mesh]:meshes_)if(mesh.softBuffer&&std::none_of(entries.begin(),entries.end(),[root](const auto& entry){return entry.root==root;})){ReleaseSoftPositions(mesh);Release(mesh.skinBones);mesh.skinRevision=0;}
         if(entries.empty())return;EnsureSkinPipeline();
         const auto copy=LoadGL<void(APIENTRY*)(GLenum,GLenum,std::ptrdiff_t,std::ptrdiff_t,std::ptrdiff_t)>("glCopyBufferSubData");
@@ -498,17 +498,22 @@ public:
         // Verify completion here so the same frame can return to raster rendering.
         Wait();
         auto softBuffers=SoftBuffers();glWaitSemaphore_(glVkReady_, GLuint(softBuffers.size()), softBuffers.data(), 1, &sharedTexture_, &layout);
+        CheckGlInterop("acquire hardware frame");
         historyIndex_ = 1 - historyIndex_;
         return sharedTexture_;
     }
     void ReleaseToVulkan() {
+        RecordGlErrors("before hardware frame release");
         const GLenum layout = 0x958D;
-        auto softBuffers=SoftBuffers();glSignalSemaphore_(glGlReady_, GLuint(softBuffers.size()), softBuffers.data(), 1, &sharedTexture_, &layout); glFlush(); handedOff_ = true;
+        auto softBuffers=SoftBuffers();glSignalSemaphore_(glGlReady_, GLuint(softBuffers.size()), softBuffers.data(), 1, &sharedTexture_, &layout);CheckGlInterop("release hardware frame"); glFlush(); handedOff_ = true;
     }
     bool Dedicated()const noexcept{return dedicated_;}
     int MotionLayer()const noexcept{return outputMotionLayer_;}
+    bool InputsChanged(int width,int height,bool soft=false,bool cascades=false,int cascadeCount=3,bool twoBounce=false,bool transmission=false)const {
+        return width!=width_||height!=height_||outputLayers_!=OutputLayers(width,height,soft,cascades,cascadeCount,twoBounce,transmission);
+    }
     GLuint Inputs(int width,int height,bool soft=false,bool cascades=false,int cascadeCount=3,bool twoBounce=false,bool transmission=false) {
-        Wait();bool changed=width!=width_||height!=height_||outputLayers_!=OutputLayers(width,height,soft,cascades,cascadeCount,twoBounce,transmission);Resize(width,height,soft,cascades,cascadeCount,twoBounce,transmission);
+        Wait();bool changed=InputsChanged(width,height,soft,cascades,cascadeCount,twoBounce,transmission);Resize(width,height,soft,cascades,cascadeCount,twoBounce,transmission);
         if(changed) {
             Begin();VkImageMemoryBarrier release{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
             release.oldLayout=VK_IMAGE_LAYOUT_UNDEFINED;release.newLayout=VK_IMAGE_LAYOUT_GENERAL;
@@ -519,7 +524,7 @@ public:
             VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};submit.commandBufferCount=1;submit.pCommandBuffers=&command_;
             submit.signalSemaphoreCount=1;submit.pSignalSemaphores=&vkReady_;
             Check(vkQueueSubmit(queue_,1,&submit,fence_),"share initial image");pending_=true;
-            const GLenum layout=0x958D;glWaitSemaphore_(glVkReady_,0,nullptr,1,&sharedTexture_,&layout);
+            const GLenum layout=0x958D;glWaitSemaphore_(glVkReady_,0,nullptr,1,&sharedTexture_,&layout);CheckGlInterop("acquire initial hardware image");
         }
         return sharedTexture_;
     }
@@ -1093,6 +1098,11 @@ private:
     static std::string GlErrorCode(GLenum error) {
         std::ostringstream code;code<<"0x"<<std::hex<<error;return code.str();
     }
+    static void RecordGlErrors(const char* boundary) {
+        // GL error flags belong to the whole context, not the following call.
+        for(GLenum error;(error=glGetError())!=GL_NO_ERROR;)
+            std::cerr<<"OpenGL error "<<boundary<<": "<<GlErrorCode(error)<<'\n';
+    }
     static void CheckGlInterop(const char* operation) {
         std::string errors;
         for(GLenum error;(error=glGetError())!=GL_NO_ERROR;){
@@ -1191,8 +1201,7 @@ private:
 
         // GL errors persist across unrelated renderer calls and scene switches.
         // Record them before this boundary instead of attributing them to import.
-        for(GLenum error;(error=glGetError())!=GL_NO_ERROR;)
-            std::cerr<<"OpenGL error before shared image setup: "<<GlErrorCode(error)<<'\n';
+        RecordGlErrors("before shared image setup");
         glFinish(); Check(vkDeviceWaitIdle(device_), "resize hardware targets"); ReleaseOutput();cascadeCacheValid_=false;
         CheckGlInterop("shared image cleanup");
         for (auto& b : history_) { Release(b); b = Allocate(16, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT); }
