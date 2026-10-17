@@ -1,18 +1,19 @@
 #pragma once
 #include "Imgui/EditWidgets.h"
+#include "Imgui/CheckboxFlow.h"
 #include "Rendering/MaterialLibrary.h"
 #include <imgui.h>
 #include "Rendering/Models/ModelImporter.h"
 namespace engine {
 class MaterialEditor final {
 public:
-    static void draw(MaterialSettings& material,glm::vec3& color,glm::vec2& surface,bool pbr=true,const ImportedPart* original=nullptr) {
+    static void draw(MaterialSettings& material,glm::vec3& color,glm::vec2& surface,bool pbr=true,const ImportedPart* original=nullptr,bool flowCheckboxes=false,bool* presetChanged=nullptr) {
         if(ImGui::BeginCombo("材质",material.name.c_str())) {
             const auto drawPreset=[&](const MaterialDefinition& entry) {
                 ImGui::PushID(entry.settings.id.c_str());
                 const bool selected=material.id==entry.settings.id;
                 if(ImGui::Selectable(entry.settings.name.c_str(),selected)) {
-                    EditorHistory::touch();
+                    EditorHistory::touch();if(presetChanged)*presetChanged=true;
                     material=entry.settings;color=entry.color;surface=entry.surface;
                 }
                 if(selected)ImGui::SetItemDefaultFocus();
@@ -22,7 +23,7 @@ public:
                 ImGui::PushID(original->material.id.c_str());
                 const bool selected=material.id==original->material.id;
                 if(ImGui::Selectable(original->material.name.c_str(),selected)) {
-                    EditorHistory::touch();
+                    EditorHistory::touch();if(presetChanged)*presetChanged=true;
                     material=original->material;color=original->color;surface={.25f,32.f};
                 }
                 if(selected) ImGui::SetItemDefaultFocus();
@@ -31,7 +32,7 @@ public:
             if(original) for(const auto& variant:original->variants) {
                 ImGui::PushID(variant.name.c_str());
                 if(ImGui::Selectable(variant.name.c_str(),material.id==variant.material.id)) {
-                    EditorHistory::touch();material=variant.material;color=variant.color;
+                    EditorHistory::touch();if(presetChanged)*presetChanged=true;material=variant.material;color=variant.color;
                 }
                 ImGui::PopID();
             }
@@ -82,8 +83,9 @@ public:
         EditWidgets::Combo("透明模式",&material.alphaMode,"不透明\0裁切\0混合\0");
         if(pbr||material.alphaMode!=0)EditWidgets::SliderFloat("不透明度",&material.opacity,0,1);
         if(material.alphaMode==1)EditWidgets::SliderFloat("裁切阈值",&material.alphaCutoff,0,1);
+        CheckboxFlow flags(flowCheckboxes);flags.next("双面");
         EditWidgets::Checkbox("双面",&material.doubleSided);
-        if(pbr)EditWidgets::Checkbox("无光照",&material.unlit);
+        if(pbr){flags.next("无光照");EditWidgets::Checkbox("无光照",&material.unlit);}
         if(pbr||(!material.unlit&&(!material.aoTexture.empty()||bool(material.images[4]))))
             EditWidgets::SliderFloat("AO 强度",&material.aoStrength,0,1,"%.3f");
         EditWidgets::ColorEdit3("自发光颜色",&material.emissiveColor.x,ImGuiColorEditFlags_Float);

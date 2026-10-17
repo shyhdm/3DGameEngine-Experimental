@@ -3,6 +3,8 @@
 #include "Editor/SelectionGroup.h"
 #include "Imgui/CollisionEditor.h"
 #include "Imgui/MaterialEditor.h"
+#include "Editor/SelectionMaterials.h"
+#include "Imgui/CheckboxFlow.h"
 #include "Imgui/ScaleEditor.h"
 #include "Scene/Scene.h"
 #include "Scene/Object.h"
@@ -161,16 +163,16 @@ public:
                 ImGui::PopItemWidth();ImGui::PopID();return;
             }
             staticControl(scene,object);
-            bodyProperties(*part.body,false);
-            CollisionEditor::body(*part.body,scene,object->id(),part.node);
-            if(part.hinge) {
+            const bool physicsOpen=bodyProperties(*part.body,false);
+            if(physicsOpen)CollisionEditor::body(*part.body,scene,object->id(),part.node);
+            if(physicsOpen&&part.hinge) {
                 auto low=part.joint?part.joint->lowerDegrees():part.hinge->lowerDegrees;
                 auto high=part.joint?part.joint->upperDegrees():part.hinge->upperDegrees;
                 bool changed=editFloat("最小角度（度）",low,-179.f,high-.01f,.1f);
                 changed|=editFloat("最大角度（度）",high,low+.01f,179.f,.1f);
                 if(changed){part.hinge->lowerDegrees=low;part.hinge->upperDegrees=high;if(part.joint)part.joint->setLimits(low,high);}
             }
-            materialSlots(*object,scene->renderSettings().lightingModel==LightingModel::CookTorranceGGX,part.node);
+            if(ImGui::CollapsingHeader("材质参数",ImGuiTreeNodeFlags_DefaultOpen))materialSlots(*object,scene->renderSettings().lightingModel==LightingModel::CookTorranceGGX,part.node);
             ImGui::PopItemWidth();ImGui::PopID();
         } else properties(scene,*object,scene->renderSettings().lightingModel==LightingModel::CookTorranceGGX);
     }
@@ -253,6 +255,16 @@ private:
             ImGui::EndDisabled();transformControlsOpen=false;staticError_.clear();
         }catch(const std::exception& e){if(transformControlsOpen)ImGui::EndDisabled();staticError_=e.what();}
         ImGui::EndDisabled();if(!staticError_.empty())ImGui::TextWrapped("%s",staticError_.c_str());
+        const auto materials=SelectionMaterials::targets(scene);
+        if(!materials.empty()&&ImGui::CollapsingHeader("材质参数",ImGuiTreeNodeFlags_DefaultOpen)) {
+            const auto& active=materials.back();
+            const MaterialSlot before{*active.material,*active.color,*active.surface};auto after=before;
+            bool preset=false;
+            ImGui::PushID("SelectionMaterials");ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x*.60f);
+            MaterialEditor::draw(after.material,after.color,after.surface,scene.renderSettings().lightingModel==LightingModel::CookTorranceGGX,active.original,true,&preset);
+            if(preset||before!=after)SelectionMaterials::apply(materials,before,after,preset);
+            ImGui::PopItemWidth();ImGui::PopID();
+        }
     }
     static void detachControl(Scene& scene) {
         ImGui::BeginDisabled(scene.manipulatingObject());const bool detach=ImGui::Button("脱离父对象");ImGui::EndDisabled();
@@ -361,9 +373,16 @@ private:
     }
     inline static std::string staticError_;
     inline static std::string scaleError_;
+    static void modelControl(const Object& object){
+        if(!object.meshRenderer)return;
+        const auto& mesh=*object.meshRenderer;
+        readOnlyText("模型",mesh.modelLabel.empty()?Object::ModelName(mesh.model):mesh.modelLabel.c_str());
+    }
     static void staticControl(Scene* scene,Object* object) {
         if(object&&object->softBody){
-            bool value=object->softBody->IsStatic();readOnlyText("类型",value?"静态软体":"动态软体");multiSelectionControl(scene,*object);
+            bool value=object->softBody->IsStatic();readOnlyText("类型",value?"静态软体":"动态软体");
+            modelControl(*object);
+            CheckboxFlow flags;flags.next("禁止多选");multiSelectionControl(scene,*object);flags.next("静态");
             if(EditWidgets::Checkbox("静态",&value))try{object->softBody->SetStatic(value);staticError_.clear();}catch(const std::exception& e){staticError_=e.what();}
             if(!staticError_.empty())ImGui::TextWrapped("%s",staticError_.c_str());
         }
@@ -372,7 +391,8 @@ private:
             const bool child=object->assembly&&node<object->assembly->parts().size();
             bool value=child?object->assembly->parts()[node].body->GetProperties().isStatic:object->body->GetProperties().isStatic;
             readOnlyText("类型",!child&&object->assembly?"预制件组":(value?"静态刚体":"动态刚体"));
-            multiSelectionControl(scene,*object);
+            if(!child)modelControl(*object);
+            CheckboxFlow flags;flags.next("禁止多选");multiSelectionControl(scene,*object);flags.next("静态");
             ImGui::BeginDisabled(object->meshRenderer&&object->meshRenderer->groundSlab);
             if(EditWidgets::Checkbox("静态",&value)) {
                 try {
@@ -425,7 +445,7 @@ private:
         ImGui::SameLine(); ImGui::TextWrapped("%s",label);
         ImGui::PopID(); return changed && std::isfinite(value);
     }
-    static void bodyProperties(RigidBody& body,bool editablePose=true,bool anchor=false,Object* scaleOwner=nullptr,bool disableScale=false) {
+    static bool bodyProperties(RigidBody& body,bool editablePose=true,bool anchor=false,Object* scaleOwner=nullptr,bool disableScale=false) {
             ImGui::PushID("RigidBody");
             auto p=body.GetProperties();
             if(editablePose) {
@@ -442,6 +462,7 @@ private:
             ImGui::EndDisabled();
             if(!scaleError_.empty())ImGui::TextWrapped("%s",scaleError_.c_str());
             } else readOnlyVector("缩放",p.scale);
+            if(anchor||!ImGui::CollapsingHeader("物理参数",ImGuiTreeNodeFlags_DefaultOpen)){ImGui::PopID();return false;}
             if(!p.isStatic&&!anchor) {
                 if(editFloat("质量（kg）",p.mass,0.001f,1000000.0f,0.1f)) body.SetMass(p.mass);
                 if(editVector("线速度",p.velocity)) body.SetVelocity(p.velocity);
@@ -457,7 +478,7 @@ private:
             material|=editFloat("恢复系数",p.restitution,0,1);
             if(material) body.SetMaterial(p.staticFriction,p.dynamicFriction,p.restitution);
             }
-            ImGui::PopID();
+            ImGui::PopID();return true;
         }
     static void materialSlots(Object& object,bool pbr,std::size_t node=Scene::noNode) {
         auto& mesh=*object.meshRenderer;
@@ -466,7 +487,7 @@ private:
             if(node!=Scene::noNode&&source.node!=node)continue;
             auto& slot=mesh.materialSlots[i];ImGui::PushID(static_cast<int>(i));
             if(ImGui::TreeNodeEx("MaterialSlot",ImGuiTreeNodeFlags_DefaultOpen,"%s",source.material.name.c_str())) {
-                MaterialEditor::draw(slot.material,slot.color,slot.surface,pbr,&source);
+                MaterialEditor::draw(slot.material,slot.color,slot.surface,pbr,&source,true);
                 ImGui::TreePop();
             }
             ImGui::PopID();
@@ -475,9 +496,10 @@ private:
     static void animationControls(Object& object) {
         if(!object.meshRenderer||!object.meshRenderer->importedModel||!object.meshRenderer->importedModel->animation)return;
         auto& mesh=*object.meshRenderer;const auto& clips=mesh.importedModel->animation->clips;if(clips.empty())return;
+        if(!ImGui::CollapsingHeader("动画参数",ImGuiTreeNodeFlags_DefaultOpen))return;
         auto& settings=mesh.animator;const auto index=std::clamp(settings.clip,0,int(clips.size())-1);
         if(ImGui::BeginCombo("动画",clips[index].name.c_str())) {for(std::size_t i=0;i<clips.size();++i)if(ImGui::Selectable(clips[i].name.c_str(),int(i)==index)){EditorHistory::touch(&object);settings.clip=int(i);settings.seek=0;++settings.seekSerial;}ImGui::EndCombo();}
-        EditWidgets::Checkbox("播放",&settings.playing);ImGui::SameLine();EditWidgets::Checkbox("循环",&settings.loop);
+        CheckboxFlow flags;flags.next("播放");EditWidgets::Checkbox("播放",&settings.playing);flags.next("循环");EditWidgets::Checkbox("循环",&settings.loop);
         EditWidgets::DragFloat("播放速度",&settings.speed,.01f,0.f,4.f);
         auto* pose=mesh.pose();float time=pose?pose->time:0;
         if(ImGui::SliderFloat("动画时间",&time,0,clips[index].duration,"%.2f s")){EditorHistory::touch(&object);settings.seek=time;++settings.seekSerial;mesh.pose();}
@@ -488,13 +510,13 @@ private:
         ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x*0.60f);
         EditWidgets::InputText("名称",&object.name);
         readOnlyText("ID",id.c_str());
-        animationControls(object);
+        if(!object.body&&!object.softBody)modelControl(object);
         if(object.parentId())detachControl(*scene);
         if(!object.body&&!object.softBody)multiSelectionControl(scene,object);
         if(object.body) {
             staticControl(scene,&object);
-            bodyProperties(*object.body,true,object.assembly!=nullptr,&object,scene->manipulatingObject()&&scene->mouseTool()==Scene::MouseTool::Scale);
-            if(!object.assembly)CollisionEditor::body(*object.body,scene,object.id());
+            const bool physicsOpen=bodyProperties(*object.body,true,object.assembly!=nullptr,&object,scene->manipulatingObject()&&scene->mouseTool()==Scene::MouseTool::Scale);
+            if(physicsOpen&&!object.assembly)CollisionEditor::body(*object.body,scene,object.id());
         }
         if(object.softBody) {
             staticControl(scene,&object);auto transform=object.transform();bool changed=editVector("位置",transform.position);
@@ -503,9 +525,11 @@ private:
             bool scaling=false;const bool scaleChanged=ScaleEditor::draw("缩放",transform.scale,false,false,&scaling);
             if(scaling||scaleChanged){holdSoftScale(*scene,object);transform.rotationDegrees=object.softBody->GetRotation();}
             changed|=scaleChanged;
-            try {if(changed)object.setTransform(transform);float mass=object.softBody->GetMass();if(editFloat("质量（kg）",mass,.001f,1000000.f,.1f))object.softBody->SetMass(mass);scaleError_.clear();}
+            const bool physicsOpen=ImGui::CollapsingHeader("物理参数",ImGuiTreeNodeFlags_DefaultOpen);
+            try {if(changed)object.setTransform(transform);if(physicsOpen){float mass=object.softBody->GetMass();if(editFloat("质量（kg）",mass,.001f,1000000.f,.1f))object.softBody->SetMass(mass);}scaleError_.clear();}
             catch(const std::exception& e){scaleError_=e.what();}
             if(!scaleError_.empty())ImGui::TextWrapped("%s",scaleError_.c_str());
+            if(physicsOpen){
             auto& body=*object.softBody;
             float linearDamping=body.GetActor().getLinearDamping();
             if(editFloat("线性阻尼",linearDamping,0,1000))body.SetLinearDamping(linearDamping);
@@ -517,6 +541,7 @@ private:
             if(materialChanged)body.SetMaterial(stiffness,poisson);
             float elasticityDamping=body.GetPhysicalMaterial().getElasticityDamping();
             if(editFloat("弹性阻尼",elasticityDamping,0,1000))body.SetElasticityDamping(elasticityDamping);
+            }
         }
         if(object.camera) {
             ImGui::PushID("Camera");
@@ -527,10 +552,12 @@ private:
             float yaw=camera.yaw,pitch=camera.pitch,fov=camera.fieldOfView;
             if(editFloat("偏航（度）",yaw,-360,360,0.5f)) camera.yaw=yaw;
             if(editFloat("俯仰（度）",pitch,-89,89,0.5f)) camera.pitch=pitch;
+            if(ImGui::CollapsingHeader("相机参数",ImGuiTreeNodeFlags_DefaultOpen)){
             if(editFloat("视野（度）",fov,1,120,0.1f)) camera.fieldOfView=fov;
             float nearPlane=camera.nearPlane,farPlane=camera.farPlane;
             if(editFloat("近裁剪",nearPlane,0.001f,camera.farPlane-0.001f)) camera.nearPlane=nearPlane;
             if(editFloat("远裁剪",farPlane,camera.nearPlane+0.001f,1000000,1)) camera.farPlane=farPlane;
+            }
             ImGui::PopID();
         }
         if(object.light) {
@@ -540,30 +567,33 @@ private:
             float azimuth=light.azimuth,elevation=light.elevation;
             if(editFloat("光源方位（度）",azimuth,0,0,0.5f)) light.azimuth=azimuth;
             if(editFloat("光源仰角（度）",elevation,0,0,0.5f)) light.elevation=elevation;
+            if(ImGui::CollapsingHeader("光照参数",ImGuiTreeNodeFlags_DefaultOpen)){
             EditWidgets::ColorEdit3("颜色 RGB",&light.color.x);
             float intensity=light.intensity;
             if(editFloat("光照强度",intensity,0,1000,0.01f)) light.intensity=intensity;
+            }
             ImGui::PopID();
         }
         if(object.pointLight||object.spotLight) {
             ImGui::PushID("PunctualLight");
             auto& light=object.spotLight?static_cast<PointLight&>(*object.spotLight):*object.pointLight;
             readOnlyText("类型",object.spotLight?"聚光灯":"点光源");
-            EditWidgets::Checkbox("启用",&light.enabled);
-            ImGui::SameLine();EditWidgets::Checkbox("调试网格",&light.debugGrid);
+            CheckboxFlow flags;flags.next("启用");EditWidgets::Checkbox("启用",&light.enabled);
+            flags.next("调试网格");EditWidgets::Checkbox("调试网格",&light.debugGrid);
             auto transform=object.transform();bool changed=editVector("位置",transform.position);
             if(object.spotLight)changed|=editVector("旋转（度）",transform.rotationDegrees,.5f);
             if(changed)object.setTransform(transform);
+            if(ImGui::CollapsingHeader("光照参数",ImGuiTreeNodeFlags_DefaultOpen)){
             EditWidgets::ColorEdit3("颜色 RGB",&light.color.x);
             editFloat("光照强度",light.intensity,0,1000,.1f);
             if(editFloat("范围",light.range,0,100000,.1f))light.unlimitedRange=false;
             if(object.spotLight){auto& spot=*object.spotLight;editFloat("内锥角（度）",spot.innerDegrees,0,spot.outerDegrees,.1f);editFloat("外锥角（度）",spot.outerDegrees,std::max(.01f,spot.innerDegrees),89.9f,.1f);}
+            }
             ImGui::PopID();
         }
         if(object.meshRenderer) {
             ImGui::PushID("MeshRenderer");
             auto& mesh=*object.meshRenderer;
-            readOnlyText("模型",mesh.modelLabel.empty()?Object::ModelName(mesh.model):mesh.modelLabel.c_str());
             if(!object.body&&!object.softBody&&!object.camera) {
                 auto transform=object.transform();
                 bool changed=editVector("位置",transform.position);
@@ -571,10 +601,12 @@ private:
                 changed|=editVector("缩放",transform.scale);
                 if(changed)object.setTransform(transform);
             }
+            if(ImGui::CollapsingHeader("材质参数",ImGuiTreeNodeFlags_DefaultOpen)){
             if(mesh.importedModel&&!mesh.importedModel->parts.empty()) {
                 EditWidgets::ColorEdit3("整体颜色",&mesh.color.x,ImGuiColorEditFlags_Float);
                 if(!object.assembly)materialSlots(object,pbr);
-            } else MaterialEditor::draw(mesh.material,mesh.color,mesh.surface,pbr);
+            } else MaterialEditor::draw(mesh.material,mesh.color,mesh.surface,pbr,nullptr,true);
+            }
             ImGui::PopID();
         } else if(!object.body&&!object.softBody&&!object.camera&&!object.light&&!object.pointLight&&!object.spotLight) {
             readOnlyText("类型","对象");
@@ -584,6 +616,7 @@ private:
             changed|=editVector("缩放",transform.scale);
             if(changed)object.setTransform(transform);
         }
+        animationControls(object);
         ImGui::PopItemWidth();
         ImGui::PopID();
     }
