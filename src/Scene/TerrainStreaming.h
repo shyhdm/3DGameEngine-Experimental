@@ -20,7 +20,7 @@ public:
         lodScale_=manifest.value("lod_scale",6.f);if(!std::isfinite(lodScale_)||lodScale_<4||lodScale_>32)throw std::invalid_argument("Invalid world LOD distance scale.");
         tileSize_=manifest.at("tile_size").get<float>();loadRadius_=manifest.value("load_radius",tileSize_*1.25f);
         if(!std::isfinite(tileSize_)||tileSize_<1||tileSize_>10000||!std::isfinite(loadRadius_)||loadRadius_<tileSize_*lodScale_*.25f||loadRadius_>tileSize_*4)throw std::invalid_argument("Invalid terrain streaming distances.");
-        if(manifest.contains("generator")){generator_=std::make_shared<TerrainGenerator>(manifest.at("generator"));if(generator_->resolution(tileSize_)<=65)throw std::invalid_argument("Generated world tiles require more than 65 samples per side.");}
+        if(manifest.contains("generator")){generator_=std::make_shared<TerrainGenerator>(manifest.at("generator"),path.parent_path());if(generator_->resolution(tileSize_)<=65)throw std::invalid_argument("Generated world tiles require more than 65 samples per side.");}
         const auto& entries=manifest.at("tiles");if(!entries.is_array()||entries.empty()||entries.size()>4096)throw std::invalid_argument("Invalid terrain world tile count.");
         std::set<std::pair<int,int>> coordinates;
         for(const auto& entry:entries) {

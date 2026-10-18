@@ -1,0 +1,9 @@
+Mount Fuji and Lake Motosu elevation data
+
+Source: Mapzen / Tilezen Terrain Tiles, hosted by AWS Open Data.
+https://registry.opendata.aws/terrain-tiles/
+https://github.com/tilezen/joerd/blob/master/docs/attribution.md
+
+SRTM and GMTED2010 terrain data courtesy of the U.S. Geological Survey.
+
+Retrieved 2026-10-18. Terrarium tiles at zoom 12 were mosaicked, bilinearly resampled to a local 33,280 m square centered at 35.418 N, 138.655 E, and quantized to unsigned 16-bit little-endian samples at 0.0625 m per unit. PNG and R16 contain the same 2049 x 2049 elevations. North points toward negative Z. The local metric approximation uses the center latitude. No height exaggeration or fabricated lake-bed depths were added. Lake elevations describe the mapped water surface, not surveyed bathymetry. This derived dataset is not endorsed by the source providers.

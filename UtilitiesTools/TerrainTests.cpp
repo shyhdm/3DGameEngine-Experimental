@@ -534,9 +534,13 @@ static void globalTerrainEditTests(const nlohmann::json& settings) {
     std::uint64_t area=0;for(const auto& patch:world.patches())area+=std::uint64_t(patch.span)*patch.span;
     check(area==std::uint64_t(3)*1024*1024&&globalSeamError(world)<.02f,"Removed regions remain holes in the global quadtree");
 }
+static nlohmann::json terrainRegressionManifest(const std::filesystem::path& assets) {
+    auto manifest=nlohmann::json::parse(std::ifstream(assets/"Data/Terrains/TerrainDemo.json"));
+    manifest["generator"]=nlohmann::json::parse(R"({"type":"rolling_hills","seed":29417,"sample_spacing":1.25,"layers":[{"wavelength":800,"amplitude":24},{"wavelength":160,"amplitude":10},{"wavelength":40,"amplitude":4},{"wavelength":12,"amplitude":1},{"wavelength":4,"amplitude":0.2}]})");return manifest;
+}
 static void hugeTerrainTests(const std::filesystem::path& directory) {
     const auto assets=std::filesystem::path(__FILE__).parent_path().parent_path()/"Assets";const auto shader=ShaderAssets::lighting(assets/"Shaders");
-    const auto manifest=nlohmann::json::parse(std::ifstream(assets/"Data/Terrains/TerrainDemo.json"));
+    const auto manifest=terrainRegressionManifest(assets);
     globalTerrainEditTests(manifest.at("generator"));
     const TerrainGenerator generator(manifest.at("generator"));const float tileSize=manifest.at("tile_size").get<float>();
     const int resolution=generator.resolution(tileSize);const std::size_t tileCount=manifest.at("tiles").size();
@@ -554,7 +558,8 @@ static void hugeTerrainTests(const std::filesystem::path& directory) {
     for(int span=32;span<=1024;span*=2)for(int z=0;z<1024;z+=span)for(int x=0;x<1024;x+=span){float low=1e9f,high=-1e9f;for(int j=z;j<=z+span;++j)for(int i=x;i<=x+span;++i){const float h=right->heights[right->index(i,j)];low=std::min(low,h);high=std::max(high,h);}const float width=span*1.25f;check(glm::length(glm::vec3(width,high-low+8,width))<=width*2.4f,"Local terrain fits conservative shared LOD morph distances");}
     bool invalidSpacing=false;try{auto bad=manifest.at("generator");bad["sample_spacing"]=0;TerrainGenerator invalid(bad);}catch(const std::exception&){invalidSpacing=true;}check(invalidSpacing,"Invalid sampling intervals are rejected");
     left.reset();right.reset();upper.reset();preview.reset();repeated.reset();enlarged.reset();
-    StandardScene scene(shader,assets/"Scripts/Scene/TerrainDemo.lua",terrainTestsGpu);scene.onEnter();
+    const auto fixture=directory/"procedural-world.json";{std::ofstream out(fixture);out<<manifest;}
+    StandardScene scene(shader,{},terrainTestsGpu);scene.onEnter();scene.loadTerrainWorld(fixture);scene.camera()->position={0,2,0};scene.camera()->lookAt({0,2,-40});
     for(const auto& object:scene.objects())check(!object->meshRenderer||object->meshRenderer->terrainEnabled,"Terrain demo contains no non-terrain meshes");
     check(scene.terrainStreamingStatistics().tiles==tileCount&&scene.terrainStreamingStatistics().detailed==0,"Large world starts with bounded preview data");
     const auto settle=[&]{const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(60);for(;;){scene.update(0);auto stats=scene.terrainStreamingStatistics();check(stats.error.empty(),"Terrain generation and streaming succeed");if(!stats.pending)break;if(std::chrono::steady_clock::now()>deadline)throw std::runtime_error("Terrain streaming timed out");std::this_thread::sleep_for(std::chrono::milliseconds(1));}};
@@ -606,7 +611,7 @@ static void terrainDimensionsTests(const std::filesystem::path& directory) {
         check(ground->meshRenderer->terrain->resolution==35,"Continuous dragging resamples from its starting snapshot without accumulating resolution");
     }
     const auto assets=std::filesystem::path(__FILE__).parent_path().parent_path()/"Assets";
-    auto manifest=nlohmann::json::parse(std::ifstream(assets/"Data/Terrains/TerrainDemo.json"));manifest["tiles"]=nlohmann::json::array();
+    auto manifest=terrainRegressionManifest(assets);manifest["tiles"]=nlohmann::json::array();
     for(int z=0;z<2;++z)for(int x=0;x<2;++x)manifest["tiles"].push_back({{"x",x},{"z",z}});
     const auto path=directory/"dimensions-world.json";{std::ofstream out(path);out<<manifest;}
     StandardScene scene(ShaderAssets::lighting(assets/"Shaders"),{},terrainTestsGpu);scene.loadTerrainWorld(path);
@@ -916,6 +921,31 @@ static void standardSceneGpuTests() {
     }
 }
 
+static void importedTerrainTests(const std::filesystem::path& directory) {
+    const auto assets=std::filesystem::path(__FILE__).parent_path().parent_path()/"Assets";const auto folder=assets/"Data/Terrains";
+    const auto manifest=nlohmann::json::parse(std::ifstream(folder/"TerrainDemo.json"));const auto config=manifest.at("generator");TerrainGenerator generator(config,folder);
+    auto baseConfig=config;baseConfig.erase("detail");TerrainGenerator base(baseConfig,folder);float smallest=1e9f,largest=-1e9f;
+    for(int z=-40;z<=40;++z)for(int x=-40;x<=40;++x){const float delta=generator.height(x*1.25,z*1.25)-base.height(x*1.25,z*1.25);check(std::abs(delta)<=6.51f,"Added roughness stays within its meter-scale envelope");smallest=std::min(smallest,delta);largest=std::max(largest,delta);}
+    check(largest-smallest>2,"Imported terrain gains visible small-scale relief");
+    auto badDetail=config;badDetail["detail"]["layers"][0]["amplitude"]=-1;bool badRejected=false;try{TerrainGenerator broken(badDetail,folder);}catch(const std::exception&){badRejected=true;}check(badRejected,"Invalid roughness settings are rejected");
+    check(generator.height(6568,6387)>3700&&generator.height(6568,6387)<3800,"Imported heightmap preserves Mount Fuji summit elevation");
+    check(generator.height(-6169,-5122)>880&&generator.height(-6169,-5122)<920,"Imported heightmap preserves Lake Motosu elevation");
+    auto a=generator.generate(-1,0,1280,65),b=generator.generate(0,0,1280,65);for(int i=0;i<65;++i)check(a->heights[a->index(64,i)]==b->heights[b->index(0,i)],"Imported heightmap tile boundaries agree");
+    auto invalid=config;invalid["resolution"]=2048;bool rejected=false;try{TerrainGenerator broken(invalid,folder);}catch(const std::exception&){rejected=true;}check(rejected,"Incorrect heightmap byte count is rejected");
+    WindowConfig windowConfig;windowConfig.visible=false;windowConfig.width=1280;windowConfig.height=720;Window window(windowConfig);ImGuiSystem ui(window);
+    StandardScene scene(ShaderAssets::lighting(assets/"Shaders"),assets/"Scripts/Scene/TerrainDemo.lua",true);scene.onEnter();check(scene.scriptError().empty(),"Imported terrain Lua demo loads");
+    check(scene.camera()->position.x==0&&scene.camera()->position.z==0&&approx(scene.camera()->position.y,generator.height(0,0)+2,.01f),"Demo camera returns to its original horizontal origin at two meters above the roughened terrain");
+    const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(60);do{scene.update(0);check(scene.terrainStreamingStatistics().error.empty(),"Imported terrain streams successfully");std::this_thread::sleep_for(std::chrono::milliseconds(1));}while(scene.terrainStreamingStatistics().pending&&std::chrono::steady_clock::now()<deadline);
+    check(!scene.terrainStreamingStatistics().pending,"Imported terrain streaming completes");
+    Object* root=nullptr;int terrainRoots=0;for(const auto& object:scene.objects())if(object->meshRenderer&&object->meshRenderer->terrainOwner==object->id()){root=object.get();++terrainRoots;}
+    check(root&&terrainRoots==1&&root->terrainSize()==glm::vec2(33280),"Imported demo remains one automatically tiled terrain object");
+    float height=0;check(scene.sampleTerrainWorld(root->id(),{-6169,-5122},height)&&approx(height,generator.height(-6169,-5122),.1f),"Scene samples imported lake height");
+    float distance=10000;check(scene.raycastTerrainTarget(root->id(),{-6169,10000,-5122},{0,-1,0},distance)&&std::abs(10000-distance-height)<10,"Imported terrain supports brush picking");
+    physx::PxRaycastBuffer hit;check(scene.editorPhysicsWorld()->GetScene().raycast({-6169,10000,-5122},{0,-1,0},10000,hit)&&hit.hasBlock&&std::abs(hit.block.position.y-height)<10,"Native heightfield collision matches the imported lake");
+    auto settings=scene.renderSettings();settings.rayTracing=false;scene.setRenderSettings(settings);for(int i=0;i<8;++i){ui.beginFrame();scene.render(0,1280,720);ui.render();}glFinish();check(scene.triangleCount()>0&&glGetError()==GL_NO_ERROR,"Imported terrain demo renders");
+    std::vector<unsigned char> pixels(1280*720*3);gl::BindBuffer(0x88EB,0);glReadPixels(0,0,1280,720,GL_RGB,GL_UNSIGNED_BYTE,pixels.data());std::ofstream output(directory/"FujiMotosuPreview.ppm",std::ios::binary);output<<"P6\n1280 720\n255\n";for(int y=719;y>=0;--y)output.write(reinterpret_cast<const char*>(pixels.data()+y*1280*3),1280*3);
+    std::cout<<"PASS imported Fuji/Motosu heightmap, lake elevation, seams, GPU heightfield, picking and demo rendering"<<std::endl;scene.releaseRenderSceneResources();scene.onExit();
+}
 static void terrainBenchmark(bool huge,const std::filesystem::path& directory) {
     WindowConfig config;config.visible=false;config.width=1280;config.height=720;Window window(config);ImGuiSystem ui(window);
     const auto assets=std::filesystem::path(__FILE__).parent_path().parent_path()/"Assets";
@@ -1147,8 +1177,39 @@ static void terrainBrushFrameBenchmark(bool interaction=false,bool gpu=false) {
     }
     scene.releaseRenderSceneResources();scene.onExit();
 }
+static void cameraHistoryTests() {
+    WindowConfig config;config.visible=false;config.width=320;config.height=240;Window window(config);
+    ImGuiSystem ui(window);TerrainTestScene scene;
+    auto& object=scene.createObject("Camera");object.camera=std::make_unique<SceneCamera>();
+    auto& camera=*object.camera;EditorHistory history;
+    const float originalSpeed=camera.moveSpeed;
+    history.beginFrame(&scene);
+    {
+        EditorHistory::ObjectEdit objectEdit(&object);EditorHistory::ValueEdit valueEdit([]{});
+        EditorHistory::touch();
+        EditorHistory::setCameraValue(scene,object,"moveSpeed",&SceneCamera::moveSpeed,40.f);
+    }
+    history.endFrame();
+    camera.position={12,34,56};camera.yaw=25;camera.pitch=15;
+    check(history.undo()&&camera.moveSpeed==originalSpeed,"Undo restores only camera speed");
+    check(camera.position==glm::vec3(12,34,56)&&camera.yaw==25&&camera.pitch==15,"Undo speed preserves subsequent navigation");
+    camera.position={70,80,90};camera.yaw=35;
+    check(history.redo()&&camera.moveSpeed==40,"Redo restores camera speed");
+    check(camera.position==glm::vec3(70,80,90)&&camera.yaw==35,"Redo speed preserves subsequent navigation");
+    const float originalFov=camera.fieldOfView;
+    history.beginFrame(&scene);EditorHistory::setCameraValue(scene,object,"fieldOfView",&SceneCamera::fieldOfView,80.f);history.endFrame();
+    camera.position={3,4,5};camera.pitch=22;
+    check(history.undo()&&camera.fieldOfView==originalFov&&camera.position==glm::vec3(3,4,5)&&camera.pitch==22,"Undo FOV preserves navigation");
+    history.beginFrame(&scene);EditorHistory::setCameraValue(scene,object,"position",&SceneCamera::position,glm::vec3(9,8,7));history.endFrame();
+    camera.yaw=60;camera.moveSpeed=50;
+    check(history.undo()&&camera.position==glm::vec3(3,4,5)&&camera.yaw==60&&camera.moveSpeed==50,"Explicit position edit remains undoable independently");
+    check(history.redo()&&camera.position==glm::vec3(9,8,7),"Explicit position edit remains redoable");
+    std::cout<<"PASS: camera parameter undo/redo preserves navigation\n";
+}
 int main(int argc,char** argv) {
     try{if(argc<2||argc>3)throw std::runtime_error("Expected test output directory and optional --gpu");terrainTestsGpu=argc==3&&std::string_view(argv[2])=="--gpu";const std::filesystem::path directory=argv[1];std::filesystem::create_directories(directory);
+        if(argc==3&&std::string_view(argv[2])=="--camera-history"){cameraHistoryTests();return 0;}
+        if(argc==3&&std::string_view(argv[2])=="--imported-terrain"){importedTerrainTests(directory);return 0;}
         if(argc==3&&std::string_view(argv[2])=="--world-lod-preview"){worldLodPreview(directory);return 0;}
         if(argc==3&&std::string_view(argv[2])=="--gpu-scenes"){standardSceneGpuTests();return 0;}
         if(argc==3&&std::string_view(argv[2])=="--terrain-benchmark"){terrainBenchmark(false,directory);return 0;}

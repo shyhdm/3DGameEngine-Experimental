@@ -5,31 +5,30 @@
   "load_radius": 2080,
   "lod_scale": 4,
   "generator": {
-    "type": "rolling_hills",
-    "seed": 29417,
+    "type": "heightmap_r16",
+    "file": "FujiMotosu.r16",
+    "resolution": 2049,
+    "size_m": 33280,
+    "meters_per_unit": 0.0625,
+    "height_offset": 0,
     "sample_spacing": 1.25,
-    "layers": [
-      {
-        "wavelength": 800,
-        "amplitude": 24
-      },
-      {
-        "wavelength": 160,
-        "amplitude": 10
-      },
-      {
-        "wavelength": 40,
-        "amplitude": 4
-      },
-      {
-        "wavelength": 12,
-        "amplitude": 1
-      },
-      {
-        "wavelength": 4,
-        "amplitude": 0.2
-      }
-    ]
+    "detail": {
+      "seed": 7921,
+      "layers": [
+        {
+          "wavelength": 60,
+          "amplitude": 5
+        },
+        {
+          "wavelength": 18,
+          "amplitude": 1.2
+        },
+        {
+          "wavelength": 6,
+          "amplitude": 0.3
+        }
+      ]
+    }
   },
   "tiles": [
     {
@@ -2736,5 +2735,19 @@
       "x": 12,
       "z": 12
     }
-  ]
+  ],
+  "source": {
+    "center_latitude": 35.418,
+    "center_longitude": 138.655,
+    "size_m": 33280.0,
+    "resolution": 2049,
+    "meters_per_unit": 0.0625,
+    "minimum_elevation": 153.36594652729278,
+    "maximum_elevation": 3753.3472328275625,
+    "source": "https://registry.opendata.aws/terrain-tiles/",
+    "downloaded": "2026-10-18",
+    "north": "negative Z",
+    "tiles": 25,
+    "name": "Mount Fuji and Lake Motosu"
+  }
 }

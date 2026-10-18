@@ -126,6 +126,16 @@ public:
         if(!current_||current_->applying_)return;
         current_->frame_.push_back({std::move(key),[before,apply]{apply(before);},[after,apply]{apply(after);},priority,isolated});
     }
+    template<class Owner,class T> static void setCameraValue(Scene& scene,Object& object,const char* key,T Owner::* member,const T& value) {
+        if(!object.camera)return;
+        const T before=object.camera.get()->*member;
+        if(before==value)return;
+        const auto id=object.id();
+        record("camera:"+std::to_string(id)+":"+key,before,value,[&scene,id,member](const T& restored){
+            if(auto* target=scene.findObject(id);target&&target->camera)target->camera.get()->*member=restored;
+        });
+        object.camera.get()->*member=value;
+    }
     static void recordScene(Scene& scene,const EditorState::SceneData& before,const EditorState::SceneData& after) {
         std::vector<Object::Id> ids;for(const auto& [id,o]:before.objects)ids.push_back(id);for(const auto& [id,o]:after.objects)if(!before.objects.contains(id))ids.push_back(id);
         bool changed=false;

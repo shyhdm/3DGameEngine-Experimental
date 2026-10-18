@@ -2,11 +2,30 @@
 #include "Scene/TerrainData.h"
 #include <nlohmann/json.hpp>
 #include <memory>
+#include <filesystem>
+#include <fstream>
 
 namespace engine {
 class TerrainGenerator final {
 public:
-    explicit TerrainGenerator(const nlohmann::json& json) {
+    explicit TerrainGenerator(const nlohmann::json& json,const std::filesystem::path& directory={}) {
+        if(json.at("type")=="heightmap_r16") {
+            spacing_=json.at("sample_spacing").get<double>();mapSize_=json.at("size_m").get<double>();mapResolution_=json.at("resolution").get<int>();
+            const double unit=json.at("meters_per_unit").get<double>(),offset=json.value("height_offset",0.0);
+            if(!std::isfinite(spacing_)||spacing_<.125||spacing_>16||!std::isfinite(mapSize_)||mapSize_<=0||mapSize_>1000000||mapResolution_<2||mapResolution_>4097||!std::isfinite(unit)||unit<=0||!std::isfinite(offset))throw std::invalid_argument("Invalid terrain heightmap dimensions.");
+            const auto path=directory/std::filesystem::u8path(json.at("file").get<std::string>());const auto count=std::size_t(mapResolution_)*mapResolution_;
+            if(std::filesystem::file_size(path)!=count*2)throw std::invalid_argument("Invalid R16 terrain heightmap size.");
+            std::ifstream input(path,std::ios::binary);std::vector<unsigned char> bytes(count*2);
+            if(!input.read(reinterpret_cast<char*>(bytes.data()),std::streamsize(bytes.size())))throw std::runtime_error("Cannot read terrain heightmap.");
+            mapHeights_.resize(count);for(std::size_t i=0;i<count;++i){const double h=(unsigned(bytes[i*2])|(unsigned(bytes[i*2+1])<<8))*unit+offset;if(!std::isfinite(h)||std::abs(h)>10000)throw std::invalid_argument("Invalid terrain heightmap elevation.");mapHeights_[i]=float(h);}
+            if(json.contains("detail")) {
+                const auto& detail=json.at("detail");const auto& seed=detail.at("seed");if(!seed.is_number_integer()||seed.get<double>()<0||seed.get<double>()>UINT32_MAX)throw std::invalid_argument("Invalid terrain detail seed.");seed_=seed.get<std::uint32_t>();
+                const auto& layers=detail.at("layers");if(!layers.is_array()||layers.empty()||layers.size()>12)throw std::invalid_argument("Invalid terrain detail layers.");double amplitude=0;
+                for(const auto& item:layers){Layer layer{item.at("wavelength").get<double>(),item.at("amplitude").get<double>()};if(!std::isfinite(layer.wavelength)||layer.wavelength<spacing_*2||layer.wavelength>100000||!std::isfinite(layer.amplitude)||layer.amplitude<0)throw std::invalid_argument("Invalid terrain detail layer.");amplitude+=layer.amplitude;layers_.push_back(layer);}
+                if(amplitude>100)throw std::invalid_argument("Terrain detail height range is too large.");
+            }
+            return;
+        }
         if(json.at("type")!="rolling_hills"||!json.at("seed").is_number_integer()||json.at("seed").get<double>()<0)throw std::invalid_argument("Invalid terrain generator.");
         const auto seed=json.at("seed").get<std::uint64_t>();if(seed>UINT32_MAX)throw std::invalid_argument("Invalid terrain seed.");seed_=std::uint32_t(seed);
         spacing_=json.at("sample_spacing").get<double>();
@@ -23,7 +42,12 @@ public:
         if(rounded<32||rounded>1024||std::abs(cells-rounded)>1e-6||(rounded&(rounded-1)))throw std::invalid_argument("Terrain tile size must contain 32 to 1024 power-of-two sample intervals.");
         return rounded+1;
     }
-    float height(double x,double z)const{return float(rawHeight(x,z)-origin_);}
+    float height(double x,double z)const {
+        if(mapHeights_.empty())return float(rawHeight(x,z)-origin_);
+        const double u=std::clamp(x/mapSize_+.5,0.0,1.0)*(mapResolution_-1),v=std::clamp(z/mapSize_+.5,0.0,1.0)*(mapResolution_-1);
+        const int ix=std::min(int(u),mapResolution_-2),iz=std::min(int(v),mapResolution_-2);const double fx=u-ix,fz=v-iz;const auto i=std::size_t(iz)*mapResolution_+ix;
+        return float((mapHeights_[i]*(1-fx)+mapHeights_[i+1]*fx)*(1-fz)+(mapHeights_[i+mapResolution_]*(1-fx)+mapHeights_[i+mapResolution_+1]*fx)*fz+rawHeight(x,z));
+    }
     std::shared_ptr<TerrainData> generate(int tileX,int tileZ,float tileSize,int size)const {
         const int detailed=resolution(tileSize);if(size<17||size>detailed||((size-1)&(size-2))||(detailed-1)%(size-1))throw std::invalid_argument("Invalid generated terrain resolution.");
         auto data=std::make_shared<TerrainData>(size);data->skirtDepth=8;
@@ -32,6 +56,7 @@ public:
         data->markGenerated();return data;
     }
 private:
+    int mapResolution_=0;double mapSize_=0;std::vector<float> mapHeights_;
     struct Layer{double wavelength,amplitude;};
     std::uint32_t seed_=0;double spacing_=1.25,origin_=0;std::vector<Layer> layers_;
     static std::uint32_t hash(std::uint32_t value){value^=value>>16;value*=0x7feb352du;value^=value>>15;value*=0x846ca68bu;return value^(value>>16);}
