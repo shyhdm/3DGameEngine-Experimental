@@ -12,7 +12,7 @@ public:
         nextKeys_.clear();nextMatrices_.clear();first_=meshes.size();
         for(std::size_t i=0;i<meshes.size();++i) {
             const auto& [mesh,matrix]=meshes[i];
-            if(mesh->skinned()||mesh->gpuDeformed())continue;
+            if(mesh->skinned()||mesh->gpuDeformed()||mesh->procedural())continue;
             if(first_==meshes.size())first_=i;
             nextKeys_.push_back({mesh,mesh->geometryRevision()});nextMatrices_.push_back(vp*matrix);
         }
@@ -54,7 +54,7 @@ public:
     void draw(Shader& shader) {
         if(!texture_)glGenTextures(1,&texture_);
         gl::ActiveTexture(gl::Texture0+31);glBindTexture(0x8C2A,texture_);gl::TexBuffer(0x8C2A,0x8814,transforms_.id());gl::BindSampler(31,0);
-        shader.setInt("transformMatrices",31);shader.setBool("indexedTransforms",true);shader.setBool("skinned",false);
+        shader.setInt("transformMatrices",31);shader.setBool("terrainGpu",false);shader.setBool("indexedTransforms",true);shader.setBool("skinned",false);
         gl::BindVertexArray(vao_);
         DrawCalls::Scope scope(std::nullopt,{},{},"OutlineBatch",0,vao_);
         glDrawElements(GL_TRIANGLES,count_,GL_UNSIGNED_INT,nullptr);

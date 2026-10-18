@@ -172,7 +172,7 @@ private:
     }
     bool hasChildren(const Object& object)const {for(const auto& child:scene_.objects())if(child->parentId()==object.id())return true;return false;}
     bool editable(const Object& object)const{return object.meshRenderer||object.body||object.pointLight||object.spotLight||hasChildren(object);}
-    bool scalable(const Object& object)const{return scene_.mouseTool()!=Scene::MouseTool::Scale||object.body||object.meshRenderer||hasChildren(object);}
+    bool scalable(const Object& object)const{return scene_.mouseTool()!=Scene::MouseTool::Scale||(!(object.meshRenderer&&object.meshRenderer->terrainEnabled)&&(object.body||object.meshRenderer||hasChildren(object)));}
     static RigidBody* targetBody(const Object& object,std::size_t node) {
         if(object.assembly&&node<object.assembly->parts().size())return object.assembly->parts()[node].body.get();
         return object.body.get();

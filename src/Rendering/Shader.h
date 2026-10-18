@@ -235,6 +235,9 @@ private:
                 if(type==0x8B5F)gl::Uniform1i(gl::GetUniformLocation(program,uniform.c_str()),29);
                 if(type==0x8DC1)gl::Uniform1i(gl::GetUniformLocation(program,uniform.c_str()),31);
                 if(type==0x8B60)gl::Uniform1i(gl::GetUniformLocation(program,uniform.c_str()),cubeUnit++);
+                if(uniform=="terrainPatchData")gl::Uniform1i(gl::GetUniformLocation(program,uniform.c_str()),37);
+                if(uniform=="terrainBatchHeights"||uniform=="terrainBatchColors")gl::Uniform1i(gl::GetUniformLocation(program,uniform.c_str()),uniform=="terrainBatchHeights"?38:39);
+                if(uniform=="terrainHeights"||uniform=="terrainColors"){gl::Uniform1i(gl::GetUniformLocation(program,uniform.c_str()),uniform=="terrainHeights"?35:36);continue;}
                 if (type==gl::Sampler2D && seen.insert(uniform).second) samplers_.push_back(uniform);
             }
         }

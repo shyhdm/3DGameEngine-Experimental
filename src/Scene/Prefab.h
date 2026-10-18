@@ -78,7 +78,7 @@ struct Prefab {
         desc.primitiveCollision=!imported;
         desc.density=density; desc.isStatic=isStatic; desc.collisionMaxVertices=maxVertices;
         if(groundSlab) {
-            desc.isStatic=true; desc.position.y-=PhysicsDefaults::groundThickness*.5f; desc.size={scale.x,PhysicsDefaults::groundThickness,scale.z};
+            desc.isStatic=true;desc.collisionOffset={0,-.5f,0};desc.size={scale.x,PhysicsDefaults::groundThickness,scale.z};
         }
         const bool singleImported=imported&&!imported->parts.empty()&&imported->nodes.size()==1&&
             !PrefabAssembly::hingeDescription(imported->nodes.front(),scale)&&

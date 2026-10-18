@@ -88,16 +88,21 @@ public:
         }
     }
 
-    void AttachHeightField(physx::PxRigidActor& actor,glm::vec3 scale,physx::PxMaterial& material,const TerrainData& terrain) {
+    void AttachHeightField(physx::PxRigidActor& actor,glm::vec3 scale,physx::PxMaterial& material,const TerrainData& terrain,bool tiled=false) {
         using namespace physx;
         if(!actor.is<PxRigidStatic>())throw std::invalid_argument("Terrain heightfield requires a static actor.");
-        HeightFieldCollision field(physics,terrain,scale.y);
         const float cells=static_cast<float>(terrain.resolution-1);
-        const PxHeightFieldGeometry geometry(field.get(),PxMeshGeometryFlag::eDOUBLE_SIDED,field.step()*scale.y,scale.x/cells,scale.z/cells);
+        const auto bounds=terrain.visibleBounds;
+        const int patch=tiled?128:terrain.resolution-1;const auto encoding=HeightFieldCollision::quantization(terrain,scale.y);
+        for(int x=0;x<terrain.resolution-1;x+=patch)for(int z=0;z<terrain.resolution-1;z+=patch){
+        HeightFieldCollision field(physics,terrain,scale.y,{x,z,std::min(x+patch,terrain.resolution-1),std::min(z+patch,terrain.resolution-1)},encoding);
+        const PxHeightFieldGeometry geometry(field.get(),PxMeshGeometryFlag::eDOUBLE_SIDED,field.step()*scale.y,scale.x*(bounds.z-bounds.x)/cells,scale.z*(bounds.w-bounds.y)/cells);
         if(!geometry.isValid())throw std::invalid_argument("Terrain scale is below PhysX heightfield limits.");
-        Add(actor,geometry,material,PxTransform(PxVec3(-.5f*scale.x,(.5f+field.offset())*scale.y,-.5f*scale.z)));
+        const auto origin=glm::mix(glm::vec2(bounds),glm::vec2(bounds.z,bounds.w),glm::vec2(x,z)/cells);
+        Add(actor,geometry,material,PxTransform(PxVec3(origin.x*scale.x,(.5f+field.offset())*scale.y,origin.y*scale.z)));
         PxShape* shape=nullptr;actor.getShapes(&shape,1,actor.getNbShapes()-1);
         shape->setSimulationFilterData(PxFilterData(0,0,0,HeightFieldCollision::filterTag));
+        }
     }
     void AttachTriangles(physx::PxRigidActor& actor,glm::vec3 scale,physx::PxMaterial& material,
                          std::span<const glm::vec3> vertices,std::span<const std::uint32_t> indices,bool buildGPUData=true) {

@@ -2,6 +2,7 @@
 #include "Rendering/Shader.h"
 #include "Rendering/Mesh.h"
 #include "Rendering/Effects/OutlineMaskBatch.h"
+#include "Rendering/TerrainBatchRenderer.h"
 #include "Tools/Camera.h"
 
 namespace engine {
@@ -30,7 +31,7 @@ public:
         const std::array<std::pair<const Mesh*,glm::mat4>,1> meshes{{{&mesh,model}}};
         DrawGroup(meshes,camera,width,height);
     }
-    void DrawGroup(std::span<const std::pair<const Mesh*,glm::mat4>> meshes,const Camera& camera,int width,int height) {
+    void DrawGroup(std::span<const std::pair<const Mesh*,glm::mat4>> meshes,const Camera& camera,int width,int height,TerrainBatchRenderer* terrain=nullptr) {
         if (width <= 0 || height <= 0) return;
         State saved; // 即使发生异常，也恢复当前场景的渲染状态。
         glPolygonMode(GL_FRONT_AND_BACK,GL_FILL);
@@ -71,12 +72,16 @@ public:
         shader.usePass("selection");
         const auto vp=camera.projection(float(width)/height)*camera.view();
         const bool batched=maskBatch.prepare(meshes,vp);
+        terrainDraws.clear();
         shader.setBool("indexedTransforms",false);
         for(std::size_t i=0;i<meshes.size();++i) {
             const auto& [mesh,model]=meshes[i];
-            if(batched&&!mesh->skinned()&&!mesh->gpuDeformed()){if(i==maskBatch.first())maskBatch.draw(shader);continue;}
+            SceneMeshDraw draw{nullptr,mesh,model,&terrainSettings,glm::vec3(1),{},"Terrain"};
+            if(terrain&&terrain->accepts(draw)){terrainDraws.push_back(draw);continue;}
+            if(batched&&!mesh->skinned()&&!mesh->gpuDeformed()&&!mesh->procedural()){if(i==maskBatch.first())maskBatch.draw(shader);continue;}
             shader.setMatrix4("mvp",vp*model);mesh->bindSkin(shader);mesh->draw();
         }
+        if(terrain&&!terrainDraws.empty()){Material material(shader);terrain->draw(terrainDraws,material,vp,"selection",[](const SceneMeshDraw&){});}
 
         gl::BindFramebuffer(0x8CA9, static_cast<GLuint>(saved.draw));
         gl::BindFramebuffer(0x8CA8, static_cast<GLuint>(saved.read));
@@ -99,6 +104,8 @@ public:
 private:
     Shader shader;
     OutlineMaskBatch maskBatch;
+    MaterialSettings terrainSettings;
+    std::vector<SceneMeshDraw> terrainDraws;
     GLuint framebuffer = 0, vao = 0, textures[3] = {};
     int storedWidth = 0, storedHeight = 0;
 

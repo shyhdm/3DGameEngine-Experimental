@@ -1,6 +1,7 @@
 #pragma once
 #include "Physics/PhysicsWorld/PhysicsWorld.h"
 #include "Physics/RigidBody/ConvexDecomposition.h"
+#include "Physics/PhysicsWorld/WakeOverlaps.h"
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -12,6 +13,7 @@ struct RigidBodyDesc {
     glm::quat rotation{1,0,0,0};
     // Model scale; sphere, capsule and torus require equal components.
     glm::vec3 size{1};
+    glm::vec3 collisionOffset{0};
     float density=PhysicsDefaults::density;
     float staticFriction=PhysicsDefaults::staticFriction,dynamicFriction=PhysicsDefaults::dynamicFriction,restitution=PhysicsDefaults::restitution;
     bool isStatic=false;
@@ -40,7 +42,7 @@ private:
         using namespace physx;
         const auto finite=[](glm::vec3 v) { return std::isfinite(v.x)&&std::isfinite(v.y)&&std::isfinite(v.z); };
         const float qLength=glm::dot(desc.rotation,desc.rotation);
-        if(!finite(desc.position) || !finite(size_) || glm::any(glm::lessThanEqual(size_,glm::vec3{0})) ||
+        if(!finite(desc.position) || !finite(desc.collisionOffset) || !finite(size_) || glm::any(glm::lessThanEqual(size_,glm::vec3{0})) ||
            !std::isfinite(qLength) || qLength<1e-12f || !std::isfinite(desc.density) || desc.density<=0 ||
            !std::isfinite(desc.staticFriction) || desc.staticFriction<0 ||
            !std::isfinite(desc.dynamicFriction) || desc.dynamicFriction<0 ||
@@ -55,7 +57,7 @@ private:
         physics_detail::Owner<PxMaterial> material(physics_detail::Require(
             physics.createMaterial(desc.staticFriction,desc.dynamicFriction,desc.restitution)));
         if(desc.createCollisionShape && desc.generation.mode!=CollisionMode::None) {
-            if(desc.terrain)state_->collisions->AttachHeightField(*actor_,size_,*material,*desc.terrain);
+            if(desc.terrain)state_->collisions->AttachHeightField(*actor_,size_,*material,*desc.terrain,state_->scene->getFlags().isSet(PxSceneFlag::eENABLE_GPU_DYNAMICS));
             else if(desc.generation.mode==CollisionMode::Authored) {
                 if(!sourceDesc_.authoredHulls)sourceDesc_.authoredHulls=desc.generatedHulls;
                 if(!desc.generatedHulls||desc.generatedHulls->empty())throw std::runtime_error("No authored collision proxies for this model node.");
@@ -71,6 +73,7 @@ private:
                 state_->collisions->AttachTriangles(*actor_,size_,*material,desc.collisionVertices,desc.collisionIndices,desc.collisionGPUData);
             else state_->collisions->Attach(*actor_,desc.shape,size_,*material,desc.collisionVertices,desc.collisionMaxVertices,desc.collisionGPUData);
         }
+        if(desc.collisionOffset!=glm::vec3(0))for(PxU32 i=0;i<actor_->getNbShapes();++i){PxShape* shape=nullptr;actor_->getShapes(&shape,1,i);auto local=shape->getLocalPose();local.p+=PxVec3(desc.collisionOffset.x*size_.x,desc.collisionOffset.y*size_.y,desc.collisionOffset.z*size_.z);shape->setLocalPose(local);}
         if(desc.collisionFamily) {
             const PxFilterData filter(static_cast<PxU32>(desc.collisionFamily),static_cast<PxU32>(desc.collisionFamily>>32),desc.excludeFamilyContacts?1u:0u,desc.terrain?HeightFieldCollision::filterTag:0);
             for(PxU32 i=0;i<actor_->getNbShapes();++i){PxShape* shape=nullptr;actor_->getShapes(&shape,1,i);shape->setSimulationFilterData(filter);}
@@ -107,6 +110,7 @@ public:
         const auto p=actor_->getGlobalPose().p;
         return {p.x,p.y,p.z};
     }
+    [[nodiscard]] glm::vec3 GetCollisionOffset()const{return sourceDesc_.collisionOffset;}
     [[nodiscard]] glm::mat4 GetMatrix() const {
         const auto pose=actor_->getGlobalPose();
         const glm::quat q{pose.q.w,pose.q.x,pose.q.y,pose.q.z};
@@ -223,11 +227,13 @@ public:
         if(actor_->getScene())actor_->getScene()->resetFiltering(*actor_);
     }
     // Replace only the shapes, preserving actor identity, pose and physical material.
-    void SetTerrainGeometry(std::shared_ptr<const TerrainData> terrain) {
+    void SetTerrainGeometry(std::shared_ptr<const TerrainData> terrain,glm::vec3 dimensions=glm::vec3(0),std::span<const physx::PxHeightFieldSample> prepared={}) {
         if(!GetProperties().isStatic)throw std::logic_error("Terrain requires a static body.");
-        if(terrain&&sourceDesc_.terrain&&actor_->getNbShapes()==1) {
+        const bool resize=dimensions!=glm::vec3(0)&&dimensions!=size_;
+        if(terrain&&!resize&&sourceDesc_.terrain&&actor_->getNbShapes()>1&&HeightFieldCollision::updateTiled(*actor_,*terrain,*sourceDesc_.terrain,size_,sourceDesc_.collisionOffset)) {sourceDesc_.terrain=std::move(terrain);collisionError_.clear();++poseRevision_;return;}
+        if(terrain&&!resize&&sourceDesc_.terrain&&actor_->getNbShapes()==1) {
             physx::PxShape* shape=nullptr;actor_->getShapes(&shape,1);
-            if(HeightFieldCollision::update(*shape,*terrain,*sourceDesc_.terrain,size_)) {
+            if(HeightFieldCollision::update(*shape,*terrain,*sourceDesc_.terrain,size_,sourceDesc_.collisionOffset,prepared)) {
                 sourceDesc_.terrain=std::move(terrain);collisionError_.clear();++poseRevision_;return;
             }
         }
@@ -237,15 +243,22 @@ public:
         desc.generation.mode=CollisionMode::Primitive;desc.createCollisionShape=true;
         desc.generatedHulls.reset();desc.authoredHulls.reset();
         desc.terrain=std::move(terrain);desc.triangleCollision=false;desc.primitiveCollision=!desc.terrain;
+        if(resize)desc.size=dimensions;
         desc.shape=BodyShape::Box;desc.collisionVertices.clear();desc.collisionIndices.clear();
         replaceGeometry(std::move(desc));collisionJob_={};collisionError_.clear();++poseRevision_;
+    }
+    void SetTerrainRootGeometry() {
+        auto desc=sourceDesc_;const auto current=GetProperties();desc.size=glm::vec3(1);desc.position=current.position;
+        const auto q=actor_->getGlobalPose().q;desc.rotation={q.w,q.x,q.y,q.z};desc.staticFriction=current.staticFriction;desc.dynamicFriction=current.dynamicFriction;desc.restitution=current.restitution;
+        desc.terrain.reset();desc.generation.mode=CollisionMode::None;desc.createCollisionShape=false;desc.primitiveCollision=false;desc.triangleCollision=false;
+        replaceGeometry(std::move(desc));++poseRevision_;
     }
     void SetScale(glm::vec3 value) {
         if(value==size_)return;
         auto desc=sourceDesc_;const auto current=GetProperties();desc.size=value;desc.isStatic=current.isStatic;desc.position=current.position;
         const auto q=actor_->getGlobalPose().q;desc.rotation={q.w,q.x,q.y,q.z};
         desc.staticFriction=current.staticFriction;desc.dynamicFriction=current.dynamicFriction;desc.restitution=current.restitution;
-        replaceGeometry(std::move(desc));
+        replaceGeometry(std::move(desc));++poseRevision_;
     }
     std::uint64_t poseRevision() const noexcept {return poseRevision_;}
     void RememberDynamicProperties(const Properties& p) {dynamicMemory_=p;}
@@ -265,7 +278,7 @@ public:
     void SetPose(glm::vec3 position,glm::vec3 rotationDegrees) {
         if(!Finite(position)||!Finite(rotationDegrees)) throw std::invalid_argument("Invalid body pose.");
         const auto q=glm::normalize(glm::quat(glm::radians(rotationDegrees)));
-        actor_->setGlobalPose(physx::PxTransform({position.x,position.y,position.z},{q.x,q.y,q.z,q.w}));++poseRevision_;
+        setActorPose(physx::PxTransform({position.x,position.y,position.z},{q.x,q.y,q.z,q.w}));
         displayRotation_=rotationDegrees;displayOrientation_=q;displayRotationValid_=true;
     }
     void SetAngularVelocity(glm::vec3 velocity) {
@@ -371,7 +384,7 @@ public:
     void SetEditorPosition(glm::vec3 position) {
         if(!Finite(position)) return;
         auto pose=actor_->getGlobalPose(); pose.p={position.x,position.y,position.z};
-        actor_->setGlobalPose(pose);++poseRevision_;
+        setActorPose(pose);
     }
     void EndEditorMove() noexcept {
         if(!editorMoving_) return;
@@ -436,6 +449,8 @@ private:
     }
     void replaceGeometry(RigidBodyDesc desc,std::unique_ptr<RigidBody> prepared={}) {
         using namespace physx;
+        auto* scene=actor_->is<PxRigidStatic>()?actor_->getScene():nullptr;
+        const auto previousBounds=scene&&actor_->getNbShapes()?actor_->getWorldBounds(1.f):PxBounds3::empty();
         if(!prepared){prepared=std::unique_ptr<RigidBody>(new RigidBody(state_,desc));prepared->SetSceneEnabled(false);}
         auto* dynamic=actor_->is<PxRigidDynamic>();auto* newDynamic=prepared->actor_->is<PxRigidDynamic>();
         if(dynamic&&prepared->actor_->getNbShapes())prepared->SetMass(dynamic->getMass()*(desc.size.x*desc.size.y*desc.size.z)/(size_.x*size_.y*size_.z));
@@ -458,6 +473,16 @@ private:
             if(dynamic->getScene()&&!dynamic->getRigidBodyFlags().isSet(PxRigidBodyFlag::eKINEMATIC))dynamic->wakeUp();
         }
         size_=desc.size;sourceDesc_=std::move(desc);
+        if(scene){wakeDynamicOverlaps(scene,previousBounds);if(actor_->getNbShapes())wakeDynamicOverlaps(scene,actor_->getWorldBounds(1.f));}
+    }
+    void setActorPose(const physx::PxTransform& pose) {
+        using namespace physx;
+        const auto previous=actor_->getGlobalPose();
+        const bool changed=previous.p!=pose.p||previous.q.x!=pose.q.x||previous.q.y!=pose.q.y||previous.q.z!=pose.q.z||previous.q.w!=pose.q.w;
+        auto* scene=changed&&actor_->is<PxRigidStatic>()&&actor_->getNbShapes()?actor_->getScene():nullptr;
+        const auto bounds=scene?actor_->getWorldBounds(1.f):PxBounds3::empty();
+        actor_->setGlobalPose(pose);++poseRevision_;
+        if(scene){wakeDynamicOverlaps(scene,bounds);wakeDynamicOverlaps(scene,actor_->getWorldBounds(1.f));}
     }
     static bool Finite(glm::vec3 v) { return std::isfinite(v.x)&&std::isfinite(v.y)&&std::isfinite(v.z); }
     bool editorMoving_=false;

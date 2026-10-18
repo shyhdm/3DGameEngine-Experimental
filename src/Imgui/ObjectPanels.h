@@ -111,7 +111,7 @@ public:
                     }
                     ImGui::PopID();
                 };
-                for(const auto& owned:scene->objects())if(!owned->parentId())draw(owned.get(),false);
+                for(const auto& owned:scene->objects())if(!owned->parentId()&&(!owned->meshRenderer||!owned->meshRenderer->terrainOwner||owned->meshRenderer->terrainOwner==owned->id()))draw(owned.get(),false);
             }
         }
         if(scene) {
@@ -456,7 +456,8 @@ private:
             if(scaleOwner) {
             auto transform=scaleOwner->transform();
             ImGui::BeginDisabled(disableScale);
-            if(ScaleEditor::draw("缩放",transform.scale,false,scaleOwner->meshRenderer&&scaleOwner->meshRenderer->groundSlab)) {
+            if(scene&&scaleOwner->meshRenderer&&scaleOwner->meshRenderer->terrainEnabled)TerrainPanel::dimensions(*scene,*scaleOwner);
+            else if(ScaleEditor::draw(scaleOwner->meshRenderer&&scaleOwner->meshRenderer->groundSlab?"尺寸（米）":"缩放",transform.scale,false,scaleOwner->meshRenderer&&scaleOwner->meshRenderer->groundSlab)) {
                 try {scaleOwner->setTransform(transform);scaleError_.clear();}
                 catch(const std::exception& e){scaleError_=e.what();}
             }
@@ -464,6 +465,7 @@ private:
             if(!scaleError_.empty())ImGui::TextWrapped("%s",scaleError_.c_str());
             } else readOnlyVector("缩放",p.scale);
             if(scene&&scaleOwner)TerrainPanel::draw(*scene,*scaleOwner);
+            if(scaleOwner&&scaleOwner->meshRenderer&&scaleOwner->meshRenderer->terrainOwner==scaleOwner->id()){ImGui::PopID();return false;}
             if(anchor||!ImGui::CollapsingHeader("物理参数",ImGuiTreeNodeFlags_DefaultOpen)){ImGui::PopID();return false;}
             if(!p.isStatic&&!anchor) {
                 if(editFloat("质量（kg）",p.mass,0.001f,1000000.0f,0.1f)) body.SetMass(p.mass);
@@ -557,6 +559,8 @@ private:
             if(editFloat("俯仰（度）",pitch,-89,89,0.5f)) camera.pitch=pitch;
             if(ImGui::CollapsingHeader("相机参数",ImGuiTreeNodeFlags_DefaultOpen)){
             if(editFloat("视野（度）",fov,1,120,0.1f)) camera.fieldOfView=fov;
+            float moveSpeed=camera.moveSpeed;
+            if(editFloat("移动速度（米/秒）",moveSpeed,0,10000,.1f)) camera.moveSpeed=moveSpeed;
             float nearPlane=camera.nearPlane,farPlane=camera.farPlane;
             if(editFloat("近裁剪",nearPlane,0.001f,camera.farPlane-0.001f)) camera.nearPlane=nearPlane;
             if(editFloat("远裁剪",farPlane,camera.nearPlane+0.001f,1000000,1)) camera.farPlane=farPlane;

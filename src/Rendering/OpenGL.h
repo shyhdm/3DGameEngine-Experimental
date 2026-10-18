@@ -46,6 +46,7 @@ ENGINE_GL_FUNCTION(void, BufferSubData, GLenum, std::ptrdiff_t, std::ptrdiff_t, 
 ENGINE_GL_FUNCTION(void, BufferData, GLenum, std::ptrdiff_t, const void*, GLenum);
 ENGINE_GL_FUNCTION(void, CopyTexSubImage3D, GLenum, GLint, GLint, GLint, GLint, GLint, GLint, GLsizei, GLsizei);
 ENGINE_GL_FUNCTION(void, TexImage3D, GLenum, GLint, GLint, GLsizei, GLsizei, GLsizei, GLint, GLenum, GLenum, const void*);
+ENGINE_GL_FUNCTION(void, TexSubImage3D, GLenum, GLint, GLint, GLint, GLint, GLsizei, GLsizei, GLsizei, GLenum, GLenum, const void*);
 ENGINE_GL_FUNCTION(void, FramebufferTextureLayer, GLenum, GLenum, GLuint, GLint, GLint);
 ENGINE_GL_FUNCTION(void, DrawBuffers, GLsizei, const GLenum*);
 ENGINE_GL_FUNCTION(void, EnableVertexAttribArray, GLuint);
@@ -131,7 +132,7 @@ inline void initialize() {
     ENGINE_LOAD(UniformMatrix4fv); ENGINE_LOAD(ActiveTexture); ENGINE_LOAD(GenerateMipmap);ENGINE_LOAD(TexBuffer);
     ENGINE_LOAD(BlendFuncSeparate);ENGINE_LOAD(GenSamplers);ENGINE_LOAD(DeleteSamplers);ENGINE_LOAD(BindSampler);ENGINE_LOAD(SamplerParameteri);
     ENGINE_LOAD(GenFramebuffers); ENGINE_LOAD(DeleteFramebuffers); ENGINE_LOAD(BindFramebuffer);
-    ENGINE_LOAD(CopyTexSubImage3D); ENGINE_LOAD(TexImage3D); ENGINE_LOAD(FramebufferTextureLayer); ENGINE_LOAD(DrawBuffers);
+    ENGINE_LOAD(CopyTexSubImage3D); ENGINE_LOAD(TexImage3D); ENGINE_LOAD(TexSubImage3D); ENGINE_LOAD(FramebufferTextureLayer); ENGINE_LOAD(DrawBuffers);
     ENGINE_LOAD(FramebufferTexture2D); ENGINE_LOAD(CheckFramebufferStatus); ENGINE_LOAD(BlitFramebuffer);
 #undef ENGINE_LOAD
     realDrawArraysInstanced=DrawArraysInstanced;DrawArraysInstanced=trackedArraysInstanced;

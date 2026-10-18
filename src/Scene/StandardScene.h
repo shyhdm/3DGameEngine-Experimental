@@ -1,5 +1,6 @@
 #pragma once
 #include "Scene/Scene.h"
+#include "Scene/TerrainStreaming.h"
 #include "Scene/Prefab.h"
 #include "Scripting/LuaScript.h"
 #include "Rendering/SceneRenderer.h"
@@ -29,7 +30,7 @@ public:
     ~StandardScene() override { onExit();objects_.clear(); }
     void onEnter() override { if(!loadScript({}))throw std::runtime_error(scriptError()); }
     void onExit() noexcept override {
-        terrainInteraction_.clear();terrainEditor().editing=false;placement_.cancel();interaction_.clear();launcher_.reset();script_.stop();Scene::selectObject(nullptr);
+        terrainInteraction_.clear();terrainEditor().editing=false;placement_.cancel();interaction_.clear();launcher_.reset();script_.stop();Scene::selectObject(nullptr);terrainStreaming_.clear();
         for(const auto& object:objects_)if(object->camera)object->camera->reset();
     }
     void configurePhysics(PhysicsSettings& settings) override {
@@ -66,7 +67,7 @@ public:
                 }
             }
         }
-        return nearest;
+        return nearest&&nearest->meshRenderer&&nearest->meshRenderer->terrainOwner?selectionRoot(nearest):nearest;
     }
     std::vector<Object*> boxSelect(glm::vec2 low,glm::vec2 high,glm::vec2 size) override {
         std::vector<Object*> result;if(!camera()||size.x<=0||size.y<=0)return result;
@@ -107,6 +108,7 @@ public:
         interaction_.handleInput(input,mouseBlocked||placing||terrainMode,*physics_);
     }
     void update(float dt) override {
+        for(auto& terrain:terrainStreaming_)terrain->update();
         script_.input(dt);
         if(!paused())script_.update(dt);
         for(const auto& object:objects_)if(object->assembly)object->assembly->sync();
@@ -140,6 +142,7 @@ public:
         for(auto id:invalid)destroyObject(id);
     }
     void render(float,int width,int height) override {
+        for(auto& terrain:terrainStreaming_)terrain->synchronize();
         renderer_.render(*physics_,width,height,placement_.object());SceneObjectGizmos::draw(*this);if(!terrainEditor().editing)interaction_.drawMoveGizmo();terrainInteraction_.draw();
     }
     void selectObject(Object* object) noexcept override {
@@ -235,8 +238,41 @@ public:
     std::vector<double> rayTracingDebugSamples()const override{return renderer_.rayTracingDebugSamples();}
     std::string rayTracingDebugText()const override{return renderer_.rayTracingDebugText();}
     std::string rayTracingStatus()const override{return renderer_.rayTracingStatus();}
+    void loadTerrainWorld(const std::filesystem::path& path,Object::Id target=0) override {
+        auto* root=target?findObject(target):nullptr;if(target&&!root)throw std::invalid_argument("Unknown terrain object.");
+        if(root&&(!root->meshRenderer||!root->meshRenderer->groundSlab||!root->body||!root->body->GetProperties().isStatic))throw std::logic_error("Terrain requires a static Ground object.");
+        if(target&&terrainManager(target))throw std::logic_error("Terrain already has a data source.");
+        terrainStreaming_.push_back(std::make_unique<TerrainStreaming>(*this,path,root));
+    }
+    void configureTerrain(Object& object,std::shared_ptr<const TerrainData> data,bool enabled)override {
+        if(!object.meshRenderer||!object.meshRenderer->groundSlab||!object.body||!object.body->GetProperties().isStatic)throw std::logic_error("Terrain requires a static Ground object.");
+        if(auto* terrain=terrainManager(object.id())) {
+            if(enabled&&data&&data!=object.meshRenderer->terrain){const float scale=object.body->GetProperties().scale.y;if(!terrain->active()&&scale!=1){auto next=std::make_shared<TerrainData>(*data);for(std::size_t i=0;i<next->heights.size();++i)next->heights[i]=data->heights[i]*scale;data=std::move(next);}terrain->assign(std::move(data));}
+            if(enabled!=terrain->active())terrain->enabled(enabled);
+        } else if(enabled)terrainStreaming_.push_back(std::make_unique<TerrainStreaming>(*this,object,data?std::move(data):std::make_shared<TerrainData>()));
+        else object.setTerrain(std::move(data),false);
+    }
+    TerrainStreamingStatistics terrainStreamingStatistics()const override {
+        TerrainStreamingStatistics result;for(const auto& terrain:terrainStreaming_){const auto item=terrain->statistics();result.tiles+=item.tiles;result.detailed+=item.detailed;result.pending+=item.pending;if(!item.error.empty())result.error=item.error;}return result;
+    }
+    TerrainWorldLod* terrainWorldLod(Object::Id id=0)override{auto* terrain=terrainManager(id);return terrain?terrain->world():nullptr;}
+    glm::vec2 terrainWorldSize(Object::Id id)const override{auto* terrain=terrainManager(id);return terrain&&terrain->active()?terrain->size(id):glm::vec2(0);}
+    int terrainWorldResolution(Object::Id id=0)const override{auto* terrain=terrainManager(id);return terrain?terrain->resolution():1025;}
+    void setTerrainResolution(Object::Id id,int value,const std::function<void(Object&)>& capture={})override{auto* terrain=terrainManager(id);if(!terrain)throw std::logic_error("No terrain object.");terrain->setResolution(value,capture);}
+    float terrainHeight(Object::Id id,glm::vec2 uv)const override{auto* terrain=terrainManager(id);return terrain?terrain->height(uv):Scene::terrainHeight(id,uv);}
+    void beginTerrainResize(Object::Id id)override{if(auto* terrain=terrainManager(id))terrain->beginResize();}
+    void finishTerrainResize(Object::Id id)override{if(auto* terrain=terrainManager(id))terrain->finishResize();}
+    void resizeTerrainWorld(Object::Id id,glm::vec2 size,const std::function<void(Object&)>& capture={})override{auto* terrain=terrainManager(id);if(!terrain)throw std::logic_error("No terrain object.");terrain->resize(id,size,capture);}
+    bool sampleTerrainWorld(Object::Id id,glm::vec2 point,float& height)const override{auto* terrain=terrainManager(id);return terrain&&terrain->active()&&terrain->sample(id,point,height);}
+    void brushTerrainWorld(Object::Id id,std::span<const glm::vec3> points,const TerrainBrush& brush,float dt,bool invert,const std::function<void(Object&)>& capture)override{if(auto* terrain=terrainManager(id);terrain&&terrain->active())terrain->brush(id,points,brush,dt,invert,capture);}
+    void resetTerrainWorld(Object::Id id,const std::function<void(Object&)>& capture)override{if(auto* terrain=terrainManager(id))terrain->reset(id,capture);}
     Shader& shader() noexcept { return renderer_.shader(); }
 private:
+    TerrainStreaming* terrainManager(Object::Id id)const {
+        if(id)if(auto* object=const_cast<StandardScene*>(this)->findObject(id);object&&object->meshRenderer&&object->meshRenderer->terrainOwner)id=object->meshRenderer->terrainOwner;
+        for(const auto& terrain:terrainStreaming_)if(id?terrain->owner()==id:terrain->active())return terrain.get();return nullptr;
+    }
+    std::vector<std::unique_ptr<TerrainStreaming>> terrainStreaming_;
     SoftContactRecovery softContactRecovery_;
     bool softFailureSaved_=false;
     SceneRenderer renderer_;
@@ -267,6 +303,7 @@ private:
         std::erase_if(objects_,[this](const auto& object){
             return object->body||object->softBody||(object->id()!=defaultCamera_&&object->id()!=defaultLight_);
         });
+        resolveParents();
     }
 };
 } // namespace engine

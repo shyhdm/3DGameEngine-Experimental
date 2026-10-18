@@ -2,6 +2,7 @@
 #include "Rendering/OpenGL.h"
 #include "Rendering/Shader.h"
 #include "Rendering/GpuMeshQuery.h"
+#include "Rendering/TerrainDrawData.h"
 #include <memory>
 #include <glm/glm.hpp>
 #include <array>
@@ -99,6 +100,24 @@ public:
         gl::BindVertexArray(vao);gl::BindBuffer(gl::ArrayBuffer,buffer);
         replacement.setGpuPositions(source.gpuPositionBuffer_,source.softTextures_);swap(replacement);
     }
+    void setSharedGeometry(std::shared_ptr<const Mesh> source,glm::vec3 low,glm::vec3 high) {
+        if(!source||source.get()==this)throw std::invalid_argument("Invalid shared mesh.");
+        release();geometryOwner_=std::move(source);vao_=geometryOwner_->vao_;
+        vertexCount_=geometryOwner_->vertexCount_;indexCount_=geometryOwner_->indexCount_;indices_=geometryOwner_->indices_;
+        center_=(low+high)*.5f;halfSize_=(high-low)*.5f;extent_=std::max({high.x-low.x,high.y-low.y,high.z-low.z});geometryRevision_=++nextGeometryRevision_;
+    }
+    void setProceduralDraw(std::function<void(Shader&)> bind,std::function<void()> refresh) {
+        proceduralBind_=std::move(bind);cpuRefresh_=std::move(refresh);vertices_.clear();geometryRevision_=++nextGeometryRevision_;
+    }
+    void setProceduralVertices(std::span<const Vertex> vertices) {
+        if(vertices.size()!=static_cast<std::size_t>(vertexCount_))throw std::invalid_argument("Invalid procedural geometry.");
+        vertices_.assign(vertices.begin(),vertices.end());
+    }
+    void invalidateProceduralPose() {vertices_.clear();++poseRevision_;}
+    void updateProceduralBounds(glm::vec3 low,glm::vec3 high){center_=(low+high)*.5f;halfSize_=(high-low)*.5f;extent_=std::max({high.x-low.x,high.y-low.y,high.z-low.z});vertices_.clear();geometryRevision_=++nextGeometryRevision_;}
+    void setTerrainDraw(std::shared_ptr<TerrainDrawData> value){terrainDraw_=std::move(value);}
+    const TerrainDrawData* terrainDraw()const noexcept{return terrainDraw_.get();}
+    bool procedural()const noexcept{return bool(proceduralBind_);}
     bool gpuDeformed()const noexcept{return gpuPositionBuffer_!=0;}
     // On-demand diagnostics only; the ordinary draw path performs no queries.
     std::array<GLint,7> positionInputState()const {
@@ -134,7 +153,7 @@ public:
         gl::ActiveTexture(gl::Texture0+29);GLint texture=0;glGetIntegerv(0x8C2C,&texture);glBindTexture(0x8C2A,jointTexture_);gl::TexBuffer(0x8C2A,0x8814,jointBuffer_);glBindTexture(0x8C2A,texture);gl::ActiveTexture(active);
     }
     void bindSkin(Shader& shader)const {
-        if(gpuRefresh_)gpuRefresh_();shader.setBool("softGpu",gpuDeformed());
+        if(gpuRefresh_)gpuRefresh_();shader.setBool("terrainGpu",procedural());if(proceduralBind_)proceduralBind_(shader);shader.setBool("softGpu",gpuDeformed());
         if(gpuDeformed()){
             GLint active=0;glGetIntegerv(0x84E0,&active);
             const char* names[]={"softPositions","softRanges","softFaces"};
@@ -155,6 +174,14 @@ public:
         gl::BindVertexArray(static_cast<GLuint>(previous));
     }
     [[nodiscard]] GLsizei vertexCount() const noexcept { return vertexCount_; }
+    void drawInstances(GLsizei count)const {
+        gl::requireContext();if(!vao_||count<=0)return;
+        GLint previous=0;glGetIntegerv(gl::VertexArrayBinding,&previous);gl::BindVertexArray(vao_);
+        DrawCalls::Scope scope(std::nullopt,{},{},{},0,vao_);
+        if(indexCount_)gl::DrawElementsInstanced(GL_TRIANGLES,indexCount_,GL_UNSIGNED_INT,nullptr,count);
+        else gl::DrawArraysInstanced(GL_TRIANGLES,0,vertexCount_,count);
+        gl::BindVertexArray(previous);
+    }
     [[nodiscard]] GLsizei indexCount() const noexcept { return indexCount_; }
     std::span<const Vertex> vertices() const { refreshCpuGeometry();return vertices_; }
     std::span<const std::uint32_t> indices() const noexcept { return indices_; }
@@ -176,6 +203,8 @@ public:
     std::uint64_t geometryRevision()const noexcept{return geometryRevision_;}
     std::uint64_t poseRevision()const noexcept{return poseRevision_;}
     bool visible(const glm::mat4& vp,const glm::mat4& model)const {
+        if(terrainDraw_)for(const auto& cached:terrainDraw_->visibility)if(cached.valid&&cached.geometry==geometryRevision_&&cached.vp==vp&&cached.model==model)return cached.result;
+        const auto evaluate=[&]{
         // Bone envelopes cover all positively weighted, normalized skin vertices.
         if(!palette_.empty()&&!skinBoundsValid_)return true;
         const auto center=skinned()?skinCenter_:center_,half=skinned()?skinHalf_:halfSize_;const auto clip=vp*model;
@@ -186,6 +215,8 @@ public:
             if(distance+radius<-.00001f)return false;
         }
         return true;
+        };
+        const bool result=evaluate();if(terrainDraw_){auto& cached=terrainDraw_->visibility[terrainDraw_->visibilitySlot++%terrainDraw_->visibility.size()];cached={vp,model,geometryRevision_,true,result};}return result;
     }
     bool raycast(const glm::mat4& model,glm::vec3 origin,glm::vec3 ray,float& distance,glm::vec3& normal) const {
         // Reject mesh bounds before visiting triangles; bounds only filter candidates.
@@ -266,7 +297,9 @@ private:
     friend class detail::IndirectRenderer;
     friend class detail::DynamicBatchRenderer;
     mutable std::unique_ptr<GpuMeshQuery> gpuQuery_;std::uint64_t gpuTopologyRevision_=0;GLuint gpuPositionBuffer_=0;std::array<GLuint,3> softTextures_{};
+    std::shared_ptr<const Mesh> geometryOwner_;std::function<void(Shader&)> proceduralBind_;
     std::function<void()> cpuRefresh_,gpuRefresh_;
+    std::shared_ptr<TerrainDrawData> terrainDraw_;
     GLuint vao_=0,vbo_=0,ebo_=0,jointBuffer_=0,jointTexture_=0;glm::vec3 center_{0},halfSize_{0};float extent_=0;
     inline static std::uint64_t nextGeometryRevision_=0;std::uint64_t geometryRevision_=0;
     std::vector<glm::mat4> palette_;std::uint64_t poseRevision_=std::numeric_limits<std::uint64_t>::max();
@@ -320,14 +353,17 @@ private:
         gl::EnableVertexAttribArray(15);gl::VertexAttribPointer(15,4,GL_FLOAT,GL_FALSE,stride,reinterpret_cast<void*>(offsetof(Vertex,weights)));
     }
     void release() noexcept {
+        terrainDraw_.reset();
         if(jointBuffer_)gl::DeleteBuffers(1,&jointBuffer_);if(jointTexture_)glDeleteTextures(1,&jointTexture_);jointBuffer_=jointTexture_=0;palette_.clear();
         if (ebo_) gl::DeleteBuffers(1,&ebo_);
         if (vbo_) gl::DeleteBuffers(1,&vbo_);
-        if (vao_) gl::DeleteVertexArrays(1,&vao_);
-        vao_=vbo_=ebo_=0; vertexCount_=indexCount_=0;
+        if (vao_&&!geometryOwner_) gl::DeleteVertexArrays(1,&vao_);
+        vao_=vbo_=ebo_=0; vertexCount_=indexCount_=0;geometryOwner_.reset();proceduralBind_={};
         gpuQuery_.reset();vertices_.clear(); indices_.clear();boneBounds_.clear();skinBoundsValid_=false;cpuRefresh_={};gpuRefresh_={};gpuPositionBuffer_=0;softTextures_={};
     }
     void swap(Mesh& other) noexcept {
+        terrainDraw_.swap(other.terrainDraw_);
+        geometryOwner_.swap(other.geometryOwner_);proceduralBind_.swap(other.proceduralBind_);
         gpuQuery_.swap(other.gpuQuery_);std::swap(gpuTopologyRevision_,other.gpuTopologyRevision_);std::swap(gpuPositionBuffer_,other.gpuPositionBuffer_);softTextures_.swap(other.softTextures_);cpuRefresh_.swap(other.cpuRefresh_);gpuRefresh_.swap(other.gpuRefresh_);
         std::swap(vao_,other.vao_); std::swap(vbo_,other.vbo_); std::swap(ebo_,other.ebo_);std::swap(center_,other.center_);std::swap(halfSize_,other.halfSize_);std::swap(geometryRevision_,other.geometryRevision_);std::swap(extent_,other.extent_);
         std::swap(vertexCount_,other.vertexCount_); std::swap(indexCount_,other.indexCount_);

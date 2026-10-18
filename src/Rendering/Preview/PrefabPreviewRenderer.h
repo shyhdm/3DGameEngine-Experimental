@@ -1,5 +1,6 @@
 #pragma once
 #include "Rendering/ShaderAssets.h"
+#include "Rendering/TerrainMesh.h"
 #include "Rendering/Effects/SubsurfaceEffect.h"
 #include "Rendering/Effects/CausticEffect.h"
 #include "Rendering/Effects/BloomEffect.h"
@@ -51,6 +52,7 @@ public:
         vertices_=data.vertices.size();triangles_=(data.indices.empty()?data.vertices.size():data.indices.size())/3;
         low_=low;high_=high;updateBounds(prefab);mesh_=std::move(mesh);
         referenceCenter_=center_;referenceDimensions_=dimensions_;referenceRadius_=radius_;referenceBottom_=bottom_;
+        groundUvScale_=glm::vec3(-1);updateGroundTextureCoordinates(prefab);
     }
     std::size_t vertices()const{return vertices_;}
     std::size_t triangles()const{return triangles_;}
@@ -74,6 +76,7 @@ public:
         if(pbr_!=pbr)materialTextures_.apply(floorMaterial_,floorSettings_,glm::vec3(1),pbr);
         pbr_=pbr;
         updateBounds(prefab);
+        updateGroundTextureCoordinates(prefab);
         center_.y+=previewOffset().y;
         DrawCalls::Scope previewScope(DrawCalls::Stage::Preview,"Preview",prefab.name,prefab.modelName);
         State state;TransparentState restoreTransparency;
@@ -241,6 +244,13 @@ private:
     MaterialTextures materialTextures_;
     Shader shader_;EnvironmentLighting environment_;Mesh floor_;ShadowMap shadow_;Material material_,floorMaterial_;Graphics graphics_;
     glm::vec3 previewOffset() const {return {0,referenceBottom_-bottom_,0};}
+    glm::vec3 groundUvScale_{-1};
+    void updateGroundTextureCoordinates(const Prefab& prefab) {
+        if(!prefab.groundSlab||prefab.imported||!mesh_||groundUvScale_==prefab.initialScale)return;
+        const auto source=mesh_->vertices();std::vector<Vertex> vertices(source.begin(),source.end());
+        for(auto& vertex:vertices)vertex.texCoord=vertex.texCoord1=vertex.texCoord2=terrainTextureCoordinate(vertex.position*prefab.initialScale);
+        mesh_=std::make_unique<Mesh>(vertices,mesh_->indices());groundUvScale_=prefab.initialScale;
+    }
     float referenceGroundSize() const {return std::max({referenceDimensions_.x,referenceDimensions_.z,referenceRadius_})*3;}
     glm::vec2 groundSize() const {
         const float margin=std::max(referenceRadius_*.5f,std::max(dimensions_.x,dimensions_.z)*.25f);

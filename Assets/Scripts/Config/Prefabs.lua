@@ -58,7 +58,7 @@ return {
         name = "Ground",
         model = "Plane", collision = "Box",
         color = {1, 1, 1}, static = true, groundSlab = true,
-        material = "material.checkerboard", tilingX = 150, tilingY = 150,
+        material = "material.checkerboard", tilingX = 100, tilingY = 100,
         specular = 0.03, shininess = 8,
     },
 

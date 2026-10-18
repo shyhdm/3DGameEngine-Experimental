@@ -116,7 +116,7 @@ public:
                     const bool assembly=draft_.imported&&!draft_.imported->parts.empty();
                     draft_.initializeParameters();
                     if(selectedNode_<0||!assembly) {
-                        ScaleEditor::draw("初始缩放",draft_.initialScale,false,draft_.groundSlab);
+                        ScaleEditor::draw(draft_.groundSlab?"尺寸":"初始缩放",draft_.initialScale,false,draft_.groundSlab);
                     }
                     if(assembly) {
                         const char* label=selectedNode_>=0&&selectedNode_<static_cast<int>(draft_.nodePhysics.size())?draft_.imported->nodes[selectedNode_].name.c_str():"整体";

@@ -18,7 +18,7 @@ public:
         bool changed=false;
         if(ground) {
             float values[]{scale.x,scale.z};
-            changed=EditWidgets::DragFloat2("##Value",values,.01f,.001f,10000.f,"%.3f",ImGuiSliderFlags_AlwaysClamp);
+            changed=EditWidgets::DragFloat2("##Value",values,std::max(.1f,std::max(scale.x,scale.z)*.005f),.001f,10000.f,"%.3f",ImGuiSliderFlags_AlwaysClamp);
             next={values[0],scale.y,values[1]};
         } else changed=EditWidgets::DragFloat3("##Value",&next.x,.01f,.001f,10000.f,"%.3f",ImGuiSliderFlags_AlwaysClamp);
         if(editing)*editing=ImGui::IsItemActive();
@@ -27,7 +27,7 @@ public:
         if(linked)ImGui::PushStyleColor(ImGuiCol_Button,ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
         if(ImGui::Button("##Uniform",ImVec2(buttonSize,buttonSize)))storage->SetBool(modeId,!linked);
         if(linked)ImGui::PopStyleColor();
-        if(ImGui::IsItemHovered())ImGui::SetTooltip("切换等比缩放");
+        if(ImGui::IsItemHovered())ImGui::SetTooltip(ground?"锁定宽长比例":"切换等比缩放");
         ImGui::SameLine(0,ImGui::GetStyle().ItemInnerSpacing.x);
         ImGui::TextUnformatted(label);
         ImGui::PopID();

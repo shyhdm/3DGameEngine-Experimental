@@ -1,5 +1,7 @@
 #pragma once
 #include "Scene/Scene.h"
+#include "Rendering/TerrainRaycast.h"
+#include "Rendering/TerrainWorldLod.h"
 #include "Rendering/RayTracing/RayReflections.h"
 #include "Rendering/ShadowMap.h"
 #include "Rendering/ShaderAssets.h"
@@ -10,6 +12,7 @@
 #include "Rendering/Models/ModelLibrary.h"
 #include "Rendering/Models/StaticModelBatches.h"
 #include "Rendering/SceneInstanceBatches.h"
+#include "Rendering/TerrainBatchRenderer.h"
 #include "Rendering/RayTracing/RayMotionHistory.h"
 #include "Rendering/MaterialLibrary.h"
 #include "Rendering/TransmissionBuffer.h"
@@ -41,12 +44,50 @@ public:
     const Mesh& objectMesh(const Object& object) {
         if(object.softBody)return object.softBody->GetMesh();
         if(object.meshRenderer->terrainEnabled&&object.meshRenderer->terrain)return object.meshRenderer->terrainMesh();
-        if(object.meshRenderer->groundSlab) return plane_;
+        if(object.meshRenderer->groundSlab) {
+            auto& renderer=*object.meshRenderer;const auto matrix=objectMatrix(object);
+            if(!renderer.groundGpu||renderer.groundGpuMatrix!=matrix) {
+                const auto source=plane_.vertices();std::vector<Vertex> vertices(source.begin(),source.end());
+                const auto textureMatrix=terrainTextureScale(matrix);
+                for(auto& vertex:vertices)vertex.texCoord=vertex.texCoord1=vertex.texCoord2=terrainTextureCoordinate(glm::vec3(textureMatrix*glm::vec4(vertex.position,1)));
+                renderer.groundGpu=std::make_shared<Mesh>(vertices,plane_.indices());renderer.groundGpuMatrix=matrix;
+            }
+            return *renderer.groundGpu;
+        }
         if(object.meshRenderer->importedModel) return models_.Get(object.meshRenderer->importedModel);
         return object.meshRenderer->model==ModelType::Box?cube_:models_.Get(object.meshRenderer->model);
     }
     template<class Visitor> void visitMeshes(const Object& object,Visitor&& visitor,bool geometryOnly=false,bool preserveCull=true) {
+        if(object.meshRenderer&&object.meshRenderer->terrainResizeHidden)return;
+        if(object.meshRenderer&&object.meshRenderer->terrainOwner&&object.meshRenderer->terrainOwner!=object.id()){const auto* root=scene_.findObject(object.meshRenderer->terrainOwner);if(!root||!root->meshRenderer||!root->meshRenderer->terrainEnabled||root->meshRenderer->terrainOwner!=root->id())return;}
+        if(object.meshRenderer&&object.meshRenderer->terrainOwner==object.id()) {
+            if(geometryOnly){if(auto* world=scene_.terrainWorldLod(object.id());world&&world->owner()&&scene_.camera()){
+                std::array<glm::mat4,2> views{scene_.camera()->projection(float(std::max(1,renderWidth_))/std::max(1,renderHeight_))*scene_.camera()->view(),lightSpace_};
+                world->prepare(scene_.camera()->position,views);for(const auto& patch:world->patches())visitor(*patch.mesh,patch.matrix,static_cast<const ImportedPart*>(nullptr));
+            } else for(const auto& tile:scene_.objects())if(tile->id()!=object.id()&&tile->meshRenderer&&tile->meshRenderer->terrainOwner==object.id())visitMeshes(*tile,visitor,true,preserveCull);}
+            return;
+        }
+        if(!geometryOnly)if(auto* world=scene_.terrainWorldLod(object.id());world&&world->owns(object.id())) {
+            if(!world->drawOwner(object.id()))return;
+            const auto* camera=scene_.camera();if(!camera)return;
+            std::array<glm::mat4,2> views{};std::span<const glm::mat4> activeViews;
+            if(preserveCull&&terrainCulling_&&renderWidth_>0&&renderHeight_>0){views={camera->projection(float(renderWidth_)/renderHeight_)*camera->view(),lightSpace_};activeViews=views;}
+            world->prepare(camera->position,activeViews);
+            for(const auto& patch:world->patches())if(patch.owner==object.id())visitor(*patch.mesh,patch.matrix,static_cast<const ImportedPart*>(nullptr));
+            return;
+        }
         if(object.softBody){visitor(object.softBody->GetMesh(),glm::mat4(1),static_cast<const ImportedPart*>(nullptr));return;}
+        if(object.meshRenderer&&object.meshRenderer->terrainEnabled&&object.meshRenderer->terrain) {
+            auto& renderer=*object.meshRenderer;if(!renderer.terrainLodGpu)renderer.terrainLodGpu=std::make_shared<TerrainLodMesh>();
+            const auto matrix=objectMatrix(object);const auto* camera=scene_.camera();
+                        std::array<glm::mat4,2> views{};std::span<const glm::mat4> activeViews;
+            if(camera&&preserveCull&&terrainCulling_&&renderWidth_>0&&renderHeight_>0){views={camera->projection(float(renderWidth_)/renderHeight_)*camera->view(),lightSpace_};activeViews=views;}
+            auto textureMatrix=terrainTextureScale(matrix);
+            if(renderer.terrainOwner)if(const auto* root=scene_.findObject(renderer.terrainOwner))textureMatrix=glm::inverse(root->matrix())*matrix;
+            renderer.terrainLodGpu->prepare(renderer.terrain,matrix,camera?camera->position:glm::vec3(matrix[3]),renderer.terrainLodEnabled&&camera,activeViews,&textureMatrix,renderer.terrainLodStrength);
+            for(const auto& patch:renderer.terrainLodGpu->patches())visitor(*patch.mesh,matrix,static_cast<const ImportedPart*>(nullptr));
+            return;
+        }
         if(object.assembly)object.assembly->sync();
         const auto data=object.meshRenderer->importedModel;
         if(data&&!data->parts.empty()) {
@@ -84,13 +125,15 @@ public:
         } else visitor(objectMesh(object),objectMatrix(object),static_cast<const ImportedPart*>(nullptr));
     }
     bool raycastObject(const Object& object,glm::vec3 origin,glm::vec3 ray,float& distance,glm::vec3& normal,std::size_t* node=nullptr) {
+        if(object.meshRenderer&&object.meshRenderer->terrainOwner&&object.meshRenderer->terrainOwner!=object.id()){const auto* root=scene_.findObject(object.meshRenderer->terrainOwner);if(!root||!root->meshRenderer||!root->meshRenderer->terrainEnabled||root->meshRenderer->terrainOwner!=root->id())return false;}
+        if(object.meshRenderer&&object.meshRenderer->terrainOwner==object.id())return false;
+        if(object.meshRenderer&&object.meshRenderer->terrainEnabled&&object.meshRenderer->terrain){if(node)*node=Scene::noNode;return raycastTerrain(*object.meshRenderer->terrain,objectMatrix(object),origin,ray,distance,normal);}
         bool hit=false;visitMeshes(object,[&](const Mesh& mesh,const glm::mat4& matrix,const ImportedPart* part){if(mesh.raycast(matrix,origin,ray,distance,normal)){hit=true;if(node)*node=part?part->node:Scene::noNode;}});return hit;
     }
     static glm::mat4 objectMatrix(const Object& object) {
         auto matrix=object.matrix();
-        if(object.meshRenderer->groundSlab&&!object.meshRenderer->terrainEnabled) {
-            // The reusable plane is 200 units wide; the collider is a one-unit-thick box.
-            matrix=glm::translate(matrix,glm::vec3{0,0.5f,0});
+        if(object.meshRenderer->groundSlab) {
+            if(object.meshRenderer->terrainEnabled)return object.terrainMatrix();
             matrix=glm::scale(matrix,glm::vec3{0.005f,1,0.005f});
         }
         return matrix;
@@ -198,6 +241,7 @@ public:
         const auto punctualLights=scenePunctualLights(scene_);setPunctualLights(material_,punctualLights);
         material_.set("hasPunctualShadowMap",false);material_.set("punctualShadowMap",31);material_.set("radialShadow",false);
         lightSpace_=lightSpace;
+        terrainCulling_=(settings.wireframe||!settings.rayTracing)&&punctualLights.empty();
         prepareBodyDraws(cubeStyle,preview);
         if(!settings.wireframe) {
             auto [fixed,moving]=shadowStates(preview);
@@ -255,6 +299,7 @@ public:
             GLfloat range[2]={1,1}; glGetFloatv(0x846E /* GL_ALIASED_LINE_WIDTH_RANGE */,range);
             glLineWidth(std::clamp(settings.lineWidth,range[0],range[1]));
             glPolygonMode(GL_FRONT_AND_BACK,GL_LINE);
+            terrainDraws_.clear();
             shader_.usePass("Wireframe");
             for(const auto& owned:scene_.objects()) {
                 const auto& item=*owned;
@@ -265,6 +310,8 @@ public:
                     renderedTriangles_+=std::uint64_t(mesh.indexCount()?mesh.indexCount():mesh.vertexCount())/3;
                     const auto& data=item.meshRenderer->importedModel;
                     const std::string_view name=part&&data&&part->node<data->nodes.size()?std::string_view(data->nodes[part->node].name):std::string_view(item.meshRenderer->modelLabel);
+                    SceneMeshDraw draw{&item,&mesh,matrix,&item.meshRenderer->material,item.meshRenderer->color,cubeStyle,name};
+                    if(terrainBatches_.accepts(draw)){terrainDraws_.push_back(draw);return;}
                     DrawCalls::Scope meshScope(std::nullopt,{},{},name);graphics_.DrawMesh(mesh,shader_,matrix,viewProjection);
                 });
             }
@@ -272,6 +319,7 @@ public:
                 DrawCalls::Scope objectScope(DrawCalls::Stage::Scene,"Wireframe",preview->name,preview->meshRenderer->modelLabel,preview->id());
                 visitMeshes(*preview,[&](const Mesh& mesh,const glm::mat4& matrix,const ImportedPart*){graphics_.DrawMesh(mesh,shader_,matrix,viewProjection);});
             }
+            terrainBatches_.draw(terrainDraws_,material_,viewProjection,"Wireframe",[](const SceneMeshDraw&){});
             drawSelectionOutline(width,height,preview);staticBatches_.endFrame();
             return;
         }
@@ -351,12 +399,12 @@ private:
                 bool included=whole;
                 if(!included&&part&&object->assembly)for(auto item:scene_.selectionItems())if(item.id==object->id()&&item.node<object->assembly->parts().size()&&object->assembly->parts()[item.node].node==part->node){included=true;break;}
                 if(included)meshes.emplace_back(&mesh,matrix);
-            },true,false);
+            },true,object->meshRenderer->terrainOwner!=0);
         }
         if(preview&&preview->meshRenderer)visitMeshes(*preview,[&](const Mesh& mesh,const glm::mat4& matrix,const ImportedPart*){meshes.emplace_back(&mesh,matrix);},true,false);
         if(meshes.empty())return;
         DrawCalls::Scope scope(DrawCalls::Stage::Outline,preview?"Placement":"Selection","Selected objects","",0);
-        outline_.DrawGroup(meshes,*scene_.camera(),width,height);
+        outline_.DrawGroup(meshes,*scene_.camera(),width,height,&terrainBatches_);
     }
     static std::shared_ptr<Shader> acquireLighting(const std::shared_ptr<SceneRenderResources>& resources,const std::filesystem::path& path) {
         if(resources&&resources->lighting&&resources->lightingPath==path)return resources->lighting;
@@ -415,7 +463,7 @@ private:
     OutlineEffect outline_;
     ModelLibrary models_;
     SubsurfaceEffect subsurface_;
-    std::uint64_t renderedTriangles_=0;
+    std::uint64_t renderedTriangles_=0;bool terrainCulling_=true;
     VolumetricFog fog_;
     BloomEffect bloom_;
     CausticEffect caustics_;
@@ -435,7 +483,7 @@ private:
     }
     void drawBodies(const glm::mat4& viewProjection,const std::string& pass,const DrawStyle& style,const Object* preview,ShadowSubset subset=ShadowSubset::All) {
         DrawCalls::Scope passScope(DrawCalls::Stage::Scene,pass);
-        bodyDraws_.clear();
+        bodyDraws_.clear();terrainDraws_.clear();
         const bool shadow=pass=="Shadow",rayInputs=pass=="RayInputs";
         const bool canReorder=shadow||(scene_.renderSettings().depthTest&&scene_.renderSettings().depthWrite);
         for(const auto& prepared:shadow?preparedShadowDraws_:preparedMainDraws_){
@@ -448,18 +496,23 @@ private:
                 const auto center=draw.matrix*glm::vec4(mesh.center(),1);const auto camera=scene_.camera()->view()*center;
                 transparentDraws_.push_back({&item,&mesh,draw.matrix,&settings,draw.color,draw.style,draw.meshName,-camera.z});continue;
             }
-            draw.canInstance=canReorder&&!prepared.animated&&!mesh.skinned()&&!(!shadow&&!rayInputs&&prepared.scatter);
+            draw.canInstance=canReorder&&!prepared.animated&&!mesh.skinned()&&!mesh.procedural()&&!(!shadow&&!rayInputs&&prepared.scatter);
+            if(canReorder&&(shadow||pass=="Lit")&&!prepared.scatter&&terrainBatches_.accepts(draw)){terrainDraws_.push_back(draw);continue;}
             bodyDraws_.push_back(draw);
         }
         if(rayInputs){rayMotion_.prepare(bodyDraws_);reflections_->setMotionTransforms(rayMotion_.texture(),rayMotion_.count(),rayMotion_.records());material_.set("rayMotionLookup",9);gl::ActiveTexture(gl::Texture0+9);glBindTexture(0x8C2A,rayMotion_.texture());gl::BindSampler(9,0);}
+        const MaterialSettings* terrainMaterial=nullptr;glm::vec3 terrainColor{0};
         instanceBatches_.draw(graphics_,bodyDraws_,shadow,[&](const SceneMeshDraw& draw,GpuDrawBatch* batch,std::string_view sources) {
             const auto& settings=*draw.settings;
+            const bool terrain=pass=="Lit"&&!batch&&draw.mesh->procedural()&&draw.object->meshRenderer->groundSlab&&draw.object->meshRenderer->terrainEnabled&&settings.volumeScatter<=0;
+            const bool reuse=terrain&&terrainMaterial==draw.settings&&terrainColor==draw.color;
+            terrainMaterial=terrain?draw.settings:nullptr;terrainColor=draw.color;
             if(rayInputs)material_.set("raySurfaceId",float(draw.raySurfaceId));
             DrawCalls::Scope scope(std::nullopt,{},batch?sources:std::string_view(draw.object->name),draw.meshName,draw.object->id());
             // Shadows need coverage and transforms, not the full lighting material.
             auto& drawMaterial=shadow?shadowMaterial_:material_;
             if(shadow)materialTextures_.applyShadow(drawMaterial,settings);
-            else materialTextures_.apply(drawMaterial,settings,draw.color,usesPbr());
+            else if(!reuse)materialTextures_.apply(drawMaterial,settings,draw.color,usesPbr());
             if(!shadow&&!rayInputs&&usesPbr()&&settings.volumeScatter>0&&settings.thickness>0&&!settings.unlit&&settings.metallic<1) {
                 material_.set("thicknessScale",std::max({glm::length(glm::vec3(draw.matrix[0])),glm::length(glm::vec3(draw.matrix[1])),glm::length(glm::vec3(draw.matrix[2]))}));
                 captureScatterThickness(*draw.mesh,draw.matrix,viewProjection,draw.style);
@@ -468,15 +521,21 @@ private:
             const auto cull=glIsEnabled(GL_CULL_FACE);if(settings.doubleSided)glDisable(GL_CULL_FACE);
             glFrontFace(glm::determinant(glm::mat3(draw.matrix))<0?GL_CW:GL_CCW);
             if(batch)graphics_.DrawMeshInstanced(*draw.mesh,drawMaterial,*batch,viewProjection,pass,draw.style);
+            else if(reuse)graphics_.DrawMesh(*draw.mesh,drawMaterial.shader(),draw.matrix,viewProjection,draw.style);
             else graphics_.DrawMesh(*draw.mesh,drawMaterial,draw.matrix,viewProjection,pass,draw.style);
             glFrontFace(GL_CCW);if(cull)glEnable(GL_CULL_FACE);
         },rayInputs);
+        terrainBatches_.draw(terrainDraws_,shadow?shadowMaterial_:material_,viewProjection,pass,[&](const SceneMeshDraw& draw){
+            if(shadow)materialTextures_.applyShadow(shadowMaterial_,*draw.settings);
+            else materialTextures_.apply(material_,*draw.settings,draw.color,usesPbr());
+        });
     }
     struct PreparedDraw {SceneMeshDraw draw;bool moving=false,transparent=false,scatter=false,animated=false;};
     std::vector<PreparedDraw> preparedMainDraws_,preparedShadowDraws_;
     // Resolve scene/part transforms and material slots once per frame. Imported
     // models retain their distinct shadow geometry; primitives share one record.
     void prepareBodyDraws(const DrawStyle& style,const Object* preview){
+        terrainBatches_.beginFrame();
         preparedMainDraws_.clear();preparedShadowDraws_.clear();
         const auto collect=[&](const Object& item){
             if(!item.meshRenderer)return;
@@ -494,14 +553,17 @@ private:
                 const bool animated=part&&data&&data->animation&&renderer.pose()->animatedParts[index];
                 target.push_back({{&item,&mesh,matrix,&settings,color,drawStyle,name,false,0,index},moving,settings.transparent(usesPbr()),scatter,animated});
             };
+            const auto firstDraw=preparedMainDraws_.size();
             visitDrawMeshes(item,[&](const Mesh& mesh,const glm::mat4& matrix,const ImportedPart* part,bool batched){append(preparedMainDraws_,mesh,matrix,part,batched);});
-            if(!data)preparedShadowDraws_.push_back(preparedMainDraws_.back());
+            if(!data)preparedShadowDraws_.insert(preparedShadowDraws_.end(),preparedMainDraws_.begin()+firstDraw,preparedMainDraws_.end());
             else visitDrawMeshes(item,[&](const Mesh& mesh,const glm::mat4& matrix,const ImportedPart* part,bool batched){append(preparedShadowDraws_,mesh,matrix,part,batched);},true);
         };
         for(const auto& item:scene_.objects())collect(*item);if(preview)collect(*preview);
     }
     RayMotionHistory rayMotion_;
     std::vector<SceneMeshDraw> bodyDraws_;
+    std::vector<SceneMeshDraw> terrainDraws_;
+    TerrainBatchRenderer terrainBatches_;
     SceneInstanceBatches instanceBatches_;
     template<class Visitor> void visitDrawMeshes(const Object& object,Visitor&& visitor,bool geometryOnly=false) {
         if(const auto* groups=staticBatches_.get(object)) {

@@ -2,6 +2,9 @@
 #include "Physics/PhysicsWorld/PhysicsWorld.h"
 #include "Rendering/Shader.h"
 #include "Rendering/Graphics/GpuBuffer.h"
+#include "Physics/DebugTools/HeightfieldDebugMesh.h"
+#include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/quaternion.hpp>
 #include <cmath>
 #include <cstddef>
 #include <limits>
@@ -16,12 +19,15 @@ public:
     PhysicsDebugRenderer& operator=(const PhysicsDebugRenderer&)=delete;
     ~PhysicsDebugRenderer() { if(vao_) gl::DeleteVertexArrays(1,&vao_); }
     void Draw(const PhysicsWorld& world,const glm::mat4& viewProjection) {
-        vertices_.clear();
-        world.ForEachCollisionShape([this](const physx::PxGeometry& geometry,const physx::PxTransform& pose,bool isStatic) {
+        vertices_.clear();heightfields_.beginFrame();
+        struct Field {physx::PxHeightFieldGeometry geometry;physx::PxTransform pose;bool isStatic;};
+        std::vector<Field> fields;
+        world.ForEachCollisionShape([this,&fields](const physx::PxGeometry& geometry,const physx::PxTransform& pose,bool isStatic) {
+            if(geometry.getType()==physx::PxGeometryType::eHEIGHTFIELD){fields.push_back({static_cast<const physx::PxHeightFieldGeometry&>(geometry),pose,isStatic});return;}
             lineColor_=isStatic?glm::vec3(1.0f,1.0f,0.0f):glm::vec3(0.2f,1.0f,0.35f);
             append(geometry,pose);
         });
-        if(vertices_.empty()) return;
+        if(vertices_.empty()&&fields.empty()){heightfields_.endFrame();return;}
         if(vertices_.size()>static_cast<size_t>(std::numeric_limits<GLsizei>::max()))
             throw std::length_error("Physics debug mesh is too large.");
         struct State {
@@ -64,7 +70,8 @@ void main() {
             gl::GenVertexArrays(1,&vao_);
             if(!vao_) throw std::runtime_error("Cannot allocate physics debug VAO.");
         }
-        buffer_.Upload(vertices_.data(),vertices_.size()*sizeof(Vertex));
+        if(!buffer_)buffer_.Allocate(0);
+        if(!vertices_.empty())buffer_.Upload(vertices_.data(),vertices_.size()*sizeof(Vertex));
         gl::BindVertexArray(vao_);
         gl::BindBuffer(gl::ArrayBuffer,buffer_.id());
         gl::EnableVertexAttribArray(0);
@@ -74,8 +81,11 @@ void main() {
         shader_.use(); shader_.setMatrix4("viewProjection",viewProjection);
         glEnable(GL_DEPTH_TEST); glDepthFunc(GL_LEQUAL); glDepthMask(GL_FALSE);
         DrawCalls::Scope collisionScope(std::nullopt,"Collision",{},"CollisionLines",0,vao_);
-        glDrawArrays(GL_LINES,0,static_cast<GLsizei>(vertices_.size()));
+        if(!vertices_.empty())glDrawArrays(GL_LINES,0,static_cast<GLsizei>(vertices_.size()));
+        drawHeightfields(fields,viewProjection);heightfields_.endFrame();
     }
+    std::size_t heightfieldUploads()const noexcept{return heightfields_.uploads();}
+    std::size_t heightfieldDrawnIndices()const noexcept{return heightfields_.drawnIndices();}
     void DrawSoft(const Mesh& mesh,const glm::mat4& viewProjection){
         struct State {
             GLint program=0,vao=0,polygon[2]{},depthFunc=GL_LESS;
@@ -113,6 +123,35 @@ void main(){color=vec4(.2,1,.35,1);}
         DrawCalls::Scope scope(std::nullopt,"Collision",{},"SoftCollisionGPU");mesh.draw();
     }
 private:
+    HeightfieldDebugMesh heightfields_;
+    Shader heightfieldShader_;bool heightfieldReady_=false;
+    template<class Fields> void drawHeightfields(const Fields& fields,const glm::mat4& viewProjection) {
+        if(fields.empty())return;
+        if(!heightfieldReady_) {
+            heightfieldShader_.loadSource(R"(
+#version 330 core
+#ifdef VERTEX_SHADER
+layout(location=0) in vec3 position;
+uniform mat4 viewProjection;
+void main(){gl_Position=viewProjection*vec4(position,1);}
+#endif
+#ifdef FRAGMENT_SHADER
+uniform vec3 wireColor;
+out vec4 color;
+void main(){float bias=clamp(fwidth(gl_FragCoord.z),0.000001,0.00002);gl_FragDepth=max(0.0,gl_FragCoord.z-bias);color=vec4(wireColor,1);}
+#endif
+)");heightfieldReady_=true;
+        }
+        heightfieldShader_.use();
+        for(const auto& field:fields) {
+            const auto& p=field.pose;const auto& g=field.geometry;
+            const auto model=glm::translate(glm::mat4(1),glm::vec3(p.p.x,p.p.y,p.p.z))*glm::mat4_cast(glm::quat(p.q.w,p.q.x,p.q.y,p.q.z))*glm::scale(glm::mat4(1),glm::vec3(g.rowScale,g.heightScale,g.columnScale));
+            const auto matrix=viewProjection*model;
+            const auto& cache=heightfields_.prepare(*g.heightField);
+            heightfieldShader_.setMatrix4("viewProjection",matrix);heightfieldShader_.setVector3("wireColor",field.isStatic?glm::vec3(1,1,0):glm::vec3(.2f,1,.35f));
+            DrawCalls::Scope scope(std::nullopt,"Collision",{},"HeightfieldCollision");heightfields_.draw(cache,matrix);
+        }
+    }
     Shader softShader_;bool softReady_=false;
     Shader shader_;
     GpuBuffer buffer_;
@@ -162,21 +201,6 @@ private:
             for(int i=0;i<4;++i) {
                 const float angle=i*pi/2,y=r*std::cos(angle),z=r*std::sin(angle);
                 line(pose,{-h,y,z},{h,y,z});
-            }
-            break;
-        }
-        case PxGeometryType::eHEIGHTFIELD: {
-            const auto& field=static_cast<const PxHeightFieldGeometry&>(geometry);
-            const auto& data=*field.heightField;const auto rows=data.getNbRows(),columns=data.getNbColumns();
-            const auto point=[&](PxU32 row,PxU32 column){return PxVec3(float(row)*field.rowScale,float(data.getSample(row,column).height)*field.heightScale,float(column)*field.columnScale);};
-            for(PxU32 row=0;row<rows;++row)for(PxU32 column=0;column<columns;++column) {
-                const auto a=point(row,column);
-                if(row+1<rows)line(pose,a,point(row+1,column));
-                if(column+1<columns)line(pose,a,point(row,column+1));
-                if(row+1<rows&&column+1<columns) {
-                    if(data.getSample(row,column).tessFlag())line(pose,a,point(row+1,column+1));
-                    else line(pose,point(row+1,column),point(row,column+1));
-                }
             }
             break;
         }

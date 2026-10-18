@@ -31,6 +31,7 @@ public:
         const bool redoKey=nativeCommand>=0?nativeCommand==2:routedRedo;
         const bool undoKey=nativeCommand>=0?nativeCommand==1:routedUndo;
         if(!blocked&&(redoKey||undoKey)) {
+            if(terrainResize_){finishTerrainResize();endFrame();current_=this;}
             ImGui::ClearActiveID();
             // InputText normally reapplies its deactivated buffer next draw; that would overwrite restored text.
             ImGui::GetCurrentContext()->InputTextDeactivatedState.ID=0;
@@ -42,8 +43,9 @@ public:
             auto before=selectionBefore_,after=selection(*scene_);
             before.objects=std::move(touched_);
             for(const auto& [id,state]:before.objects)if(auto* o=scene_->findObject(id))after.objects.emplace(id,EditorState::object(*o,indexOf(*scene_,id)));
-            for(const auto& o:scene_->objects())if(!std::binary_search(initialIds_.begin(),initialIds_.end(),o->id()))after.objects.emplace(o->id(),EditorState::object(*o,indexOf(*scene_,o->id())));
+            for(const auto& o:scene_->objects())if(!std::binary_search(initialIds_.begin(),initialIds_.end(),o->id())&&(!terrainResize_||!o->meshRenderer||o->meshRenderer->terrainOwner!=terrainResize_->owner))after.objects.emplace(o->id(),EditorState::object(*o,indexOf(*scene_,o->id())));
             if(!before.objects.empty()||!after.objects.empty())recordScene(*scene_,before,after);
+            if(terrainResize_&&(!ImGui::GetActiveID()||ImGui::GetActiveID()!=terrainResize_->control))finishTerrainResize();
         }
         const auto active=ImGui::GetActiveID();const auto editId=active?active:startActive_;
         if(!frame_.empty()) {
@@ -70,6 +72,17 @@ public:
         auto result=EditorState::selection(scene);
         result.objects.emplace(object.id(),EditorState::object(object,indexOf(scene,object.id())));
         return result;
+    }
+    static void beginTerrainResize(Object& root) {
+        auto* h=current_;if(!h||h->applying_||!h->scene_)return;
+        if(h->terrainResize_&&h->terrainResize_->owner!=root.id())h->finishTerrainResize();
+        if(!h->terrainResize_){TerrainResize edit;edit.owner=root.id();edit.control=ImGui::GetActiveID();edit.before=EditorState::selection(*h->scene_);std::size_t index=0;for(const auto& object:h->scene_->objects())edit.indices.emplace(object->id(),index++);h->terrainResize_=std::move(edit);h->scene_->beginTerrainResize(root.id());}
+        touchTerrainResize(root);
+    }
+    static void touchTerrainResize(Object& object) {
+        auto* h=current_;if(!h||!h->terrainResize_)return;auto& edit=*h->terrainResize_;
+        if(edit.before.objects.contains(object.id()))return;
+        if(auto it=edit.indices.find(object.id());it!=edit.indices.end())edit.before.objects.emplace(object.id(),EditorState::object(object,it->second));
     }
     // Viewport creation happens after the panel's history frame has ended.
     // Capture new objects before simulation advances, then commit next frame.
@@ -139,9 +152,28 @@ public:
     bool canRedo()const{return cursor_<entries_.size();}
     bool undo(){return apply(false);}
     bool redo(){return apply(true);}
-    void clear(){entries_.clear();frame_.clear();pending_.clear();cursor_=0;mergeId_=0;error_.clear();}
+    void clear(){entries_.clear();frame_.clear();pending_.clear();terrainResize_.reset();cursor_=0;mergeId_=0;error_.clear();}
     const std::string& error()const{return error_;}
 private:
+    struct TerrainResize {Object::Id owner=0;ImGuiID control=0;EditorState::SceneData before;std::map<Object::Id,std::size_t> indices;};
+    std::optional<TerrainResize> terrainResize_;
+    void finishTerrainResize() {
+        scene_->finishTerrainResize(terrainResize_->owner);
+        auto edit=std::move(*terrainResize_);terrainResize_.reset();auto after=EditorState::selection(*scene_);std::size_t index=0;
+        for(const auto& object:scene_->objects()){
+            if(edit.before.objects.contains(object->id())||(!edit.indices.contains(object->id())&&object->meshRenderer&&object->meshRenderer->terrainOwner==edit.owner))after.objects.emplace(object->id(),EditorState::object(*object,index));
+            ++index;
+        }
+        std::vector<Object::Id> ids;ids.reserve(edit.before.objects.size()+after.objects.size());
+        for(const auto& [id,state]:edit.before.objects){const auto found=after.objects.find(id);if(found==after.objects.end()||found->second.key!=state.key)ids.push_back(id);}
+        for(const auto& [id,state]:after.objects)if(!edit.before.objects.contains(id))ids.push_back(id);
+        if(ids.empty())return;
+        const auto beforeState=std::make_shared<const EditorState::SceneData>(std::move(edit.before)),afterState=std::make_shared<const EditorState::SceneData>(std::move(after));auto* scene=scene_;
+        record("terrain-size:"+std::to_string(edit.owner),beforeState,afterState,[scene,ids=std::move(ids)](const auto& state){
+            for(auto id:ids){const auto found=state->objects.find(id);if(found==state->objects.end())EditorState::restoreObject(*scene,id,std::nullopt);else EditorState::restoreObject(*scene,id,found->second);}
+            EditorState::restoreSelection(*scene,*state);
+        },10,true);
+    }
     struct PendingInteraction {std::uint64_t identity;EditorState::SceneData before,after;};
     inline static std::vector<PendingInteraction> pending_;
     inline static EditorHistory* current_=nullptr;

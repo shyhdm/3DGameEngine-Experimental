@@ -1,6 +1,7 @@
 #pragma once
 #include "Rendering/Material.h"
 #include "Rendering/TerrainMesh.h"
+#include "Rendering/TerrainLod.h"
 #include "Animation/SkeletalAnimation.h"
 #include "Rendering/Models/ModelLibrary.h"
 #include <glm/gtc/quaternion.hpp>
@@ -16,6 +17,7 @@ struct MaterialSlot {
     glm::vec2 surface{.25f,32};
 };
 struct MeshRenderer {
+    std::shared_ptr<const struct TerrainDefinition> terrainDefinition;
     ModelType model=ModelType::Box;
     glm::vec3 color{1};
     glm::vec2 surface{.25f,32};
@@ -24,9 +26,15 @@ struct MeshRenderer {
     std::shared_ptr<const ModelData> importedModel;
     std::vector<MaterialSlot> materialSlots; // Instance-owned; imported resources remain shared and immutable.
     bool groundSlab=false;
-    bool terrainEnabled=false;
+    bool terrainEnabled=false,terrainLodEnabled=true,terrainResizeHidden=false;
+    float terrainLodStrength=1;
+    std::uint64_t terrainOwner=0;
+    glm::vec2 terrainDimensions{0};
     std::shared_ptr<const TerrainData> terrain;
+    mutable std::shared_ptr<Mesh> groundGpu;
+    mutable glm::mat4 groundGpuMatrix{1};
     mutable std::shared_ptr<Mesh> terrainGpu;
+    mutable std::shared_ptr<TerrainLodMesh> terrainLodGpu;
     mutable std::weak_ptr<const TerrainData> terrainGpuSource;
     const Mesh& terrainMesh()const {
         if(!terrainGpu||terrainGpuSource.lock()!=terrain){terrainGpu=buildTerrainMesh(*terrain);terrainGpuSource=terrain;}

@@ -71,12 +71,24 @@ public:
         if(light) {light->elevation=-value.rotationDegrees.x;light->azimuth=value.rotationDegrees.y;}
         transform_=value;
     }
-    void setTerrain(std::shared_ptr<const TerrainData> data,bool enabled) {
+    void setTerrain(std::shared_ptr<const TerrainData> data,bool enabled,std::span<const physx::PxHeightFieldSample> prepared={}) {
         if(!meshRenderer||!meshRenderer->groundSlab||!body)throw std::logic_error("Terrain requires a ground object.");
         if(enabled&&!data)throw std::invalid_argument("Missing terrain data.");
-        body->SetTerrainGeometry(enabled?data:nullptr);
+        body->SetTerrainGeometry(enabled?data:nullptr,glm::vec3(0),prepared);
+        if(enabled&&!meshRenderer->terrainEnabled)meshRenderer->terrainLodEnabled=true;
         meshRenderer->terrain=std::move(data);meshRenderer->terrainEnabled=enabled;
         meshRenderer->terrainGpu.reset();meshRenderer->terrainGpuSource.reset();
+    }
+    glm::vec2 terrainSize()const {
+        if(!meshRenderer||!meshRenderer->terrainEnabled||!body)throw std::logic_error("Terrain is not enabled.");
+        if(meshRenderer->terrainOwner==id())return meshRenderer->terrainDimensions;
+        const auto size=body->GetProperties().scale;return {size.x,size.z};
+    }
+    void resizeTerrain(glm::vec2 dimensions,const TerrainData* source=nullptr,glm::vec2 sourceSize=glm::vec2(0)) {
+        const auto before=terrainSize();if(before==dimensions)return;
+        auto data=std::make_shared<TerrainData>((source?*source:*meshRenderer->terrain).resized(source?sourceSize:before,dimensions));
+        const auto scale=body->GetProperties().scale;body->SetTerrainGeometry(data,{dimensions.x,scale.y,dimensions.y});
+        meshRenderer->terrain=std::move(data);meshRenderer->terrainGpu.reset();meshRenderer->terrainLodGpu.reset();meshRenderer->terrainGpuSource.reset();
     }
     void syncTerrainCollision() {
         if(meshRenderer&&meshRenderer->terrainEnabled&&meshRenderer->terrain&&body)
@@ -86,6 +98,7 @@ public:
         if(parent_)return parent_->matrix()*transform_.matrix();
         return body?body->GetMatrix():transform().matrix();
     }
+    [[nodiscard]] glm::mat4 terrainMatrix()const{return body?glm::translate(matrix(),body->GetCollisionOffset()):matrix();}
     ~Object(){if(softBody)softBody->SetSceneEnabled(false);}
     Object(const Object&)=delete;
     Object& operator=(const Object&)=delete;

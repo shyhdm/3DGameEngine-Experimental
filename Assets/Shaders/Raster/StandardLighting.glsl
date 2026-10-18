@@ -29,7 +29,7 @@ void main(){
         gl_PointSize=6.0;
     }
     if(!valid||any(isnan(position))||any(isinf(position))){gl_Position=vec4(2,2,2,1);return;}
-    gl_Position=probeVP*vec4(position,1);
+    gl_Position=probeVP*vec4(GetPosition(),1);
     // Offset the diagnostic markers slightly to avoid depth fighting.
     gl_Position.z-=gl_Position.w*.00002;
 }
@@ -66,6 +66,70 @@ void main(){
 // =================== Vertex ===================
 #if defined(VERTEX_SHADER)
 layout(location = 0) in vec3 position;
+uniform bool terrainGpu;
+uniform float terrainSkirt;
+uniform sampler2D terrainHeights,terrainColors;
+uniform vec4 terrainRect;
+uniform vec4 terrainEdges;
+uniform vec4 terrainBounds;
+uniform vec2 terrainLimit,terrainMorph;
+uniform vec3 terrainCamera;
+uniform mat4 terrainWorld,terrainTextureMatrix;
+uniform bool terrainBatch;
+uniform sampler2DArray terrainBatchHeights,terrainBatchColors;
+uniform samplerBuffer terrainPatchData;
+vec4 patchRect,patchEdges,patchBounds;
+vec2 patchLimit,patchMorph;
+vec3 patchCamera;
+mat4 patchWorld,patchTexture;
+float patchSkirt;int patchLayer;
+vec4 TerrainRecord(int offset){return texelFetch(terrainPatchData,gl_InstanceID*18+offset);}
+mat4 TerrainMatrix(int offset){return mat4(TerrainRecord(offset),TerrainRecord(offset+1),TerrainRecord(offset+2),TerrainRecord(offset+3));}
+void TerrainSetup(){
+    if(terrainBatch){patchWorld=TerrainMatrix(0);patchTexture=TerrainMatrix(4);patchRect=TerrainRecord(8);patchEdges=TerrainRecord(9);patchBounds=TerrainRecord(10);vec4 limits=TerrainRecord(11);patchLimit=limits.xy;patchMorph=limits.zw;vec4 camera=TerrainRecord(12);patchCamera=camera.xyz;patchSkirt=camera.w;patchLayer=int(TerrainRecord(13).x);}
+    else{patchWorld=terrainWorld;patchTexture=terrainTextureMatrix;patchRect=terrainRect;patchEdges=terrainEdges;patchBounds=terrainBounds;patchLimit=terrainLimit;patchMorph=terrainMorph;patchCamera=terrainCamera;patchSkirt=terrainSkirt;patchLayer=0;}
+}
+float TerrainHeightTexel(ivec2 p){return terrainBatch?texelFetch(terrainBatchHeights,ivec3(p,patchLayer),0).r:texelFetch(terrainHeights,p,0).r;}
+vec3 TerrainColorTexel(ivec2 p){return terrainBatch?texelFetch(terrainBatchColors,ivec3(p,patchLayer),0).rgb:texelFetch(terrainColors,p,0).rgb;}
+vec2 terrainCoordinate;
+float TerrainHeight(vec2 c) {
+    c=clamp(c,vec2(0),vec2(patchRect.w));
+    ivec2 p=min(ivec2(c),ivec2(patchRect.w)-1);vec2 f=c-vec2(p);
+    float a=TerrainHeightTexel(p),b=TerrainHeightTexel(p+ivec2(1,0));
+    float d=TerrainHeightTexel(p+ivec2(1,1)),e=TerrainHeightTexel(p+ivec2(0,1));
+    return f.x+f.y<=1.0?a+(b-a)*f.x+(e-a)*f.y:d+(e-d)*(1.0-f.x)+(b-d)*(1.0-f.y);
+}
+vec3 GetPosition() {
+    if(!terrainGpu)return position;TerrainSetup();
+    vec2 c=min(patchRect.xy+position.xz*patchRect.z,patchLimit);
+    float edge=1.0;
+    if(c.x<=0.0)edge=max(edge,patchEdges.x);if(c.x>=patchRect.w)edge=max(edge,patchEdges.y);
+    if(c.y<=0.0)edge=max(edge,patchEdges.z);if(c.y>=patchRect.w)edge=max(edge,patchEdges.w);
+    if(edge>1.0)c=floor(c/(patchRect.z*edge))*(patchRect.z*edge);
+    vec3 original=vec3(c.x/patchRect.w-.5,.5+TerrainHeight(c),c.y/patchRect.w-.5);
+    float d=length((patchWorld*vec4(original,1)).xyz-patchCamera);
+    float a=clamp((d-patchMorph.x*edge)/((patchMorph.y-patchMorph.x)*edge),0.0,1.0);
+    vec2 target=floor(c/(2.0*patchRect.z*edge))*(2.0*patchRect.z*edge);
+    if(c.x>=patchRect.w)target.x=c.x;if(c.y>=patchRect.w)target.y=c.y;
+    float height=mix(original.y-.5,TerrainHeight(target),a);
+    terrainCoordinate=mix(c,target,a);
+    vec2 clipped=clamp(terrainCoordinate,(patchBounds.xy+.5)*patchRect.w,(patchBounds.zw+.5)*patchRect.w);
+    if(any(notEqual(clipped,terrainCoordinate)))height=TerrainHeight(clipped);
+    terrainCoordinate=clipped;
+    float skirt=position.y<0.0&&(terrainCoordinate.x<=0.0||terrainCoordinate.y<=0.0||terrainCoordinate.x>=patchRect.w||terrainCoordinate.y>=patchRect.w)?patchSkirt:0.0;
+    return vec3(terrainCoordinate.x/patchRect.w-.5,.5+height-skirt,terrainCoordinate.y/patchRect.w-.5);
+}
+vec2 TerrainUV(vec3 position) {vec3 local=(patchTexture*vec4(position,1)).xyz;return vec2(local.x/200.0+.5,.5-local.z/200.0);}
+vec3 TerrainNormal() {
+    vec2 l=max(terrainCoordinate-vec2(1,0),vec2(0)),r=min(terrainCoordinate+vec2(1,0),vec2(patchRect.w));
+    vec2 b=max(terrainCoordinate-vec2(0,1),vec2(0)),t=min(terrainCoordinate+vec2(0,1),vec2(patchRect.w));
+    return normalize(cross(vec3(0,TerrainHeight(t)-TerrainHeight(b),(t.y-b.y)/patchRect.w),vec3((r.x-l.x)/patchRect.w,TerrainHeight(r)-TerrainHeight(l),0)));
+}
+vec4 TerrainColor() {
+    ivec2 p=min(ivec2(terrainCoordinate),ivec2(patchRect.w)-1);vec2 f=terrainCoordinate-vec2(p);
+    return vec4(mix(mix(TerrainColorTexel(p),TerrainColorTexel(p+ivec2(1,0)),f.x),mix(TerrainColorTexel(p+ivec2(0,1)),TerrainColorTexel(p+ivec2(1,1)),f.x),f.y),1);
+}
+
 layout(location=14) in vec4 jointIndices;
 layout(location=15) in vec4 jointWeights;
 uniform bool skinned;
@@ -96,7 +160,7 @@ mat4 GetIndexedModel()
     int first = int(transformIndex + 0.5) * 4;
     return mat4(texelFetch(transformMatrices,first),texelFetch(transformMatrices,first+1),texelFetch(transformMatrices,first+2),texelFetch(transformMatrices,first+3));
 }
-mat4 GetObjectModel() { return indexedTransforms ? GetIndexedModel() : (instanced ? instanceModel * instanceRotation : model); }
+mat4 GetObjectModel() { if(terrainBatch)return TerrainMatrix(0);return indexedTransforms ? GetIndexedModel() : (instanced ? instanceModel * instanceRotation : model); }
 uniform mat4 lightSpaceMatrix;
 layout(location=2) in vec2 pbrUV0;
 layout(location=10) in vec2 pbrUV1;
@@ -109,7 +173,7 @@ uniform mat4 mvp;
 out vec3 collisionColor;
 uniform bool overrideCollisionColor;
 uniform vec3 collisionTint;
-void main() { collisionColor=overrideCollisionColor?collisionTint:color; gl_Position=mvp*SkinMatrix()*vec4(position,1.0); }
+void main() { collisionColor=overrideCollisionColor?collisionTint:color; gl_Position=mvp*SkinMatrix()*vec4(GetPosition(),1.0); }
 #elif defined(PASS_OUTLINE)
 void main()
 {
@@ -118,13 +182,13 @@ void main()
 }
 #elif defined(PASS_WIREFRAME)
 uniform mat4 mvp;
-void main() { gl_Position=mvp*SkinMatrix()*vec4(position,1.0); }
+void main() {vec3 local=GetPosition();gl_Position=terrainBatch?TerrainMatrix(14)*vec4(local,1.0):mvp*SkinMatrix()*vec4(local,1.0);}
 #elif defined(PASS_SELECTION)
 uniform mat4 mvp;
-void main() { gl_Position=(indexedTransforms?GetIndexedModel():mvp)*SkinMatrix()*vec4(position,1.0); }
+void main() {vec3 local=GetPosition();gl_Position=terrainBatch?TerrainMatrix(14)*vec4(local,1.0):(indexedTransforms?GetIndexedModel():mvp)*SkinMatrix()*vec4(local,1.0);}
 #elif defined(PASS_SHADOW)
 out vec2 shadowUV0,shadowUV1,shadowUV2;out float shadowAlpha;out vec3 shadowWorldPosition;
-void main() {shadowUV0=pbrUV0;shadowUV1=pbrUV1;shadowUV2=pbrUV2;shadowAlpha=pbrColor.a;vec4 world=GetObjectModel()*SkinMatrix()*vec4(position,1.0);shadowWorldPosition=world.xyz;gl_Position=lightSpaceMatrix*world; }
+void main() {vec3 local=GetPosition();vec4 world=GetObjectModel()*SkinMatrix()*vec4(local,1.0);shadowUV0=terrainGpu?TerrainUV(local):pbrUV0;shadowUV1=terrainGpu?shadowUV0:pbrUV1;shadowUV2=terrainGpu?shadowUV0:pbrUV2;shadowAlpha=pbrColor.a;shadowWorldPosition=world.xyz;gl_Position=lightSpaceMatrix*world; }
 #else
 layout(location = 1) in vec3 normal;
 uniform bool softGpu;
@@ -134,6 +198,7 @@ uniform usamplerBuffer softFaces;
 
 vec3 GetNormal()
 {
+    if(terrainGpu)return TerrainNormal();
     if(!softGpu) return normal;
     uvec2 range=texelFetch(softRanges,gl_VertexID).rg;
     vec3 sum=vec3(0.0);
@@ -169,7 +234,7 @@ void main()
     raySurfaceToken=instanced&&instanceColors?instanceColor.a:raySurfaceId;
     rayCacheToken=texelFetch(rayMotionLookup,int(raySurfaceToken+.5)*5+4).z;
 #endif
-    mat4 skin=SkinMatrix();vec3 posedPosition=vec3(skin*vec4(position,1));
+    mat4 skin=SkinMatrix();vec3 posedPosition=vec3(skin*vec4(GetPosition(),1));
     vec3 posedNormal=GetNormal();if(skinned)posedNormal=transpose(inverse(mat3(skin)))*posedNormal;
     vec4 worldPosition = objectModel * vec4(posedPosition,1.0);
 #if defined(PASS_RAYINPUTS)
@@ -178,19 +243,19 @@ void main()
     if(skinned&&previousInfo.w>0.0){
         mat4 previousSkin=mat4(0);
         for(int j=0;j<4;++j)if(jointWeights[j]>0.0){int p=int(previousInfo.w)+int(jointIndices[j])*4;previousSkin+=mat4(texelFetch(rayMotionLookup,p),texelFetch(rayMotionLookup,p+1),texelFetch(rayMotionLookup,p+2),texelFetch(rayMotionLookup,p+3))*jointWeights[j];}
-        previousPosition=previousSkin*vec4(position,1);
+        previousPosition=previousSkin*vec4(GetPosition(),1);
     }else{mat4 delta=mat4(texelFetch(rayMotionLookup,record),texelFetch(rayMotionLookup,record+1),texelFetch(rayMotionLookup,record+2),texelFetch(rayMotionLookup,record+3));previousPosition=delta*worldPosition;}
     rayPreviousPosition=vec4(previousPosition.xyz,previousInfo.x);
 #endif
     v.lightPosition = lightSpaceMatrix * worldPosition;
-    v.uv = pbrUV0;v.uv1=pbrUV1;v.uv2=pbrUV2;v.vertexColor=pbrColor;
+    v.uv = terrainGpu?TerrainUV(posedPosition):pbrUV0;v.uv1=terrainGpu?v.uv:pbrUV1;v.uv2=terrainGpu?v.uv:pbrUV2;v.vertexColor=terrainGpu?TerrainColor():pbrColor;
     v.worldTangent=vec4(mat3(objectModel)*mat3(skin)*pbrTangent.xyz,pbrTangent.w*(determinant(mat3(objectModel))<0.0?-1.0:1.0));
     v.worldPosition = worldPosition.xyz;
     // The explicit uniform-scale contract avoids the per-vertex inverse for rigid instances.
     v.worldNormal = uniformScaleInstances ? mat3(objectModel) * posedNormal : transpose(inverse(mat3(objectModel))) * posedNormal;
     v.tint = instanceColors ? instanceColor.rgb : vec3(1.0);
     v.surface = batchSurface;
-    gl_Position = (instanced || indexedTransforms) ? (mvp * objectModel * vec4(posedPosition,1.0)) : (mvp * vec4(posedPosition,1.0));
+    gl_Position = terrainBatch ? (TerrainMatrix(14)*vec4(posedPosition,1.0)) : (instanced || indexedTransforms) ? (mvp * objectModel * vec4(posedPosition,1.0)) : (mvp * vec4(posedPosition,1.0));
 }
 #endif
 #endif
