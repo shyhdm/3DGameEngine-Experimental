@@ -1,0 +1,19 @@
+--- a/src/win32_window.c
++++ b/src/win32_window.c
+@@ -1941,7 +1941,7 @@
+ 
+ GLFWbool _glfwWindowFocusedWin32(_GLFWwindow* window)
+ {
+-    return window->win32.handle == GetActiveWindow();
++    return window->win32.handle == GetFocus();
+ }
+ 
+ GLFWbool _glfwWindowIconifiedWin32(_GLFWwindow* window)
+@@ -2123,6 +2123,6 @@
+     //       because they change the input focus
+     // NOTE: The other half of this is in the WM_*KEY* handler in windowProc
+-    handle = GetActiveWindow();
++    handle = GetFocus();
+     if (handle)
+     {
+         window = GetPropW(handle, L"GLFW");

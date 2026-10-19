@@ -30,6 +30,13 @@ public:
         call("on_start",0,false);
         return running_;
     }
+    std::vector<std::filesystem::path> dependencies()const {
+        std::vector<std::filesystem::path> files;if(!state_)return files;auto* L=state_;const int top=lua_gettop(L);
+        lua_getglobal(L,"package");lua_getfield(L,-1,"path");std::string search=lua_tostring(L,-1);lua_pop(L,1);lua_getfield(L,-1,"loaded");lua_pushnil(L);
+        while(lua_next(L,-2)) {if(lua_type(L,-2)==LUA_TSTRING){const std::string name=lua_tostring(L,-2);lua_getglobal(L,"package");lua_getfield(L,-1,"searchpath");lua_pushlstring(L,name.data(),name.size());lua_pushlstring(L,search.data(),search.size());
+            if(lua_pcall(L,2,1,0)==LUA_OK&&lua_isstring(L,-1))files.emplace_back(lua_tostring(L,-1));lua_pop(L,2);
+        }lua_pop(L,1);}lua_settop(L,top);return files;
+    }
     void setInput(const Input& input,bool mouseBlocked,bool keyboardBlocked=false) {
         bindings_.setInput(input,mouseBlocked,keyboardBlocked);
     }

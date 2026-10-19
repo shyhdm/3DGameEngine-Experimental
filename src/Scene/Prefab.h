@@ -184,6 +184,8 @@ struct Prefab {
         defaults_=std::move(base); overrides_.clear(); entries()=std::move(effective);
         assets_=assets;loadedConfig_=config;loadedAssets_=directory;
     }
+    static const std::filesystem::path& configPath(){return loadedConfig_;}
+    static const std::filesystem::path& assetsPath(){return loadedAssets_;}
     static void save(Prefab draft) {
         if(!defaults(draft.templateId)) throw std::runtime_error("The original prefab no longer exists.");
         auto candidate=overrides_;
@@ -292,7 +294,8 @@ private:
         }
         if(!lua_istable(L,-1)) throw std::runtime_error("Prefabs.lua must return a table.");
         std::vector<Prefab> loaded;
-        std::map<std::filesystem::path,std::shared_ptr<const ModelData>> models;
+        struct CachedModel {LiveFiles::Stamp stamp;std::shared_ptr<const ModelData> data;};
+        static std::map<std::filesystem::path,CachedModel> models;
         std::size_t nextGroupId=0;
         const auto parseList=[&](auto&& self,const std::string& group,std::size_t groupId)->void {
         const auto count=lua_rawlen(L,-1);
@@ -343,8 +346,9 @@ private:
                     std::transform(extension.begin(),extension.end(),extension.begin(),[](unsigned char c){return static_cast<char>(std::tolower(c));});
                     if(extension!=".obj"&&extension!=".glb") throw std::runtime_error("Model must be a built-in shape, OBJ or GLB file.");
                     modelPath=std::filesystem::absolute(assets/modelPath).lexically_normal();
-                    auto& data=models[modelPath];
-                    if(!data) data=std::make_shared<ModelData>(extension==".glb"?GlbImporter::Load(modelPath):ModelImporter::LoadObj(modelPath));
+                    auto& cached=models[std::filesystem::absolute(modelPath).lexically_normal()];const auto stamp=LiveFiles::stamp(modelPath);
+                    if(!cached.data||cached.stamp!=stamp){auto data=std::make_shared<ModelData>(extension==".glb"?GlbImporter::Load(modelPath):ModelImporter::LoadObj(modelPath));cached={stamp,std::move(data)};}
+                    const auto& data=cached.data;
                     entry.imported=data; entry.model=ModelType::Imported;
                 }
                 const std::pair<const char*,BodyShape> shapes[]={{"Box",BodyShape::Box},{"Plane",BodyShape::Plane},{"Sphere",BodyShape::Sphere},

@@ -23,11 +23,11 @@ public:
         if(!std::filesystem::exists(scripts/"Config"/"Prefabs.lua"))scripts=ShaderAssets::rootFromLighting(shaderPath).parent_path()/"Scripts";
         Prefab::ensureLoaded(scripts/"Config"/"Prefabs.lua",scripts.parent_path());
         physics_=std::make_unique<PhysicsWorld>(useGpu);settings_.useGpu=useGpu;
-        ensureDefaults();
+        ensureDefaults();watchPrefabAssets();
     }
     void setRenderResources(const std::shared_ptr<SceneRenderResources>& resources) override {renderer_.setRenderResources(resources);}
     void releaseRenderSceneResources() override {renderer_.resetRayTracingScene();}
-    ~StandardScene() override { onExit();objects_.clear(); }
+    ~StandardScene() override { LiveFiles::forget(this);onExit();objects_.clear(); }
     void onEnter() override { if(!loadScript({}))throw std::runtime_error(scriptError()); }
     void onExit() noexcept override {
         terrainInteraction_.clear();terrainEditor().editing=false;placement_.cancel();interaction_.clear();launcher_.reset();script_.stop();Scene::selectObject(nullptr);terrainStreaming_.clear();
@@ -236,7 +236,19 @@ public:
     bool loadScript(const std::filesystem::path& path) override {
         if(!path.empty())scriptPath_=path;
         clearContents();softFailureSaved_=false;ensureDefaults();renderer_.resetRayTracingScene();
-        if(!scriptPath_.empty()&&!script_.load(scriptPath_))return false;
+        if(!scriptPath_.empty()) {
+            const auto reload=[this]{
+                // Compile first: a half-written or invalid save must not clear the scene.
+                auto* L=luaL_newstate();if(!L)throw std::runtime_error("Cannot validate Lua script");
+                const int result=luaL_loadfile(L,scriptPath_.string().c_str());std::string error=result==LUA_OK?"":lua_tostring(L,-1);lua_close(L);
+                if(!error.empty())throw std::runtime_error(error);
+                interaction_.clear();placement_.cancel();
+                if(!loadScript({}))throw std::runtime_error(script_.error());
+            };
+            LiveFiles::watch(this,scriptPath_,reload);
+            if(!script_.load(scriptPath_))return false;
+            for(const auto& dependency:script_.dependencies())LiveFiles::watch(this,dependency,reload);
+        }
         return true;
     }
     void stopScript() noexcept override { script_.stop(); }
@@ -296,6 +308,45 @@ private:
     bool physicsPaused_=false;
     std::string launchError_;
     std::filesystem::path scriptPath_;
+    void watchPrefabAssets(){
+        const auto reload=[this]{
+            placement_.cancel();interaction_.clear();
+            const auto previousPrefabs=Prefab::all();
+            Prefab::load(Prefab::configPath(),Prefab::assetsPath());
+            // Rebuild only instances whose source mesh changed; preserve identity and pose.
+            struct Replacement {Object* old;std::unique_ptr<Object> object;};std::vector<Replacement> ready;
+            for(const auto& old:objects_)if(old->meshRenderer){
+                const auto found=std::find_if(Prefab::all().begin(),Prefab::all().end(),[&](const auto& p){return p.modelName==old->meshRenderer->modelLabel;});
+                if(found==Prefab::all().end())continue;
+                if(found->imported==old->meshRenderer->importedModel){
+                    const auto previous=std::find_if(previousPrefabs.begin(),previousPrefabs.end(),[&](const auto& p){return p.templateId==found->templateId;});
+                    if(previous!=previousPrefabs.end()){auto& m=*old->meshRenderer;
+                        if(m.material==previous->material)m.material=found->material;
+                        if(m.materialSlots==previous->materialSlots)m.materialSlots=found->materialSlots;
+                        if(m.color==previous->color)m.color=found->color;
+                    }continue;
+                }
+                const auto transform=old->transform();auto next=std::make_unique<Object>(found->instantiate(*physics_,transform.position,transform.scale/found->initialScale));next->setTransform(transform);
+                const int kind=physicalType(*old);if(kind==1||kind==-1)Scene::convertToSoft(*next);
+                if(old->assembly&&next->assembly){
+                    for(std::size_t i=0;i<next->assembly->parts().size();++i){auto& p=next->assembly->parts()[i];
+                        const auto foundPart=std::find_if(old->assembly->parts().begin(),old->assembly->parts().end(),[&](const auto& previous){return previous.name==p.name;});
+                        if(foundPart==old->assembly->parts().end())continue;
+                        if(next->assembly->hasSoftCache())next->assembly->setPartSoft(i,foundPart->soft);
+                        if(p.soft){const auto& source=*foundPart->softCache;p.softCache->SetMass(source.GetMass());p.softCache->SetMaterial(source.GetBaseStiffness(),source.GetPhysicalMaterial().getPoissons());p.softCache->SetLinearDamping(source.GetActor().getLinearDamping());p.softCache->SetDynamicFriction(source.GetPhysicalMaterial().getDynamicFriction());p.softCache->SetElasticityDamping(source.GetPhysicalMaterial().getElasticityDamping());p.softCache->SetStatic(source.IsStatic());}
+                        else p.body->SetStatic(foundPart->isStatic());
+                    }
+                    next->body->SetStatic(old->body->GetProperties().isStatic);if(next->assembly->hasSoftCache())next->assembly->rebindSoftCaches();
+                }else if(old->softBody&&next->softBody){const auto& source=*old->softBody;next->softBody->SetMass(source.GetMass());next->softBody->SetMaterial(source.GetBaseStiffness(),source.GetPhysicalMaterial().getPoissons());}
+                const int fixed=physicsStaticState(*old);if(fixed>=0){if(next->assembly)next->assembly->setStatic(fixed!=0);else if(next->softBody)next->softBody->SetStatic(fixed!=0);else if(next->body)next->body->SetStatic(fixed!=0);}
+                ready.push_back({old.get(),std::move(next)});
+            }
+            for(auto& item:ready)replaceReloadedObject(*item.old,std::move(item.object));
+            renderer_.resetRayTracingScene();watchPrefabAssets();
+        };
+        LiveFiles::watch(this,Prefab::configPath(),reload);LiveFiles::watch(this,Prefab::configPath().parent_path()/"Materials.lua",reload);
+        for(const auto& p:Prefab::all())if(p.imported)LiveFiles::watch(this,Prefab::assetsPath()/p.modelName,reload);
+    }
     LuaScript script_{*this};
     Object::Id defaultCamera_=0,defaultLight_=0;
     void ensureDefaults() {

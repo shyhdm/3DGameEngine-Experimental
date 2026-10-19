@@ -1,5 +1,8 @@
 cmake_minimum_required(VERSION 3.24)
 
+# GLFW must recognize keyboard focus on the render child of the persistent host.
+list(APPEND VCPKG_OVERLAY_PORTS "${CMAKE_CURRENT_SOURCE_DIR}/cmake/vcpkg-overlays")
+
 project(3DGameEngine VERSION 0.1.0 LANGUAGES CXX)
 
 # Keep the Chinese compiler output and Ninja's byte-matched include prefix aligned.
@@ -53,6 +56,7 @@ file(GLOB_RECURSE _engine_sources CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty/ImGui/*.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/*.cpp")
+list(REMOVE_ITEM _engine_sources "${CMAKE_CURRENT_SOURCE_DIR}/src/Core/EngineHost.cpp")
 if(_engine_sources)
     set_property(SOURCE ${_engine_sources} APPEND PROPERTY OBJECT_DEPENDS "${_engine_headers}")
 endif()
@@ -72,17 +76,43 @@ if(ENGINE_BUILD_GRAPHICS_TESTS)
         target_compile_options(3DGameEngineGraphicsTests PRIVATE /W4 /permissive- /utf-8)
     endif()
     add_test(NAME Graphics.Rendering COMMAND 3DGameEngineGraphicsTests)
+    add_executable(3DGameEngineResourceReloadTests UtilitiesTools/ResourceReloadTest.cpp)
+    target_link_libraries(3DGameEngineResourceReloadTests PRIVATE 3DGameEngine::Engine)
+    engine_copy_physx_runtime(3DGameEngineResourceReloadTests)
+    if(MSVC)
+        target_compile_options(3DGameEngineResourceReloadTests PRIVATE /utf-8 /bigobj)
+    endif()
+    add_test(NAME Graphics.ResourceReload COMMAND 3DGameEngineResourceReloadTests "${CMAKE_CURRENT_BINARY_DIR}/resource-reload-tests")
     add_executable(3DGameEngineDirectionalShadowTests UtilitiesTools/DirectionalShadowViewTest.cpp)
     target_link_libraries(3DGameEngineDirectionalShadowTests PRIVATE 3DGameEngine::Engine)
     add_test(NAME Graphics.DirectionalShadow COMMAND 3DGameEngineDirectionalShadowTests)
 endif()
 
+option(ENGINE_BUILD_HOST_INPUT_TESTS "Build persistent host input regression test" OFF)
+if(WIN32 AND ENGINE_BUILD_HOST_INPUT_TESTS)
+    enable_testing()
+        add_executable(3DGameEngineHostInputTests UtilitiesTools/HostInputTest.cpp)
+        target_link_libraries(3DGameEngineHostInputTests PRIVATE 3DGameEngine::Engine)
+        target_compile_options(3DGameEngineHostInputTests PRIVATE /utf-8)
+        target_compile_definitions(3DGameEngineHostInputTests PRIVATE ENGINE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}" ENGINE_BUILD_DIR="${CMAKE_CURRENT_BINARY_DIR}" ENGINE_CMAKE="${CMAKE_COMMAND}")
+        add_test(NAME Editor.HostInput COMMAND 3DGameEngineHostInputTests)
+    endif()
+
 # Compile the matching ImGui renderer with draw-call observation; the static package supplies core and GLFW.
 target_sources(3DGameEngine INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty/ImGui/imgui_impl_opengl3.cpp")
-add_executable(3DGameEngineDemo src/Core/main.cpp)
 if(WIN32)
-    set_target_properties(3DGameEngineDemo PROPERTIES WIN32_EXECUTABLE TRUE)
+    add_library(3DGameEngineDemo SHARED src/Core/main.cpp)
     target_link_libraries(3DGameEngineDemo PRIVATE user32)
+    add_executable(EngineHost WIN32 src/Core/EngineHost.cpp)
+    target_compile_features(EngineHost PRIVATE cxx_std_20)
+    target_compile_options(EngineHost PRIVATE /utf-8)
+    target_link_libraries(EngineHost PRIVATE user32 gdi32)
+    target_compile_definitions(EngineHost PRIVATE ENGINE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}" ENGINE_BUILD_DIR="${CMAKE_BINARY_DIR}" ENGINE_CMAKE="${CMAKE_COMMAND}")
+    set_target_properties(EngineHost PROPERTIES OUTPUT_NAME 3DGameEngine RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+    # Building the launcher must also produce its runtime; runtime hot reload must not relink the running launcher.
+    add_dependencies(EngineHost 3DGameEngineDemo)
+else()
+    add_executable(3DGameEngineDemo src/Core/main.cpp)
 endif()
 target_link_libraries(3DGameEngineDemo PRIVATE 3DGameEngine::Engine)
 include(cmake/RayTracing.cmake)
@@ -92,7 +122,7 @@ target_compile_definitions(3DGameEngineDemo PRIVATE ENGINE_ASSET_DIR="${CMAKE_CU
 add_custom_command(TARGET 3DGameEngineDemo POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/assets" "$<TARGET_FILE_DIR:3DGameEngineDemo>/assets")
 set_target_properties(3DGameEngineDemo PROPERTIES
-    OUTPUT_NAME 3DGameEngine
+    OUTPUT_NAME $<IF:$<PLATFORM_ID:Windows>,EngineRuntime,3DGameEngine>
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 if(MSVC)
     target_compile_options(3DGameEngineDemo PRIVATE /W4 /permissive- /utf-8 /bigobj)
@@ -175,6 +205,13 @@ if(ENGINE_BUILD_SOFTBODY_TESTS)
     set_property(SOURCE UtilitiesTools/SoftAssemblyDynamicDragTest.cpp APPEND PROPERTY OBJECT_DEPENDS "${_engine_headers}")
     add_test(NAME Physics.SoftAssemblyDynamicDrag COMMAND 3DGameEngineSoftAssemblyDynamicDragTests
         "${CMAKE_CURRENT_BINARY_DIR}/soft-assembly-dynamic-drag-tests" "${CMAKE_CURRENT_SOURCE_DIR}/Assets")
+    add_executable(3DGameEngineLuaReloadTests UtilitiesTools/LuaReloadTest.cpp)
+    target_link_libraries(3DGameEngineLuaReloadTests PRIVATE 3DGameEngine::Engine)
+    engine_copy_physx_runtime(3DGameEngineLuaReloadTests)
+    if(MSVC)
+        target_compile_options(3DGameEngineLuaReloadTests PRIVATE /utf-8 /bigobj)
+    endif()
+    add_test(NAME Editor.LuaReload COMMAND 3DGameEngineLuaReloadTests "${CMAKE_CURRENT_BINARY_DIR}/lua-reload-tests" "${CMAKE_CURRENT_SOURCE_DIR}/Assets")
     add_executable(3DGameEngineStaticImportedSoftImpactTests UtilitiesTools/StaticImportedSoftImpactTest.cpp)
     target_link_libraries(3DGameEngineStaticImportedSoftImpactTests PRIVATE 3DGameEngine::Engine)
     engine_copy_physx_runtime(3DGameEngineStaticImportedSoftImpactTests)

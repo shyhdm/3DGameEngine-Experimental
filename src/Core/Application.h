@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include "Core/Window.h"
 #include "Scene/SceneManager.h"
@@ -13,6 +13,8 @@
 #include "Diagnostics/Debuger.h"
 #include "Physics/PhysicsWorld/PhysicsWorld.h"
 #include <chrono>
+#include "Core/LiveFiles.h"
+#include "Core/EngineHostBridge.h"
 
 #include <cstdio>
 #include <stdexcept>
@@ -31,8 +33,10 @@ class Application final {
 public:
     explicit Application(const WindowConfig& config = {}) : window_(config),input_(window_),imgui_(window_) {}
 
-    ~Application() { window_.makeCurrent(); ObjectPanels::releaseSoftScaleEdits();scenes_.clear(); }
+    ~Application() { LiveFiles::forget(this);window_.makeCurrent(); ObjectPanels::releaseSoftScaleEdits();scenes_.clear(); }
 
+    void setHost(const EngineHostBridge* host){host_=host;}
+    void requestModuleReload(){reloadRequested_=true;}
     using FrameCallback = std::function<void(float, int, int)>;
     int run(const FrameCallback& render = {}) {
         window_.makeCurrent();
@@ -44,8 +48,12 @@ public:
 
         double previousTime=glfwGetTime();
         while (!window_.shouldClose()) {
+            if(reloadRequested_){if(host_)host_->beginReload(host_->user);return 1;}
             const auto frameBegin=std::chrono::steady_clock::now();
+            // The host also dispatches native input. Clear transient state before either event pump.
             input_.beginFrame();
+            if(host_){if(!scenes_.currentName().empty())host_->rememberScene(host_->user,scenes_.currentName().c_str());const char* error=nullptr;const int action=host_->poll(host_->user,&error);hostError_=error?error:"";if(action){if(action==1)host_->beginReload(host_->user);return action;}}
+            const auto oldRevision=LiveFiles::revision();LiveFiles::poll();if(LiveFiles::revision()!=oldRevision)frameError_.clear();
             window_.pollEvents();
             if (window_.shouldClose()) {
                 break;
@@ -78,6 +86,9 @@ public:
             imgui_.beginFrame();
             ObjectPanels::beginSoftScaleFrame();
             try {
+                std::string error=hostError_;if(error.empty())error=LiveFiles::error();if(error.empty())error=frameError_;
+                if(error.empty()&&scenes_.current())error=scenes_.current()->scriptError();
+                if(error.empty()) {
                 if(ImGui::IsKeyPressed(ImGuiKey_F1,false)) showDebug_=!showDebug_;
                 if(showDebug_) {
                     debugPanel_.draw(debuger_.fps(),debuger_.GetText(),imgui_,scenes_.current(),scenes_.currentName(),scenes_.activationRevision());
@@ -111,11 +122,24 @@ public:
                     auto* draw=ImGui::GetBackgroundDrawList();
                     draw->AddCircleFilled(center,2.f*dpi,IM_COL32(255,255,255,110),16);
                 }
+                } else {
+                    releaseActiveCamera();
+                    if(auto* scene=scenes_.current()){scene->cancelPrefabPreview();try{scene->render(static_cast<float>(now),width,height);}catch(...) {}}
+                    const auto* view=ImGui::GetMainViewport();
+                    ImGui::SetNextWindowPos(view->Pos);ImGui::SetNextWindowSize(view->Size);ImGui::SetNextWindowBgAlpha(.65f);
+                    ImGui::PushStyleColor(ImGuiCol_WindowBg,ImVec4(.35f,.35f,.35f,.65f));
+                    ImGui::Begin("##ReloadErrorVeil",nullptr,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_NoMove|ImGuiWindowFlags_NoSavedSettings);
+                    ImGui::SetCursorPos({std::max(20.f,(view->Size.x-760.f)*.5f),std::max(20.f,view->Size.y*.3f)});
+                    ImGui::BeginChild("##ReloadErrorText",{std::min(760.f,view->Size.x-40),view->Size.y*.6f});
+                    ImGui::TextUnformatted("热重载出错");ImGui::Separator();ImGui::TextWrapped("%s",error.c_str());
+                    ImGui::TextUnformatted("修正并保存文件后自动重试。");ImGui::EndChild();ImGui::End();ImGui::PopStyleColor();
+                }
                 imgui_.render();
-            } catch (...) { ObjectPanels::releaseSoftScaleEdits();drawCalls_.cancelFrame();imgui_.cancelFrame(); releaseActiveCamera(); throw; }
+            } catch (const std::exception& error) { ObjectPanels::releaseSoftScaleEdits();drawCalls_.cancelFrame();imgui_.cancelFrame();releaseActiveCamera();frameError_=error.what();continue; }
             drawCalls_.endFrame();
             const auto presentBegin=std::chrono::steady_clock::now();
             window_.swapBuffers();
+            if(host_)host_->frameReady(host_->user);
             const auto frameEnd=std::chrono::steady_clock::now();
             const auto physics=PhysicsWorld::CurrentFrameTiming();
 
@@ -159,6 +183,8 @@ public:
     [[nodiscard]] Input& input() noexcept { return input_; }
 
 private:
+    bool reloadRequested_=false;
+    const EngineHostBridge* host_=nullptr;std::string hostError_,frameError_;
     Window window_;
     Input input_;
     ImGuiSystem imgui_;

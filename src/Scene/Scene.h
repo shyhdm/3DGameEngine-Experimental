@@ -394,6 +394,15 @@ public:
     virtual void cancelPrefabPreview() noexcept {}
     virtual bool previewPrefab(std::string_view,float,float,int,int) { return false; }
     virtual bool dropPrefab(std::string_view,float,float,int,int) { return false; }
+    void replaceReloadedObject(Object& old,std::unique_ptr<Object> replacement) {
+        const auto id=old.id();replacement->id_=id;replacement->name=old.name;replacement->parentId_=old.parentId_;replacement->parent_=old.parent_;replacement->disableMultiSelection_=old.disableMultiSelection_;
+        replacement->pendingChildren_.clear();
+        auto* next=replacement.get();
+        for(auto& child:objects_)if(child->parentId_==id)child->parent_=next;
+        for(auto& item:objects_)if(item.get()==&old){item=std::move(replacement);break;}
+        objectIndex_[id]=next;++objectRevision_;++selectionRevision_;selectedNode_=noNode;
+        for(auto& item:selectionItems_)if(item.id==id)item.node=noNode;
+    }
     virtual bool destroyObject(Object::Id id) {
         std::vector<Object::Id> children;for(const auto& object:objects_)if(object->parentId()==id||(object->id()!=id&&object->meshRenderer&&object->meshRenderer->terrainOwner==id))children.push_back(object->id());
         for(auto child:children)destroyObject(child);

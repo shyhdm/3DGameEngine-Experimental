@@ -1,5 +1,6 @@
 #pragma once
 #include "Rendering/OpenGL.h"
+#include "Core/LiveFiles.h"
 #include <glm/glm.hpp>
 #include <glm/gtc/type_ptr.hpp>
 #include <algorithm>
@@ -24,12 +25,12 @@ public:
     Shader() = default;
     explicit Shader(const std::filesystem::path& path,
                     std::initializer_list<std::string> passNames = {}) { load(path, passNames); }
-    ~Shader() { release(); }
+    ~Shader() { LiveFiles::forget(this);release(); }
     Shader(const Shader&) = delete;
     Shader& operator=(const Shader&) = delete;
-    Shader(Shader&& other) noexcept { swap(other); }
-    Shader& operator=(Shader&& other) noexcept {
-        if (this != &other) { release(); swap(other); } return *this;
+    Shader(Shader&& other) { swap(other);file_=std::move(other.file_);LiveFiles::forget(&other);watchFile(); }
+    Shader& operator=(Shader&& other) {
+        if (this != &other) { LiveFiles::forget(this);release(); swap(other);file_=std::move(other.file_);LiveFiles::forget(&other);watchFile(); } return *this;
     }
 
     void load(const std::filesystem::path& path, std::initializer_list<std::string> passNames = {}) {
@@ -38,10 +39,14 @@ public:
         std::ostringstream source; source << file.rdbuf();
         if (file.bad()) throw std::runtime_error("Failed reading shader: " + path.string());
         loadSource(source.str(), passNames, path.string());
+        file_=path;watchFile();
     }
     // Transactional reload: a failure leaves all previous programs usable.
     void loadSource(const std::string& source, std::initializer_list<std::string> passNames = {},
                     const std::string& label = "<memory>") {
+        loadSourceList(source,std::vector<std::string>(passNames),label);
+    }
+    void loadSourceList(const std::string& source,const std::vector<std::string>& passNames,const std::string& label) {
         gl::requireContext();
         Shader replacement;
         std::vector<std::string> names;
@@ -152,6 +157,12 @@ public:
     [[nodiscard]] UniformBatch uniformBatch(){return UniformBatch(*this);}
 
 private:
+    std::filesystem::path file_;
+    void watchFile(){if(file_.empty())return;LiveFiles::watch(this,file_,[this]{
+        std::ifstream in(file_,std::ios::binary);if(!in)throw std::runtime_error("Cannot read shader");std::ostringstream text;text<<in.rdbuf();
+        std::vector<std::string> names;for(const auto& [name,id]:passes_)if(name!="Default")names.push_back(name);
+        loadSourceList(text.str(),names,file_.string());
+    });}
     PassMap passes_;
     GLuint current_ = 0;
     std::string currentName_;

@@ -1,5 +1,6 @@
 #pragma once
 #include "Rendering/OpenGL.h"
+#include "Core/LiveFiles.h"
 #include <algorithm>
 #include <cstdint>
 #include <filesystem>
@@ -52,11 +53,11 @@ public:
         throw std::runtime_error("Embedded image decoding requires Windows WIC.");
 #endif
     }
-    ~Texture() { release(); }
+    ~Texture() { LiveFiles::forget(this);release(); }
     Texture(const Texture&)=delete;
     Texture& operator=(const Texture&)=delete;
-    Texture(Texture&& other) noexcept { swap(other); }
-    Texture& operator=(Texture&& other) noexcept { if (this!=&other) { release(); swap(other); } return *this; }
+    Texture(Texture&& other) { swap(other);file_=std::move(other.file_);options_=other.options_;LiveFiles::forget(&other);watchFile(); }
+    Texture& operator=(Texture&& other) { if (this!=&other) { LiveFiles::forget(this);release(); swap(other);file_=std::move(other.file_);options_=other.options_;LiveFiles::forget(&other);watchFile(); } return *this; }
     void load(const std::filesystem::path& path,TextureOptions options={}) {
 #ifdef _WIN32
         // WIC provides PNG/JPEG/BMP/TIFF/GIF decoding without an extra library.
@@ -91,6 +92,7 @@ public:
                 std::swap_ranges(pixels.begin()+y*stride,pixels.begin()+(y+1)*stride,pixels.begin()+(height-1-y)*stride);
         }
         upload(static_cast<int>(width),static_cast<int>(height),pixels,options);
+        file_=path;options_=options;watchFile();
 #else
         (void)path; (void)options;
         throw std::runtime_error("Texture file decoding currently uses Windows WIC. Use upload() on other platforms.");
@@ -155,6 +157,8 @@ public:
         return Texture(size,size,pixels);
     }
 private:
+    std::filesystem::path file_;TextureOptions options_;
+    void watchFile(){if(!file_.empty())LiveFiles::watch(this,file_,[this]{load(file_,options_);});}
     GLuint id_=0;
     int width_=0,height_=0;
     void release() noexcept { if (id_) glDeleteTextures(1,&id_); id_=0; width_=height_=0; }
