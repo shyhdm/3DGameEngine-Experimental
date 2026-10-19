@@ -95,6 +95,7 @@ public:
                 if(!scene_.paused()) {
                     dragBefore_=EditorHistory::captureInteraction(scene_,*selected);
                     auto soft=target->softBody;
+                    if(!options.selectParts&&target->assembly)soft=target->assembly->wholeDragSoftBody();
                     if(target->assembly&&node<target->assembly->parts().size()&&target->assembly->parts()[node].soft&&
                        (options.selectParts||!target->body||target->body->GetProperties().isStatic))soft=target->assembly->parts()[node].softCache;
                     // Static soft bodies retain deformable surfaces. A fixed whole-object

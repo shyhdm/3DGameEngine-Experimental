@@ -31,6 +31,13 @@ public:
     ~PrefabAssembly(){for(auto& p:parts_)if(p.softCache){p.softCache->SetRigidReplacement(nullptr);p.softCache->SetSceneEnabled(false);}if(softAnchor_)softAnchor_->SetRigidReplacement(nullptr);}
     bool hasSoft()const{for(const auto& p:parts_)if(p.soft)return true;return false;}
     bool hasSoftCache()const{return bool(softAnchor_);}
+    std::shared_ptr<SoftBody> wholeDragSoftBody()const {
+        if(!softAnchor_||root_.GetProperties().isStatic)return {};
+        // Pull the actual support surface. The shape-free root follows its
+        // existing bonds rather than injecting an off-center rigid-body drive.
+        for(const auto& part:parts_)if(part.soft&&!part.softCache->IsStatic()&&softAnchor_->HasFixedAssemblyBond(*part.softCache))return part.softCache;
+        return {};
+    }
     void setSoftAnchor(std::shared_ptr<SoftBody> anchor){softAnchor_=std::move(anchor);softAnchor_->SetRigidReplacement(&root_);softAnchor_->SetSceneEnabled(false);root_.SetSceneEnabled(true);}
     template<class Visitor> void forEachSoftBody(Visitor&& visitor)const{for(const auto& p:parts_)if(p.soft&&p.softCache)visitor(*p.softCache);}
     void setPartSoft(std::size_t index,bool value,bool preserveRigid=false) {

@@ -31,11 +31,7 @@ public:
         PxArray<PxVec3> points;for(PxU32 i=0;i<hull->getNbVertices();++i)points.pushBack(hull->getVertices()[i]);
         PxArray<PxU32> triangles;const auto* indices=hull->getIndexBuffer();
         for(PxU32 i=0;i<hull->getNbPolygons();++i){PxHullPolygon face;hull->getPolygonData(i,face);for(PxU32 j=1;j+1<face.mNbVerts;++j){triangles.pushBack(indices[face.mIndexBase]);triangles.pushBack(indices[face.mIndexBase+j]);triangles.pushBack(indices[face.mIndexBase+j+1]);}}
-        // Collision needs a closed surface, not the FEM solver's full sampling
-        // density. Keep the authored convex hull and its silhouette; only
-        // reduce subdivisions on its faces. FEM voxel resolution stays intact.
-        const unsigned collisionResolution=std::max(3u,(resolution+1)/2);
-        PxRemeshingExt::limitMaxEdgeLength(triangles,points,extent/float(collisionResolution));
+        PxRemeshingExt::limitMaxEdgeLength(triangles,points,extent/float(resolution));
         PxSimpleTriangleMesh surface;surface.points.count=points.size();surface.points.stride=sizeof(PxVec3);surface.points.data=points.begin();surface.triangles.count=triangles.size()/3;surface.triangles.stride=3*sizeof(PxU32);surface.triangles.data=triangles.begin();
         PxArray<PxVec3> collision,simulation;PxArray<PxU32> collisionTets,simulationTets;
         if(!PxTetMaker::createConformingTetrahedronMesh(surface,collision,collisionTets,true))throw std::runtime_error("Cannot tetrahedralize imported soft volume.");

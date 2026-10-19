@@ -85,6 +85,7 @@ public:
     void SetAssemblyHingeLimits(float lower,float upper);
     static void ConnectAssembly(std::span<SoftBody*> bodies,std::span<const std::pair<std::size_t,std::size_t>> authored={},std::span<const AssemblyHinge> hinges={},std::optional<std::size_t> rigidAnchor=std::nullopt);
     std::size_t AssemblyBondCount()const;
+    bool HasFixedAssemblyBond(const SoftBody& other)const;
     void SetRigidReplacement(RigidBody* body,bool retainBindings=false);
     float AssemblyError(); // Explicit diagnostic readback, never used by rendering.
     bool SharesAssembly(const SoftBody& other)const{return assemblyToken_&&assemblyToken_==other.assemblyToken_;}

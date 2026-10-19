@@ -40,6 +40,11 @@ inline void SoftBody::AssemblyLink::rebuild() {
 inline std::size_t SoftBody::AssemblyBondCount()const {
     return std::count_if(assemblyLinks_.begin(),assemblyLinks_.end(),[](const auto& link){return link->attachment!=nullptr||link->hingeJoint!=nullptr||link->rigidJoint!=nullptr;});
 }
+inline bool SoftBody::HasFixedAssemblyBond(const SoftBody& other)const {
+    for(const auto& link:assemblyLinks_)if(link->hingeChild<0&&
+        ((link->body[0]==this&&link->body[1]==&other)||(link->body[1]==this&&link->body[0]==&other)))return true;
+    return false;
+}
 inline float SoftBody::AssemblyError() {
     float error=0;
     for(const auto& link:assemblyLinks_)if(link->attachment||link->hingeJoint||link->rigidJoint){
