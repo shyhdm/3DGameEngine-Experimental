@@ -14,9 +14,7 @@ function on_start()
 
     local ground = assert(scene.spawn("Ground", 0, 0, 0, 15))
     assert(scene.set_name(ground, "测试地面"))
-    assert(scene.set_material(ground, "material.checkerboard", {
-        tilingX = 15, tilingY = 15,
-    }))
+    assert(scene.set_material(ground, "material.standard"))
 
     for index = 1, cube_count do
         local height = first_height + (index - 1) * height_step

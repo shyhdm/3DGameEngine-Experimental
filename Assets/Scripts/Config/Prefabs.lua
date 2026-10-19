@@ -1,3 +1,4 @@
+-- 按列表顺序显示；分组使用 { group = 名称, prefabs = { 预置件列表 } }。
 return {
     {
         name = "Cube",
@@ -81,343 +82,348 @@ return {
     },
 
     {
-        name = "ABeautifulGame",
-        model = "Models/SampleAssets/ABeautifulGame.glb", collision = "ConvexMesh",
-        static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
-    },
+        group = "Example Models",
+        prefabs = {
+            {
+                name = "ABeautifulGame",
+                model = "Models/SampleAssets/ABeautifulGame.glb", collision = "ConvexMesh",
+                static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
+            },
 
-    {
-        name = "AnisotropyBarnLamp",
-        model = "Models/SampleAssets/AnisotropyBarnLamp.glb", collision = "ConvexMesh",
-        static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
-    },
+            {
+                name = "AnisotropyBarnLamp",
+                model = "Models/SampleAssets/AnisotropyBarnLamp.glb", collision = "ConvexMesh",
+                static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
+            },
 
-    {
-        name = "CarbonFibre",
-        model = "Models/SampleAssets/CarbonFibre.glb", collision = "ConvexMesh",
-        static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
-    },
+            {
+                name = "CarbonFibre",
+                model = "Models/SampleAssets/CarbonFibre.glb", collision = "ConvexMesh",
+                static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
+            },
 
-    {
-        name = "CarConcept",
-        model = "Models/SampleAssets/CarConcept.glb", collision = "ConvexMesh",
-        static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
-    },
+            {
+                name = "CarConcept",
+                model = "Models/SampleAssets/CarConcept.glb", collision = "ConvexMesh",
+                static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
+            },
 
-    {
-        name = "ChairDamaskPurplegold",
-        model = "Models/SampleAssets/ChairDamaskPurplegold.glb", collision = "ConvexMesh",
-        static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
-    },
+            {
+                name = "ChairDamaskPurplegold",
+                model = "Models/SampleAssets/ChairDamaskPurplegold.glb", collision = "ConvexMesh",
+                static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
+            },
 
-    {
-        name = "ChronographWatch",
-        model = "Models/SampleAssets/ChronographWatch.glb", collision = "ConvexMesh",
-        static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
-    },
+            {
+                name = "ChronographWatch",
+                model = "Models/SampleAssets/ChronographWatch.glb", collision = "ConvexMesh",
+                static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
+            },
 
-    {
-        name = "CommercialRefrigerator",
-        model = "Models/SampleAssets/CommercialRefrigerator.glb", collision = "ConvexMesh",
-        static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
-    },
+            {
+                name = "CommercialRefrigerator",
+                model = "Models/SampleAssets/CommercialRefrigerator.glb", collision = "ConvexMesh",
+                static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
+            },
 
-    {
-        name = "DiffuseTransmissionPlant",
-        model = "Models/SampleAssets/DiffuseTransmissionPlant.glb", collision = "ConvexMesh",
-        static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
-    },
+            {
+                name = "DiffuseTransmissionPlant",
+                model = "Models/SampleAssets/DiffuseTransmissionPlant.glb", collision = "ConvexMesh",
+                static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
+            },
 
-    {
-        name = "DiffuseTransmissionTeacup",
-        model = "Models/SampleAssets/DiffuseTransmissionTeacup.glb", collision = "ConvexMesh",
-        static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
-    },
+            {
+                name = "DiffuseTransmissionTeacup",
+                model = "Models/SampleAssets/DiffuseTransmissionTeacup.glb", collision = "ConvexMesh",
+                static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
+            },
 
-    {
-        name = "DragonAttenuation",
-        model = "Models/SampleAssets/DragonAttenuation.glb", collision = "ConvexMesh",
-        static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
-    },
+            {
+                name = "DragonAttenuation",
+                model = "Models/SampleAssets/DragonAttenuation.glb", collision = "ConvexMesh",
+                static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
+            },
 
-    {
-        name = "DragonDispersion",
-        model = "Models/SampleAssets/DragonDispersion.glb", collision = "ConvexMesh",
-        static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
-    },
+            {
+                name = "DragonDispersion",
+                model = "Models/SampleAssets/DragonDispersion.glb", collision = "ConvexMesh",
+                static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
+            },
 
-    {
-        name = "GlamVelvetSofa",
-        model = "Models/SampleAssets/GlamVelvetSofa.glb", collision = "ConvexMesh",
-        static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
-    },
+            {
+                name = "GlamVelvetSofa",
+                model = "Models/SampleAssets/GlamVelvetSofa.glb", collision = "ConvexMesh",
+                static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
+            },
 
-    {
-        name = "GlassBrokenWindow",
-        model = "Models/SampleAssets/GlassBrokenWindow.glb", collision = "ConvexMesh",
-        static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
-    },
+            {
+                name = "GlassBrokenWindow",
+                model = "Models/SampleAssets/GlassBrokenWindow.glb", collision = "ConvexMesh",
+                static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
+            },
 
-    {
-        name = "GlassHurricaneCandleHolder",
-        model = "Models/SampleAssets/GlassHurricaneCandleHolder.glb", collision = "ConvexMesh",
-        static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
-    },
+            {
+                name = "GlassHurricaneCandleHolder",
+                model = "Models/SampleAssets/GlassHurricaneCandleHolder.glb", collision = "ConvexMesh",
+                static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
+            },
 
-    {
-        name = "GlassVaseFlowers",
-        model = "Models/SampleAssets/GlassVaseFlowers.glb", collision = "ConvexMesh",
-        static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
-    },
+            {
+                name = "GlassVaseFlowers",
+                model = "Models/SampleAssets/GlassVaseFlowers.glb", collision = "ConvexMesh",
+                static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
+            },
 
-    {
-        name = "IridescenceAbalone",
-        model = "Models/SampleAssets/IridescenceAbalone.glb", collision = "ConvexMesh",
-        static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
-    },
+            {
+                name = "IridescenceAbalone",
+                model = "Models/SampleAssets/IridescenceAbalone.glb", collision = "ConvexMesh",
+                static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
+            },
 
-    {
-        name = "IridescenceLamp",
-        model = "Models/SampleAssets/IridescenceLamp.glb", collision = "ConvexMesh",
-        static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
-    },
+            {
+                name = "IridescenceLamp",
+                model = "Models/SampleAssets/IridescenceLamp.glb", collision = "ConvexMesh",
+                static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
+            },
 
-    {
-        name = "IridescentDishWithOlives",
-        model = "Models/SampleAssets/IridescentDishWithOlives.glb", collision = "ConvexMesh",
-        static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
-    },
+            {
+                name = "IridescentDishWithOlives",
+                model = "Models/SampleAssets/IridescentDishWithOlives.glb", collision = "ConvexMesh",
+                static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
+            },
 
-    {
-        name = "MaterialsVariantsShoe",
-        model = "Models/SampleAssets/MaterialsVariantsShoe.glb", collision = "ConvexMesh",
-        static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
-    },
+            {
+                name = "MaterialsVariantsShoe",
+                model = "Models/SampleAssets/MaterialsVariantsShoe.glb", collision = "ConvexMesh",
+                static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
+            },
 
-    {
-        name = "MosquitoInAmber",
-        model = "Models/SampleAssets/MosquitoInAmber.glb", collision = "ConvexMesh",
-        static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
-    },
+            {
+                name = "MosquitoInAmber",
+                model = "Models/SampleAssets/MosquitoInAmber.glb", collision = "ConvexMesh",
+                static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
+            },
 
-    {
-        name = "PotOfCoals",
-        model = "Models/SampleAssets/PotOfCoals.glb", collision = "ConvexMesh",
-        static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
-    },
+            {
+                name = "PotOfCoals",
+                model = "Models/SampleAssets/PotOfCoals.glb", collision = "ConvexMesh",
+                static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
+            },
 
-    {
-        name = "PotOfCoalsAnimationPointer",
-        model = "Models/SampleAssets/PotOfCoalsAnimationPointer.glb", collision = "ConvexMesh",
-        static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
-    },
+            {
+                name = "PotOfCoalsAnimationPointer",
+                model = "Models/SampleAssets/PotOfCoalsAnimationPointer.glb", collision = "ConvexMesh",
+                static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
+            },
 
-    {
-        name = "SheenChair",
-        model = "Models/SampleAssets/SheenChair.glb", collision = "ConvexMesh",
-        static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
-    },
+            {
+                name = "SheenChair",
+                model = "Models/SampleAssets/SheenChair.glb", collision = "ConvexMesh",
+                static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
+            },
 
-    {
-        name = "SheenCloth",
-        model = "Models/SampleAssets/SheenCloth.glb", collision = "ConvexMesh",
-        static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
-    },
+            {
+                name = "SheenCloth",
+                model = "Models/SampleAssets/SheenCloth.glb", collision = "ConvexMesh",
+                static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
+            },
 
-    {
-        name = "SheenWoodLeatherSofa",
-        model = "Models/SampleAssets/SheenWoodLeatherSofa.glb", collision = "ConvexMesh",
-        static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
-    },
+            {
+                name = "SheenWoodLeatherSofa",
+                model = "Models/SampleAssets/SheenWoodLeatherSofa.glb", collision = "ConvexMesh",
+                static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
+            },
 
-    {
-        name = "SpecularSilkPouf",
-        model = "Models/SampleAssets/SpecularSilkPouf.glb", collision = "ConvexMesh",
-        static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
-    },
+            {
+                name = "SpecularSilkPouf",
+                model = "Models/SampleAssets/SpecularSilkPouf.glb", collision = "ConvexMesh",
+                static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
+            },
 
-    {
-        name = "SponzaGI",
-        model = "Models/GlobalIllumination/SponzaGI.glb", collision = "ConvexMesh",
-        static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
-    },
+            {
+                name = "SponzaGI",
+                model = "Models/GlobalIllumination/SponzaGI.glb", collision = "ConvexMesh",
+                static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
+            },
 
-    {
-        name = "Sponza",
-        model = "Models/SampleAssets/Sponza.glb", collision = "ConvexMesh",
-        static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
-    },
+            {
+                name = "Sponza",
+                model = "Models/SampleAssets/Sponza.glb", collision = "ConvexMesh",
+                static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
+            },
 
-    {
-        name = "StainedGlassLamp",
-        model = "Models/SampleAssets/StainedGlassLamp.glb", collision = "ConvexMesh",
-        static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
-    },
+            {
+                name = "StainedGlassLamp",
+                model = "Models/SampleAssets/StainedGlassLamp.glb", collision = "ConvexMesh",
+                static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
+            },
 
-    {
-        name = "SunglassesKhronos",
-        model = "Models/SampleAssets/SunglassesKhronos.glb", collision = "ConvexMesh",
-        static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
-    },
+            {
+                name = "SunglassesKhronos",
+                model = "Models/SampleAssets/SunglassesKhronos.glb", collision = "ConvexMesh",
+                static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
+            },
 
-    {
-        name = "ToyCar",
-        model = "Models/SampleAssets/ToyCar.glb", collision = "ConvexMesh",
-        static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
-    },
+            {
+                name = "ToyCar",
+                model = "Models/SampleAssets/ToyCar.glb", collision = "ConvexMesh",
+                static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
+            },
 
-    {
-        name = "TrafficCone",
-        model = "Models/SampleAssets/TrafficCone.glb", collision = "ConvexMesh",
-        static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
-    },
+            {
+                name = "TrafficCone",
+                model = "Models/SampleAssets/TrafficCone.glb", collision = "ConvexMesh",
+                static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
+            },
 
-    {
-        name = "AntiqueCamera",
-        model = "Models/SampleAssets/AntiqueCamera.glb", collision = "ConvexMesh",
-        static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
-    },
+            {
+                name = "AntiqueCamera",
+                model = "Models/SampleAssets/AntiqueCamera.glb", collision = "ConvexMesh",
+                static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
+            },
 
-    {
-        name = "Avocado",
-        model = "Models/SampleAssets/Avocado.glb", collision = "ConvexMesh",
-        static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
-    },
+            {
+                name = "Avocado",
+                model = "Models/SampleAssets/Avocado.glb", collision = "ConvexMesh",
+                static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
+            },
 
-    {
-        name = "BarramundiFish",
-        model = "Models/SampleAssets/BarramundiFish.glb", collision = "ConvexMesh",
-        static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
-    },
+            {
+                name = "BarramundiFish",
+                model = "Models/SampleAssets/BarramundiFish.glb", collision = "ConvexMesh",
+                static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
+            },
 
-    {
-        name = "BoomBox",
-        model = "Models/SampleAssets/BoomBox.glb", collision = "ConvexMesh",
-        static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
-    },
+            {
+                name = "BoomBox",
+                model = "Models/SampleAssets/BoomBox.glb", collision = "ConvexMesh",
+                static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
+            },
 
-    {
-        name = "BrainStem",
-        model = "Models/SampleAssets/BrainStem.glb", collision = "ConvexMesh",
-        static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
-    },
+            {
+                name = "BrainStem",
+                model = "Models/SampleAssets/BrainStem.glb", collision = "ConvexMesh",
+                static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
+            },
 
-    {
-        name = "CesiumMan",
-        model = "Models/SampleAssets/CesiumMan.glb", collision = "ConvexMesh",
-        static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
-    },
+            {
+                name = "CesiumMan",
+                model = "Models/SampleAssets/CesiumMan.glb", collision = "ConvexMesh",
+                static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
+            },
 
-    {
-        name = "CesiumMilkTruck",
-        model = "Models/SampleAssets/CesiumMilkTruck.glb", collision = "ConvexMesh",
-        static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
-    },
+            {
+                name = "CesiumMilkTruck",
+                model = "Models/SampleAssets/CesiumMilkTruck.glb", collision = "ConvexMesh",
+                static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
+            },
 
-    {
-        name = "Corset",
-        model = "Models/SampleAssets/Corset.glb", collision = "ConvexMesh",
-        static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
-    },
+            {
+                name = "Corset",
+                model = "Models/SampleAssets/Corset.glb", collision = "ConvexMesh",
+                static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
+            },
 
-    {
-        name = "DamagedHelmet",
-        model = "Models/SampleAssets/DamagedHelmet.glb", collision = "ConvexMesh",
-        static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
-    },
+            {
+                name = "DamagedHelmet",
+                model = "Models/SampleAssets/DamagedHelmet.glb", collision = "ConvexMesh",
+                static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
+            },
 
-    {
-        name = "Duck",
-        model = "Models/SampleAssets/Duck.glb", collision = "ConvexMesh",
-        static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
-    },
+            {
+                name = "Duck",
+                model = "Models/SampleAssets/Duck.glb", collision = "ConvexMesh",
+                static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
+            },
 
-    {
-        name = "FlightHelmet",
-        model = "Models/SampleAssets/FlightHelmet.glb", collision = "ConvexMesh",
-        static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
-    },
+            {
+                name = "FlightHelmet",
+                model = "Models/SampleAssets/FlightHelmet.glb", collision = "ConvexMesh",
+                static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
+            },
 
-    {
-        name = "Fox",
-        model = "Models/SampleAssets/Fox.glb", collision = "ConvexMesh",
-        static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
-    },
+            {
+                name = "Fox",
+                model = "Models/SampleAssets/Fox.glb", collision = "ConvexMesh",
+                static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
+            },
 
-    {
-        name = "IridescenceSuzanne",
-        model = "Models/SampleAssets/IridescenceSuzanne.glb", collision = "ConvexMesh",
-        static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
-    },
+            {
+                name = "IridescenceSuzanne",
+                model = "Models/SampleAssets/IridescenceSuzanne.glb", collision = "ConvexMesh",
+                static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
+            },
 
-    {
-        name = "Lantern",
-        model = "Models/SampleAssets/Lantern.glb", collision = "ConvexMesh",
-        static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
-    },
+            {
+                name = "Lantern",
+                model = "Models/SampleAssets/Lantern.glb", collision = "ConvexMesh",
+                static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
+            },
 
-    {
-        name = "LightsPunctualLamp",
-        model = "Models/SampleAssets/LightsPunctualLamp.glb", collision = "ConvexMesh",
-        static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
-    },
+            {
+                name = "LightsPunctualLamp",
+                model = "Models/SampleAssets/LightsPunctualLamp.glb", collision = "ConvexMesh",
+                static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
+            },
 
-    {
-        name = "MandarinOrange",
-        model = "Models/SampleAssets/MandarinOrange.glb", collision = "ConvexMesh",
-        static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
-    },
+            {
+                name = "MandarinOrange",
+                model = "Models/SampleAssets/MandarinOrange.glb", collision = "ConvexMesh",
+                static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
+            },
 
-    {
-        name = "PlaysetLightTest",
-        model = "Models/SampleAssets/PlaysetLightTest.glb", collision = "ConvexMesh",
-        static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
-    },
+            {
+                name = "PlaysetLightTest",
+                model = "Models/SampleAssets/PlaysetLightTest.glb", collision = "ConvexMesh",
+                static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
+            },
 
-    {
-        name = "RiggedFigure",
-        model = "Models/SampleAssets/RiggedFigure.glb", collision = "ConvexMesh",
-        static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
-    },
+            {
+                name = "RiggedFigure",
+                model = "Models/SampleAssets/RiggedFigure.glb", collision = "ConvexMesh",
+                static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
+            },
 
-    {
-        name = "RiggedSimple",
-        model = "Models/SampleAssets/RiggedSimple.glb", collision = "ConvexMesh",
-        static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
-    },
+            {
+                name = "RiggedSimple",
+                model = "Models/SampleAssets/RiggedSimple.glb", collision = "ConvexMesh",
+                static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
+            },
 
-    {
-        name = "ScatteringSkull",
-        model = "Models/SampleAssets/ScatteringSkull.glb", collision = "ConvexMesh",
-        static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
-    },
+            {
+                name = "ScatteringSkull",
+                model = "Models/SampleAssets/ScatteringSkull.glb", collision = "ConvexMesh",
+                static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
+            },
 
-    {
-        name = "SciFiHelmet",
-        model = "Models/SampleAssets/SciFiHelmet.glb", collision = "ConvexMesh",
-        static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
-    },
+            {
+                name = "SciFiHelmet",
+                model = "Models/SampleAssets/SciFiHelmet.glb", collision = "ConvexMesh",
+                static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
+            },
 
-    {
-        name = "USDShaderBallForGltf",
-        model = "Models/SampleAssets/USDShaderBallForGltf.glb", collision = "ConvexMesh",
-        static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
-    },
+            {
+                name = "USDShaderBallForGltf",
+                model = "Models/SampleAssets/USDShaderBallForGltf.glb", collision = "ConvexMesh",
+                static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
+            },
 
-    {
-        name = "VirtualCity",
-        model = "Models/SampleAssets/VirtualCity.glb", collision = "ConvexMesh",
-        static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
-    },
+            {
+                name = "VirtualCity",
+                model = "Models/SampleAssets/VirtualCity.glb", collision = "ConvexMesh",
+                static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
+            },
 
-    {
-        name = "WaterBottle",
-        model = "Models/SampleAssets/WaterBottle.glb", collision = "ConvexMesh",
-        static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
-    },
-    {
-        name = "BreakfastRoom",
-        model = "Models/GlobalIllumination/BreakfastRoom.glb", collision = "ConvexMesh",
-        static = true, color = {1, 1, 1}, material = "material.standard",
+            {
+                name = "WaterBottle",
+                model = "Models/SampleAssets/WaterBottle.glb", collision = "ConvexMesh",
+                static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
+            },
+            {
+                name = "BreakfastRoom",
+                model = "Models/GlobalIllumination/BreakfastRoom.glb", collision = "ConvexMesh",
+                static = true, color = {1, 1, 1}, material = "material.standard",
+            },
+        },
     },
 }

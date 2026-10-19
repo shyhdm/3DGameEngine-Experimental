@@ -16,7 +16,8 @@ namespace engine {
 // Lua 配置与模型数据组成预制件；物理和绘制仍由引擎执行。
 struct Prefab {
     friend class EditorState;
-    std::string name,modelName,templateId;
+    std::string name,modelName,templateId,group;
+    std::size_t groupId=0;
     ModelType model=ModelType::Box;
     BodyShape collision=BodyShape::Box;
     glm::vec3 color{1};
@@ -196,7 +197,11 @@ private:
         auto result=base;
         for(const auto& changed:overrides) {
             auto it=std::find_if(result.begin(),result.end(),[&](const Prefab& p){return p.templateId==changed.templateId;});
-            if(it!=result.end()) *it=changed;
+            if(it!=result.end()) {
+                const auto group=it->group;
+                const auto groupId=it->groupId;
+                *it=changed;it->group=group;it->groupId=groupId;
+            }
         }
         for(std::size_t i=0;i<result.size();++i) for(std::size_t j=0;j<i;++j)
             if(result[i].name==result[j].name) throw std::runtime_error("Prefab names must be unique.");
@@ -280,6 +285,8 @@ private:
         if(!lua_istable(L,-1)) throw std::runtime_error("Prefabs.lua must return a table.");
         std::vector<Prefab> loaded;
         std::map<std::filesystem::path,std::shared_ptr<const ModelData>> models;
+        std::size_t nextGroupId=0;
+        const auto parseList=[&](auto&& self,const std::string& group,std::size_t groupId)->void {
         const auto count=lua_rawlen(L,-1);
         lua_pushnil(L);
         while(lua_next(L,-2)) {
@@ -290,7 +297,21 @@ private:
         for(std::size_t index=1;index<=count;++index) {
             lua_rawgeti(L,-1,static_cast<lua_Integer>(index));
             if(!lua_istable(L,-1))throw std::runtime_error("Each prefab list entry must be a table.");
+            lua_getfield(L,-1,"prefabs");
+            if(!lua_isnil(L,-1)) {
+                if(groupId!=0)throw std::runtime_error("Nested prefab groups are not supported.");
+                if(!lua_istable(L,-1))throw std::runtime_error("Prefab group prefabs must be an ordered list.");
+                lua_pop(L,1);
+                const auto label=string(L,"group");
+                if(label.find("##")!=std::string::npos)throw std::runtime_error("Invalid prefab group.");
+                lua_getfield(L,-1,"prefabs");
+                self(self,label,++nextGroupId);
+                lua_pop(L,2);
+                continue;
+            }
+            lua_pop(L,1);
             Prefab entry;entry.name=string(L,"name");entry.templateId=entry.name;
+            entry.group=group;entry.groupId=groupId;
             lua_getfield(L,-1,"templateId");
             if(!lua_isnil(L,-1)) {
                 if(lua_type(L,-1)!=LUA_TSTRING)throw std::runtime_error("Prefab templateId must be a string.");
@@ -374,6 +395,8 @@ private:
             entry.initializeParameters();
             loaded.push_back(std::move(entry)); lua_pop(L,1);
         }
+        };
+        parseList(parseList,{},0);
         return loaded;
     }
 private:

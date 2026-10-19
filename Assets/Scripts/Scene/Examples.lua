@@ -19,7 +19,8 @@ function on_start()
     local width, depth = columns * pitch, rows * pitch
     local span = math.max(width, depth)
 
-    scene.spawn("Ground", 0, 0, 0, span + 4)
+    local ground = assert(scene.spawn("Ground", 0, 0, 0, span + 4))
+    assert(scene.set_material(ground, "material.standard"))
     scene.set_camera(scene.camera(), {
         position = {span * 0.72, span * 0.95, span * 0.98},
         target = {0, display_size * 0.4, 0},

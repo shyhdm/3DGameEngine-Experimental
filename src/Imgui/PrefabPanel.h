@@ -20,8 +20,8 @@ public:
         ImGui::SetNextItemWidth(-FLT_MIN);
         if(ImGui::InputTextWithHint("##PrefabSearch","搜索",filter_.InputBuf,IM_ARRAYSIZE(filter_.InputBuf)))filter_.Build();
         if(ImGui::BeginChild("PrefabObjects",ImVec2(0,0))) {
-            for(const auto& prefab:prefabs) {
-                if(!filter_.PassFilter(prefab.name.c_str()))continue;
+            const auto drawPrefab=[&](const Prefab& prefab) {
+                ImGui::PushID(prefab.templateId.c_str());
                 if(ImGui::Selectable(prefab.name.c_str(),selected_==prefab.name,ImGuiSelectableFlags_AllowDoubleClick)) {
                     selected_=prefab.name;
                     if(ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) preview_.open(prefab);
@@ -30,6 +30,32 @@ public:
                     ImGui::SetDragDropPayload("ENGINE_PREFAB",prefab.name.c_str(),prefab.name.size()+1);
                     ImGui::EndDragDropSource();
                 }
+                ImGui::PopID();
+            };
+            // Walk the flattened Lua list in place, preserving group boundaries and order.
+            for(std::size_t i=0;i<prefabs.size();) {
+                const auto& first=prefabs[i];
+                if(first.groupId==0) {
+                    if(filter_.PassFilter(first.name.c_str()))drawPrefab(first);
+                    ++i;continue;
+                }
+                auto end=i+1;
+                while(end<prefabs.size()&&prefabs[end].groupId==first.groupId)++end;
+                bool visible=false;
+                for(auto j=i;j<end;++j)visible|=filter_.PassFilter(prefabs[j].name.c_str());
+                if(visible) {
+                    ImGui::PushID(first.templateId.c_str());
+                    // Search does not change the normal collapse state.
+                    ImGui::PushID(filter_.IsActive()?"Search":"Browse");
+                    if(filter_.IsActive())ImGui::SetNextItemOpen(true,ImGuiCond_Always);
+                    if(ImGui::TreeNode(first.group.c_str())) {
+                        for(auto j=i;j<end;++j)
+                            if(filter_.PassFilter(prefabs[j].name.c_str()))drawPrefab(prefabs[j]);
+                        ImGui::TreePop();
+                    }
+                    ImGui::PopID();ImGui::PopID();
+                }
+                i=end;
             }
         }
         ImGui::EndChild();
