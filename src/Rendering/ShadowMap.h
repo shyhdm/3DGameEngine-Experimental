@@ -81,6 +81,7 @@ public:
         gl::BindFramebuffer(0x8CA9,draw);gl::BindFramebuffer(0x8CA8,read);
         if(scissor)glEnable(GL_SCISSOR_TEST);
     }
+    [[nodiscard]] int resolution() const noexcept { return size_; }
     [[nodiscard]] GLuint textureId() const noexcept { return depth_; }
 private:
     int size_=0;

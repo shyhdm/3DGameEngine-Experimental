@@ -72,6 +72,8 @@ public:
     AnimatorSettings& animationSettings(){return animationSettings_;}
     GLuint render(const Prefab& prefab,int width,int height,float yaw,float pitch,float zoom,LightingModel lighting=LightingModel::CookTorranceGGX,float exposureEV=0.76f,float environmentStrength=0.60f,bool showGround=true,bool wireframe=false,bool showCollision=false,bool allowCollisionChanges=true,bool collisionOnly=false,bool rayTracing=false,const RayTracingSettings& rayParameters={},const CausticSettings& causticSettings={},const BloomSettings& bloomSettings={false}) {
         if(!mesh_) setModel(prefab);
+        collisionPreview_.update(prefab,allowCollisionChanges);
+        updatePhysicsMesh(prefab);
         const bool pbr=lighting==LightingModel::CookTorranceGGX;
         if(pbr_!=pbr)materialTextures_.apply(floorMaterial_,floorSettings_,glm::vec3(1),pbr);
         pbr_=pbr;
@@ -171,12 +173,30 @@ public:
         }
         if(hdr){LensFlareSettings flare;flare.enabled=false;bloom_.finish(bloomSettings,flare,glm::vec4(0),glm::vec3(0));}
         material_.set("hdrOutput",false);floorMaterial_.set("hdrOutput",false);
-        collisionPreview_.update(prefab,allowCollisionChanges);
         if(showCollision)collisionPreview_.draw(vp*glm::translate(glm::mat4{1},previewOffset()));
         return color_;
     }
 private:
     PrefabCollisionPreview collisionPreview_;
+    std::size_t physicsRevision_=0;
+    void updatePhysicsMesh(const Prefab& prefab) {
+        if(physicsRevision_==collisionPreview_.revision())return;
+        physicsRevision_=collisionPreview_.revision();
+        // Imported soft bodies bind the authored surface without changing its topology.
+        // Primitives use the FEM boundary surface, just like scene rendering.
+        if(prefab.imported)return;
+        auto data=ModelBuilder::Create(prefab.model);
+        if(const auto* soft=collisionPreview_.primitiveSoftBody()) {
+            data.vertices=soft->GetVertices();data.indices=soft->GetIndices();
+            for(auto& vertex:data.vertices){vertex.position/=prefab.initialScale;vertex.normal=glm::normalize(vertex.normal*prefab.initialScale);}
+        }
+        mesh_=std::make_unique<Mesh>(data.vertices,data.indices);
+        vertices_=data.vertices.size();triangles_=(data.indices.empty()?data.vertices.size():data.indices.size())/3;
+        low_=glm::vec3(std::numeric_limits<float>::max());high_=-low_;
+        for(const auto& vertex:data.vertices){low_=glm::min(low_,vertex.position);high_=glm::max(high_,vertex.position);}
+        groundUvScale_=glm::vec3(-1);
+        if(reflections_)reflections_->resetHistory();
+    }
     std::shared_ptr<AnimationPose> animationPose_;AnimatorSettings animationSettings_;
     TransmissionBuffer transmissionBuffer_;
     SubsurfaceEffect subsurface_;

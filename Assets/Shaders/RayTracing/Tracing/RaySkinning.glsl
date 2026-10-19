@@ -17,6 +17,7 @@ void main(){
         uvec3 source=uvec3(bindData[base].xyz);position=boneData[source.x].xyz;normal=vec3(0);
         for(uint i=0;i<source.z;++i){uvec3 f=uvec3(bindData[source.y+i].xyz);normal+=softFaceNormal(f);}
         normal=dot(normal,normal)>1e-16?normalize(normal):vec3(0,1,0);
+        if(bindData[base].w>0)normal=boneData[uint(bindData[base].w)+source.x*2].xyz;
         float cosine=1;
         for(uint i=0;i<source.z;++i){uvec3 f=uvec3(bindData[source.y+i].xyz);vec3 n=softFaceNormal(f);if(dot(n,n)>=1e-16)cosine=min(cosine,clamp(dot(normal,normalize(n)),0,1));}
         angle=acos(cosine)*(1+.03632*(1-cosine)*(1-cosine));

@@ -235,7 +235,7 @@ public:
             for(const auto& [key,g]:geometry_){const auto* mesh=reinterpret_cast<const Mesh*>(key.first);if(!mesh->jointPalette().empty())skins.push_back({g.root,g.revision,mesh->poseRevision(),mesh->vertices(),mesh->indices(),g.triangleOrder,mesh->jointPalette()});}
             hardware_->SetSkinning(skins);
             std::vector<HardwareRayTracing::SoftEntry> soft;
-            for(const auto& [key,g]:geometry_)if(g.gpuSoft){const auto* mesh=reinterpret_cast<const Mesh*>(key.first);soft.push_back({g.root,g.revision,mesh->geometryRevision(),mesh->gpuPositions(),uint32_t(mesh->vertexCount()),mesh->indices(),g.triangleOrder});}
+            for(const auto& [key,g]:geometry_)if(g.gpuSoft){const auto* mesh=reinterpret_cast<const Mesh*>(key.first);soft.push_back({g.root,g.revision,mesh->geometryRevision(),mesh->gpuPositions(),uint32_t(mesh->vertexCount()),mesh->gpuFrame(),mesh->indices(),g.triangleOrder});}
             hardware_->SetSoftBodies(soft);
             hardware_->SetEmitterSampling(neeGiActive_&&gpuEmitters_,texels_[1].z,texels_[1].w);
             // Inputs may retire the shared texture when the GI layout changes.

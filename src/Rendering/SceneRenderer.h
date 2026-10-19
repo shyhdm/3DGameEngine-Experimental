@@ -4,6 +4,7 @@
 #include "Rendering/TerrainWorldLod.h"
 #include "Rendering/RayTracing/RayReflections.h"
 #include "Rendering/ShadowMap.h"
+#include "Rendering/DirectionalShadowView.h"
 #include "Rendering/ShaderAssets.h"
 #include "Rendering/PunctualShadowMap.h"
 #include "Rendering/EnvironmentLighting.h"
@@ -76,7 +77,12 @@ public:
             for(const auto& patch:world->patches())if(patch.owner==object.id())visitor(*patch.mesh,patch.matrix,static_cast<const ImportedPart*>(nullptr));
             return;
         }
-        if(object.softBody){visitor(object.softBody->GetMesh(),glm::mat4(1),static_cast<const ImportedPart*>(nullptr));return;}
+        if(object.softBody){
+            const auto data=object.meshRenderer->importedModel;
+            if(object.softBody->IsImported()&&data&&!data->parts.empty()) {
+                for(std::size_t i=0;i<data->parts.size();++i)visitor(object.softBody->GetPartMesh(i),glm::mat4(1),&data->parts[i]);
+            }else visitor(object.softBody->GetMesh(),glm::mat4(1),static_cast<const ImportedPart*>(nullptr));return;
+        }
         if(object.meshRenderer&&object.meshRenderer->terrainEnabled&&object.meshRenderer->terrain) {
             auto& renderer=*object.meshRenderer;if(!renderer.terrainLodGpu)renderer.terrainLodGpu=std::make_shared<TerrainLodMesh>();
             const auto matrix=objectMatrix(object);const auto* camera=scene_.camera();
@@ -89,6 +95,13 @@ public:
             return;
         }
         if(object.assembly)object.assembly->sync();
+        if(object.assembly&&object.assembly->hasSoft()) {
+            const auto& data=*object.meshRenderer->importedModel;std::vector<std::size_t> offsets(object.assembly->parts().size());
+            for(const auto& part:data.parts){const auto& nodes=object.assembly->parts();auto it=std::find_if(nodes.begin(),nodes.end(),[&](const auto& node){return node.node==part.node;});
+                if(it!=nodes.end()&&it->soft){const auto i=std::size_t(it-nodes.begin());visitor(it->softCache->GetPartMesh(offsets[i]++),glm::mat4(1),&part);}
+                else {const auto fallback=objectMatrix(object)*part.transform;visitor(models_.Get(part.mesh),object.assembly->matrix(part.node,fallback),&part);}}
+            return;
+        }
         const auto data=object.meshRenderer->importedModel;
         if(data&&!data->parts.empty()) {
             if(auto* pose=object.meshRenderer->pose()) {
@@ -227,15 +240,15 @@ public:
         const auto radiance=source?source->radiance():glm::vec3{0};
         material_.set("lightDirection",-direction);
         material_.set("lightColor",radiance);
-        const glm::vec3 eye=direction*40.0f;
-        const glm::vec3 up=std::abs(direction[1])>0.99f?glm::vec3{0,0,1}:glm::vec3{0,1,0};
-        const auto lightSpace=glm::orthoRH_NO(-18.0f,18.0f,-18.0f,18.0f,1.0f,100.0f)*glm::lookAtRH(eye,glm::vec3{0},up);
+        const auto lightSpace=directionalShadowView(scene_.camera()->view(),direction,shadow_.resolution());
         const DrawStyle cubeStyle{{1,1},0.4f,48.0f};
         instanceBatches_.beginFrame();
         std::vector<const Object*> softObjects;
         for(const auto& object:scene_.objects())if(object->softBody&&object->meshRenderer)softObjects.push_back(object.get());
         if(preview&&preview->softBody&&preview->meshRenderer)softObjects.push_back(preview);
         instanceBatches_.prepareSoftBodies(softObjects);
+        std::vector<SoftBody*> importedSoft;for(const auto& object:scene_.objects())if(object->assembly)object->assembly->forEachSoftBody([&](SoftBody& body){importedSoft.push_back(&body);});for(const auto* object:softObjects)if(object->softBody->IsImported())importedSoft.push_back(object->softBody.get());
+        SoftBody::SyncBatch(importedSoft);
         material_.set("lightSpaceMatrix",lightSpace);shadowMaterial_.set("lightSpaceMatrix",lightSpace);shadowMaterial_.set("radialShadow",false);
         material_.set("cameraPosition",cameraPosition);
         const auto punctualLights=scenePunctualLights(scene_);setPunctualLights(material_,punctualLights);
@@ -381,8 +394,8 @@ public:
         material_.set("hdrOutput",false);
         if(scene_.wireframe()) {
             DrawCalls::Scope debugScope(DrawCalls::Stage::Physics,"Collision","World","CollisionLines");physicsDebug_.Draw(physics,viewProjection);
-            std::vector<SoftBody*> bodies;for(const auto& object:scene_.objects())if(object->softBody)bodies.push_back(object->softBody.get());
-            SoftBody::SyncBatch(bodies);for(auto* body:bodies)physicsDebug_.DrawSoft(body->GetMesh(),viewProjection);
+            std::vector<SoftBody*> bodies;for(const auto& object:scene_.objects())object->forEachSoftBody([&](SoftBody& body){bodies.push_back(&body);});
+            SoftBody::SyncBatch(bodies);for(auto* body:bodies)physicsDebug_.DrawSoft(body->GetMesh(),viewProjection,body->IsStatic());
         }
         drawSelectionOutline(width,height,preview);staticBatches_.endFrame();
     }
@@ -472,7 +485,7 @@ private:
     PhysicsDebugRenderer physicsDebug_;
     enum class ShadowSubset {All,Static,Dynamic};
     bool dynamicShadow(const Object& object,const Mesh& mesh,const ImportedPart* part)const {
-        if(object.softBody||mesh.skinned())return true;
+        if(object.softBody||(object.assembly&&object.assembly->hasSoft())||mesh.skinned())return true;
         if(part&&object.meshRenderer->importedModel->animation) {
             const auto i=static_cast<std::size_t>(part-object.meshRenderer->importedModel->parts.data());
             if(object.meshRenderer->pose()->animatedParts[i])return true;
@@ -496,7 +509,7 @@ private:
                 const auto center=draw.matrix*glm::vec4(mesh.center(),1);const auto camera=scene_.camera()->view()*center;
                 transparentDraws_.push_back({&item,&mesh,draw.matrix,&settings,draw.color,draw.style,draw.meshName,-camera.z});continue;
             }
-            draw.canInstance=canReorder&&!prepared.animated&&!mesh.skinned()&&!mesh.procedural()&&!(!shadow&&!rayInputs&&prepared.scatter);
+            draw.canInstance=!(item.assembly&&item.assembly->hasSoft())&&!(item.softBody&&item.softBody->IsImported())&&canReorder&&!prepared.animated&&!mesh.skinned()&&!mesh.procedural()&&!(!shadow&&!rayInputs&&prepared.scatter);
             if(canReorder&&(shadow||pass=="Lit")&&!prepared.scatter&&terrainBatches_.accepts(draw)){terrainDraws_.push_back(draw);continue;}
             bodyDraws_.push_back(draw);
         }

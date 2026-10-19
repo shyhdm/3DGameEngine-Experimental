@@ -1,4 +1,5 @@
 #pragma once
+#include "Scene/Scene.h"
 #include "Scene/Object.h"
 #include "Rendering/Models/GlbImporter.h"
 #include "Rendering/MaterialLibrary.h"
@@ -47,9 +48,16 @@ struct Prefab {
         }
         for(const auto& part:imported->parts)materialSlots.push_back({part.material,part.color,surface});
     }
+    void applyPhysics(Scene& scene,Object& object) const {
+        bool any=physics.soft;for(const auto& node:nodePhysics)any|=node.soft;
+        if(!any)return;
+        if(object.assembly) {
+            for(std::size_t i=0;i<object.assembly->parts().size();++i){const auto node=object.assembly->parts()[i].node;if(node<nodePhysics.size()?nodePhysics[node].soft:physics.soft)scene.setPhysicsType(object,true,i);}
+        } else if(nodePhysics.empty()?physics.soft:nodePhysics.front().soft)scene.setPhysicsType(object,true);
+    }
     void setStatic(bool value) {
-        if(groundSlab)return;initializeParameters();isStatic=value;
-        for(std::size_t i=0;i<nodePhysics.size();++i)if(!value||(!PrefabAssembly::hingeDescription(imported->nodes[i],glm::vec3(1))&&PrefabAssembly::fixedParentName(imported->nodes[i]).empty()))nodePhysics[i].isStatic=value;
+        if(groundSlab)return;initializeParameters();isStatic=value;physics.isStatic=value;
+        for(auto& node:nodePhysics)node.isStatic=value;
     }
     // Shared source for physics, background cooking and the collision preview.
     void collisionInput(int node,std::vector<glm::vec3>& points,std::vector<std::uint32_t>& indices) const {
@@ -226,7 +234,7 @@ private:
             const auto shape=static_cast<std::size_t>(p.collision);
             if(shape>=std::size(shapes)) throw std::runtime_error("Invalid collision shape.");
             out<<"  { templateId="<<quote(p.templateId)<<", name="<<quote(p.name)<<", model="<<quote(p.modelName)<<", collision="<<quote(shapes[shape])
-               <<", density="<<p.density<<", static="<<(p.isStatic?"true":"false")<<", groundSlab="<<(p.groundSlab?"true":"false")
+               <<", physicsType="<<quote(p.physics.soft?"Soft":"Rigid")<<", density="<<p.density<<", static="<<(p.isStatic?"true":"false")<<", groundSlab="<<(p.groundSlab?"true":"false")
                <<", disableMultiSelection="<<((p.groundSlab||p.disableMultiSelection)?"true":"false")<<", scale={"<<p.initialScale.x<<","<<p.initialScale.y<<","<<p.initialScale.z<<"}"
                <<", material="<<quote(p.material.id)
                <<", texture="<<quote(utf8Path(p.material.texture))<<", normalTexture="<<quote(utf8Path(p.material.normalTexture))
@@ -360,6 +368,12 @@ private:
                 if(std::floor(limit)!=limit) throw std::runtime_error("maxVertices must be an integer.");
                 entry.maxVertices=static_cast<physx::PxU16>(limit);
                 entry.isStatic=boolean(L,"static",false);
+                lua_getfield(L,-1,"physicsType");
+                if(!lua_isnil(L,-1)) {
+                    if(lua_type(L,-1)!=LUA_TSTRING)throw std::runtime_error("physicsType must be Rigid or Soft.");
+                    const std::string type=lua_tostring(L,-1);if(type!="Rigid"&&type!="Soft")throw std::runtime_error("physicsType must be Rigid or Soft.");entry.physics.soft=type=="Soft";
+                }
+                lua_pop(L,1);
                 entry.disableMultiSelection=boolean(L,"disableMultiSelection",false);
                 entry.groundSlab=boolean(L,"groundSlab",boolean(L,"checkerGround",false));
                 if(entry.groundSlab && (entry.model!=ModelType::Plane || entry.collision!=BodyShape::Box))

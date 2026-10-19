@@ -54,6 +54,7 @@ private:
     static void validateLimits(float lower,float upper) {
         if(!std::isfinite(lower)||!std::isfinite(upper)||lower>=upper||lower<=-180||upper>=180)throw std::invalid_argument("Hinge limits must satisfy -180 < lower < upper < 180 degrees.");
     }
+public:
     static physx::PxTransform frame(const HingeFrame& value) {
         const auto finite=[](glm::vec3 v){return std::isfinite(v.x)&&std::isfinite(v.y)&&std::isfinite(v.z);};
         if(!finite(value.position)||!finite(value.axis)||!finite(value.reference)||glm::dot(value.axis,value.axis)<1e-12f)throw std::invalid_argument("Invalid hinge frame.");

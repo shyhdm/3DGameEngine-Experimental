@@ -14,7 +14,9 @@ public:
     void endFrame(){std::erase_if(entries_,[&](const auto& entry){return !seen_.contains(entry.first);});}
 
     const std::vector<Group>* get(const Object& object) {
-        if(!object.meshRenderer||!object.meshRenderer->importedModel)return nullptr;
+        // Soft surfaces use live GPU positions, including when their simulation is paused.
+        // Baking imported source parts would leave materials and shadows at the rest pose.
+        if(object.softBody||(object.assembly&&object.assembly->hasSoft())||!object.meshRenderer||!object.meshRenderer->importedModel)return nullptr;
         const auto& renderer=*object.meshRenderer;
         const auto& source=renderer.importedModel;
         if(source->parts.size()<2)return nullptr;

@@ -86,7 +86,7 @@ void main() {
     }
     std::size_t heightfieldUploads()const noexcept{return heightfields_.uploads();}
     std::size_t heightfieldDrawnIndices()const noexcept{return heightfields_.drawnIndices();}
-    void DrawSoft(const Mesh& mesh,const glm::mat4& viewProjection){
+    void DrawSoft(const Mesh& mesh,const glm::mat4& viewProjection,bool isStatic){
         struct State {
             GLint program=0,vao=0,polygon[2]{},depthFunc=GL_LESS;
             GLfloat offsetFactor=0,offsetUnits=0;
@@ -113,10 +113,11 @@ void main(){gl_Position=viewProjection*vec4(position,1);}
 #endif
 #ifdef FRAGMENT_SHADER
 out vec4 color;
-void main(){color=vec4(.2,1,.35,1);}
+uniform vec3 wireColor;
+void main(){color=vec4(wireColor,1);}
 #endif
 )GLSL");softReady_=true;}
-        softShader_.use();softShader_.setMatrix4("viewProjection",viewProjection);mesh.bindSkin(softShader_);
+        softShader_.use();softShader_.setVector3("wireColor",isStatic?glm::vec3(1,1,0):glm::vec3(.2f,1,.35f));softShader_.setMatrix4("viewProjection",viewProjection);mesh.bindSkin(softShader_);
         // Use scene depth for self/scene occlusion; offset only the coincident wire surface.
         glEnable(GL_DEPTH_TEST);glDepthFunc(GL_LEQUAL);glDepthMask(GL_FALSE);glDisable(GL_CULL_FACE);
         glEnable(GL_POLYGON_OFFSET_LINE);glPolygonOffset(-1.f,-1.f);glPolygonMode(GL_FRONT_AND_BACK,GL_LINE);

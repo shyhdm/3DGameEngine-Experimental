@@ -31,6 +31,10 @@ public:
         for(auto* body:bodies)if(!body->IsEditorMoving()&&!body->IsDragging()&&body->GetActor().getScene()==&world.GetScene()){body->PrepareFrame();auto [low,high]=body->GetBounds();if(glm::all(glm::greaterThan(high,low)))candidates.push_back({body,low,high});}
         std::sort(candidates.begin(),candidates.end(),[](const auto&a,const auto&b){return a.low.x<b.low.x;});
         for(std::size_t i=0;i<candidates.size();++i)for(std::size_t j=i+1;j<candidates.size();++j){const auto&a=candidates[i];const auto&b=candidates[j];if(b.low.x>=a.high.x)break;
+            // Recovery must honor the same family exclusions as PhysX.
+            // Sibling contacts are disabled while assembly bonds remain active.
+            // Recovery must not reintroduce forces between those siblings.
+            if(a.body->IgnoresContactsWith(*b.body)||a.body->SharesAssembly(*b.body))continue;
             if(a.body->IsStatic()&&b.body->IsStatic())continue;
             const auto size=glm::min(a.high-a.low,b.high-b.low),overlap=glm::min(a.high,b.high)-glm::max(a.low,b.low);
             if(glm::any(glm::lessThanEqual(overlap,glm::vec3(0))))continue;

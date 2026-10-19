@@ -1,5 +1,7 @@
 #pragma once
 #include "Rendering/Mesh.h"
+#include "Rendering/GpuCompute.h"
+#include "Physics/SoftBody/ImportedSoftMesh.h"
 #include <cudamanager/PxCudaContext.h>
 #include <cudamanager/PxCudaContextManager.h>
 #include <array>
@@ -31,7 +33,7 @@ public:
     private:
         bool active_=false,outer_=false;std::chrono::steady_clock::time_point start_{};
     };
-    SoftGpuBuffer(physx::PxCudaContextManager& cuda,Mesh& mesh,std::span<const Vertex> vertices,std::span<const std::uint32_t> indices)
+    SoftGpuBuffer(physx::PxCudaContextManager& cuda,Mesh& mesh,std::span<const Vertex> vertices,std::span<const std::uint32_t> indices,std::span<const SoftVertexBinding> bindings={},std::size_t collisionCount=0)
         :cuda_(cuda),bytes_(vertices.size()*sizeof(physx::PxVec4)) {
         try {
             driver_=LoadLibraryW(L"nvcuda.dll");if(!driver_)throw std::runtime_error("Cannot load NVIDIA CUDA driver.");
@@ -45,7 +47,28 @@ public:
             std::vector<std::uint32_t> ranges,adjacency;ranges.reserve(vertices.size()*2);
             for(const auto& list:faces){ranges.push_back(static_cast<std::uint32_t>(adjacency.size()));ranges.push_back(static_cast<std::uint32_t>(list.size()));for(const auto& face:list)adjacency.insert(adjacency.end(),face.begin(),face.end());}
             create(1,ranges.data(),ranges.size()*sizeof(std::uint32_t),0x823C);create(2,adjacency.data(),adjacency.size()*sizeof(std::uint32_t),0x8236);
-            {physx::PxScopedCudaLock lock(cuda_);check(reg_(&resource_,buffers_[0],2),"Cannot share soft-body OpenGL buffer with PhysX CUDA device.");}
+            if(!bindings.empty()) {
+                if(bindings.size()!=vertices.size()||!collisionCount||!GpuCompute::supported())throw std::runtime_error("Imported soft bodies require GPU compute.");
+                const auto make=[&](GLuint& id,const void* data,std::size_t size){GLint old=0;glGetIntegerv(gl::ArrayBufferBinding,&old);gl::GenBuffers(1,&id);gl::BindBuffer(gl::ArrayBuffer,id);gl::BufferData(gl::ArrayBuffer,static_cast<std::ptrdiff_t>(size),data,gl::StaticDraw);gl::BindBuffer(gl::ArrayBuffer,old);};
+                make(collisionBuffer_,nullptr,collisionCount*sizeof(physx::PxVec4));make(bindingBuffer_,bindings.data(),bindings.size_bytes());vertexCount_=vertices.size();
+                std::vector<glm::vec4> frames;for(const auto& v:vertices){frames.emplace_back(v.normal,0);frames.push_back(v.tangent);}
+                make(frameBuffer_,frames.data(),frames.size()*sizeof(glm::vec4));mesh.setGpuFrame(frameBuffer_);
+                embedding_=std::make_unique<GpuCompute>();embedding_->source(R"GLSL(#version 430
+layout(local_size_x=128) in;
+layout(std430,binding=0) readonly buffer Collision { vec4 p[]; };
+struct Binding {uvec4 ids;vec4 weights;vec4 normal;vec4 tangent;};
+layout(std430,binding=1) readonly buffer Bindings { Binding b[]; };
+layout(std430,binding=2) writeonly buffer Render { vec4 result[]; };
+layout(std430,binding=3) writeonly buffer Frames { vec4 frames[]; };
+uniform uvec4 gpuConfig;
+void main(){uint i=gl_GlobalInvocationID.x;if(i>=gpuConfig.x)return;Binding v=b[i];result[i]=vec4((p[v.ids.x]*v.weights.x+p[v.ids.y]*v.weights.y+p[v.ids.z]*v.weights.z+p[v.ids.w]*v.weights.w).xyz,0);
+vec3 o=p[v.ids.w].xyz;mat3 basis=mat3(p[v.ids.x].xyz-o,p[v.ids.y].xyz-o,p[v.ids.z].xyz-o);
+float d=determinant(basis);vec3 n=mat3(cross(basis[1],basis[2]),cross(basis[2],basis[0]),cross(basis[0],basis[1]))*v.normal.xyz;
+n*=d<0.0?-1.0:1.0;frames[i*2u]=vec4(dot(n,n)>1e-30?normalize(n):vec3(0,1,0),0);
+vec3 t=basis*v.tangent.xyz;frames[i*2u+1u]=vec4(dot(t,t)>1e-30?normalize(t):vec3(0),v.tangent.w*(d<0.0?-1.0:1.0));}
+)GLSL");
+            }
+            {physx::PxScopedCudaLock lock(cuda_);check(reg_(&resource_,collisionBuffer_?collisionBuffer_:buffers_[0],2),"Cannot share soft-body OpenGL buffer with PhysX CUDA device.");}
             ++live_;mesh.setGpuPositions(buffers_[0],textures_);
         }catch(...){release();throw;}
     }
@@ -69,8 +92,11 @@ public:
             }
         }catch(...){first.unmap_(count,resources.data(),nullptr);throw;}
         check(first.unmap_(count,resources.data(),nullptr),"Cannot release soft-body graphics buffers.");
+        for(const auto& update:updates)if(update.buffer->embedding_)update.buffer->embed();
     }
 private:
+    GLuint collisionBuffer_=0,bindingBuffer_=0,frameBuffer_=0;std::size_t vertexCount_=0;std::unique_ptr<GpuCompute> embedding_;
+    void embed(){GpuCompute::State state;embedding_->use();embedding_->config({static_cast<unsigned>(vertexCount_),0,0,0});GpuCompute::bind(0,collisionBuffer_);GpuCompute::bind(1,bindingBuffer_);GpuCompute::bind(2,buffers_[0]);GpuCompute::bind(3,frameBuffer_);GpuCompute::dispatch(static_cast<unsigned>((vertexCount_+127)/128));GpuCompute::load<void(APIENTRY*)(GLbitfield)>("glMemoryBarrier")(0x2000|0x8|0x1|0x200);}
     inline static FrameTiming frameTiming_{0,0};
     inline static unsigned syncDepth_=0;
     struct UploadScope {
@@ -93,7 +119,7 @@ private:
     }
     void release()noexcept{
         if(resource_){physx::PxScopedCudaLock lock(cuda_);unregister_(resource_);resource_=nullptr;--live_;}
-        glDeleteTextures(3,textures_.data());gl::DeleteBuffers(3,buffers_);if(driver_)FreeLibrary(driver_);
+        embedding_.reset();gl::DeleteBuffers(1,&collisionBuffer_);gl::DeleteBuffers(1,&bindingBuffer_);gl::DeleteBuffers(1,&frameBuffer_);glDeleteTextures(3,textures_.data());gl::DeleteBuffers(3,buffers_);if(driver_)FreeLibrary(driver_);
     }
 };
 }

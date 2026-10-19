@@ -83,6 +83,15 @@ public:
         gl::BindVertexArray(vao_);gl::BindBuffer(gl::ArrayBuffer,buffer);gl::VertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,4*sizeof(float),nullptr);
         gl::BindVertexArray(vao);gl::BindBuffer(gl::ArrayBuffer,previous);
     }
+    // Imported soft surfaces supply authored normals/tangents transported by FEM.
+    void setGpuFrame(GLuint buffer){
+        gpuFrameBuffer_=buffer;if(!buffer)return;GLint vao=0,previous=0;
+        glGetIntegerv(gl::VertexArrayBinding,&vao);glGetIntegerv(gl::ArrayBufferBinding,&previous);
+        gl::BindVertexArray(vao_);gl::BindBuffer(gl::ArrayBuffer,buffer);
+        gl::VertexAttribPointer(1,3,GL_FLOAT,GL_FALSE,8*sizeof(float),nullptr);
+        gl::VertexAttribPointer(13,4,GL_FLOAT,GL_FALSE,8*sizeof(float),reinterpret_cast<void*>(4*sizeof(float)));
+        gl::BindVertexArray(vao);gl::BindBuffer(gl::ArrayBuffer,previous);
+    }
     // Render-only index view. The source owns all vertex/soft buffers and must
     // outlive this view; only its VAO and subset index buffer are allocated here.
     void setGpuIndexView(const Mesh& source,std::span<const std::uint32_t> indices){
@@ -98,7 +107,7 @@ public:
         gl::GenBuffers(1,&replacement.ebo_);gl::BindBuffer(gl::ElementArrayBuffer,replacement.ebo_);
         gl::BufferData(gl::ElementArrayBuffer,static_cast<std::ptrdiff_t>(indices.size_bytes()),indices.data(),gl::StaticDraw);
         gl::BindVertexArray(vao);gl::BindBuffer(gl::ArrayBuffer,buffer);
-        replacement.setGpuPositions(source.gpuPositionBuffer_,source.softTextures_);swap(replacement);
+        replacement.setGpuPositions(source.gpuPositionBuffer_,source.softTextures_);replacement.setGpuFrame(source.gpuFrameBuffer_);replacement.attributeSource_=&source;replacement.gpuRefresh_=[&source]{source.gpuPositions();};swap(replacement);
     }
     void setSharedGeometry(std::shared_ptr<const Mesh> source,glm::vec3 low,glm::vec3 high) {
         if(!source||source.get()==this)throw std::invalid_argument("Invalid shared mesh.");
@@ -132,8 +141,9 @@ public:
 
     // Topology/attributes stay fixed while PhysX updates only positions.
     std::uint64_t gpuTopologyRevision()const noexcept{return gpuTopologyRevision_;}
+    GLuint gpuFrame()const noexcept{return gpuFrameBuffer_;}
     GLuint gpuPositions()const{if(gpuRefresh_)gpuRefresh_();return gpuPositionBuffer_;}
-    std::span<const Vertex> topologyVertices()const noexcept{return vertices_;}
+    std::span<const Vertex> topologyVertices()const noexcept{return attributeSource_?attributeSource_->topologyVertices():std::span<const Vertex>(vertices_);}
     void setGeometryRefresh(std::function<void()> cpu,std::function<void()> gpu){cpuRefresh_=std::move(cpu);gpuRefresh_=std::move(gpu);}
     void refreshCpuGeometry()const{if(cpuRefresh_)cpuRefresh_();}
     void updateCpuVertices(std::span<const Vertex> vertices){
@@ -153,7 +163,7 @@ public:
         gl::ActiveTexture(gl::Texture0+29);GLint texture=0;glGetIntegerv(0x8C2C,&texture);glBindTexture(0x8C2A,jointTexture_);gl::TexBuffer(0x8C2A,0x8814,jointBuffer_);glBindTexture(0x8C2A,texture);gl::ActiveTexture(active);
     }
     void bindSkin(Shader& shader)const {
-        if(gpuRefresh_)gpuRefresh_();shader.setBool("terrainGpu",procedural());if(proceduralBind_)proceduralBind_(shader);shader.setBool("softGpu",gpuDeformed());
+        if(gpuRefresh_)gpuRefresh_();shader.setBool("terrainGpu",procedural());if(proceduralBind_)proceduralBind_(shader);shader.setBool("softGpu",gpuDeformed());shader.setBool("softAuthoredFrame",gpuFrameBuffer_!=0);
         if(gpuDeformed()){
             GLint active=0;glGetIntegerv(0x84E0,&active);
             const char* names[]={"softPositions","softRanges","softFaces"};
@@ -183,7 +193,7 @@ public:
         gl::BindVertexArray(previous);
     }
     [[nodiscard]] GLsizei indexCount() const noexcept { return indexCount_; }
-    std::span<const Vertex> vertices() const { refreshCpuGeometry();return vertices_; }
+    std::span<const Vertex> vertices() const { if(attributeSource_)return attributeSource_->vertices();refreshCpuGeometry();return vertices_; }
     std::span<const std::uint32_t> indices() const noexcept { return indices_; }
     glm::vec3 center()const noexcept{return center_;}
     std::pair<glm::vec3,glm::vec3> worldBounds(const glm::mat4& matrix)const {
@@ -296,7 +306,7 @@ private:
     friend class detail::InstancedRenderer;
     friend class detail::IndirectRenderer;
     friend class detail::DynamicBatchRenderer;
-    mutable std::unique_ptr<GpuMeshQuery> gpuQuery_;std::uint64_t gpuTopologyRevision_=0;GLuint gpuPositionBuffer_=0;std::array<GLuint,3> softTextures_{};
+    mutable std::unique_ptr<GpuMeshQuery> gpuQuery_;std::uint64_t gpuTopologyRevision_=0;GLuint gpuPositionBuffer_=0,gpuFrameBuffer_=0;const Mesh* attributeSource_=nullptr;std::array<GLuint,3> softTextures_{};
     std::shared_ptr<const Mesh> geometryOwner_;std::function<void(Shader&)> proceduralBind_;
     std::function<void()> cpuRefresh_,gpuRefresh_;
     std::shared_ptr<TerrainDrawData> terrainDraw_;
@@ -359,12 +369,12 @@ private:
         if (vbo_) gl::DeleteBuffers(1,&vbo_);
         if (vao_&&!geometryOwner_) gl::DeleteVertexArrays(1,&vao_);
         vao_=vbo_=ebo_=0; vertexCount_=indexCount_=0;geometryOwner_.reset();proceduralBind_={};
-        gpuQuery_.reset();vertices_.clear(); indices_.clear();boneBounds_.clear();skinBoundsValid_=false;cpuRefresh_={};gpuRefresh_={};gpuPositionBuffer_=0;softTextures_={};
+        gpuQuery_.reset();vertices_.clear(); indices_.clear();boneBounds_.clear();skinBoundsValid_=false;cpuRefresh_={};gpuRefresh_={};gpuPositionBuffer_=gpuFrameBuffer_=0;attributeSource_=nullptr;softTextures_={};
     }
     void swap(Mesh& other) noexcept {
         terrainDraw_.swap(other.terrainDraw_);
         geometryOwner_.swap(other.geometryOwner_);proceduralBind_.swap(other.proceduralBind_);
-        gpuQuery_.swap(other.gpuQuery_);std::swap(gpuTopologyRevision_,other.gpuTopologyRevision_);std::swap(gpuPositionBuffer_,other.gpuPositionBuffer_);softTextures_.swap(other.softTextures_);cpuRefresh_.swap(other.cpuRefresh_);gpuRefresh_.swap(other.gpuRefresh_);
+        std::swap(gpuFrameBuffer_,other.gpuFrameBuffer_);std::swap(attributeSource_,other.attributeSource_);gpuQuery_.swap(other.gpuQuery_);std::swap(gpuTopologyRevision_,other.gpuTopologyRevision_);std::swap(gpuPositionBuffer_,other.gpuPositionBuffer_);softTextures_.swap(other.softTextures_);cpuRefresh_.swap(other.cpuRefresh_);gpuRefresh_.swap(other.gpuRefresh_);
         std::swap(vao_,other.vao_); std::swap(vbo_,other.vbo_); std::swap(ebo_,other.ebo_);std::swap(center_,other.center_);std::swap(halfSize_,other.halfSize_);std::swap(geometryRevision_,other.geometryRevision_);std::swap(extent_,other.extent_);
         std::swap(vertexCount_,other.vertexCount_); std::swap(indexCount_,other.indexCount_);
         boneBounds_.swap(other.boneBounds_);std::swap(skinCenter_,other.skinCenter_);std::swap(skinHalf_,other.skinHalf_);std::swap(skinBoundsValid_,other.skinBoundsValid_);vertices_.swap(other.vertices_); indices_.swap(other.indices_);palette_.swap(other.palette_);std::swap(poseRevision_,other.poseRevision_);std::swap(jointBuffer_,other.jointBuffer_);std::swap(jointTexture_,other.jointTexture_);

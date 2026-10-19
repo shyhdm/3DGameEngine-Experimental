@@ -3,6 +3,7 @@
 #include "Physics/RigidBody/ConvexDecomposition.h"
 #include "Physics/PhysicsWorld/WakeOverlaps.h"
 #include <glm/glm.hpp>
+#include <functional>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 
@@ -88,12 +89,16 @@ private:
         state_->scene->addActor(*actor_);
     }
 public:
+    // Assembly attachments must release native references before actor replacement.
+    std::function<void(int)> actorChange; // 0: before removal, 1: available, 2: destruction
+    ~RigidBody(){if(actorChange)actorChange(2);}
     RigidBody(const RigidBody&)=delete;
     RigidBody& operator=(const RigidBody&)=delete;
     RigidBody(RigidBody&&)=default;
     // Keep the old world's lifetime until its actor has been released.
-    RigidBody& operator=(RigidBody&& other) noexcept {
+    RigidBody& operator=(RigidBody&& other) {
         if(this!=&other) {
+            if(actorChange)actorChange(0);
             actor_.reset();
             state_=std::move(other.state_); size_=other.size_;
             sourceDesc_=std::move(other.sourceDesc_);dynamicMemory_=other.dynamicMemory_;poseRevision_=other.poseRevision_;
@@ -102,6 +107,7 @@ public:
             collisionJob_=std::move(other.collisionJob_);requestedCollision_=other.requestedCollision_;collisionError_=std::move(other.collisionError_);
             editorMoving_=other.editorMoving_; savedFlags_=other.savedFlags_;
             savedVelocity_=other.savedVelocity_; savedAngularVelocity_=other.savedAngularVelocity_;
+            if(actorChange)actorChange(1);
         }
         return *this;
     }
@@ -218,11 +224,12 @@ public:
         auto desc=prepared->sourceDesc_;
         replaceGeometry(std::move(desc),std::move(prepared));collisionJob_={};
     }
-    void ClearCollisionFamily() {
-        sourceDesc_.collisionFamily=0;sourceDesc_.excludeFamilyContacts=false;
+    void ClearCollisionFamily() {SetCollisionFamily(0);}
+    void SetCollisionFamily(std::uint64_t family) {
+        sourceDesc_.collisionFamily=family;sourceDesc_.excludeFamilyContacts=family!=0;
         for(physx::PxU32 i=0;i<actor_->getNbShapes();++i) {
             physx::PxShape* shape=nullptr;actor_->getShapes(&shape,1,i);
-            shape->setSimulationFilterData(physx::PxFilterData(0,0,0,sourceDesc_.terrain?HeightFieldCollision::filterTag:0));
+            shape->setSimulationFilterData(physx::PxFilterData(static_cast<physx::PxU32>(family),static_cast<physx::PxU32>(family>>32),family?1u:0u,sourceDesc_.terrain?HeightFieldCollision::filterTag:0));
         }
         if(actor_->getScene())actor_->getScene()->resetFiltering(*actor_);
     }
@@ -376,10 +383,12 @@ public:
         return overlaps;
     }
     void SetSceneEnabled(bool enabled) {
+        if(!enabled&&actorChange)actorChange(0);
         if(enabled) {
             if(!actor_->getScene() && !state_->scene->addActor(*actor_))
                 throw std::runtime_error("Cannot add rigid body to scene.");
         } else if(auto* scene=actor_->getScene()) scene->removeActor(*actor_);
+        if(enabled&&actorChange)actorChange(1);
     }
     void SetEditorPosition(glm::vec3 position) {
         if(!Finite(position)) return;

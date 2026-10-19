@@ -192,6 +192,7 @@ void main() {vec3 local=GetPosition();vec4 world=GetObjectModel()*SkinMatrix()*v
 #else
 layout(location = 1) in vec3 normal;
 uniform bool softGpu;
+uniform bool softAuthoredFrame;
 uniform samplerBuffer softPositions;
 uniform usamplerBuffer softRanges;
 uniform usamplerBuffer softFaces;
@@ -199,7 +200,7 @@ uniform usamplerBuffer softFaces;
 vec3 GetNormal()
 {
     if(terrainGpu)return TerrainNormal();
-    if(!softGpu) return normal;
+    if(!softGpu||softAuthoredFrame) return normal;
     uvec2 range=texelFetch(softRanges,gl_VertexID).rg;
     vec3 sum=vec3(0.0);
     for(uint j=0u;j<range.y;++j)

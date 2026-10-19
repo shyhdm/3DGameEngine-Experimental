@@ -199,6 +199,7 @@ public:
         if(!world_)return;
         const auto* root=scene_.findObject(rootId_);
         if(!active()){synchronized_=false;for(const auto& tile:tiles_)if(auto* object=scene_.findObject(tile.id))object->setSceneEnabled(false);return;}
+        synchronizePhysicsMaterial();
         const auto& rootMesh=*root->meshRenderer;
         if(synchronized_&&synchronizedRevision_==scene_.objectRevision()&&root->matrix()==rootMatrix_&&rootMesh.terrainDefinition==definition_&&rootMesh.terrainDimensions==synchronizedDimensions_&&rootMesh.material==synchronizedMaterial_&&rootMesh.color==synchronizedColor_&&rootMesh.surface==synchronizedSurface_&&rootMesh.terrainLodEnabled==synchronizedLod_&&rootMesh.terrainLodStrength==synchronizedStrength_){
             bool unchanged=true;
@@ -273,6 +274,7 @@ public:
         return s;
     }
     void update() {
+        if(active())synchronizePhysicsMaterial();
         if(resizeDeferred_)return;
         if(!active()){synchronize();return;}
         if(auto* root=scene_.findObject(rootId_);root&&root->meshRenderer->terrainDefinition!=definition_)synchronize();
@@ -319,6 +321,17 @@ public:
         std::ifstream file(path);return decode(nlohmann::json::parse(file));
     }
 private:
+    // The root owns the editable physics material; internal collision tiles
+    // inherit it, including newly created tiles and actors restored by undo.
+    void synchronizePhysicsMaterial() {
+        const auto* root=scene_.findObject(rootId_);if(!root||!root->body)return;
+        const auto p=root->body->GetProperties();const glm::vec3 material(p.staticFriction,p.dynamicFriction,p.restitution);
+        if(physicsMaterialValid_&&physicsMaterial_==material&&physicsMaterialRevision_==scene_.objectRevision())return;
+        for(const auto& tile:tiles_)if(auto* object=scene_.findObject(tile.id);object&&object->body)
+            object->body->SetMaterial(material.x,material.y,material.z);
+        physicsMaterial_=material;physicsMaterialRevision_=scene_.objectRevision();physicsMaterialValid_=true;
+    }
+    glm::vec3 physicsMaterial_{0};std::uint64_t physicsMaterialRevision_=0;bool physicsMaterialValid_=false;
     bool resizeDeferred_=false;
     std::set<Object::Id> resizeDirty_;
     void setResizeTerrain(Object& object,std::shared_ptr<const TerrainData> data,std::span<const physx::PxHeightFieldSample> prepared={}) {

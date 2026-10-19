@@ -111,6 +111,108 @@ public:
         for(const auto& object:objects_)if(object->parentId()==id||(object->id()!=id&&object->meshRenderer&&object->meshRenderer->terrainOwner==id)){result.push_back(object.get());auto nested=descendants(object->id());result.insert(result.end(),nested.begin(),nested.end());}
         return result;
     }
+    // Prepare every actor before removing any rigid body. A failure leaves the
+    // source assembly intact; temporary actors/resources are destroyed normally.
+    virtual std::vector<Object::Id> convertToSoft(Object& source,unsigned resolution=4) {
+        if(resolution<4||resolution>12)throw std::invalid_argument("Soft precision must be 4..12.");
+        auto* world=editorPhysicsWorld();
+        if(!world||!world->UsesGpu())throw std::runtime_error("Switch physics to GPU before converting imported models.");
+        if(findObject(source.id())!=&source||!source.body||!source.meshRenderer||!source.meshRenderer->importedModel)
+            throw std::invalid_argument("Select the imported rigid model root to convert.");
+        const auto& renderer=*source.meshRenderer;const auto model=renderer.importedModel;
+        if(model->animation)throw std::runtime_error("Animated/skinned models cannot be converted yet.");
+        if(source.assembly)source.assembly->sync();
+        struct PreparedNode {std::string name;std::unique_ptr<MeshRenderer> meshRenderer;std::shared_ptr<SoftBody> softBody;std::shared_ptr<const SoftBody::Snapshot> softRestState;std::optional<RigidBody::Properties> rigidParameters;};
+        std::vector<std::unique_ptr<PreparedNode>> prepared;
+        const auto count=source.assembly?source.assembly->parts().size():std::size_t(1);
+        for(std::size_t n=0;n<count;++n) {
+            const auto* part=source.assembly?&source.assembly->parts()[n]:nullptr;
+            const auto node=part?part->node:std::size_t(-1);
+            const auto properties=part?part->body->GetProperties():source.body->GetProperties();
+            const auto matrix=part?part->meshTransform:glm::mat4(1);
+            auto data=std::make_shared<ModelData>();std::vector<MaterialSlot> materials;
+            const auto append=[&](const ImportedPart& original,const glm::mat4& transform,const MaterialSlot& material){
+                auto mesh=std::make_shared<ModelData>(*original.mesh);mesh->parts.clear();mesh->nodes.clear();mesh->animation.reset();
+                const auto normal=glm::transpose(glm::inverse(glm::mat3(transform)));
+                for(auto& v:mesh->vertices){v.position=glm::vec3(transform*glm::vec4(v.position,1));v.normal=glm::normalize(normal*v.normal);if(glm::length(glm::vec3(v.tangent))>0)v.tangent=glm::vec4(glm::normalize(glm::mat3(transform)*glm::vec3(v.tangent)),v.tangent.w);}
+                if(glm::determinant(glm::mat3(transform))<0)for(std::size_t i=0;i<mesh->indices.size();i+=3)std::swap(mesh->indices[i+1],mesh->indices[i+2]);
+                const auto base=static_cast<std::uint32_t>(data->vertices.size());data->vertices.insert(data->vertices.end(),mesh->vertices.begin(),mesh->vertices.end());for(auto i:mesh->indices)data->indices.push_back(i+base);
+                auto copy=original;copy.mesh=mesh;copy.transform=glm::mat4(1);copy.node=0;copy.skin=-1;data->parts.push_back(std::move(copy));materials.push_back(material);
+            };
+            for(std::size_t i=0;i<model->parts.size();++i){const auto& p=model->parts[i];if(part&&p.node!=node)continue;
+                append(p,part?matrix:matrix*p.transform,i<renderer.materialSlots.size()?renderer.materialSlots[i]:MaterialSlot{p.material,p.color,renderer.surface});}
+            if(model->parts.empty()){ImportedPart p;p.mesh=model;append(p,matrix,{renderer.material,renderer.color,renderer.surface});}
+            if(data->vertices.empty())continue;
+            const auto label=part?part->name:source.name;
+            try {
+                auto object=std::make_unique<PreparedNode>();object->name=label;
+                object->meshRenderer=std::make_unique<MeshRenderer>(renderer);auto& target=*object->meshRenderer;target.importedModel=data;target.materialSlots=std::move(materials);target.animationPose.reset();target.model=ModelType::Imported;target.modelLabel=label;
+                object->rigidParameters=properties;
+                object->softBody=std::make_shared<SoftBody>(*world,ModelType::Imported,properties.position,properties.velocity,1.f,properties.isStatic?0.f:properties.mass,resolution,data);
+                object->softBody->SetTransform(properties.position,properties.rotationDegrees,properties.scale);
+                if(properties.mass>0)object->softBody->SetMass(properties.mass);
+                object->softBody->SetMaterial(10.f,.35f);
+                object->softBody->SetStatic(properties.isStatic);
+                object->softBody->SetLinearDamping(properties.linearDamping);object->softBody->SetDynamicFriction(properties.dynamicFriction);
+
+                object->softRestState=std::make_shared<SoftBody::Snapshot>(object->softBody->capture());
+                prepared.push_back(std::move(object));
+            }catch(const std::exception& e){throw std::runtime_error("Convert "+label+": "+e.what());}
+        }
+        if(prepared.empty())throw std::runtime_error("Imported model contains no convertible meshes.");
+        std::vector<SoftBody*> bodies;std::vector<std::pair<std::size_t,std::size_t>> authored;
+        for(const auto& object:prepared)bodies.push_back(object->softBody.get());
+        if(source.assembly)for(const auto& part:source.assembly->parts())if(!part.fixedParent.empty()) {
+            auto child=prepared.size(),parent=prepared.size();
+            for(std::size_t i=0;i<prepared.size();++i){if(prepared[i]->name==part.name)child=i;if(prepared[i]->name==part.fixedParent)parent=i;}
+            if(child<prepared.size()&&parent<prepared.size())authored.emplace_back(child,parent);
+        }
+        std::vector<SoftBody::AssemblyHinge> hinges;
+        if(source.assembly)for(const auto& part:source.assembly->parts())if(part.hinge){
+            const auto child=std::find_if(prepared.begin(),prepared.end(),[&](const auto& object){return object->name==part.name;});
+            if(child==prepared.end())throw std::runtime_error("Missing soft hinge child.");
+            hinges.push_back({static_cast<std::size_t>(child-prepared.begin()),source.body->GetActor()->getGlobalPose()*(part.joint?part.joint->parentFrame():HingeJoint::frame(part.hinge->parent)),part.body->GetActor()->getGlobalPose()*(part.joint?part.joint->childFrame():HingeJoint::frame(part.hinge->child)),part.joint?part.joint->lowerDegrees():part.hinge->lowerDegrees,part.joint?part.joint->upperDegrees():part.hinge->upperDegrees});
+        }
+        std::shared_ptr<SoftBody> anchor;
+        if(source.assembly){
+            // Apply whole-object forces through the main support, not the
+            // first imported node (which may be foliage or a hinged part).
+            std::vector<bool> movable(prepared.size(),false);
+            for(const auto& hinge:hinges)movable[hinge.child]=true;
+            bool changed=true;
+            while(changed){changed=false;for(auto [a,b]:authored)if(movable[a]!=movable[b]){movable[a]=movable[b]=true;changed=true;}}
+            std::size_t support=prepared.size();
+            for(std::size_t i=0;i<prepared.size();++i){
+                if(movable[i])continue;
+                if(support==prepared.size()||prepared[i]->softBody->GetMass()>prepared[support]->softBody->GetMass())support=i;
+            }
+            if(support==prepared.size())throw std::runtime_error("Soft assembly has no supporting mesh.");
+            const auto& main=*prepared[support];
+            anchor=std::make_shared<SoftBody>(*world,ModelType::Imported,main.softBody->GetPosition(),glm::vec3(0),1.f,1.f,resolution,main.meshRenderer->importedModel);
+            anchor->SetTransform(main.softBody->GetPosition(),main.softBody->GetRotation(),main.softBody->GetScaleXYZ());
+            bodies.insert(bodies.begin(),anchor.get());for(auto& pair:authored){++pair.first;++pair.second;}authored.push_back({0,support+1});for(auto& hinge:hinges)++hinge.child;
+        }
+        SoftBody::ConnectAssembly(bodies,authored,hinges,anchor?std::optional<std::size_t>(0):std::nullopt);
+        if(!source.assembly) {
+            selectObject(nullptr);source.rigidParameters=source.body->GetProperties();source.body.reset();source.meshRenderer=std::move(prepared.front()->meshRenderer);
+            source.softRestState=prepared.front()->softRestState;source.softBody=std::move(prepared.front()->softBody);selectHierarchyObjects({source.id()});return {source.id()};
+        }
+        if(prepared.size()!=source.assembly->parts().size())throw std::runtime_error("Assembly contains an empty mesh node.");
+        selectObject(nullptr);
+        auto& parts=source.assembly->parts();
+        for(std::size_t i=0;i<parts.size();++i){auto& part=parts[i];part.joint.reset();part.fixed.reset();part.softCache=prepared[i]->softBody;part.softRest=prepared[i]->softRestState;part.soft=true;part.body->SetSceneEnabled(false);}
+        source.assembly->setSoftAnchor(std::move(anchor));
+        selectHierarchyObjects({source.id()});return {source.id()};
+    }
+
+    // -1 means mixed, -2 means no physical descendants.
+    int physicsStaticState(const Object& source,std::size_t node=static_cast<std::size_t>(-1)) const;
+    void setPhysicsStatic(Object& source,bool value,std::size_t node=static_cast<std::size_t>(-1));
+    int physicalType(const Object& source,std::size_t node=static_cast<std::size_t>(-1)) const;
+    virtual void setPhysicsType(Object& source,bool soft,std::size_t node=static_cast<std::size_t>(-1));
+    void makeRigid(Object& object,std::unique_ptr<RigidBody> preserved={});
+    void makeSoft(Object& object);
+
     Object& createObject(std::string name) { return addObject(std::make_unique<Object>(std::move(name))); }
     Object& createPointLight(std::string name="PointLight",glm::vec3 position={0,2,0}) {
         auto value=std::make_unique<Object>(std::move(name));value->pointLight=std::make_unique<PointLight>();
@@ -332,3 +434,5 @@ private:
     bool wireframe_=false,paused_=false;
 };
 } // namespace engine
+
+#include "Scene/ObjectPhysics.inl"

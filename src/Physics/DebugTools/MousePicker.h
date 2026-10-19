@@ -44,16 +44,16 @@ public:
         // 包括静态地面，使被地面挡住的物体不能穿透选中。
         if (!world.GetScene().raycast(PxVec3(origin.x, origin.y, origin.z), ray, 100.0f, hit) || !hit.hasBlock) return false;
         auto* body = target?target(hit.block):hit.block.actor->is<PxRigidDynamic>();
+        return BeginAt(world,body,{hit.block.position.x,hit.block.position.y,hit.block.position.z},hit.block.distance);
+    }
+    bool BeginAt(PhysicsWorld& world,physx::PxRigidDynamic* body,glm::vec3 point,float hitDistance) {
+        using namespace physx;Clear();
         if (!body || body->getRigidBodyFlags().isSet(PxRigidBodyFlag::eKINEMATIC)) return false;
-        PxTransform pose = body->getGlobalPose();
-        joint = PxD6JointCreate(world.GetPhysics(), nullptr, PxTransform(hit.block.position), body, PxTransform(pose.transformInv(hit.block.position)));
-        if (!joint) throw std::runtime_error("Cannot create mouse drag joint.");
-        for (int axis = 0; axis < 6; ++axis) joint->setMotion(static_cast<PxD6Axis::Enum>(axis), PxD6Motion::eFREE);
-        selected = body;
-        ApplyDrive();
-        distance = hit.block.distance;
-        body->wakeUp();
-        return true;
+        const PxVec3 hit(point.x,point.y,point.z);const auto pose=body->getGlobalPose();
+        joint=PxD6JointCreate(world.GetPhysics(),nullptr,PxTransform(hit),body,PxTransform(pose.transformInv(hit)));
+        if(!joint)throw std::runtime_error("Cannot create mouse drag joint.");
+        for(int axis=0;axis<6;++axis)joint->setMotion(static_cast<PxD6Axis::Enum>(axis),PxD6Motion::eFREE);
+        selected=body;ApplyDrive();distance=hitDistance;body->wakeUp();return true;
     }
 
     void Move(glm::vec3 origin, glm::vec3 direction)

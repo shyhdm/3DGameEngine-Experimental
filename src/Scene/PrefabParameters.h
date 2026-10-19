@@ -3,7 +3,7 @@
 #include "Physics/RigidBody/RigidBody.h"
 namespace engine {
 struct PrefabPhysics {
-    bool isStatic=false;
+    bool isStatic=false,soft=false;
     CollisionSettings collision;
     float density=PhysicsDefaults::density,mass=0,staticFriction=PhysicsDefaults::staticFriction,dynamicFriction=PhysicsDefaults::dynamicFriction,restitution=PhysicsDefaults::restitution;
     float linearDamping=PhysicsDefaults::linearDamping,angularDamping=PhysicsDefaults::angularDamping;

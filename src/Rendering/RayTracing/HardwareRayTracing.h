@@ -53,7 +53,7 @@ class HardwareRayTracing {
 public:
     struct DeviceLostError : std::runtime_error {using std::runtime_error::runtime_error;};
     struct SkinEntry {int root;uint64_t revision,pose;std::span<const Vertex> vertices;std::span<const uint32_t> indices,order;std::span<const glm::mat4> palette;};
-    struct SoftEntry {int root;uint64_t topology,pose;GLuint positions;uint32_t vertexCount;std::span<const uint32_t> indices,order;};
+    struct SoftEntry {int root;uint64_t topology,pose;GLuint positions;uint32_t vertexCount;GLuint frames;std::span<const uint32_t> indices,order;};
     struct Parameters {
         glm::mat4 inverseVP, viewProjection, previousVP, previousInverseVP;
         glm::vec4 eye, sun, previousEye;
@@ -186,19 +186,20 @@ public:
                 for(std::size_t i=0;i<entry.indices.size();i+=3){glm::uvec3 face(entry.indices[i],entry.indices[i+1],entry.indices[i+2]);for(int c=0;c<3;++c)adjacency[face[c]].push_back(face);}
                 std::vector<glm::vec4> data(std::size_t(count)*12);std::vector<glm::uvec2> ranges(entry.vertexCount);
                 for(uint32_t v=0;v<entry.vertexCount;++v){ranges[v]={uint32_t(data.size()),uint32_t(adjacency[v].size())};for(const auto& face:adjacency[v])data.emplace_back(glm::vec3(face),0);}
-                for(uint32_t t=0;t<count;++t)for(uint32_t c=0;c<3;++c){const auto v=entry.indices[entry.order[t]*3+c];data[(t*3+c)*4]=glm::vec4(float(v),glm::vec2(ranges[v]),0);}
+                for(uint32_t t=0;t<count;++t)for(uint32_t c=0;c<3;++c){const auto v=entry.indices[entry.order[t]*3+c];data[(t*3+c)*4]=glm::vec4(float(v),glm::vec2(ranges[v]),entry.frames?float(entry.vertexCount):0.f);}
                 mesh.bindBytes=data.size()*sizeof(glm::vec4);
                 if(mesh.bindBytes>storageLimit_)throw std::runtime_error("Soft ray topology exceeds Vulkan storage limits");
                 Release(mesh.skinBind);Release(mesh.skinStaging);
                 mesh.skinBind=Allocate(mesh.bindBytes,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT);
                 mesh.skinStaging=Allocate(mesh.bindBytes,VK_BUFFER_USAGE_TRANSFER_SRC_BIT,true,true);
                 std::memcpy(mesh.skinStaging.mapped,data.data(),std::size_t(mesh.bindBytes));mesh.bindPending=true;
-                ReleaseSoftPositions(mesh);Release(mesh.skinBones);CreateSoftPositions(mesh,VkDeviceSize(entry.vertexCount)*sizeof(glm::vec4));
+                ReleaseSoftPositions(mesh);Release(mesh.skinBones);CreateSoftPositions(mesh,VkDeviceSize(entry.vertexCount)*sizeof(glm::vec4)*(entry.frames?3:1));
                 if(mesh.vertices.mapped){Release(mesh.vertices);mesh.vertices=Allocate(std::size_t(count)*3*sizeof(glm::vec4),VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR|VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT|VK_BUFFER_USAGE_TRANSFER_SRC_BIT);}
                 mesh.skinTriangles=count;mesh.skinRevision=entry.topology;mesh.skinPose=UINT64_MAX;
             }
             if(bindChanged||mesh.skinPose!=entry.pose){
-                gl::BindBuffer(0x8F36,entry.positions);gl::BindBuffer(0x8F37,mesh.softBuffer);copy(0x8F36,0x8F37,0,0,std::ptrdiff_t(mesh.skinBones.size));
+                gl::BindBuffer(0x8F36,entry.positions);gl::BindBuffer(0x8F37,mesh.softBuffer);const auto positionBytes=std::ptrdiff_t(entry.vertexCount)*sizeof(glm::vec4);copy(0x8F36,0x8F37,0,0,positionBytes);
+                if(entry.frames){gl::BindBuffer(0x8F36,entry.frames);copy(0x8F36,0x8F37,0,positionBytes,positionBytes*2);}
                 CheckGlInterop("soft-body GPU position copy");mesh.skinPose=entry.pose;skinUpdates_.push_back({entry.root,0});topGeometryChanged_=true;
             }
             if(!mesh.skinSet){VkDescriptorSetAllocateInfo allocate{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};allocate.descriptorPool=skinPool_;allocate.descriptorSetCount=1;allocate.pSetLayouts=&skinDescriptors_;Check(vkAllocateDescriptorSets(device_,&allocate,&mesh.skinSet),"allocate soft descriptor");}

@@ -1,5 +1,6 @@
 #pragma once
 #include "Physics/RigidBody/RigidBody.h"
+#include "Physics/SoftBody/SoftBody.h"
 #include "Rendering/Models/ModelImporter.h"
 #include "Physics/Joints/HingeJoint.h"
 #include <optional>
@@ -12,6 +13,10 @@ class PrefabAssembly final {
     friend class EditorState;
 public:
     struct Part {
+        std::shared_ptr<SoftBody> softCache;
+        std::shared_ptr<const SoftBody::Snapshot> softRest;
+        bool soft=false;
+        bool isStatic()const{return soft?softCache->IsStatic():body->GetProperties().isStatic;}
         std::size_t node=0;
         std::string name,fixedParent;
         glm::mat4 meshTransform{1};
@@ -23,6 +28,39 @@ public:
         glm::quat restRotation{1,0,0,0};
         std::optional<HingeJointDesc> restHinge;
     };
+    ~PrefabAssembly(){for(auto& p:parts_)if(p.softCache){p.softCache->SetRigidReplacement(nullptr);p.softCache->SetSceneEnabled(false);}if(softAnchor_)softAnchor_->SetRigidReplacement(nullptr);}
+    bool hasSoft()const{for(const auto& p:parts_)if(p.soft)return true;return false;}
+    bool hasSoftCache()const{return bool(softAnchor_);}
+    void setSoftAnchor(std::shared_ptr<SoftBody> anchor){softAnchor_=std::move(anchor);softAnchor_->SetRigidReplacement(&root_);softAnchor_->SetSceneEnabled(false);root_.SetSceneEnabled(true);}
+    template<class Visitor> void forEachSoftBody(Visitor&& visitor)const{for(const auto& p:parts_)if(p.soft&&p.softCache)visitor(*p.softCache);}
+    void setPartSoft(std::size_t index,bool value,bool preserveRigid=false) {
+        auto& p=parts_.at(index);if(p.soft==value)return;
+        if(!p.softCache)throw std::logic_error("Soft node cache is not initialized.");
+        auto& soft=*p.softCache;
+        if(value){
+            const auto pose=p.body->GetProperties();soft.SetRigidReplacement(nullptr);
+            soft.SetTransform(pose.position,pose.rotationDegrees,pose.scale);soft.SetStatic(pose.isStatic);
+            if(pose.mass>0)soft.SetMass(pose.mass);soft.SetDynamicFriction(pose.dynamicFriction);soft.SetLinearDamping(pose.linearDamping);
+            p.body->SetSceneEnabled(false);soft.SetSceneEnabled(true);
+        }else{
+            if(!preserveRigid){
+            soft.RefreshRigidPose();const auto position=soft.GetPosition(),rotation=soft.GetRotation(),scale=soft.GetScaleXYZ();const bool fixed=soft.IsStatic();
+            if(p.softRest){auto state=soft.capture();const auto& rest=*p.softRest;state.simulation=rest.simulation;state.velocity=rest.velocity;state.collision=rest.collision;state.rest=rest.rest;state.rotation=rest.rotation;state.scale=rest.scale;state.centerAnchors=rest.centerAnchors;soft.restore(state);soft.SetTransform(position,rotation,scale);soft.SetStatic(fixed);}
+            p.body->SetStatic(fixed);p.body->SetScale(scale);p.body->SetPose(position,rotation);
+            auto properties=p.body->GetProperties();properties.mass=soft.GetMass();properties.linearDamping=soft.GetActor().getLinearDamping();
+            properties.dynamicFriction=soft.GetPhysicalMaterial().getDynamicFriction();p.body->RememberDynamicProperties(properties);
+            p.body->SetMaterial(properties.staticFriction,properties.dynamicFriction,properties.restitution);
+            if(!fixed){p.body->SetMass(properties.mass);p.body->SetDamping(properties.linearDamping,properties.angularDamping);}
+            }
+            soft.SetRigidReplacement(p.body.get());soft.SetSceneEnabled(false);p.body->SetSceneEnabled(true);
+        }
+        p.soft=value;
+    }
+    void rebindSoftCaches(){
+        if(!softAnchor_)return;softAnchor_->SetSceneEnabled(false);softAnchor_->SetRigidReplacement(&root_,true);
+        for(auto& p:parts_)if(p.softCache){p.softCache->SetSceneEnabled(p.soft);p.softCache->SetRigidReplacement(p.soft?nullptr:p.body.get(),true);p.body->SetSceneEnabled(!p.soft);}
+        root_.SetSceneEnabled(true);balanceActiveAnchor();
+    }
     // Resource conventions are interpreted here, never in the model loader or physics primitives.
     static std::optional<HingeJointDesc> hingeDescription(const ImportedNode& node,glm::vec3 scale) {
         const auto& extras=node.extras;
@@ -103,6 +141,7 @@ public:
         if((now.p-previous_.p).magnitudeSquared()<1e-14f&&std::abs(now.q.dot(previous_.q))>1.f-1e-7f)return;
         const auto delta=now*previous_.getInverse();
         for(auto& part:parts_) {
+            if(part.soft){const auto matrix=glm::translate(glm::mat4(1),glm::vec3(delta.p.x,delta.p.y,delta.p.z))*glm::mat4_cast(glm::quat(delta.q.w,delta.q.x,delta.q.y,delta.q.z));const auto position=glm::vec3(matrix*glm::vec4(part.softCache->GetPosition(),1));const auto rotation=glm::degrees(glm::eulerAngles(glm::quat(delta.q.w,delta.q.x,delta.q.y,delta.q.z)*glm::quat(glm::radians(part.softCache->GetRotation()))));part.softCache->SetTransform(position,rotation,part.softCache->GetScaleXYZ());continue;}
             auto* actor=const_cast<physx::PxRigidActor*>(part.body->GetActor());actor->setGlobalPose(delta*actor->getGlobalPose());
             if(auto* body=actor->is<physx::PxRigidDynamic>()){body->setLinearVelocity({0,0,0});body->setAngularVelocity({0,0,0});}
         }
@@ -111,7 +150,13 @@ public:
     void setScale(glm::vec3 value) {
         const auto old=root_.GetProperties().scale;const auto ratio=value/old;
         for(int axis=0;axis<3;++axis)if(!std::isfinite(ratio[axis])||ratio[axis]<=0)throw std::invalid_argument("Invalid assembly scale.");
-        if(value==old)return;sync();const auto pivot=root_.GetPosition();
+        if(value==old)return;
+        if(softAnchor_){sync();const auto origin=root_.GetPosition();const auto q=glm::quat(glm::radians(root_.GetProperties().rotationDegrees));
+            for(auto& p:parts_){const auto info=p.body->GetProperties();const auto position=p.soft?p.softCache->GetPosition():info.position;const auto rotation=p.soft?p.softCache->GetRotation():info.rotationDegrees;const auto scale=p.soft?p.softCache->GetScaleXYZ():info.scale;const auto target=origin+q*(ratio*(glm::inverse(q)*(position-origin)));
+                if(p.soft)p.softCache->SetTransform(target,rotation,scale*ratio);else{p.body->SetScale(scale*ratio);p.body->SetPose(target,rotation);}}
+            root_.SetScale(value);return;
+        }
+        sync();const auto pivot=root_.GetPosition();
         const auto rootPose=root_.GetActor()->getGlobalPose();
         const auto rootRotation=glm::mat3_cast(glm::quat{rootPose.q.w,rootPose.q.x,rootPose.q.y,rootPose.q.z});
         const auto worldTransform=rootRotation*glm::mat3(glm::scale(glm::mat4(1),ratio))*glm::transpose(rootRotation);
@@ -218,7 +263,7 @@ public:
     // Lock fixed joints at the newly edited pose instead of snapping back.
     void finishPartEdit(std::size_t index) {
         if(index>=parts_.size())return;
-        auto& part=parts_[index];const auto rootPose=root_.GetActor()->getGlobalPose(),pose=part.body->GetActor()->getGlobalPose();
+        auto& part=parts_[index];if(part.soft)return;const auto rootPose=root_.GetActor()->getGlobalPose(),pose=part.body->GetActor()->getGlobalPose();
         const glm::quat rootQ{rootPose.q.w,rootPose.q.x,rootPose.q.y,rootPose.q.z},q{pose.q.w,pose.q.x,pose.q.y,pose.q.z};
         part.restTransform=glm::inverse(root_.GetMatrix())*part.body->GetMatrix()*part.meshTransform;
         part.restRotation=glm::normalize(glm::conjugate(rootQ)*q);
@@ -238,7 +283,7 @@ public:
         if(node>=parts_.size())throw std::out_of_range("Unknown assembly node.");
         changeStatic(value,node);
     }
-    void setEnabled(bool enabled) {sync();for(auto& part:parts_)part.body->SetSceneEnabled(enabled);}
+    void setEnabled(bool enabled) {sync();for(auto& part:parts_){part.body->SetSceneEnabled(enabled&&!part.soft);if(part.soft)part.softCache->SetSceneEnabled(enabled);}}
     glm::mat4 matrix(std::size_t node,const glm::mat4& fallback) const {
         for(const auto& part:parts_)if(part.node==node)return part.body->GetMatrix()*part.meshTransform;return fallback;
     }
@@ -265,6 +310,7 @@ private:
         return *result;
     }
     void rebuildJoints() {
+        if(softAnchor_){rebindSoftCaches();return;}
         std::vector<RigidBody*> bodies;for(auto& p:parts_)bodies.push_back(p.body.get());balanceAnchor(root_,bodies);
         for(auto& part:parts_) {
             part.joint.reset();part.fixed.reset();
@@ -293,8 +339,33 @@ private:
         anchor->setMass(std::max(mass,1.f));
         anchor->setMassSpaceInertiaTensor({std::max(inertia.x,1.f),std::max(inertia.y,1.f),std::max(inertia.z,1.f)});
     }
+    // The shape-free root is also the whole-object mouse-drag endpoint. Match
+    // its mass/inertia to ACTIVE parts after static/type changes; dormant rigid
+    // actors cannot describe the mass of an all-soft assembly.
+    void balanceActiveAnchor() {
+        auto* anchor=const_cast<physx::PxRigidActor*>(root_.GetActor())->is<physx::PxRigidDynamic>();if(!anchor)return;
+        float mass=0;physx::PxVec3 inertia(0);const auto inverse=anchor->getGlobalPose().getInverse();
+        for(const auto& part:parts_){
+            float m=0,diagonal=0;glm::vec3 position;
+            if(part.soft){
+                const auto& soft=*part.softCache;if(soft.IsStatic())continue;
+                m=soft.GetMass();const auto [low,high]=soft.GetBounds();position=(low+high)*.5f;
+                const auto size=high-low;const auto squared=size*size;
+                diagonal=m*std::max({squared.x+squared.y,squared.y+squared.z,squared.z+squared.x})/12.f;
+            }else{
+                const auto* body=part.body->GetActor()->is<physx::PxRigidDynamic>();if(!body)continue;
+                m=body->getMass();const auto p=body->getGlobalPose().p;position={p.x,p.y,p.z};
+                const auto tensor=body->getMassSpaceInertiaTensor();diagonal=std::max({tensor.x,tensor.y,tensor.z});
+            }
+            const auto offset=inverse.transform(physx::PxVec3(position.x,position.y,position.z));mass+=m;
+            inertia+=physx::PxVec3(diagonal)+m*physx::PxVec3(offset.y*offset.y+offset.z*offset.z,offset.x*offset.x+offset.z*offset.z,offset.x*offset.x+offset.y*offset.y);
+        }
+        anchor->setMass(std::max(mass,1.f));
+        anchor->setMassSpaceInertiaTensor({std::max(inertia.x,1.f),std::max(inertia.y,1.f),std::max(inertia.z,1.f)});
+    }
     void changeStatic(bool value,std::optional<std::size_t> node) {
         sync();
+        if(softAnchor_){if(!node)root_.SetStatic(value);for(std::size_t i=0;i<parts_.size();++i)if(!node||i==*node){auto& p=parts_[i];if(p.soft)p.softCache->SetStatic(value);else p.body->SetStatic(value);}balanceActiveAnchor();return;}
         // Prepare actors and joints before changing the live assembly.
         auto rootNext=root_.replacement(node?root_.GetProperties().isStatic:value);
         std::vector<std::unique_ptr<RigidBody>> bodies;
@@ -307,7 +378,7 @@ private:
             descriptions.push_back(desc);
             bool target=part.body->GetProperties().isStatic;
             if(node){if(i==*node)target=value;}
-            else if(!value||(!part.hinge&&part.fixedParent.empty()))target=value;
+            else target=value;
             bodies.push_back(part.body->replacement(target));
         }
         for(std::size_t i=0;i<parts_.size();++i) {
@@ -328,6 +399,7 @@ private:
         for(std::size_t i=0;i<parts_.size();++i){auto& p=parts_[i];p.body=std::move(bodies[i]);p.joint=std::move(hinges[i]);p.fixed=std::move(fixed[i]);p.hinge=descriptions[i];}
         previous_=root_.GetActor()->getGlobalPose();revision_=root_.poseRevision();
     }
+    std::shared_ptr<SoftBody> softAnchor_;
     physx::PxTransform previous_;
     std::vector<Part> parts_;
 };

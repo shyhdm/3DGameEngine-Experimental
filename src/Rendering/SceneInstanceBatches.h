@@ -148,7 +148,7 @@ private:
         SoftGpuBuffer::SyncScope sync;
         ++preparedFrame_;
         auto& sources=sourceScratch_;sources.clear();sources.reserve(objects.size());
-        for(const auto* object:objects)if(object->softBody&&object->meshRenderer){
+        for(const auto* object:objects)if(object->softBody&&object->meshRenderer&&!object->softBody->IsImported()){
             auto& material=preparedMaterials_[object];material.frame=preparedFrame_;
             if(!material.revision||!material.settings.renderEquivalent(object->meshRenderer->material)){
                 material.settings=object->meshRenderer->material;material.revision=++nextMaterialRevision_;
@@ -196,7 +196,7 @@ private:
         return {body,draw.mesh,body->GetGpuRenderPositions(),body->GetRenderVertices().size(),body->GetRenderIndices().size()};
     }
     bool sameSoftInput(const SoftInput& cached,const SceneMeshDraw& draw)const{
-        const bool eligible=draw.object->softBody&&draw.canInstance;
+        const bool eligible=draw.object->softBody&&!draw.object->softBody->IsImported()&&draw.canInstance;
         if(cached.id!=draw.object->id()||cached.mesh!=draw.mesh||cached.eligible!=eligible)return false;
         if(!eligible)return true;
         // Keep a value snapshot: editor material settings are mutable in place.
@@ -230,7 +230,7 @@ private:
         ++softStats_.planBuilds;plan.valid=false;plan.inputs.clear();plan.groups.clear();plan.orderTests.clear();plan.owner.assign(draws.size(),-1);
         plan.inputs.reserve(draws.size());
         for(const auto& draw:draws){
-            SoftInput input;input.id=draw.object->id();input.mesh=draw.mesh;input.eligible=draw.object->softBody&&draw.canInstance;
+            SoftInput input;input.id=draw.object->id();input.mesh=draw.mesh;input.eligible=draw.object->softBody&&!draw.object->softBody->IsImported()&&draw.canInstance;
             if(input.eligible){input.source=softSource(draw);input.material=*draw.settings;input.materialRevision=preparedMaterialRevision(draw);input.color=draw.color;input.style=draw.style;}
             plan.inputs.push_back(std::move(input));
         }
@@ -264,7 +264,7 @@ private:
         ++softAge_;trimCache(soft_);
         if(rayInputs)return draws; // Per-object motion/material IDs remain distinct.
         // Rigid-only passes do not need soft plan validation or a draw-list copy.
-        if(std::none_of(draws.begin(),draws.end(),[](const auto& draw){return draw.object->softBody&&draw.canInstance;}))return draws;
+        if(std::none_of(draws.begin(),draws.end(),[](const auto& draw){return draw.object->softBody&&!draw.object->softBody->IsImported()&&draw.canInstance;}))return draws;
         SoftGpuBuffer::SyncScope sync;
         const auto& plan=softPlan(draws,shadow);
         softDraws_.clear();softDraws_.reserve(draws.size());std::vector<SoftGpuBuffer::Update> updates;

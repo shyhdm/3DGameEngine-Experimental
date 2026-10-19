@@ -33,6 +33,15 @@ public:
         terrainInteraction_.clear();terrainEditor().editing=false;placement_.cancel();interaction_.clear();launcher_.reset();script_.stop();Scene::selectObject(nullptr);terrainStreaming_.clear();
         for(const auto& object:objects_)if(object->camera)object->camera->reset();
     }
+    std::vector<Object::Id> convertToSoft(Object& source,unsigned resolution=4) override {
+        auto ids=Scene::convertToSoft(source,resolution);
+        for(auto id:ids)findObject(id)->forEachSoftBody([&](SoftBody& body){body.SetSimulationSettings(settings_.softIterations,settings_.softSelfCollision);});
+        return ids;
+    }
+    void setPhysicsType(Object& source,bool soft,std::size_t node=static_cast<std::size_t>(-1)) override {
+        Scene::setPhysicsType(source,soft,node);
+        for(const auto& object:objects_)object->forEachSoftBody([&](SoftBody& body){body.SetSimulationSettings(settings_.softIterations,settings_.softSelfCollision);});
+    }
     void configurePhysics(PhysicsSettings& settings) override {
         if(settings.useGpu!=physics_->UsesGpu()) {
             try {
@@ -53,7 +62,7 @@ public:
         launchError_=launcher_.error();if(!launchError_.empty())settings.error=launchError_;
         settings.softIterations=std::clamp(settings.softIterations,4u,16u);settings.softResolution=std::clamp(settings.softResolution,4u,12u);
         if(settings.softIterations!=settings_.softIterations||settings.softSelfCollision!=settings_.softSelfCollision||settings.softResolution!=settings_.softResolution)
-            for(const auto& object:objects_)if(object->softBody)object->softBody->SetSimulationSettings(settings.softIterations,settings.softSelfCollision);
+            for(const auto& object:objects_)object->forEachSoftBody([&](SoftBody& body){body.SetSimulationSettings(settings.softIterations,settings.softSelfCollision);});
         settings_=settings;
     }
     Object* raycastModel(glm::vec3 origin,glm::vec3 direction,float& distance,std::size_t* part=nullptr) override {
@@ -115,15 +124,15 @@ public:
         for(const auto& object:objects_)object->forEachCollisionBody([](RigidBody& body){body.pollCollision();});
         if(paused()!=physicsPaused_) {
             interaction_.releasePhysicsDrag();
-            for(const auto& object:objects_)if(object->softBody)object->softBody->StopDrag();
+            for(const auto& object:objects_)object->forEachSoftBody([&](SoftBody& body){body.StopDrag();});
             physics_->ClearAccumulator();physicsPaused_=paused();
         }
         physics_->Update(paused()?0.f:dt,[this](float step){
-            for(const auto& object:objects_)if(object->softBody&&object->softBody->IsDragging())object->softBody->UpdateDrag(step);
+            for(const auto& object:objects_)object->forEachSoftBody([&](SoftBody& body){if(body.IsDragging())body.UpdateDrag(step);});
         });
-        for(const auto& object:objects_)if(object->softBody)object->softBody->PrepareFrame();
+        for(const auto& object:objects_)object->forEachSoftBody([&](SoftBody& body){body.PrepareFrame();});
         if(!paused()&&softContactRecovery_.due(*physics_)){
-            std::vector<SoftBody*> softBodies;for(const auto& object:objects_)if(object->softBody)softBodies.push_back(object->softBody.get());
+            std::vector<SoftBody*> softBodies;for(const auto& object:objects_)object->forEachSoftBody([&](SoftBody& body){softBodies.push_back(&body);});
             softContactRecovery_.update(*physics_,softBodies);
         }
         placement_.update(*physics_);
@@ -183,7 +192,7 @@ public:
         physx::PxOverlapBuffer hit;physx::PxQueryFilterData filter(physx::PxQueryFlag::eSTATIC|physx::PxQueryFlag::eDYNAMIC|physx::PxQueryFlag::eANY_HIT);
         if(physics_->GetScene().overlap(physx::PxBoxGeometry(half.x,half.y,half.z),physx::PxTransform({center.x,center.y,center.z}),hit,filter))return false;
         // FEM actors do not expose scene-query shapes; use their current GPU bounds.
-        for(const auto& object:objects_)if(object->softBody){object->softBody->PrepareFrame();const auto bounds=object->softBody->GetBounds();if(glm::all(glm::lessThan(low,bounds.second))&&glm::all(glm::greaterThan(high,bounds.first)))return false;}
+        for(const auto& object:objects_){bool overlap=false;object->forEachSoftBody([&](SoftBody& body){body.PrepareFrame();const auto bounds=body.GetBounds();overlap|=glm::all(glm::lessThan(low,bounds.second))&&glm::all(glm::greaterThan(high,bounds.first));});if(overlap)return false;}
         return true;
     }
     Object* spawnSoftBody(ModelType type,glm::vec3 position,glm::vec3 velocity,float scale,float mass) override {
@@ -202,11 +211,13 @@ public:
         }
         object->softBody=std::make_shared<SoftBody>(*physics_,type,position,velocity,scale,mass,settings_.softResolution);
         object->softBody->SetSimulationSettings(settings_.softIterations,settings_.softSelfCollision);
+        object->softRestState=std::make_shared<SoftBody::Snapshot>(object->softBody->capture());
         return &addObject(std::move(object));
     }
     Object* spawnPrefab(std::string_view name,glm::vec3 position,float size,bool collision=true) override {
         const auto* prefab=Prefab::find(name);if(!prefab)return nullptr;
-        if(collision)return &addObject(std::make_unique<Object>(prefab->instantiate(*physics_,position,glm::vec3{size})));
+        if(collision){auto& object=addObject(std::make_unique<Object>(prefab->instantiate(*physics_,position,glm::vec3{size})));
+            try{prefab->applyPhysics(*this,object);}catch(...){destroyObject(object.id());throw;}return &object;}
         auto display=*prefab;display.physics.collision.mode=CollisionMode::None;
         for(auto& node:display.nodePhysics)node.collision.mode=CollisionMode::None;
         return &addObject(std::make_unique<Object>(display.instantiate(*physics_,position,glm::vec3{size})));

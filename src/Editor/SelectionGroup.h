@@ -18,11 +18,11 @@ public:
     static glm::quat basis(Scene& scene){auto* o=scene.selectedObject();return scene.mouseOptions().localSpace&&o?glm::quat(glm::radians(o->transform().rotationDegrees)):glm::quat(1,0,0,0);}
     struct Target {Scene::SelectionItem item;Transform before;};
     static Transform pose(const Object& object,std::size_t node) {
-        if(object.assembly&&node<object.assembly->parts().size()){auto p=object.assembly->parts()[node].body->GetProperties();return {p.position,p.rotationDegrees,p.scale};}
+        if(object.assembly&&node<object.assembly->parts().size()){const auto& part=object.assembly->parts()[node];if(part.soft)return {part.softCache->GetPosition(),part.softCache->GetRotation(),part.softCache->GetScaleXYZ()};auto p=object.assembly->parts()[node].body->GetProperties();return {p.position,p.rotationDegrees,p.scale};}
         return object.transform();
     }
     static void apply(Object& object,std::size_t node,const Transform& value) {
-        if(object.assembly&&node<object.assembly->parts().size()){auto& body=*object.assembly->parts()[node].body;if(value.scale!=body.GetProperties().scale)body.SetScale(value.scale);body.SetPose(value.position,value.rotationDegrees);}
+        if(object.assembly&&node<object.assembly->parts().size()){auto& part=object.assembly->parts()[node];if(part.soft){part.softCache->SetTransform(value.position,value.rotationDegrees,value.scale);return;}auto& body=*object.assembly->parts()[node].body;if(value.scale!=body.GetProperties().scale)body.SetScale(value.scale);body.SetPose(value.position,value.rotationDegrees);}
         else object.setTransform(value);
     }
     static bool editable(Scene& scene) {
@@ -57,11 +57,9 @@ public:
     }
     static void setStatic(Scene& scene,bool value) {
         for(auto id:scene.selectedIds())if(auto* object=scene.findObject(id);!object||object->multiSelectionDisabled())return;
-        for(auto item:scene.selectionItems())if(item.node!=Scene::noNode&&!scene.isSelectionItem(item.id))if(auto* object=scene.findObject(item.id);object&&object->assembly&&item.node<object->assembly->parts().size()){EditorHistory::touch(object);object->assembly->setNodeStatic(item.node,value);}
-        std::vector<Object*> targets;for(auto* object:objects(scene))if(scene.isSelectionItem(object->id()))targets.push_back(object);const auto roots=targets;
-        for(auto* root:roots)for(auto* child:scene.descendants(root->id()))targets.push_back(child);
-        for(auto* o:targets)if(o->body&&!(o->meshRenderer&&o->meshRenderer->groundSlab)) {
-            EditorHistory::touch(o);if(o->assembly)o->assembly->setStatic(value);else o->body->SetStatic(value);
+        for(auto item:scene.selectionItems())if(auto* object=scene.findObject(item.id)){
+            EditorHistory::touch(object);if(item.node==Scene::noNode)for(auto* child:scene.descendants(item.id))EditorHistory::touch(child);
+            scene.setPhysicsStatic(*object,value,item.node);
         }
     }
 };

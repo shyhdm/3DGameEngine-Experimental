@@ -77,25 +77,41 @@ public:
             const auto origin=scene_.camera()->position;
             if(physics.GetScene().raycast({origin.x,origin.y,origin.z},{direction.x,direction.y,direction.z},softDistance,physicalHit)&&physicalHit.hasBlock)
                 softDistance=physicalHit.block.distance;
-            Object* hitObject=nullptr;
-            for(const auto& object:scene_.objects())if(object->softBody&&object->softBody->Raycast(origin,direction,softDistance))hitObject=object.get();
-            if(hitObject&&hitObject->softBody){
-                scene_.selectObject(hitObject);scene_.markSceneSelection();
-                if(!scene_.paused()){dragBefore_=EditorHistory::captureInteraction(scene_,*hitObject);hitObject->softBody->BeginDrag(scene_.camera()->position,direction,softDistance,dragBefore_.objects.at(hitObject->id()).softState->simulation);softDrag_=hitObject->id();}
-                leftWasDown_=leftDown;return;
+            Object* hitObject=nullptr;std::size_t hitNode=Scene::noNode;
+            for(const auto& object:scene_.objects()){
+                if(object->softBody&&object->softBody->Raycast(origin,direction,softDistance)){hitObject=object.get();hitNode=Scene::noNode;}
+                if(object->assembly)for(std::size_t i=0;i<object->assembly->parts().size();++i){auto& p=object->assembly->parts()[i];if(p.soft&&p.softCache->Raycast(origin,direction,softDistance)){hitObject=object.get();hitNode=i;}}
             }
-            picker_.Begin(physics,(*scene_.camera()).position,direction,[&](const physx::PxRaycastHit& hit)->physx::PxRigidDynamic* {
-                if(options.selectParts)return hit.actor->is<physx::PxRigidDynamic>();
-                scene_.selectActor(hit.actor);auto* object=wholeObject(scene_.selectedObject());
-                return object&&object->body?const_cast<physx::PxRigidActor*>(object->body->GetActor())->is<physx::PxRigidDynamic>():nullptr;
-            });
-            scene_.selectActor(picker_.GetSelected());
-            if(!options.selectParts)scene_.Scene::selectObject(wholeObject(scene_.selectedObject()));
+            if(hitObject) {
+                scene_.selectHierarchyObjects({hitObject->id()},hitNode);
+            } else if(physicalHit.hasBlock) {
+                scene_.selectActor(physicalHit.block.actor);hitObject=scene_.selectedObject();softDistance=physicalHit.block.distance;
+            } else scene_.selectObject(nullptr);
+            if(hitObject) {
+                auto* selected=options.selectParts?hitObject:wholeObject(hitObject);
+                auto* target=options.selectParts?hitObject:selected->physicsDragTarget();
+                const auto node=scene_.selectedNode();
+                if(!options.selectParts)scene_.Scene::selectObject(selected);
+                if(!scene_.paused()) {
+                    dragBefore_=EditorHistory::captureInteraction(scene_,*selected);
+                    auto soft=target->softBody;
+                    if(target->assembly&&node<target->assembly->parts().size()&&target->assembly->parts()[node].soft&&
+                       (options.selectParts||!target->body||target->body->GetProperties().isStatic))soft=target->assembly->parts()[node].softCache;
+                    // Static soft bodies retain deformable surfaces. A fixed whole-object
+                    // anchor cannot be dragged, so pull the hit patch while keeping its pins.
+                    if(!soft&&hitNode!=Scene::noNode&&hitObject->assembly&&
+                       (!target->body||target->body->GetProperties().isStatic))soft=hitObject->assembly->parts()[hitNode].softCache;
+                    if(soft) {
+                        soft->BeginDrag(origin,direction,softDistance);draggingSoft_=soft;softDrag_=target->id();
+                    } else {
+                        auto* body=options.selectParts?targetBody(*target,node):target->body.get();
+                        picker_.BeginAt(physics,body?const_cast<physx::PxRigidActor*>(body->GetActor())->is<physx::PxRigidDynamic>():nullptr,origin+direction*softDistance,softDistance);
+                    }
+                }
+            }
             scene_.markSceneSelection();
-            if(picker_.IsDragging())if(auto* object=scene_.selectedObject())dragBefore_=EditorHistory::captureInteraction(scene_,*object);
-            if(scene_.paused()) finishDrag();
         }
-        if(leftDown&&valid&&softDrag_)if(auto* object=scene_.findObject(softDrag_);object&&object->softBody)object->softBody->MoveDrag(scene_.camera()->position,direction);
+        if(leftDown&&valid&&draggingSoft_)draggingSoft_->MoveDrag(scene_.camera()->position,direction);
         if(leftDown && valid) picker_.Move((*scene_.camera()).position,direction);
         leftWasDown_=leftDown;
     }
@@ -174,20 +190,21 @@ private:
     bool editable(const Object& object)const{return object.meshRenderer||object.body||object.pointLight||object.spotLight||hasChildren(object);}
     bool scalable(const Object& object)const{return scene_.mouseTool()!=Scene::MouseTool::Scale||(!(object.meshRenderer&&object.meshRenderer->terrainEnabled)&&(object.body||object.meshRenderer||hasChildren(object)));}
     static RigidBody* targetBody(const Object& object,std::size_t node) {
-        if(object.assembly&&node<object.assembly->parts().size())return object.assembly->parts()[node].body.get();
+        if(object.assembly&&node<object.assembly->parts().size()){const auto& part=object.assembly->parts()[node];return part.soft?nullptr:part.body.get();}
         return object.body.get();
     }
     static Transform targetTransform(const Object& object,std::size_t node) {
-        if(object.assembly&&node<object.assembly->parts().size()){auto p=targetBody(object,node)->GetProperties();return {p.position,p.rotationDegrees,p.scale};}
+        if(object.assembly&&node<object.assembly->parts().size()){const auto& part=object.assembly->parts()[node];if(part.soft)return {part.softCache->GetPosition(),part.softCache->GetRotation(),part.softCache->GetScaleXYZ()};auto p=targetBody(object,node)->GetProperties();return {p.position,p.rotationDegrees,p.scale};}
         return object.transform();
     }
     static void applyTarget(Object& object,const Transform& value,std::size_t node) {
         if(object.assembly&&node<object.assembly->parts().size()) {
+            auto& part=object.assembly->parts()[node];if(part.soft){part.softCache->SetTransform(value.position,value.rotationDegrees,value.scale);return;}
             auto* body=targetBody(object,node);if(value.scale!=body->GetProperties().scale)body->SetScale(value.scale);
             body->SetPose(value.position,value.rotationDegrees);
         } else object.setTransform(value);
     }
-    static void beginMove(Object& object){if(object.softBody)object.softBody->BeginEditorMove();if(object.body)object.body->BeginEditorMove();object.forEachCollisionBody([](RigidBody& body){body.BeginEditorMove();});}
+    void beginMove(Object& object){for(auto* child:scene_.descendants(object.id())){child->forEachSoftBody([](SoftBody& body){body.BeginEditorMove();});child->forEachCollisionBody([](RigidBody& body){body.BeginEditorMove();});}object.forEachSoftBody([](SoftBody& body){body.BeginEditorMove();});if(object.body)object.body->BeginEditorMove();object.forEachCollisionBody([](RigidBody& body){body.BeginEditorMove();});}
     void move(Object& object,glm::vec3 position){const auto node=movingId_==object.id()?movingNode_:scene_.selectedNode();auto transform=targetTransform(object,node);transform.position=position;applyTarget(object,transform,node);}
     Scene& scene_;
     TranslationGizmo gizmo_;
@@ -224,13 +241,14 @@ private:
         SelectionGroup::applyDelta(scene_,batchBefore_,batchPivot_,translation,rotation,factor,batchLocal_);
     }
     void finishDrag() noexcept {
-        if(softDrag_)if(auto* object=scene_.findObject(softDrag_);object&&object->softBody)object->softBody->StopDrag();
+        if(draggingSoft_)draggingSoft_->StopDrag();draggingSoft_.reset();
         softDrag_=0;
         picker_.ReleaseDrag();
         auto before=std::move(dragBefore_);dragBefore_={};
         try{EditorHistory::finishInteraction(scene_,std::move(before));}
         catch(const std::exception& e){std::fprintf(stderr,"Drag history: %s\n",e.what());}
     }
+    std::shared_ptr<SoftBody> draggingSoft_;
     Object::Id softDrag_=0;
     bool leftWasDown_=false,wasPaused_=false;
     unsigned focusRevision_=0;
@@ -238,14 +256,15 @@ private:
         if(!movingId_) { gizmo_.reset();transformGizmo_.reset(); return; }
         if(!batchBefore_.empty()) {
             for(const auto& target:batchBefore_)if(auto* object=scene_.findObject(target.item.id))try{if(cancel)SelectionGroup::apply(*object,target.item.node,target.before);if(target.item.node!=Scene::noNode&&object->assembly)object->assembly->finishPartEdit(target.item.node);}catch(...){}
-            for(const auto& [id,state]:moveBefore_.objects)if(auto* object=scene_.findObject(id)){if(object->softBody)object->softBody->EndEditorMove();if(object->body)object->body->EndEditorMove();object->forEachCollisionBody([](RigidBody& body){body.EndEditorMove();});}
+            for(const auto& [id,state]:moveBefore_.objects)if(auto* object=scene_.findObject(id)){object->forEachSoftBody([](SoftBody& body){body.EndEditorMove();});if(object->body)object->body->EndEditorMove();object->forEachCollisionBody([](RigidBody& body){body.EndEditorMove();});}
             auto before=std::move(moveBefore_);moveBefore_={};batchBefore_.clear();batchSelection_.clear();movingId_=0;movingNode_=Scene::noNode;gizmo_.reset();transformGizmo_.reset();
             if(!cancel)try{EditorHistory::finishInteraction(scene_,std::move(before));}catch(const std::exception& e){std::fprintf(stderr,"Batch history: %s\n",e.what());}
             return;
         }
         if(auto* object=scene_.findObject(movingId_); object && editable(*object)) {
             try {if(cancel){if(transformGizmo_.active())applyTarget(*object,originalTransform_,movingNode_);else move(*object,gizmo_.original());}if(object->assembly){object->assembly->sync();if(movingNode_!=Scene::noNode)object->assembly->finishPartEdit(movingNode_);}}catch(...){}
-            if(object->softBody)object->softBody->EndEditorMove();if(object->body)object->body->EndEditorMove();object->forEachCollisionBody([](RigidBody& body){body.EndEditorMove();});
+            object->forEachSoftBody([](SoftBody& body){body.EndEditorMove();});if(object->body)object->body->EndEditorMove();object->forEachCollisionBody([](RigidBody& body){body.EndEditorMove();});
+            for(auto* child:scene_.descendants(object->id())){if(child->softBody)child->softBody->EndEditorMove();child->forEachCollisionBody([](RigidBody& body){body.EndEditorMove();});}
         }
         auto before=std::move(moveBefore_);moveBefore_={};
         movingId_=0;movingNode_=Scene::noNode; gizmo_.reset();transformGizmo_.reset();

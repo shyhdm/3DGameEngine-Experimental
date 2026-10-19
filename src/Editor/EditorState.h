@@ -27,7 +27,7 @@ public:
     }
     static Json slot(const MaterialSlot& s){return Json::array({material(s.material),vector(s.color),vector(s.surface)});}
     static Json physics(const PrefabPhysics& p) {
-        return Json::array({p.isStatic,collision(p.collision),p.density,p.mass,p.staticFriction,p.dynamicFriction,p.restitution,p.linearDamping,p.angularDamping,vector(p.velocity),vector(p.angularVelocity),p.lowerDegrees,p.upperDegrees});
+        return Json::array({p.isStatic,p.soft,collision(p.collision),p.density,p.mass,p.staticFriction,p.dynamicFriction,p.restitution,p.linearDamping,p.angularDamping,vector(p.velocity),vector(p.angularVelocity),p.lowerDegrees,p.upperDegrees});
     }
     static Json prefab(const Prefab& p) {
         Json nodes=Json::array(),slots=Json::array();for(const auto& n:p.nodePhysics)nodes.push_back(physics(n));for(const auto& s:p.materialSlots)slots.push_back(slot(s));
@@ -73,8 +73,9 @@ public:
         glm::quat restRotation;
         Body rigidBody;
         std::optional<HingeJointDesc> joint,restHinge;
+        std::shared_ptr<SoftBody> softCache;std::shared_ptr<const SoftBody::Snapshot> softRest;std::optional<SoftBody::Snapshot> softState;bool soft=false;
     };
-    struct Assembly {PhysicsWorld* world=nullptr;std::vector<Part> parts;};
+    struct Assembly {PhysicsWorld* world=nullptr;std::vector<Part> parts;std::shared_ptr<SoftBody> anchor;std::optional<SoftBody::Snapshot> anchorState;};
     struct ObjectData {
         Object::Id id=0,parentId=0;std::size_t index=0;std::string name;Transform transform;bool disableMultiSelection=false;
         std::optional<MeshRenderer> mesh;
@@ -83,7 +84,12 @@ public:
         std::optional<PointLight> pointLight;
         std::optional<SpotLight> spotLight;
         std::optional<Body> rigidBody;
-        std::shared_ptr<SoftBody> softBody;
+        std::shared_ptr<SoftBody> softBody,softSource;
+        std::shared_ptr<MeshRenderer> softSourceRenderer;
+        Transform softSourceTransform,rigidSourceTransform;
+        std::optional<RigidBody::Properties> rigidParameters;
+        std::shared_ptr<const SoftBody::Snapshot> softRestState;
+        std::optional<SoftBody::Snapshot> softSourceState;
         std::optional<SoftBody::Snapshot> softState;
         std::optional<Assembly> assembly;
         Json key;
@@ -101,17 +107,21 @@ public:
         Json point=nullptr,spot=nullptr;
         if(o.pointLight){r.pointLight=*o.pointLight;const auto& l=*r.pointLight;point=Json::array({vector(l.color),l.intensity,l.range,l.enabled,l.debugGrid,l.unlimitedRange,l.radius});}
         if(o.spotLight){r.spotLight=*o.spotLight;const auto& l=*r.spotLight;spot=Json::array({vector(l.color),l.intensity,l.range,l.enabled,l.debugGrid,l.innerDegrees,l.outerDegrees,l.unlimitedRange,l.radius});}
+        r.rigidParameters=o.rigidParameters;r.softRestState=o.softRestState;
         if(o.body)r.rigidBody=body(*o.body);
+        if(o.softSource){r.softSource=o.softSource;r.softSourceRenderer=o.softSourceRenderer;r.softSourceTransform=o.softSourceTransform;r.rigidSourceTransform=o.rigidSourceTransform;r.softSourceState=o.softSource->capture();}
         if(o.softBody){r.softBody=o.softBody;r.softState=o.softBody->capture();r.transform=o.transform();}
         if(o.assembly) {
-            r.assembly=Assembly{&o.assembly->world_,{}};
+            r.assembly=Assembly{&o.assembly->world_,{}};r.assembly->anchor=o.assembly->softAnchor_;if(r.assembly->anchor)r.assembly->anchorState=r.assembly->anchor->capture();
             for(const auto& p:o.assembly->parts_) {
                 auto joint=p.hinge;if(joint&&p.joint){joint->lowerDegrees=p.joint->lowerDegrees();joint->upperDegrees=p.joint->upperDegrees();}
                 r.assembly->parts.push_back({p.node,p.name,p.fixedParent,p.meshTransform,p.restTransform,p.restRotation,body(*p.body),joint,p.restHinge});
-                parts.push_back(Json::array({p.node,p.name,p.fixedParent,matrix(p.meshTransform),r.assembly->parts.back().rigidBody.key,hinge(joint),matrix(p.restTransform),hinge(p.restHinge)}));
+                auto& saved=r.assembly->parts.back();saved.softCache=p.softCache;saved.softRest=p.softRest;saved.soft=p.soft;if(p.softCache)saved.softState=p.softCache->capture();
+                parts.push_back(Json::array({p.node,p.name,p.fixedParent,matrix(p.meshTransform),r.assembly->parts.back().rigidBody.key,hinge(joint),matrix(p.restTransform),hinge(p.restHinge),p.soft,p.softCache?p.softCache->GetMass():0,p.softCache?p.softCache->GetBaseStiffness():0,p.softCache?vector(p.softCache->GetPosition()):Json(nullptr),p.softCache?vector(p.softCache->GetRotation()):Json(nullptr),p.softCache?vector(p.softCache->GetScaleXYZ()):Json(nullptr),p.softCache?p.softCache->IsStatic():false,p.softCache?p.softCache->GetActor().getLinearDamping():0,p.softCache?p.softCache->GetPhysicalMaterial().getDynamicFriction():0,p.softCache?p.softCache->GetPhysicalMaterial().getPoissons():0,p.softCache?p.softCache->GetPhysicalMaterial().getElasticityDamping():0,p.softCache?saved.softState->hingeLimits:std::vector<std::pair<float,float>>{}}));
             }
         }
         r.key=Json::array({reinterpret_cast<std::uintptr_t>(r.softBody.get()),r.softBody?r.softBody->GetMass():0,r.softBody?r.softBody->IsStatic():false,r.softBody?r.softBody->GetBaseStiffness():0,r.softBody?r.softBody->GetPhysicalMaterial().getPoissons():0,r.softBody?r.softBody->GetActor().getLinearDamping():0,r.softBody?r.softBody->GetPhysicalMaterial().getDynamicFriction():0,r.softBody?r.softBody->GetPhysicalMaterial().getElasticityDamping():0,r.disableMultiSelection,r.parentId,r.name,vector(r.transform.position),vector(r.transform.rotationDegrees),vector(r.transform.scale),mesh,camera,light,point,spot,r.rigidBody?r.rigidBody->key:Json(nullptr),parts});
+        if(r.softState)r.key.push_back(r.softState->hingeLimits);if(r.softSourceState)r.key.push_back(r.softSourceState->hingeLimits);
         return r;
     }
     static void restoreObject(Scene& scene,Object::Id id,const std::optional<ObjectData>& s) {
@@ -125,7 +135,10 @@ public:
         if(s->light)next->light=std::make_unique<DirectionalLight>(*s->light);
         if(s->pointLight)next->pointLight=std::make_unique<PointLight>(*s->pointLight);
         if(s->spotLight)next->spotLight=std::make_unique<SpotLight>(*s->spotLight);
+        next->rigidParameters=s->rigidParameters;next->softRestState=s->softRestState;
         if(s->rigidBody)next->body=restoreBody(*s->rigidBody,world);
+        if(auto* current=scene.findObject(id);current&&current->softSource)current->softSource->SetRigidReplacement(nullptr);
+        if(s->softSource){next->softSource=s->softSource;next->softSourceRenderer=s->softSourceRenderer;next->softSourceTransform=s->softSourceTransform;next->rigidSourceTransform=s->rigidSourceTransform;next->softSource->restore(*s->softSourceState);}
         if(s->softBody){next->softBody=s->softBody;next->softBody->restore(*s->softState);}
         if(s->assembly) {
             next->assembly=std::unique_ptr<PrefabAssembly>(new PrefabAssembly(*world,*next->body));
@@ -134,7 +147,7 @@ public:
                 part.restTransform=p.restTransform;part.restRotation=p.restRotation;part.hinge=p.joint;part.restHinge=p.restHinge;
                 part.body=restoreBody(p.rigidBody,world);next->assembly->parts_.push_back(std::move(part));
             }
-            next->assembly->rebuildJoints();
+            if(!s->assembly->anchor)next->assembly->rebuildJoints();
         }
         // End interaction before releasing any actors referenced by the editor.
         scene.selectObject(nullptr);
@@ -145,7 +158,9 @@ public:
         } else {
             const auto pos=std::min(s->index,scene.objects_.size());restored=next.get();scene.objects_.insert(scene.objects_.begin()+pos,std::move(next));
         }
-        scene.resolveParents();restored->setSceneEnabled(true);
+        if(s->assembly&&s->assembly->anchor){auto& assembly=*restored->assembly;assembly.softAnchor_=s->assembly->anchor;assembly.softAnchor_->restore(*s->assembly->anchorState);
+            for(std::size_t i=0;i<s->assembly->parts.size();++i){const auto& saved=s->assembly->parts[i];auto& part=assembly.parts_[i];part.softCache=saved.softCache;part.softRest=saved.softRest;part.soft=saved.soft;if(part.softCache)part.softCache->restore(*saved.softState);}assembly.rebindSoftCaches();}
+        scene.resolveParents();if(restored->softSource){restored->softSource->SetSceneEnabled(false);restored->softSource->SetRigidReplacement(restored->body.get(),true);}restored->setSceneEnabled(true);
     }
     struct SceneData {std::vector<Scene::SelectionItem> selectionItems;std::vector<Object::Id> selectedIds;std::map<Object::Id,ObjectData> objects;Object::Id selected=0,activeCamera=0,activeLight=0;std::size_t node=Scene::noNode;std::pair<Object::Id,Object::Id> defaults;};
     static SceneData selection(Scene& scene) {

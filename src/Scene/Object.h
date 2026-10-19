@@ -33,11 +33,13 @@ public:
         result.rotationDegrees=glm::degrees(glm::eulerAngles(glm::normalize(glm::quat_cast(basis))));return result;
     }
     [[nodiscard]] Id parentId() const noexcept {return parentId_;}
+    bool isPrefabGroup()const noexcept{return bool(assembly);}
+    Object* physicsDragTarget() noexcept{return this;}
     bool multiSelectionLocked()const noexcept{return parentId_||camera||light||pointLight||spotLight||!meshRenderer||meshRenderer->groundSlab;}
     bool multiSelectionDisabled()const noexcept{return camera||light||pointLight||spotLight||!meshRenderer||meshRenderer->groundSlab||disableMultiSelection_;}
     void setMultiSelectionDisabled(bool value)noexcept{if(!multiSelectionLocked())disableMultiSelection_=value;}
     [[nodiscard]] Transform transform() const {
-        if(parent_)return fromMatrix(matrix());
+        if(parent_&&!softBody&&!body)return fromMatrix(matrix());
         auto value=transform_;
         if(body) {
             const auto p=body->GetProperties();
@@ -53,7 +55,7 @@ public:
         const auto finite=[](glm::vec3 v){return std::isfinite(v.x)&&std::isfinite(v.y)&&std::isfinite(v.z);};
         if(!finite(value.position)||!finite(value.rotationDegrees)||!finite(value.scale))
             throw std::invalid_argument("Invalid object transform.");
-        if(parent_) {
+        if(parent_&&!softBody&&!body) {
             transform_=fromMatrix(glm::inverse(parent_->matrix())*value.matrix());
             return;
         }
@@ -95,11 +97,11 @@ public:
             body->SetTerrainGeometry(meshRenderer->terrain);
     }
     [[nodiscard]] glm::mat4 matrix() const {
-        if(parent_)return parent_->matrix()*transform_.matrix();
+        if(parent_&&!softBody&&!body)return parent_->matrix()*transform_.matrix();
         return body?body->GetMatrix():transform().matrix();
     }
     [[nodiscard]] glm::mat4 terrainMatrix()const{return body?glm::translate(matrix(),body->GetCollisionOffset()):matrix();}
-    ~Object(){if(softBody)softBody->SetSceneEnabled(false);}
+    ~Object(){if(softSource)softSource->SetRigidReplacement(nullptr);if(softBody)softBody->SetSceneEnabled(false);}
     Object(const Object&)=delete;
     Object& operator=(const Object&)=delete;
     Object(Object&&)=default;
@@ -132,15 +134,22 @@ public:
     std::unique_ptr<MeshRenderer> meshRenderer;
     std::unique_ptr<RigidBody> body;
     std::shared_ptr<SoftBody> softBody; // Undo snapshots can retain detached actors.
+    std::shared_ptr<SoftBody> softSource;
+    std::shared_ptr<MeshRenderer> softSourceRenderer;
+    Transform softSourceTransform,rigidSourceTransform;
+    std::optional<RigidBody::Properties> rigidParameters;
+    std::shared_ptr<const SoftBody::Snapshot> softRestState;
+
     std::unique_ptr<SceneCamera> camera;
     std::unique_ptr<DirectionalLight> light;
     std::unique_ptr<PointLight> pointLight;
     std::unique_ptr<SpotLight> spotLight;
     std::unique_ptr<PrefabAssembly> assembly; // Destroy joints before the root body.
     template<class Visitor> void forEachCollisionBody(Visitor&& visitor) const {
-        if(assembly){for(const auto& part:assembly->parts())visitor(*part.body);}
+        if(assembly){for(const auto& part:assembly->parts())if(!part.soft)visitor(*part.body);}
         else if(body)visitor(*body);
     }
+    template<class Visitor> void forEachSoftBody(Visitor&& visitor)const{if(softBody)visitor(*softBody);if(assembly)assembly->forEachSoftBody(visitor);}
     bool ownsActor(const physx::PxRigidActor* actor)const { return body&&(body->GetActor()==actor||(assembly&&assembly->owns(actor))); }
     void setSceneEnabled(bool enabled) {
         if(!enabled&&assembly)assembly->setEnabled(false);

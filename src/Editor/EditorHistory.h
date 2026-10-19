@@ -71,6 +71,7 @@ public:
     static EditorState::SceneData captureInteraction(Scene& scene,Object& object){
         auto result=EditorState::selection(scene);
         result.objects.emplace(object.id(),EditorState::object(object,indexOf(scene,object.id())));
+        for(auto* child:scene.descendants(object.id()))result.objects.emplace(child->id(),EditorState::object(*child,indexOf(scene,child->id())));
         return result;
     }
     static void beginTerrainResize(Object& root) {

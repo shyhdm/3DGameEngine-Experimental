@@ -66,7 +66,7 @@ public:
                     }
                     ImGui::EndChild();
                     if(renderer_) {
-                        if(showCollision_&&!renderer_->collisionError().empty())ImGui::TextWrapped("%s",renderer_->collisionError().c_str());
+                        if(!renderer_->collisionError().empty())ImGui::TextWrapped("%s",renderer_->collisionError().c_str());
                         const auto size=ImGui::GetContentRegionAvail();
                         if(size.x>1 && size.y>1) {
                             const auto position=ImGui::GetCursorScreenPos();
@@ -115,6 +115,22 @@ public:
                     }
                     const bool assembly=draft_.imported&&!draft_.imported->parts.empty();
                     draft_.initializeParameters();
+                    if(selectedNode_>=static_cast<int>(draft_.nodePhysics.size()))selectedNode_=-1;
+                    if(assembly&&selectedNode_<0) {
+                        int type=draft_.nodePhysics.empty()?int(draft_.physics.soft):int(draft_.nodePhysics.front().soft);
+                        for(const auto& node:draft_.nodePhysics)if(int(node.soft)!=type){type=-1;break;}
+                        if(ImGui::BeginCombo("物理类型",type<0?"混合":type?"软体":"刚体")) {
+                            for(int i=0;i<2;++i)if(ImGui::Selectable(i?"软体":"刚体",type==i)){EditorHistory::touch();draft_.physics.soft=i!=0;for(auto& node:draft_.nodePhysics)node.soft=i!=0;}
+                            ImGui::EndCombo();
+                        }
+                    } else if(assembly) {
+                        auto& physics=draft_.nodePhysics[selectedNode_];
+                        int type=physics.soft?1:0;if(EditWidgets::Combo("物理类型",&type,"刚体\0软体\0"))physics.soft=type==1;
+                    } else {
+                        int type=draft_.physics.soft?1:0;ImGui::BeginDisabled(draft_.groundSlab);
+                        if(EditWidgets::Combo("物理类型",&type,"刚体\0软体\0"))draft_.physics.soft=type==1;
+                        ImGui::EndDisabled();
+                    }
                     if(selectedNode_<0||!assembly) {
                         ScaleEditor::draw(draft_.groundSlab?"尺寸":"初始缩放",draft_.initialScale,false,draft_.groundSlab);
                     }
@@ -132,7 +148,9 @@ public:
                         if(selectedNode_>=static_cast<int>(draft_.nodePhysics.size()))selectedNode_=-1;
                         if(selectedNode_<0) {
                             CheckboxFlow flags;flags.next("禁止多选");multiSelectionControl();flags.next("静态");
-                            bool value=draft_.isStatic;if(EditWidgets::Checkbox("静态",&value))draft_.setStatic(value);
+                            bool anyStatic=draft_.isStatic,anyDynamic=!draft_.isStatic;for(const auto& node:draft_.nodePhysics){anyStatic|=node.isStatic;anyDynamic|=!node.isStatic;}
+                            bool value=anyStatic&&!anyDynamic;if(anyStatic&&anyDynamic)ImGui::PushItemFlag(ImGuiItemFlags_MixedValue,true);
+                            const bool changed=EditWidgets::Checkbox("静态",&value);if(anyStatic&&anyDynamic)ImGui::PopItemFlag();if(changed)draft_.setStatic(value);
                             EditWidgets::ColorEdit3("整体颜色",&draft_.color.x,ImGuiColorEditFlags_Float);
                         } else {
                             auto& physics=draft_.nodePhysics[selectedNode_];

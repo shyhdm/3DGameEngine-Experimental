@@ -50,6 +50,8 @@ public:
         PlacementCollision::resolve(*prefabPreview_,scene_);
         prefabPreview_->setSceneEnabled(true);
         auto* object=&scene_.addObject(std::move(prefabPreview_));
+        try{if(const auto* prefab=Prefab::find(name))prefab->applyPhysics(scene_,*object);}
+        catch(...){scene_.destroyObject(object->id());throw;}
         scene_.selectObject(object);
         return true;
     }

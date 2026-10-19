@@ -21,6 +21,8 @@ public:
             replace("#version 460","#version 430");replace("writeonly buffer PosedVertices {vec4 vertices[];};","buffer Nodes {vec4 nodes[];};");
             replace("layout(push_constant) uniform SkinConfig {uint firstTriangle;uint vertexCount;uint jointCount;uint unused;} config;","struct SkinConfig {uint firstTriangle;uint vertexCount;uint jointCount;uint unused;};\nuniform uvec4 gpuConfig;\n#define config SkinConfig(gpuConfig.x,gpuConfig.y,gpuConfig.z,gpuConfig.w)");
             replace("    vertices[v]=vec4(position,1);","");
+            replace("vec3 softFaceNormal(uvec3 face){","layout(std430,binding=4) readonly buffer SoftFrames {vec4 frameData[];};\nvec3 softFaceNormal(uvec3 face){");
+            replace("normal=boneData[uint(bindData[base].w)+source.x*2].xyz;","normal=frameData[source.x*2].xyz;");
             replace("void main(){",R"(void refit(){uint j=gl_GlobalInvocationID.x;if(j>=config.vertexCount)return;uint n=(config.firstTriangle+uint(bindData[config.jointCount+j].x))*2;vec4 low=nodes[n],high=nodes[n+1];vec3 lo=vec3(3.402823e38),hi=-lo;
  if(high.w<0){uint a=uint(low.w)*2,b=uint(-high.w-1)*2;lo=min(nodes[a].xyz,nodes[b].xyz);hi=max(nodes[a+1].xyz,nodes[b+1].xyz);}else for(uint t=uint(low.w);t<uint(low.w+high.w);++t)for(uint c=0;c<3;++c){vec3 p=triangles[t*16+c].xyz;lo=min(lo,p);hi=max(hi,p);}nodes[n]=vec4(lo,low.w);nodes[n+1]=vec4(hi,high.w);}
 void main(){if(config.unused!=0){refit();return;})");geometry_.source(source);
@@ -30,13 +32,13 @@ void main(){if(config.unused!=0){refit();return;})");geometry_.source(source);
             for(std::size_t i=0;i<indices.size();i+=3){glm::uvec3 face(indices[i],indices[i+1],indices[i+2]);for(int c=0;c<3;++c)adjacency[face[c]].push_back(face);}
             std::vector<glm::vec4> data(order.size()*12);std::vector<glm::uvec2> ranges(mesh.vertexCount());
             for(std::size_t v=0;v<adjacency.size();++v){ranges[v]={uint32_t(data.size()),uint32_t(adjacency[v].size())};for(const auto& f:adjacency[v])data.emplace_back(glm::vec3(f),0);}
-            for(std::size_t t=0;t<order.size();++t)for(int c=0;c<3;++c){const auto v=indices[order[t]*3+c];data[(t*3+c)*4]=glm::vec4(float(v),glm::vec2(ranges[v]),0);}
+            for(std::size_t t=0;t<order.size();++t)for(int c=0;c<3;++c){const auto v=indices[order[t]*3+c];data[(t*3+c)*4]=glm::vec4(float(v),glm::vec2(ranges[v]),mesh.gpuFrame()?1.f:0.f);}
             std::vector<std::vector<uint32_t>> levels;e.jobs.clear();
             std::function<void(uint32_t,std::size_t)> visit=[&](uint32_t n,std::size_t depth){if(levels.size()<=depth)levels.resize(depth+1);levels[depth].push_back(n);if(nodes[n*2+1].w<0){visit(uint32_t(nodes[n*2].w),depth+1);visit(uint32_t(-nodes[n*2+1].w-1),depth+1);}};visit(0,0);
             for(auto it=levels.rbegin();it!=levels.rend();++it){e.jobs.emplace_back(uint32_t(data.size()),uint32_t(it->size()));for(auto n:*it)data.emplace_back(float(n),0,0,0);}
             if(e.topology)gl::DeleteBuffers(1,&e.topology);gl::GenBuffers(1,&e.topology);gl::BindBuffer(0x90D2,e.topology);gl::BufferData(0x90D2,std::ptrdiff_t(data.size()*sizeof(glm::vec4)),data.data(),gl::StaticDraw);e.mesh=&mesh;e.revision=mesh.gpuTopologyRevision();
         }
-        geometry_.use();GpuCompute::bind(0,e.topology);GpuCompute::bind(1,mesh.gpuPositions());GpuCompute::bind(2,tree);GpuCompute::bind(3,triangles);
+        geometry_.use();GpuCompute::bind(0,e.topology);GpuCompute::bind(1,mesh.gpuPositions());GpuCompute::bind(2,tree);GpuCompute::bind(3,triangles);GpuCompute::bind(4,mesh.gpuFrame()?mesh.gpuFrame():mesh.gpuPositions());
         geometry_.config({first,uint32_t(order.size()*3),0,0});GpuCompute::dispatch(uint32_t((order.size()*3+63)/64));GpuCompute::barrier();
         for(const auto job:e.jobs){geometry_.config({uint32_t(root),job.y,job.x,1});GpuCompute::dispatch((job.y+63)/64);GpuCompute::barrier();}e.pose=mesh.geometryRevision();e.epoch=epoch;
     }

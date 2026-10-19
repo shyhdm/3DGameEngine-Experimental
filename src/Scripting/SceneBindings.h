@@ -19,6 +19,7 @@ public:
         lua_newtable(L);
         bind(L,"spawn",guarded<spawn,true>);
         bind(L,"spawn_soft",guarded<spawnSoft,true>);
+        bind(L,"convert_to_soft",guarded<convertToSoft,true>);
         bind(L,"set_terrain",guarded<setTerrain,true>);
         bind(L,"set_terrain_size",guarded<setTerrainSize,true>);
         bind(L,"read_terrain",guarded<readTerrain>);
@@ -230,6 +231,13 @@ private:
         const float x=static_cast<float>(luaL_checknumber(L,2)),z=static_cast<float>(luaL_checknumber(L,3));
         if(!std::isfinite(x)||!std::isfinite(z)||x<0||x>1||z<0||z>1)throw std::invalid_argument("Terrain coordinates must be normalized between 0 and 1.");
         lua_pushnumber(L,scene(L).terrainHeight(item.id(),{x,z}));return 1;
+    }
+    static int convertToSoft(lua_State* L) {
+        auto* item=scene(L).findObject(static_cast<Object::Id>(luaL_checkinteger(L,1)));
+        if(!item)throw std::runtime_error("Unknown object to convert.");
+        const auto resolution=luaL_optinteger(L,2,4);if(resolution<4||resolution>12)throw std::invalid_argument("Soft precision must be 4..12.");
+        const auto ids=scene(L).convertToSoft(*item,static_cast<unsigned>(resolution));lua_createtable(L,static_cast<int>(ids.size()),0);
+        for(std::size_t i=0;i<ids.size();++i){lua_pushinteger(L,static_cast<lua_Integer>(ids[i]));lua_rawseti(L,-2,static_cast<lua_Integer>(i+1));}return 1;
     }
     static int spawnSoft(lua_State* L) {
         const std::string_view name=luaL_checkstring(L,1);ModelType type=ModelType::Imported;

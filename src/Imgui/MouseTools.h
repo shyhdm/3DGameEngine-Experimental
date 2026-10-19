@@ -23,7 +23,7 @@ public:
 
             int scope=options_.selectParts?1:0;
             if(ImGui::Combo("选取",&scope,"整体\0部件\0"))options_.selectParts=scope==1;
-            if(ImGui::IsItemHovered())ImGui::SetTooltip(selected_==Scene::MouseTool::Drag?"整体对动态根刚体施力；部件对命中的动态刚体施力。静态整体不能物理拖拽。":"整体选取对象组；部件选取命中的模型节点或子对象。");
+            if(ImGui::IsItemHovered())ImGui::SetTooltip(selected_==Scene::MouseTool::Drag?"整体对预置件主体施力；部件对命中的刚体或软体施力。静态物体请使用移动工具调整位置。":"整体选取对象组；部件选取命中的模型节点或子对象。");
             if(selected_==Scene::MouseTool::Drag) {
                 ImGui::DragFloat("强度",&options_.dragStrength,1.0f,0,2000,"%.1f",ImGuiSliderFlags_AlwaysClamp);
                 if(ImGui::IsItemHovered()) ImGui::SetTooltip("弹簧强度系数，越大越贴近鼠标；实际刚度按物体质量缩放");
