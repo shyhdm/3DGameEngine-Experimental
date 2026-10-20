@@ -1,3 +1,6 @@
+#if defined(PASS_AODEPTH)
+#define PASS_SHADOW
+#endif
 #if defined(PASS_PROBEDEBUG)
 #if defined(VERTEX_SHADER)
 uniform sampler2DArray probeSurfaces;
@@ -45,6 +48,12 @@ void main(){
 }
 #endif
 #else
+#if defined(PASS_REFLECTIONINPUTS)
+#define PASS_LIT
+#endif
+#if defined(PASS_GIINPUTS)
+#define PASS_LIT
+#endif
 #if defined(PASS_RAYINPUTS)
 #define PASS_LIT
 #endif
@@ -305,12 +314,19 @@ void main()
 #elif defined(PASS_SHADOW)
 in vec2 shadowUV0,shadowUV1,shadowUV2;in float shadowAlpha;in vec3 shadowWorldPosition;
 uniform bool radialShadow;uniform vec3 shadowLightPosition;uniform float shadowFarPlane;
+#if defined(PASS_AODEPTH)
+layout(location=0) out float aoLinearDepth;uniform mat4 aoViewMatrix;
+#endif
 uniform sampler2D baseTexture;uniform bool hasBaseTexture;
 uniform int alphaMode;uniform float opacity=1.0,alphaCutoff=0.5;
 uniform int mapCoord[21];uniform vec4 mapTransform[21];uniform float mapRotation[21];uniform vec2 textureTiling;
 void main() {
     if(alphaMode==1){vec2 uv=mapCoord[0]==1?shadowUV1:mapCoord[0]==2?shadowUV2:shadowUV0;uv*=textureTiling;vec4 t=mapTransform[0];uv*=t.zw;float c=cos(mapRotation[0]),s=sin(mapRotation[0]);uv=mat2(c,s,-s,c)*uv+t.xy;float alpha=opacity*shadowAlpha*(hasBaseTexture?texture(baseTexture,uv).a:1.0);if(alpha<alphaCutoff)discard;}
+#if defined(PASS_AODEPTH)
+    aoLinearDepth=-(aoViewMatrix*vec4(shadowWorldPosition,1)).z;
+#else
     gl_FragDepth=radialShadow?length(shadowWorldPosition-shadowLightPosition)/shadowFarPlane:gl_FragCoord.z;
+#endif
 }
 #else
 in VS_OUT
@@ -368,6 +384,17 @@ uniform int punctualCount=0;
 uniform vec4 punctualPositionRange[16],punctualColorIntensity[16],punctualDirectionOuter[16],punctualInnerType[16];
 uniform float normalScale = 1.0;
 uniform float aoStrength = 1.0;
+uniform bool hasSceneReflections=false;
+uniform sampler2D sceneReflectionImage;
+uniform vec2 sceneReflectionViewport;
+uniform mat4 reflectionViewMatrix;
+uniform bool hasSceneGi=false;
+uniform sampler2D sceneGiImage;
+uniform vec2 sceneGiViewport;
+uniform mat4 giViewMatrix;
+uniform bool hasSceneAo=false;
+uniform sampler2D sceneAoImage;
+uniform vec2 sceneAoViewport;
 uniform vec3 emissiveColor = vec3(1.0);
 uniform float emissiveStrength = 0.0;
 uniform vec2 textureTiling;
@@ -439,7 +466,13 @@ bool RaySurfaceValid(){
 uniform bool hasRaySoftShadows;
 float SoftShadowVisibility(int index){int group=index/3;vec4 encoded=texelFetch(rayReflectionImage,ivec3(ivec2(gl_FragCoord.xy/rayViewport*vec2(textureSize(rayReflectionImage,0).xy)),13+group/3),0);uint bits=uint(encoded[group%3]);return float((bits>>uint((index%3)*8))&255u)/255.0;}
 vec4 RayLighting(){return texture(rayReflectionImage,vec3(gl_FragCoord.xy/rayViewport,4));}
-vec3 ReflectionRadiance(vec3 environment,float strength){if(!RaySurfaceValid())return environment*strength;vec2 uv=gl_FragCoord.xy/rayViewport;
+vec3 ScreenReflection(vec3 environment,float strength){
+    vec3 fallback=environment*strength;
+    if(!hasSceneReflections||alphaMode==2||transmission>0.0||anisotropy>0.0||retroreflection>0.0)return fallback;
+    vec4 local=texture(sceneReflectionImage,gl_FragCoord.xy/sceneReflectionViewport);
+    return mix(fallback,local.rgb/max(local.a,1e-6),clamp(local.a,0.0,1.0));
+}
+vec3 ReflectionRadiance(vec3 environment,float strength){if(!RaySurfaceValid())return ScreenReflection(environment,strength);vec2 uv=gl_FragCoord.xy/rayViewport;
     vec3 radiance=texture(rayReflectionImage,vec3(uv,3)).rgb;
     if(hasRayRoughReflectionReuse){
         uint flags=uint(texture(rayReflectionImage,vec3(uv,float(raySurfaceLayer+2))).a+.5)-1u;
@@ -506,7 +539,13 @@ float RasterPunctualVisibility(int index){
 }
 float PunctualVisibility(int index){return !RaySurfaceValid()?RasterPunctualVisibility(index):hasRaySoftShadows?SoftShadowVisibility(index+1):((uint(RayLighting().a)&(1u<<uint(index)))!=0u?1.0:0.0);}
 layout(location=0) out vec4 outputColor;
-#if !defined(PASS_RAYINPUTS) && !defined(PASS_SCATTER) && !defined(PASS_SCATTERDEPTH)
+#if defined(PASS_GIINPUTS)
+layout(location=1) out vec4 giGeometry;
+#endif
+#if defined(PASS_REFLECTIONINPUTS)
+layout(location=1) out vec4 reflectionGeometry;
+#endif
+#if !defined(PASS_RAYINPUTS) && !defined(PASS_SCATTER) && !defined(PASS_SCATTERDEPTH) && !defined(PASS_GIINPUTS) && !defined(PASS_REFLECTIONINPUTS)
 layout(location=1) out vec4 flareEmission;
 #endif
 #if defined(PASS_RAYINPUTS)
@@ -541,6 +580,11 @@ vec3 EnvironmentColor(float up)
 {
     return mix(vec3(0.12,0.10,0.08),vec3(0.25,0.30,0.40),clamp(up*0.5+0.5,0.0,1.0));
 }
+vec3 LocalIndirect(vec3 N,vec3 V,vec3 albedo,vec3 f0,float metal,float r,float trans){
+    if(!hasSceneGi||alphaMode==2||trans>0.0)return vec3(0);
+    vec3 F=f0+(max(vec3(1.0-r),f0)-f0)*pow(1.0-max(dot(N,V),0.0),5.0);
+    return texture(sceneGiImage,gl_FragCoord.xy/sceneGiViewport).rgb*albedo*(1.0-F)*(1.0-metal)*(1.0-trans)*max(ambientStrength,0.0);
+}
 vec3 EnvironmentLight(vec3 N,vec3 V,vec3 albedo,vec3 f0,float metal,float r)
 {
     float nv=max(dot(N,V),0.0);
@@ -550,7 +594,7 @@ vec3 EnvironmentLight(vec3 N,vec3 V,vec3 albedo,vec3 f0,float metal,float r)
         vec3 diffuse=(1.0-F)*(1.0-metal)*albedo*texture(environmentIrradiance,N).rgb*max(ambientStrength,0.0);
         vec3 reflected=textureLod(environmentSpecular,reflect(-V,N),r*environmentMaxLod).rgb;
         vec2 brdf=texture(environmentBrdf,vec2(nv,r)).rg;
-        if(!hasRayReflections)return (diffuse+reflected*(f0*brdf.x+brdf.y))*max(environmentStrength,0.0);
+        if(!hasRayReflections)return diffuse*max(environmentStrength,0.0)+ReflectionRadiance(reflected,max(environmentStrength,0.0))*(f0*brdf.x+brdf.y)+LocalIndirect(N,V,albedo,f0,metal,r,transmission);
         vec3 specular=ReflectionRadiance(reflected,max(environmentStrength,0.0))*(f0*brdf.x+brdf.y);
         return (RaySurfaceValid()?(1.0-F)*(1.0-metal)*albedo*RayLighting().rgb*max(ambientStrength,0.0):diffuse*max(environmentStrength,0.0))+specular;
     }
@@ -559,8 +603,8 @@ vec3 EnvironmentLight(vec3 N,vec3 V,vec3 albedo,vec3 f0,float metal,float r)
     vec3 diffuse=(1.0-F)*(1.0-metal)*albedo*EnvironmentColor(N.y)*max(ambientStrength,0.0);
     vec3 R=reflect(-V,N);
     vec3 reflected=mix(EnvironmentColor(R.y),EnvironmentColor(0.0),r*r);
-    vec3 specular=reflected*F*(1.0-0.5*r);
-    return (diffuse+specular)*max(environmentStrength,0.0);
+    vec3 specular=ReflectionRadiance(reflected,max(environmentStrength,0.0))*F*(1.0-0.5*r);
+    return diffuse*max(environmentStrength,0.0)+specular+LocalIndirect(N,V,albedo,f0,metal,r,transmission);
 }
 vec3 ClearcoatEnvironment(vec3 N,vec3 V,float r)
 {
@@ -591,8 +635,8 @@ uniform bool hasCaustics=false;
 vec3 causticResponse=vec3(0);
 vec3 DisplayColor(vec3 radiance)
 {
-    #if defined(PASS_RAYINPUTS)
-    return max(radiance,vec3(0));
+    #if defined(PASS_RAYINPUTS) || defined(PASS_REFLECTIONINPUTS)
+    return min(max(radiance,vec3(0)),vec3(60000));
 #endif
     if(hasCaustics)radiance+=causticResponse*max(texelFetch(causticImage,ivec2(gl_FragCoord.xy),0).rgb,vec3(0));
     vec4 fog=FogAtSurface();radiance=radiance*fog.a+fog.rgb;
@@ -926,11 +970,19 @@ vec3 EnvironmentSurface(Surface s,vec3 V,float ao)
     vec2 brdf=hasEnvironmentMap?texture(environmentBrdf,vec2(nv,s.r)).rg:vec2(1.0-0.5*s.r,0.0);
     vec3 specular=ReflectionRadiance(reflected,max(environmentStrength,0.0))*(f0*brdf.x+vec3(s.specWeight)*brdf.y);
     vec3 tracedDiffuse=diffuse;if(RaySurfaceValid()){vec3 irradiance=hasEnvironmentMap?texture(environmentIrradiance,s.N).rgb:EnvironmentColor(s.N.y);tracedDiffuse=diffuse/max(irradiance,vec3(.00001))*RayLighting().rgb;}else tracedDiffuse*=max(environmentStrength,0.0);
-    vec3 result=hasRayReflections?(tracedDiffuse+specular)*ao:(diffuse+reflected*(f0*brdf.x+vec3(s.specWeight)*brdf.y))*max(environmentStrength,0.0)*ao;
+    vec3 result=(tracedDiffuse+specular)*ao;
+    result+=LocalIndirect(s.N,V,s.base,s.f0,s.metal,s.r,s.trans)*ao*(1.0-s.dt)*(1.0-s.scatterWeight);
     float sheenMax=max(max(s.sheen.r,s.sheen.g),s.sheen.b);
     if(sheenMax>0.0){float energy=texture(environmentCharlieLut,vec2(nv,s.sheenR)).b;vec3 sheenRadiance=hasEnvironmentMap?textureLod(environmentCharlie,reflect(-V,s.N),s.sheenR*charlieMaxLod).rgb:EnvironmentColor(s.N.y);result=result*max(1.0-sheenMax*energy,0.0)+sheenRadiance*s.sheen*energy*max(environmentStrength,0.0)*ao;}
     return result;
 }
+#if defined(PASS_REFLECTIONINPUTS)
+vec2 ReflectionNormal(vec3 n){n/=abs(n.x)+abs(n.y)+abs(n.z);return n.z>=0.0?n.xy:(1.0-abs(n.yx))*mix(vec2(-1),vec2(1),greaterThanEqual(n.xy,vec2(0)));}
+void StoreReflectionGeometry(vec3 n){
+    float r=unlit?-1.0:clamp(roughness*(hasRoughnessTexture?texture(roughnessTexture,MapUV(3))[clamp(roughnessChannel,0,3)]:1.0),.04,1.0);
+    reflectionGeometry=vec4(ReflectionNormal(SafeNormalize(mat3(reflectionViewMatrix)*n)),r,max(-(reflectionViewMatrix*vec4(i.worldPosition,1)).z,0.0));
+}
+#endif
 void main()
 {
 #if defined(PASS_RAYINPUTS)
@@ -944,19 +996,28 @@ void main()
 #if defined(PASS_SCATTERDEPTH)
     outputColor=vec4(0);return;
 #endif
-#if !defined(PASS_RAYINPUTS) && !defined(PASS_SCATTER) && !defined(PASS_SCATTERDEPTH)
+#if !defined(PASS_RAYINPUTS) && !defined(PASS_SCATTER) && !defined(PASS_SCATTERDEPTH) && !defined(PASS_GIINPUTS) && !defined(PASS_REFLECTIONINPUTS)
     if(hasRayReflections&&showProbeLodPatches){flareEmission=vec4(0);outputColor=vec4(ProbeLodPatchColor(i.worldPosition),1);return;}
+#endif
+#if defined(PASS_REFLECTIONINPUTS)
+    if(alphaMode==2||(!unlit&&transmission>0.0))discard;
+    StoreReflectionGeometry(geometric);
 #endif
     vec3 albedo=SrgbToLinear(clamp(materialColor*i.tint,0.0,1.0))*SrgbToLinear(baseSample.rgb)*i.vertexColor.rgb;
     if(hasCaustics&&!unlit&&transmission<=.001){float metal=clamp(metallic*(hasMetallicTexture?texture(metallicTexture,MapUV(2))[clamp(metallicChannel,0,3)]:1.0),0.0,1.0);causticResponse=albedo*(1.0-metal)/3.141592654;}
     vec3 emission=SrgbToLinear(clamp(emissiveColor,0.0,1.0))*max(emissiveStrength,0.0);if(hasEmissiveTexture)emission*=SrgbToLinear(texture(emissiveTexture,MapUV(5)).rgb);
 #if !defined(PASS_RAYINPUTS)
-#if !defined(PASS_RAYINPUTS) && !defined(PASS_SCATTER) && !defined(PASS_SCATTERDEPTH)
+#if !defined(PASS_RAYINPUTS) && !defined(PASS_SCATTER) && !defined(PASS_SCATTERDEPTH) && !defined(PASS_GIINPUTS) && !defined(PASS_REFLECTIONINPUTS)
     flareEmission=vec4(0,0,0,alphaMode==2?alpha:1.0);
 #endif
+#if !defined(PASS_GIINPUTS)
     if(unlit){outputColor=vec4(DisplayColor(albedo+emission),alphaMode==2?alpha:1.0);return;}
 #endif
+#endif
     vec3 N=hasNormalTexture?MapNormal(geometric,normalTexture,1,normalScale):geometric;
+#if defined(PASS_REFLECTIONINPUTS)
+    StoreReflectionGeometry(N);
+#endif
 #if defined(PASS_RAYINPUTS)
     rayNormal=vec4(N,clamp(roughness*(hasRoughnessTexture?texture(roughnessTexture,MapUV(3))[clamp(roughnessChannel,0,3)]:1.0),0.04,1.0));
 #endif
@@ -970,7 +1031,24 @@ void main()
     outputColor=vec4(faceNormal,1.0+(roughReusable?4.0:0.0)+(lightingModel!=0&&transmission>0.0?1.0:0.0)+(unlit?2.0:0.0)+16.0*rayCacheToken);return;
 #endif
     vec3 L=SafeNormalize(-lightDirection),V=SafeNormalize(cameraPosition-i.worldPosition);float shadow=CalculateShadow(geometric,L);
+#if defined(PASS_GIINPUTS)
+    if(alphaMode==2||transmission>0.0)discard;
+    giGeometry=vec4(SafeNormalize(mat3(giViewMatrix)*N),max(-(giViewMatrix*vec4(i.worldPosition,1)).z,0.0));
+    vec3 source=emission;
+    if(!unlit){
+        float metal=clamp(metallic*(hasMetallicTexture?texture(metallicTexture,MapUV(2))[clamp(metallicChannel,0,3)]:1.0),0.0,1.0);
+        vec3 diffuseWeight=albedo*.96*(1.0-metal)*(1.0-clamp(diffuseTransmission,0.0,1.0))/3.141592654;
+        vec3 skyDiffuse=hasEnvironmentMap?texture(environmentIrradiance,N).rgb:EnvironmentColor(N.y);
+        float sourceAo=hasAoTexture?mix(1.0,texture(aoTexture,MapUV(4)).r,clamp(aoStrength,0.0,1.0)):1.0;
+        source+=diffuseWeight*3.141592654*skyDiffuse*max(ambientStrength,0.0)*max(environmentStrength,0.0)*sourceAo;
+        source+=diffuseWeight*max(dot(N,L),0.0)*(1.0-shadow)*max(lightColor,vec3(0));
+        for(int index=0;index<min(punctualCount,16);++index){vec3 localL,radiance;GetPunctualLight(index,localL,radiance);source+=diffuseWeight*max(dot(N,localL),0.0)*radiance;}
+    }
+    // Includes first-bounce sky diffuse; excludes specular, exposure, fog and GI feedback.
+    outputColor=vec4(clamp(source,vec3(0),vec3(64)),1);return;
+#endif
     float ao=hasAoTexture?mix(1.0,texture(aoTexture,MapUV(4)).r,clamp(aoStrength,0.0,1.0)):1.0;
+    if(hasSceneAo&&alphaMode!=2&&transmission<=0.0)ao*=texture(sceneAoImage,gl_FragCoord.xy/sceneAoViewport).r;
 #if defined(CLASSIC_LIGHTING)
     {
 #else

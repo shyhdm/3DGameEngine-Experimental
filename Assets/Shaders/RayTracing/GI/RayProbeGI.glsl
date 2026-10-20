@@ -424,6 +424,20 @@ bool trace(vec3 origin,vec3 ray,float limit,out Hit hit){
 bool trace(vec3 origin,vec3 ray,out Hit hit){return trace(origin,ray,10000.0,hit);}
 float rayVisibilityPolicy(vec3 position,vec3 normal,vec3 direction,float distance,float glassSunBlend){
     vec3 origin=position+normal*max(.0002,length(position)*.000004);float traveled=0.0,visibility=1.0;bool glassSeen=false;
+#if defined(HARDWARE_RAY_QUERY)
+    if(dataFloat(69).x>.5){
+        // Only visibility is needed: stop at the first blocker, without closest
+        // hit attributes, material reads or an alpha/transmission walk.
+        // Preserve the original strict hit.t < distance endpoint contract.
+        float limit=min(10000.0,distance);
+        if(distance<=10000.0&&limit>0.0)limit=uintBitsToFloat(floatBitsToUint(limit)-1u);
+        if(limit<=.0001)return 1.0;
+        rayQueryEXT query;
+        rayQueryInitializeEXT(query,sceneAcceleration,gl_RayFlagsOpaqueEXT|gl_RayFlagsTerminateOnFirstHitEXT,255,origin,.0001,direction,limit);
+        RAY_LOOP while(rayQueryProceedEXT(query)){}
+        return rayQueryGetIntersectionTypeEXT(query,true)==gl_RayQueryCommittedIntersectionNoneEXT?1.0:0.0;
+    }
+#endif
     RAY_LOOP for(int skip=0;skip<12;++skip){
         Hit hit;if(!trace(origin+direction*traveled,direction,min(10000.0,distance-traveled),hit)||hit.t+traveled>=distance)return visibility;
         int m=materialIndex(hit);vec4 alpha=dataFloat(m+8);

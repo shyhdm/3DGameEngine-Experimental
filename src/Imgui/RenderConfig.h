@@ -29,7 +29,7 @@ public:
         ImGui::EndDisabled();
         if(ImGui::Button(EditorPresentation::label("presentation/RenderConfig/text/恢复默认","恢复默认").c_str())) {
             const auto previous=settings;settings=RenderSettings{};
-            settings.rayTracing=previous.rayTracing;settings.skybox=previous.skybox;settings.lightingModel=previous.lightingModel;settings.blinnPhong=previous.blinnPhong;settings.cookTorranceGGX=previous.cookTorranceGGX;settings.rayParameters=previous.rayParameters;settings.volumetricFog=previous.volumetricFog;settings.bloom=previous.bloom;settings.lensFlare=previous.lensFlare;settings.caustics=previous.caustics;
+            settings.rayTracing=previous.rayTracing;settings.skybox=previous.skybox;settings.lightingModel=previous.lightingModel;settings.blinnPhong=previous.blinnPhong;settings.cookTorranceGGX=previous.cookTorranceGGX;settings.rayParameters=previous.rayParameters;settings.ambientOcclusion=previous.ambientOcclusion;settings.screenSpaceGI=previous.screenSpaceGI;settings.screenSpaceReflections=previous.screenSpaceReflections;settings.volumetricFog=previous.volumetricFog;settings.bloom=previous.bloom;settings.lensFlare=previous.lensFlare;settings.caustics=previous.caustics;
         }
         ImGui::PopItemWidth();
         ImGui::PopID();
@@ -78,6 +78,36 @@ public:
             ImGui::SliderFloat(EditorPresentation::label("presentation/RenderConfig/text/雾范围","雾范围").c_str(),&fog.distance,EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/雾范围/minimum/1",1),EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/雾范围/maximum/1",100),"%.1f",ImGuiSliderFlags_AlwaysClamp);
             ImGui::SliderFloat(EditorPresentation::label("presentation/RenderConfig/text/高度衰减","高度衰减").c_str(),&fog.heightFalloff,EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/高度衰减/minimum/1",0),EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/高度衰减/maximum/1",2),"%.2f",ImGuiSliderFlags_AlwaysClamp);
             ImGui::ColorEdit3(EditorPresentation::label("presentation/RenderConfig/text/雾散射颜色","雾散射颜色").c_str(),&fog.albedo.x,ImGuiColorEditFlags_NoInputs);
+            ImGui::TreePop();
+        }
+        ImGui::BeginDisabled(settings.lightingModel!=LightingModel::CookTorranceGGX);
+        ImGui::Checkbox("局部反射（SSR）",&settings.screenSpaceReflections.enabled);
+        if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))ImGui::SetTooltip("PBR 不透明光滑表面反射屏幕内物体；未命中、屏幕边缘及粗糙表面回退环境贴图。光追生效时自动停用；不改变材质粗糙度。");
+        if(settings.screenSpaceReflections.enabled&&ImGui::TreeNode("局部反射参数")){
+            ImGui::SliderFloat("反射距离（米）",&settings.screenSpaceReflections.distance,.25f,100.f,"%.1f",ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("反射混合强度",&settings.screenSpaceReflections.strength,0.f,1.f,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("最大反射粗糙度",&settings.screenSpaceReflections.maxRoughness,.1f,.9f,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+            ImGui::Combo("反射质量",&settings.screenSpaceReflections.quality,"低\0中\0高\0");
+            if(ImGui::IsItemHovered())ImGui::SetTooltip("所有质量均使用半分辨率计算；质量仅调整采样数量或追踪精度。");
+            ImGui::TreePop();
+        }
+        ImGui::Checkbox("局部间接光（SSGI）",&settings.screenSpaceGI.enabled);
+        if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))ImGui::SetTooltip("PBR 下可见表面之间的单次漫反射反弹，包含颜色渗透。屏幕外信息由环境光补底；光追有效运行时自动停用。透明材质不参与。");
+        if(settings.screenSpaceGI.enabled&&ImGui::TreeNode("局部间接光参数")){
+            ImGui::SliderFloat("反弹范围（米）",&settings.screenSpaceGI.radius,.25f,20.f,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("反弹强度",&settings.screenSpaceGI.strength,0.f,3.f,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+            ImGui::Combo("反弹质量",&settings.screenSpaceGI.quality,"低\0中\0高\0");
+            if(ImGui::IsItemHovered())ImGui::SetTooltip("所有质量均使用半分辨率计算；质量仅调整采样数量或追踪精度。");
+            ImGui::TreePop();
+        }
+        ImGui::EndDisabled();
+        ImGui::Checkbox("环境光遮蔽（AO）",&settings.ambientOcclusion.enabled);
+        if(ImGui::IsItemHovered())ImGui::SetTooltip("压暗柱脚、墙角和物体间的接触处，仅影响环境照明。光追有效运行时自动停用，避免重复遮蔽。");
+        if(settings.ambientOcclusion.enabled&&ImGui::TreeNode("环境光遮蔽参数")){
+            ImGui::SliderFloat("遮蔽半径（米）",&settings.ambientOcclusion.radius,.05f,5.f,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("遮蔽强度",&settings.ambientOcclusion.strength,0.f,3.f,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+            ImGui::Combo("遮蔽质量",&settings.ambientOcclusion.quality,"低\0中\0高\0");
+            if(ImGui::IsItemHovered())ImGui::SetTooltip("所有质量均使用半分辨率计算；质量仅调整采样数量或追踪精度。");
             ImGui::TreePop();
         }
         if(settings.lightingModel==LightingModel::CookTorranceGGX){
@@ -172,7 +202,7 @@ public:
         }
         if(ImGui::Button(EditorPresentation::label("presentation/RenderConfig/text/恢复默认","恢复默认").c_str())) {
             RenderSettings defaults;defaults.lightingModel=settings.lightingModel;
-            lighting=defaults.lighting();settings.volumetricFog=defaults.volumetricFog;settings.bloom=defaults.bloom;settings.lensFlare=defaults.lensFlare;settings.caustics=defaults.caustics;settings.skybox=defaults.skybox;settings.rayTracing=defaults.rayTracing;settings.rayParameters=defaults.rayParameters;settings.rayParameters.hardware=hardware;
+            lighting=defaults.lighting();settings.ambientOcclusion=defaults.ambientOcclusion;settings.screenSpaceGI=defaults.screenSpaceGI;settings.screenSpaceReflections=defaults.screenSpaceReflections;settings.volumetricFog=defaults.volumetricFog;settings.bloom=defaults.bloom;settings.lensFlare=defaults.lensFlare;settings.caustics=defaults.caustics;settings.skybox=defaults.skybox;settings.rayTracing=defaults.rayTracing;settings.rayParameters=defaults.rayParameters;settings.rayParameters.hardware=hardware;
         }
         ImGui::PopItemWidth();ImGui::PopID();
     }

@@ -41,7 +41,9 @@ int main(int argc,char** argv)try{
  engine::RigidBodyDesc desc;desc.position={1,10,2};desc.primitiveCollision=true;
  auto& object=scene.addObject(std::make_unique<engine::Object>(world,desc,engine::ModelType::Box,glm::vec3{1},"Added object"));object.body->SetVelocity({3,0,1});world.Update(1.f/60);
  const auto id=object.id(),cameraId=camera.id();const auto* actor=object.body->GetActor();const auto pose=object.body->GetProperties();const auto count=scene.objectCount();
+ const DWORD callerErrorMode=GetThreadErrorMode();
  EditorCodeModule module;module.load(test);
+ require(GetThreadErrorMode()==callerErrorMode,"Successful load changed caller error mode");
  auto field=[&]{EditorField f{"视野（度）",{},0,0,0,.6f};module.configure(&f);return f;};
  require(field().maximum==120,"Editor parameters were not loaded");
 
@@ -79,7 +81,7 @@ int main(int argc,char** argv)try{
  auto* panelUi=ImGui::CreateContext();
  ImGui::GetIO().IniFilename=nullptr;ImGui::GetIO().DisplaySize={960,900};ImGui::GetIO().DeltaTime=1.f/60;
  ImGui::GetIO().Fonts->GetTexDataAsRGBA32(&pixels,&atlasWidth,&atlasHeight);
- engine::RenderSettings renderSettings;renderSettings.rayTracing=true;renderSettings.rayParameters.radianceCascades=true;renderSettings.rayParameters.sceneRadius=537;
+ engine::RenderSettings renderSettings;renderSettings.screenSpaceGI.radius=7.3f;renderSettings.screenSpaceGI.quality=2;renderSettings.rayTracing=true;renderSettings.rayParameters.radianceCascades=true;renderSettings.rayParameters.sceneRadius=537;
  auto drawActualPanels=[&]{
      engine::EditorCode::owner=&module;
      ImGui::NewFrame();ImGui::SetNextWindowSize({800,850});ImGui::Begin("Panel reload test");
@@ -87,6 +89,7 @@ int main(int argc,char** argv)try{
      ImGui::PushID("LightingConfig");
      ImGui::GetStateStorage()->SetInt(ImGui::GetID("光追参数"),1);
      ImGui::GetStateStorage()->SetInt(ImGui::GetID("泛光参数"),1);
+     ImGui::GetStateStorage()->SetInt(ImGui::GetID("局部间接光参数"),1);
      ImGui::GetStateStorage()->SetInt(ImGui::GetID("体积光参数"),1);
      ImGui::PopID();
      ImGui::SetNextItemOpen(true,ImGuiCond_Always);engine::RenderConfig::drawLighting(renderSettings,true);
@@ -102,9 +105,11 @@ int main(int argc,char** argv)try{
  require(ImGui::GetCurrentContext()==panelUi&&ImGui::GetFrameCount()==frameCount+1,"Panel reload replaced runtime ImGui context");
  require(ImGui::FindWindowByName("Panel reload test")->ID==panelId,"Panel reload lost window identity");
  require(renderSettings.rayParameters.sceneRadius==537&&renderSettings.rayTracing,"Panel reload reset settings");
+ require(renderSettings.screenSpaceGI.radius==7.3f&&renderSettings.screenSpaceGI.quality==2,"Panel reload reset indirect lighting settings");
  ImGui::DestroyContext(panelUi);engine::EditorCode::draw=nullptr;
  std::ofstream(test/"EditorCode.dll",std::ios::binary)<<"invalid library";bool failed=false;try{module.load(test);}catch(...){failed=true;}
  require(failed&&field().maximum==120,"Bad reload discarded working code");
+ require(GetThreadErrorMode()==callerErrorMode,"Failed load changed caller error mode");
  fs::copy_file(source/"EditorCode.dll",test/"EditorCode.dll",fs::copy_options::overwrite_existing);module.load(test);
  fs::copy_file(fs::path(argv[3])/"EditorCode.dll",test/"EditorCode.dll",fs::copy_options::overwrite_existing);module.load(test);
  require(field().maximum==77,"Replacement code did not execute");

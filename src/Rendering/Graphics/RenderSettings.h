@@ -56,6 +56,25 @@ struct CausticSettings {
     float radius=.0875f,strength=1.f,maxDistance=1.5f;
     bool operator==(const CausticSettings&)const=default;
 };
+// AO, SSGI and SSR always evaluate at half width and half height.
+struct AmbientOcclusionSettings {
+    bool enabled=true;
+    float radius=1.f,strength=1.5f;
+    int quality=1; // 4/6/8 direction sampling
+    bool operator==(const AmbientOcclusionSettings&)const=default;
+};
+struct ScreenSpaceGISettings {
+    bool enabled=true;
+    float radius=12.f,strength=1.f;
+    int quality=1; // 4/8/16 rays, 16/24/32 depth steps
+    bool operator==(const ScreenSpaceGISettings&)const=default;
+};
+struct ScreenSpaceReflectionsSettings {
+    bool enabled=true;
+    float distance=40.f,strength=1.f,maxRoughness=.65f;
+    int quality=1; // 4/2/1-pixel projected stride
+    bool operator==(const ScreenSpaceReflectionsSettings&)const=default;
+};
 struct RenderSettings {
     LightingModel lightingModel=LightingModel::CookTorranceGGX;
     LightingSettings blinnPhong{0.0f,1.0f};
@@ -66,6 +85,9 @@ struct RenderSettings {
     const LightingSettings& lighting() const noexcept {
         return lightingModel==LightingModel::BlinnPhong?blinnPhong:cookTorranceGGX;
     }
+    AmbientOcclusionSettings ambientOcclusion{};
+    ScreenSpaceGISettings screenSpaceGI{};
+    ScreenSpaceReflectionsSettings screenSpaceReflections{};
     VolumetricFogSettings volumetricFog{};
     BloomSettings bloom{};
     LensFlareSettings lensFlare{};

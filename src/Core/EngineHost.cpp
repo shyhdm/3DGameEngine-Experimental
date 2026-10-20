@@ -13,7 +13,7 @@
 namespace fs=std::filesystem;
 struct Host {
  HWND window=nullptr;HANDLE process=nullptr;bool quit=false,reload=false,dirty=false,runtimeVisible=false;std::string error,currentScene;std::wstring message=L"Loading engine...";
- EditorCodeModule editorCode;bool engineDirty=false,buildingEngine=false,hostDirty=false,buildingHost=false,restart=false,runtimeRunning=false;
+ EditorCodeModule editorCode;bool engineDirty=false,buildingEngine=false,hostDirty=false,buildingHost=false,hostUpdatePending=false,hostAbiPending=false,runtimeRunning=false;
  fs::path binary,root=ENGINE_SOURCE_DIR,build=ENGINE_BUILD_DIR,log;unsigned generation=0;
  std::map<fs::path,fs::file_time_type> files;std::chrono::steady_clock::time_point next{},changed{};
  ~Host(){if(process){WaitForSingleObject(process,INFINITE);CloseHandle(process);}}
@@ -29,11 +29,10 @@ struct Host {
  bool editorFile(const fs::path& path)const {if(path.lexically_normal()==root/"src/Imgui/RenderConfig.h")return true;auto relative=path.lexically_relative(root/"src/EditorCode");return !relative.empty()&&*relative.begin()!=L"..";}
  bool hostFile(const fs::path& path)const {
   const auto p=path.lexically_normal();
-  if(p==root/"CMakeLists.txt")return true;
   for(const auto* name:{"EngineHost.cpp","EngineHostBridge.h","EditorCodeApi.h","EditorCodeModule.h","ErrorText.h"})if(p==root/"src/Core"/name)return true;
-  const auto relative=p.lexically_relative(root/"cmake");return !relative.empty()&&*relative.begin()!=L"..";
+  return false; // Build configuration changes update the runtime, never the outer window.
  }
- void markChanged(const fs::path& path){if(!editorFile(path))engineDirty=true;if(hostFile(path))hostDirty=true;}
+ void markChanged(const fs::path& path){if(!editorFile(path))engineDirty=true;if(hostFile(path))hostDirty=true;if(path.lexically_normal()==root/"src/Core/EngineHostBridge.h")hostAbiPending=true;}
  void changedFiles(const std::map<fs::path,fs::file_time_type>& current){
   for(const auto& [path,stamp]:current){auto old=files.find(path);if(old==files.end()||old->second!=stamp)markChanged(path);}
   for(const auto& [path,stamp]:files)if(!current.contains(path))markChanged(path);
@@ -53,13 +52,26 @@ struct Host {
   if(!CreateProcessW(nullptr,command.data(),nullptr,nullptr,FALSE,CREATE_NO_WINDOW,nullptr,root.c_str(),&si,&pi)){error="Cannot start C++ compiler: "+std::to_string(GetLastError());return;}
   CloseHandle(pi.hThread);process=pi.hProcess;dirty=false;error.clear();SetWindowTextW(window,L"3DGameEngine — compiling...");
  }
+ // Launcher code is staged for the user's next launch. A compiler completion
+ // must never close the persistent window or start a replacement process.
+ void completeBuild(DWORD code){
+  if(code==0){
+   if(!dirty){
+    try{
+     if(buildingHost)hostUpdatePending=true;
+     else if(!hostAbiPending){editorCode.load(binary);if(buildingEngine||!runtimeRunning)reload=true;}
+     error.clear();engineDirty=false;hostDirty=false;
+    }catch(const std::exception& e){error=e.what();}
+   }
+  }else{error=engine::ErrorText::readBuildLog(log);if(error.empty())error="C++ build failed (exit code "+std::to_string(code)+"); no diagnostic was captured. Log: "+log.string();}
+  SetWindowTextW(window,L"3DGameEngine");
+ }
  int poll(const char** result){
   MSG msg;while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)){if(msg.message==WM_QUIT){quit=true;break;}TranslateMessage(&msg);DispatchMessageW(&msg);}
   auto now=std::chrono::steady_clock::now();
   if(now>=next){next=now+std::chrono::milliseconds(750);auto current=scan();if(current!=files){changedFiles(current);files=std::move(current);dirty=true;changed=now;}}
   if(process&&WaitForSingleObject(process,0)==WAIT_OBJECT_0){DWORD code=1;GetExitCodeProcess(process,&code);CloseHandle(process);process=nullptr;
-   if(code==0){if(!dirty){try{if(buildingHost){restart=true;quit=true;}else{editorCode.load(binary);if(buildingEngine||!runtimeRunning)reload=true;}error.clear();engineDirty=false;hostDirty=false;}catch(const std::exception& e){error=e.what();}}}else{error=engine::ErrorText::readBuildLog(log);if(error.empty())error="C++ build failed (exit code "+std::to_string(code)+"); no diagnostic was captured. Log: "+log.string();}
-   SetWindowTextW(window,L"3DGameEngine");
+   completeBuild(code);
   }
   if(dirty&&!process&&now-changed>std::chrono::milliseconds(750))startBuild();
   RECT r;GetClientRect(window,&r);if(auto child=GetWindow(window,GW_CHILD)){RECT c;GetClientRect(child,&c);if(c.right!=r.right||c.bottom!=r.bottom)SetWindowPos(child,nullptr,0,0,r.right,r.bottom,SWP_NOZORDER|SWP_NOACTIVATE);}
@@ -78,16 +90,15 @@ struct Host {
    runtimeVisible=true;
   }
  }
- void launchUpdatedHost(){
+ void installUpdatedHostAfterExit(){
   // The running executable cannot be overwritten. A hidden helper waits for
-  // graceful shutdown, installs the successfully built launcher and starts it.
+  // normal user-requested exit, then installs the launcher without starting it.
   const auto script=build/"hot-reload-install-host.ps1";
   std::ofstream out(script);
   out<<"$ErrorActionPreference='Stop'\n";
   out<<"try {\nWait-Process -Id "<<GetCurrentProcessId()<<" -ErrorAction SilentlyContinue\n";
   out<<"$installed=$false\nfor($attempt=0;$attempt -lt 60;$attempt++){try{Copy-Item -LiteralPath "<<quotePs((binary/"host-update/3DGameEngine.exe").string())<<" -Destination "<<quotePs((binary/"3DGameEngine.exe").string())<<" -Force;$installed=$true;break}catch{Start-Sleep -Milliseconds 500}}\n";
   out<<"if(-not $installed){throw 'Could not install rebuilt launcher'}\n";
-  out<<"Start-Process -FilePath "<<quotePs((binary/"3DGameEngine.exe").string())<<" -WorkingDirectory "<<quotePs(root.string())<<"\n";
   out<<"}catch{$_ | Out-File -Encoding utf8 "<<quotePs((build/"hot-reload-host-install-error.log").string())<<"}\n";out.close();
   std::wstring command=L"powershell.exe -NoProfile -ExecutionPolicy Bypass -File \""+script.wstring()+L"\"";
   STARTUPINFOW si{sizeof(si)};si.dwFlags=STARTF_USESHOWWINDOW;si.wShowWindow=SW_HIDE;PROCESS_INFORMATION pi{};
@@ -138,6 +149,6 @@ int WINAPI WinMain(HINSTANCE instance,HINSTANCE,LPSTR arguments,int){
    InvalidateRect(host.window,nullptr,FALSE);Sleep(100);
   }
  }
- if(host.restart){try{host.launchUpdatedHost();}catch(const std::exception& e){MessageBoxA(host.window,e.what(),"Launcher update failed",MB_OK|MB_ICONERROR);}}
+ if(host.hostUpdatePending){try{host.installUpdatedHostAfterExit();}catch(const std::exception& e){MessageBoxA(host.window,e.what(),"Launcher update failed",MB_OK|MB_ICONERROR);}}
  DestroyWindow(host.window);return 0;
 }

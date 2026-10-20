@@ -218,7 +218,14 @@ public:
             texels_[72+i*2]=glm::floatBitsToUint(glm::vec4(region.high,0));
         }
         texels_[95]=glm::floatBitsToUint(glm::vec4(hardwareSelected_&&!classic&&!next.worldProbes?float(stbnOffset_):0.f,float(worldEpoch_),float(next.roughReflectionReuse),float(next.giSamples)));
-        texels_[69]=glm::floatBitsToUint(glm::vec4(0,0,float(softShadows_?15:13),float(next.reuse)));
+        // The fast visibility query is valid only when every submitted material
+        // blocks light without alpha testing or transmission. Re-evaluate each
+        // frame so editing/spawning glass or foliage immediately restores the
+        // material-aware path, including secondary-ray shadow queries.
+        const bool opaqueShadowScene=std::all_of(entries.begin(),entries.end(),[](const Entry& entry){
+            return !entry.settings||(entry.settings->alphaMode==0&&entry.settings->transmission<=0.f);
+        });
+        texels_[69]=glm::floatBitsToUint(glm::vec4(float(opaqueShadowScene),0,float(softShadows_?15:13),float(next.reuse)));
 #if defined(ENGINE_VULKAN_RT)
         hardwareTexturesDirty_|=texturesDirty_;
         if(geometryDirty_)for(int root:changedRoots_)if(std::find(hardwareChangedRoots_.begin(),hardwareChangedRoots_.end(),root)==hardwareChangedRoots_.end())hardwareChangedRoots_.push_back(root);

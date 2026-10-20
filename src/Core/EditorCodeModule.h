@@ -18,8 +18,22 @@ public:
         HMODULE candidate=nullptr;
         try{
             std::filesystem::copy_file(directory/"EditorCode.dll",next,std::filesystem::copy_options::overwrite_existing);
-            candidate=LoadLibraryW(next.c_str());
-            if(!candidate)throw std::runtime_error("Cannot load EditorCode.dll: "+std::to_string(GetLastError()));
+            DWORD loadError=ERROR_SUCCESS;
+            {
+                // Failed hot reloads must not block the editor on a Windows dialog.
+                // Use a thread-local policy and preserve the caller's original flags.
+                struct LoaderErrorMode {
+                    DWORD previous=0;
+                    LoaderErrorMode(){
+                        if(!SetThreadErrorMode(GetThreadErrorMode()|SEM_FAILCRITICALERRORS|SEM_NOOPENFILEERRORBOX,&previous))
+                            throw std::runtime_error("Cannot set DLL loader error mode: "+std::to_string(GetLastError()));
+                    }
+                    ~LoaderErrorMode(){SetThreadErrorMode(previous,nullptr);}
+                } errorMode;
+                candidate=LoadLibraryW(next.c_str());
+                loadError=GetLastError(); // Capture before restoring the error mode.
+            }
+            if(!candidate)throw std::runtime_error("Cannot load EditorCode.dll: "+std::to_string(loadError));
             auto abi=reinterpret_cast<EditorAbiFunction>(GetProcAddress(candidate,"EditorGetAbi"));
             auto configure=reinterpret_cast<EditorConfigureField>(GetProcAddress(candidate,"EditorConfigure"));
             auto draw=reinterpret_cast<EditorDrawPanel>(GetProcAddress(candidate,"EditorDraw"));
