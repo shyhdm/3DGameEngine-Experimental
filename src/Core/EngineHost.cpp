@@ -41,11 +41,13 @@ struct Host {
  void startBuild(){
   buildingEngine=engineDirty;buildingHost=hostDirty;
   fs::path script=build/"hot-reload-build.ps1";log=build/"hot-reload-build.log";std::ofstream out(script);
-  out<<"$ErrorActionPreference='Stop'\n";
+  out<<"$ErrorActionPreference='Stop'\n$buildLog="<<quotePs(log.string())<<"\ntry {\n";
   out<<"$vswhere=Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'\n";
   out<<"$vs=& $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath\n";
   out<<"if(-not $vs){throw 'Visual Studio C++ tools not found'}\n& (Join-Path $vs 'Common7/Tools/Launch-VsDevShell.ps1') -Arch amd64 -HostArch amd64 -SkipAutomaticLocation *> "<<quotePs(log.string())<<"\n";
-  out<<"& "<<quotePs(ENGINE_CMAKE)<<" --build "<<quotePs(build.string())<<" --target "<<(buildingHost?"EngineHostUpdate":buildingEngine?"3DGameEngineDemo":"EngineEditorCode")<<" -j 4 *>> "<<quotePs(log.string())<<"\nexit $LASTEXITCODE\n";out.close();
+  // Windows PowerShell can turn native stderr into a terminating exception under
+  // Stop. Let the compiler finish and use its exit code; retain script failures too.
+  out<<"$ErrorActionPreference='Continue'\n& "<<quotePs(ENGINE_CMAKE)<<" --build "<<quotePs(build.string())<<" --target "<<(buildingHost?"EngineHostUpdate":buildingEngine?"3DGameEngineDemo":"EngineEditorCode")<<" -j 4 *>> "<<quotePs(log.string())<<"\n$buildExit=$LASTEXITCODE\nif($buildExit -ne 0){Add-Content -LiteralPath $buildLog -Value ('C++ build error: process exited with code '+$buildExit)}\nexit $buildExit\n} catch { $_ | Out-String | Add-Content -LiteralPath $buildLog; Add-Content -LiteralPath $buildLog -Value ('Build script error: '+$_.Exception.Message); exit 1 }\n";out.close();
   std::wstring command=L"powershell.exe -NoProfile -ExecutionPolicy Bypass -File \""+script.wstring()+L"\"";
   STARTUPINFOW si{sizeof(si)};si.dwFlags=STARTF_USESHOWWINDOW;si.wShowWindow=SW_HIDE;PROCESS_INFORMATION pi{};
   if(!CreateProcessW(nullptr,command.data(),nullptr,nullptr,FALSE,CREATE_NO_WINDOW,nullptr,root.c_str(),&si,&pi)){error="Cannot start C++ compiler: "+std::to_string(GetLastError());return;}
@@ -56,7 +58,7 @@ struct Host {
   auto now=std::chrono::steady_clock::now();
   if(now>=next){next=now+std::chrono::milliseconds(750);auto current=scan();if(current!=files){changedFiles(current);files=std::move(current);dirty=true;changed=now;}}
   if(process&&WaitForSingleObject(process,0)==WAIT_OBJECT_0){DWORD code=1;GetExitCodeProcess(process,&code);CloseHandle(process);process=nullptr;
-   if(code==0){if(!dirty){try{if(buildingHost){restart=true;quit=true;}else{editorCode.load(binary);if(buildingEngine||!runtimeRunning)reload=true;}error.clear();engineDirty=false;hostDirty=false;}catch(const std::exception& e){error=e.what();}}}else{error=engine::ErrorText::readBuildLog(log);if(error.empty())error="C++ build failed; see "+log.string();}
+   if(code==0){if(!dirty){try{if(buildingHost){restart=true;quit=true;}else{editorCode.load(binary);if(buildingEngine||!runtimeRunning)reload=true;}error.clear();engineDirty=false;hostDirty=false;}catch(const std::exception& e){error=e.what();}}}else{error=engine::ErrorText::readBuildLog(log);if(error.empty())error="C++ build failed (exit code "+std::to_string(code)+"); no diagnostic was captured. Log: "+log.string();}
    SetWindowTextW(window,L"3DGameEngine");
   }
   if(dirty&&!process&&now-changed>std::chrono::milliseconds(750))startBuild();

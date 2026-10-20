@@ -329,3 +329,12 @@ if(ENGINE_BUILD_TERRAIN_TESTS)
     add_test(NAME Editor.TerrainMaterial COMMAND 3DGameEngineTerrainMaterialTests
         "${CMAKE_CURRENT_BINARY_DIR}/terrain-material-tests" "${CMAKE_CURRENT_SOURCE_DIR}/Assets")
 endif()
+
+option(ENGINE_BUILD_RAY_GEOMETRY_TESTS "Build stable ray geometry allocation tests" OFF)
+if(ENGINE_BUILD_RAY_GEOMETRY_TESTS)
+    enable_testing()
+    add_executable(EngineRayGeometrySlotsTests UtilitiesTools/RayGeometrySlotsTest.cpp)
+    target_compile_features(EngineRayGeometrySlotsTests PRIVATE cxx_std_20)
+    target_include_directories(EngineRayGeometrySlotsTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    add_test(NAME Rendering.RayGeometrySlots COMMAND EngineRayGeometrySlotsTests)
+endif()

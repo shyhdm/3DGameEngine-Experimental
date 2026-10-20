@@ -1206,8 +1206,51 @@ static void cameraHistoryTests() {
     check(history.redo()&&camera.position==glm::vec3(9,8,7),"Explicit position edit remains redoable");
     std::cout<<"PASS: camera parameter undo/redo preserves navigation\n";
 }
+static void terrainPreparedCollisionTests() {
+    PhysicsWorld world(false);
+    std::size_t compared=0;
+    for(int n:{17,129,257,1025})for(bool clipped:{false,true})for(bool tiled:{false,true}) {
+        TerrainData terrain(n);
+        for(int z=0;z<n;++z)for(int x=0;x<n;++x)
+            terrain.heights[terrain.index(x,z)]=std::sin(float(x)*.13f)*3.f+std::cos(float(z)*.09f)*7.f;
+        if(clipped)terrain.visibleBounds={-.37f,-.21f,.43f,.32f};
+        const float scale=clipped?17.f:.3f;
+        auto future=std::async(std::launch::async,[&]{return HeightFieldCollision::prepare(terrain,scale,tiled);});
+        const auto prepared=future.get();
+        const int patch=tiled?128:n-1;std::size_t index=0;
+        for(int x=0;x<n-1;x+=patch)for(int z=0;z<n-1;z+=patch) {
+            const glm::ivec4 region{x,z,std::min(x+patch,n-1),std::min(z+patch,n-1)};
+            HeightFieldCollision legacy(world.GetPhysics(),terrain,scale,region);
+            HeightFieldCollision cooked(world.GetPhysics(),terrain,scale,region,prepared->encoding,prepared->patches.at(index++));
+            check(legacy.offset()==cooked.offset()&&legacy.step()==cooked.step(),"Prepared collision preserves quantization");
+            check(legacy.get()->getNbRows()==cooked.get()->getNbRows()&&legacy.get()->getNbColumns()==cooked.get()->getNbColumns(),"Prepared collision preserves dimensions");
+            for(physx::PxU32 row=0;row<legacy.get()->getNbRows();++row)for(physx::PxU32 col=0;col<legacy.get()->getNbColumns();++col) {
+                const auto a=legacy.get()->getSample(row,col),b=cooked.get()->getSample(row,col);
+                check(a.height==b.height&&a.materialIndex0==b.materialIndex0&&a.materialIndex1==b.materialIndex1&&a.tessFlag()==b.tessFlag(),"Prepared collision preserves height, material and triangle diagonal");
+                ++compared;
+            }
+        }
+        check(index==prepared->patches.size(),"Prepared collision preserves patch count");
+    }
+    // Results prepared before an edit must fall back to the current terrain.
+    TerrainData terrain(17);
+    const auto stale=HeightFieldCollision::prepare(terrain,1,false);
+    terrain.visibleBounds={-.25f,-.4f,.3f,.35f};
+    CollisionLibrary library(world.GetPhysics());
+    physics_detail::Owner<physx::PxRigidStatic> actor(world.GetPhysics().createRigidStatic(physx::PxTransform(physx::PxIdentity)));
+    physics_detail::Owner<physx::PxMaterial> material(world.GetPhysics().createMaterial(.5f,.5f,.1f));
+    library.AttachHeightField(*actor,{32,2,32},*material,terrain,false,stale.get());
+    physx::PxShape* shape=nullptr;actor->getShapes(&shape,1);
+    const auto& geometry=static_cast<const physx::PxHeightFieldGeometry&>(shape->getGeometry());
+    check(approx(geometry.rowScale,32*(terrain.visibleBounds.z-terrain.visibleBounds.x)/16),"Stale prepared collision uses current bounds");
+    check(approx(geometry.heightScale,HeightFieldCollision::quantization(terrain,2).y*2),"Stale prepared collision uses current scale");
+    std::cout<<"PASS: asynchronous terrain cooking, "<<compared<<" exact samples and stale-result fallback\n";
+}
+
+
 int main(int argc,char** argv) {
     try{if(argc<2||argc>3)throw std::runtime_error("Expected test output directory and optional --gpu");terrainTestsGpu=argc==3&&std::string_view(argv[2])=="--gpu";const std::filesystem::path directory=argv[1];std::filesystem::create_directories(directory);
+        if(argc==3&&std::string_view(argv[2])=="--prepared-collision"){terrainPreparedCollisionTests();return 0;}
         if(argc==3&&std::string_view(argv[2])=="--camera-history"){cameraHistoryTests();return 0;}
         if(argc==3&&std::string_view(argv[2])=="--imported-terrain"){importedTerrainTests(directory);return 0;}
         if(argc==3&&std::string_view(argv[2])=="--world-lod-preview"){worldLodPreview(directory);return 0;}

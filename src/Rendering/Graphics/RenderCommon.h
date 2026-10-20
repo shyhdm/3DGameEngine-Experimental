@@ -13,6 +13,7 @@ struct LightingSettings {
 };
 struct RayTracingSettings {
     float resolution=1.f;
+    float sceneRadius=200.f; // Camera-centered ray geometry; distant scenery remains rasterized.
     int samples=10,bounces=2,giSamples=2;
     bool denoise=true,reuse=true;
     bool hardware=true;

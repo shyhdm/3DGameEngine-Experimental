@@ -88,14 +88,17 @@ public:
         }
     }
 
-    void AttachHeightField(physx::PxRigidActor& actor,glm::vec3 scale,physx::PxMaterial& material,const TerrainData& terrain,bool tiled=false) {
+    void AttachHeightField(physx::PxRigidActor& actor,glm::vec3 scale,physx::PxMaterial& material,const TerrainData& terrain,bool tiled=false,const HeightFieldCollision::Prepared* prepared=nullptr) {
         using namespace physx;
         if(!actor.is<PxRigidStatic>())throw std::invalid_argument("Terrain heightfield requires a static actor.");
         const float cells=static_cast<float>(terrain.resolution-1);
         const auto bounds=terrain.visibleBounds;
-        const int patch=tiled?128:terrain.resolution-1;const auto encoding=HeightFieldCollision::quantization(terrain,scale.y);
+        const int patch=tiled?128:terrain.resolution-1;
+        if(prepared&&(prepared->source!=&terrain||prepared->bounds!=terrain.visibleBounds||prepared->scale!=scale.y||prepared->tiled!=tiled))prepared=nullptr;
+        const auto encoding=prepared?prepared->encoding:HeightFieldCollision::quantization(terrain,scale.y);
+        std::size_t patchIndex=0;
         for(int x=0;x<terrain.resolution-1;x+=patch)for(int z=0;z<terrain.resolution-1;z+=patch){
-        HeightFieldCollision field(physics,terrain,scale.y,{x,z,std::min(x+patch,terrain.resolution-1),std::min(z+patch,terrain.resolution-1)},encoding);
+        HeightFieldCollision field(physics,terrain,scale.y,{x,z,std::min(x+patch,terrain.resolution-1),std::min(z+patch,terrain.resolution-1)},encoding,prepared?std::span<const PxU8>(prepared->patches.at(patchIndex++)):std::span<const PxU8>{});
         const PxHeightFieldGeometry geometry(field.get(),PxMeshGeometryFlag::eDOUBLE_SIDED,field.step()*scale.y,scale.x*(bounds.z-bounds.x)/cells,scale.z*(bounds.w-bounds.y)/cells);
         if(!geometry.isValid())throw std::invalid_argument("Terrain scale is below PhysX heightfield limits.");
         const auto origin=glm::mix(glm::vec2(bounds),glm::vec2(bounds.z,bounds.w),glm::vec2(x,z)/cells);

@@ -1,10 +1,13 @@
 #pragma once
+#include <execution>
+#include <exception>
 #include "Rendering/Mesh.h"
 #include "Rendering/RayTracing/RaySoftGeometry.h"
 #include "Rendering/RayTracing/RayProbeUpdates.h"
 #include "Rendering/RayTracing/RayTextureBudget.h"
 #include "Rendering/RayTracing/RayTextureImage.h"
 #include "Diagnostics/RayTracingDiagnostics.h"
+#include "Rendering/RayTracing/RayGeometrySlots.h"
 #include "Rendering/Graphics/RenderCommon.h"
 #include "Rendering/MaterialLibrary.h"
 #include "Rendering/Lights/PunctualLight.h"
@@ -18,6 +21,7 @@
 #include <memory>
 #include <span>
 #include <map>
+#include <unordered_map>
 #include <set>
 #if defined(ENGINE_VULKAN_RT)
 #include "Rendering/RayTracing/HardwareRayTracing.h"
@@ -55,7 +59,7 @@ public:
     }
     std::vector<double> debugCpuSamples()const{return diagnostics_.cpuSamples();}
     std::string debugText()const{
-        auto text=diagnostics_.text(hardwareSelected_,transmissionActive_,softShadows_,rayParameters_.denoise,width_,height_,instances_.size()/10,triangles_.size()/16);
+        auto text=diagnostics_.text(hardwareSelected_,transmissionActive_,softShadows_,rayParameters_.denoise,width_,height_,instances_.size()/10,std::accumulate(ranges_.begin(),ranges_.end(),std::size_t(0),[](std::size_t total,const auto& range){return total+range.second.second;}));
 #if defined(ENGINE_VULKAN_RT)
         if(hardwareSelected_&&hardware_)text+=hardware_->TimingText();
 #endif
@@ -114,7 +118,7 @@ public:
 #if defined(ENGINE_VULKAN_RT)
         if(hardware_)hardware_->ResetScene();
 #endif
-        releaseDenoiseTargets();resetHistory();ready_=false;probeUpdates_.clear();resetDiagnostics();resetMaterialCache();
+        releaseDenoiseTargets();resetHistory();ready_=false;noGeometry_=false;probeUpdates_.clear();resetDiagnostics();resetMaterialCache();
         for(auto buffer:buffers_){gl::BindBuffer(0x8C2A,buffer);gl::BufferData(0x8C2A,0,nullptr,0x88E8);}
         gl::BindBuffer(0x8C2A,0);
 #if defined(ENGINE_VULKAN_RT)
@@ -138,6 +142,7 @@ public:
 #endif
     }
     bool active()const noexcept{return ready_;}
+    bool noGeometry()const noexcept{return noGeometry_;}
     bool hardwareActive()const noexcept{return ready_
 #if defined(ENGINE_VULKAN_RT)
         &&hardwareSelected_&&hardware_&&hardware_->Dedicated()
@@ -155,7 +160,7 @@ public:
         hardwareSelected_=selected;
         photonSunBlend=std::clamp(photonSunBlend,0.f,1.f);photonMaxDistance=std::clamp(photonMaxDistance,.1f,10.f);
         if(photonSunBlend!=photonSunBlend_||photonMaxDistance!=photonMaxDistance_){shadowValid_=false;photonSunBlend_=photonSunBlend;photonMaxDistance_=photonMaxDistance;}
-        ready_=false;if(entries.empty())return false;State restore;currentBank_=frameIndex_&1;const bool traceTransmission=!classic&&std::any_of(entries.begin(),entries.end(),[](const Entry& e){return e.settings&&e.settings->transmission>0.0f&&!e.settings->unlit;});
+        ready_=false;noGeometry_=entries.empty();if(noGeometry_)return false;State restore;currentBank_=frameIndex_&1;const bool traceTransmission=!classic&&std::any_of(entries.begin(),entries.end(),[](const Entry& e){return e.settings&&e.settings->transmission>0.0f&&!e.settings->unlit;});
         if(classicActive_!=classic){classicActive_=classic;resetHistory();diagnostics_.reset();}
         if(transmissionActive_!=traceTransmission){transmissionActive_=traceTransmission;resetHistory();}
         const bool basicScene=classic||std::all_of(entries.begin(),entries.end(),[this](const Entry& e){return !e.settings||(hardwareSelected_?basicRayMaterial(*e.settings):!e.settings->advanced());});
@@ -172,7 +177,9 @@ public:
         updateEnvironment();pruneMaterialCache(entries);updateLights(lights,environmentStrength,angularDiameter);
 
         std::size_t pose=0;bool animatedMaterial=false;for(const auto& entry:entries){const auto combine=[&](std::size_t value){pose^=value+0x9e3779b9+(pose<<6)+(pose>>2);};if(classic){combine(std::hash<float>{}(entry.classicSurface.x));combine(std::hash<float>{}(entry.classicSurface.y));}combine(entry.mesh->geometryRevision());combine(entry.mesh->poseRevision());combine(reinterpret_cast<std::size_t>(entry.mesh));for(int column=0;column<4;++column)for(int row=0;row<4;++row)combine(std::hash<float>{}(entry.matrix[column][row]));if(entry.settings)for(const auto& mapping:entry.settings->mappings)animatedMaterial|=bool(mapping.animation);}sceneChanged_=pose!=previousPose_||animatedMaterial;previousPose_=pose;
+        const auto geometryBegin=diagnostics_.enabled?std::chrono::steady_clock::now():std::chrono::steady_clock::time_point{};
         update(entries);
+        diagnostics_.geometryPrepared(geometryBegin);
         if(neeGiActive_)updateLightSampling();
         bool lodChanged=false;
         if(next.radianceCascades){
@@ -224,19 +231,23 @@ public:
             for(auto [offset,count]:materialUpdates_)gl::BufferSubData(0x8C2A,offset*sizeof(glm::uvec4),count*sizeof(glm::uvec4),texels_.data()+offset);
         }
         GLuint image=0;
+        const auto hardwareBegin=diagnostics_.enabled?std::chrono::steady_clock::now():std::chrono::steady_clock::time_point{};
 #if defined(ENGINE_VULKAN_RT)
         if(hardwareSelected_&&hardware_)try{
             if(hardwareTexturesDirty_){hardware_->SetTextures(texels_);hardwareTexturesDirty_=false;}
             else {hardware_->SetTextureHeader(texels_.data(),96);if(environmentDirty_)hardware_->SetTextureRange(0,texels_.data(),environmentTexels_);if(samplingTableDirty_||samplingEnvironmentDirty_)hardware_->SetTextureRange(samplingOffset_,texels_.data()+samplingOffset_,samplingTableDirty_?samplingCapacity_:1536);}
             if(sampledTexturesDirty_){hardware_->SetSampledTextures(sampledTextures_);for(auto& sampledImage:sampledTextures_)sampledImage.mips.clear();sampledTexturesDirty_=false;}
             for(auto [offset,count]:materialUpdates_)hardware_->SetTextureRange(offset,texels_.data()+offset,count);
-            if(hardwareGeometryDirty_){hardware_->SetGeometry(triangles_,ranges_,hardwareChangedRoots_);hardwareGeometryDirty_=false;hardwareChangedRoots_.clear();}
+            if(hardwareGeometryDirty_){std::map<int,uint64_t> terrainIdentities;for(const auto& [key,g]:geometry_)if(g.gpuTerrain)terrainIdentities.emplace(g.root,g.terrainIdentity);hardware_->SetGeometry(triangles_,ranges_,hardwareChangedRoots_,terrainIdentities);hardwareGeometryDirty_=false;hardwareChangedRoots_.clear();}
             std::vector<HardwareRayTracing::SkinEntry> skins;
             for(const auto& [key,g]:geometry_){const auto* mesh=reinterpret_cast<const Mesh*>(key.first);if(!mesh->jointPalette().empty())skins.push_back({g.root,g.revision,mesh->poseRevision(),mesh->vertices(),mesh->indices(),g.triangleOrder,mesh->jointPalette()});}
             hardware_->SetSkinning(skins);
             std::vector<HardwareRayTracing::SoftEntry> soft;
             for(const auto& [key,g]:geometry_)if(g.gpuSoft){const auto* mesh=reinterpret_cast<const Mesh*>(key.first);soft.push_back({g.root,g.revision,mesh->geometryRevision(),mesh->gpuPositions(),uint32_t(mesh->vertexCount()),mesh->gpuFrame(),mesh->indices(),g.triangleOrder});}
             hardware_->SetSoftBodies(soft);
+            std::vector<HardwareRayTracing::TerrainEntry> terrain;
+            for(const auto& [key,g]:geometry_)if(g.gpuTerrain){const auto* mesh=reinterpret_cast<const Mesh*>(key.first);terrain.push_back({g.root,g.terrainIdentity,g.revision,mesh->poseRevision(),mesh->terrainDraw(),mesh->indices(),g.triangleOrder,glm::vec4(g.material.tiling*g.material.mappings[0].scale,g.material.mappings[0].offset),glm::vec2(std::cos(g.material.mappings[0].rotation),std::sin(g.material.mappings[0].rotation))});}
+            hardware_->SetTerrains(terrain);
             hardware_->SetEmitterSampling(neeGiActive_&&gpuEmitters_,texels_[1].z,texels_[1].w);
             // Inputs may retire the shared texture when the GI layout changes.
             if(hardware_->InputsChanged(width,height,softShadows_,next.radianceCascades,next.cascadeCount,next.bounces>=2,traceTransmission))restore.forgetTexture(image_);
@@ -244,8 +255,9 @@ public:
         }catch(const std::exception& e){if(dynamic_cast<const HardwareRayTracing::DeviceLostError*>(&e)){hardwareError_=e.what();restore.forgetTexture(image_);hardware_.reset();hardwareSelected_=false;ready_=false;reflectionAllocated_=false;image_=0;throw;}std::cerr<<"Ray query fallback: "<<e.what()<<'\n';hardwareError_=e.what();restore.forgetTexture(image_);hardware_.reset();hardwareSelected_=false;reflectionAllocated_=false;image_=0;pruneMaterialCache(entries);updateLights(lights,environmentStrength,angularDiameter);update(entries);if(neeGiActive_)updateLightSampling();uploadTextures();texturesDirty_=false;}
 #endif
         materialUpdates_.clear();materialDirty_=false;
+        diagnostics_.hardwarePrepared(hardwareBegin);
         environmentDirty_=samplingEnvironmentDirty_=samplingTableDirty_=false;if(geometryDirty_)++softUploadEpoch_;geometryDirty_=false;diagnostics_.prepared(prepareBegin);
-        if(!image){updateSoftwareInstances();
+        if(!image){ensureSoftwareGeometry();updateSoftwareInstances();
             std::vector<int> softRoots;for(const auto& [key,g]:geometry_)if(g.gpuSoft){softRoots.push_back(g.root);const auto* mesh=reinterpret_cast<const Mesh*>(key.first);softGeometry_.update(path_,g.root,*mesh,g.triangleOrder,g.nodes,ranges_.at(g.root).first,buffers_[1],buffers_[0],softUploadEpoch_);}softGeometry_.retain(softRoots);
             if(neeGiActive_&&gpuEmitters_)softGeometry_.emitters(path_,texels_[1].z,texels_[1].w,buffers_[1],buffers_[2],buffers_[4]);
             if(!softwareImage_)glGenTextures(1,&softwareImage_);image=softwareImage_;gl::ActiveTexture(gl::Texture0+31);glBindTexture(0x8C1A,image);
@@ -288,6 +300,9 @@ public:
             {RayGpuTimer::Scope timing(diagnostics_.timer(RayTracingDiagnostics::Hardware));hardware_->SetTimingEnabled(diagnostics_.enabled);hardware_->ReleaseToVulkan();hardware_->Draw(instances_,params,next.radianceCascades&&next.spatialProbeLod);}
 #if defined(ENGINE_NRD)
             nrdDiffuseActive_=hardware_->NrdActive();nrdSpecularActive_=hardware_->NrdSpecularActive();nrdTransmissionActive_=hardware_->NrdTransmissionActive();nrdError_=hardware_->NrdError();
+#endif
+#if defined(ENGINE_VALIDATE_TERRAIN_RT)
+            if(frameIndex_%20==0)validateTerrainGeometry();
 #endif
             resolve(vp,stage);ready_=true;return true;
         }catch(const std::exception& e){if(dynamic_cast<const HardwareRayTracing::DeviceLostError*>(&e)){hardwareError_=e.what();restore.forgetTexture(image_);hardware_.reset();hardwareSelected_=false;ready_=false;reflectionAllocated_=false;image_=0;throw;}std::cerr<<"Ray query frame failed: "<<e.what()<<'\n';hardwareError_=e.what();restore.forgetTexture(image_);hardware_.reset();hardwareSelected_=false;reflectionAllocated_=false;image_=0;return false;}
@@ -496,7 +511,7 @@ private:
     struct Bounds{glm::vec3 low{FLT_MAX},high{-FLT_MAX};void add(glm::vec3 p){low=glm::min(low,p);high=glm::max(high,p);}void add(const Bounds& b){add(b.low);add(b.high);}};
     struct InstanceCache {glm::mat4 matrix{1};glm::vec2 classic{0};int root=-1;Bounds local,world;};
     using Triangle=std::array<glm::vec4,16>;
-    struct Geometry{std::uint64_t revision=0,pose=0;glm::vec3 color{0};float metal=-1,rough=-1;MaterialSettings material;std::vector<Triangle> triangles;std::vector<glm::vec4> nodes,packed;std::vector<uint32_t> emissiveTriangles,triangleOrder;Bounds bounds;std::vector<Bounds> boneBounds;bool gpuPose=false,gpuSoft=false;uint64_t cpuPose=UINT64_MAX;int root=0;};
+    struct Geometry{std::uint64_t revision=0,pose=0,terrainIdentity=0;glm::vec3 color{0};float metal=-1,rough=-1;MaterialSettings material;std::vector<Triangle> triangles;std::vector<glm::vec4> nodes,packed;std::vector<uint32_t> emissiveTriangles,triangleOrder;Bounds bounds;std::vector<Bounds> boneBounds;bool gpuPose=false,gpuSoft=false,gpuTerrain=false;uint64_t cpuPose=UINT64_MAX;int root=0;uint32_t firstTriangle=0,nodeCapacity=0,triangleCapacity=0;bool packedDirty=false;};
     // CNI Eq. 8. Compute once at geometry creation; weld position/normal
     // pairs across OBJ/UV duplicates while preserving intentional hard edges.
     static bool basicRayMaterial(const MaterialSettings& material){
@@ -504,7 +519,15 @@ private:
         return material.clearcoat<=0&&material.sheenColor==glm::vec3(0)&&material.specularFactor==1&&material.specularColor==glm::vec3(1)&&material.anisotropy<=0&&material.iridescence<=0&&material.diffuseTransmission<=0&&material.retroreflection<=0&&material.volumeScatter<=0;
     }
     static std::vector<float> consistentNormalAngles(std::span<const Vertex> vertices,std::span<const uint32_t> indices){
-        using Key=std::array<float,6>;std::map<Key,float> minimum;
+        using Key=std::array<float,6>;
+        struct Hash {std::size_t operator()(const Key& key)const noexcept{
+            std::size_t result=0;
+            for(float value:key)result^=std::hash<float>{}(value)+0x9e3779b9+(result<<6)+(result>>2);
+            return result;
+        }};
+        // Equality is still exact position/normal equality, including signed zero.
+        // No iteration order enters the result: only per-key minimum is accumulated.
+        std::unordered_map<Key,float,Hash> minimum;minimum.reserve(vertices.size());
         const auto key=[](const Vertex& v){return Key{v.position.x,v.position.y,v.position.z,v.normal.x,v.normal.y,v.normal.z};};
         const auto count=indices.empty()?vertices.size():indices.size();
         for(std::size_t i=0;i+2<count;i+=3){const auto& a=vertices[indices.empty()?i:indices[i]];const auto& b=vertices[indices.empty()?i+1:indices[i+1]];const auto& c=vertices[indices.empty()?i+2:indices[i+2]];
@@ -529,7 +552,15 @@ private:
         }
         g.cpuPose=mesh.poseRevision();
     }
+#if defined(ENGINE_VALIDATE_TERRAIN_RT)
+    #include "Diagnostics/RayTerrainValidation.inl"
+#endif
+    void ensureSoftwareGeometry(){
+        if(!softwareGeometryDirty_)return;
+        upload(0,nodes_);upload(1,triangles_);softwareGeometryDirty_=false;
+    }
     void syncSoftwareSkinning(){
+        ensureSoftwareGeometry();
         for(auto& [key,g]:geometry_){const auto& mesh=*reinterpret_cast<const Mesh*>(key.first);if(!g.gpuPose||g.cpuPose==mesh.poseRevision())continue;
             refitCpuPose(g,mesh);const auto first=ranges_.at(g.root).first;
             for(std::size_t n=0;n<g.nodes.size();n+=2){auto low=g.nodes[n],high=g.nodes[n+1];if(high.w<0){low.w+=float(g.root);high.w-=float(g.root);}else low.w+=float(first);nodes_[g.root*2+n]=low;nodes_[g.root*2+n+1]=high;}
@@ -564,8 +595,8 @@ private:
     void upload(int slot,const std::vector<glm::vec4>& data){GLint maximum=0;glGetIntegerv(0x8C2B,&maximum);if(data.size()>static_cast<std::size_t>(maximum))throw std::runtime_error("Ray geometry exceeds OpenGL texture buffer limits");gl::BindBuffer(0x8C2A,buffers_[slot]);gl::BufferData(0x8C2A,static_cast<std::ptrdiff_t>(data.size()*sizeof(glm::vec4)),data.data(),0x88E8);gl::ActiveTexture(gl::Texture0+slot);glBindTexture(0x8C2A,bufferTextures_[slot]);gl::TexBuffer(0x8C2A,0x8814,buffers_[slot]);}
     void resetMaterialCache(){
         texels_.resize(staticTexels_);samplingOffset_=samplingCapacity_=0;samplingTableDirty_=false;textureOffsets_.clear();sampledTextures_.clear();sampledTexturesDirty_=true;materials_.clear();materialUpdates_.clear();materialDirty_=false;texturesDirty_=true;
-        geometry_.clear();nodes_.clear();triangles_.clear();ranges_.clear();instanceCache_.clear();instances_.clear();top_.clear();
-        geometryDirty_=softwareInstancesDirty_=true;cascadeGridValid_=false;changedRoots_.clear();resetHistory();
+        geometry_.clear();terrainGeometryCache_.clear();nodeSlots_.clear();triangleSlots_.clear();nodes_.clear();triangles_.clear();ranges_.clear();instanceCache_.clear();instances_.clear();top_.clear();
+        geometryDirty_=softwareGeometryDirty_=softwareInstancesDirty_=true;cascadeGridValid_=false;changedRoots_.clear();resetHistory();
 #if defined(ENGINE_VULKAN_RT)
         hardwareTexturesDirty_=hardwareGeometryDirty_=true;hardwareChangedRoots_.clear();
 #endif
@@ -607,7 +638,56 @@ private:
         stale|=textureOffsets_.size()>std::max(std::size_t(128),active.size()*4);
         if(stale)resetMaterialCache();
     }
+    // Each task owns one mesh's CPU cache and all of its material variants.
+    // Terrain callbacks only sample CPU height data; OpenGL uploads remain on the render thread.
+    void refitTerrain(const std::vector<Entry>& entries){
+        struct Task {const Mesh* mesh;std::vector<Geometry*> variants;std::exception_ptr error;};
+        std::set<const Mesh*> visited;std::vector<Task> tasks;
+        for(const auto& entry:entries){const auto* mesh=entry.mesh;
+            if(!mesh->terrainDraw()||!visited.insert(mesh).second)continue;
+            Task task{mesh};const auto address=reinterpret_cast<std::uintptr_t>(mesh);
+            for(auto it=geometry_.lower_bound({address,0});it!=geometry_.end()&&it->first.first==address;++it){auto& g=it->second;
+                if(g.revision==mesh->geometryRevision()&&g.cpuPose!=mesh->poseRevision()&&g.pose!=mesh->poseRevision()&&!g.nodes.empty()&&!g.gpuSoft)task.variants.push_back(&g);
+            }
+            if(!task.variants.empty())tasks.push_back(std::move(task));
+        }
+        const auto run=[&](Task& task){try{for(auto* g:task.variants)refitCpuPose(*g,*task.mesh);}catch(...){task.error=std::current_exception();}};
+        if(tasks.size()>=8)std::for_each(std::execution::par,tasks.begin(),tasks.end(),run);
+        else for(auto& task:tasks)run(task);
+        for(const auto& task:tasks)if(task.error)std::rethrow_exception(task.error);
+    }
+    std::map<const Mesh*,std::vector<float>> prepareNewTerrain(const std::vector<Entry>& entries){
+        struct Task {const Mesh* mesh;std::vector<float> angles;std::exception_ptr error;};
+        std::map<const Mesh*,std::vector<float>> result;
+        if(!hardwareSelected_)return result;
+        std::set<const Mesh*> visited;std::vector<Task> tasks;
+        for(const auto& entry:entries){
+            const auto* mesh=entry.mesh;
+            if(!mesh->terrainDraw()||!visited.insert(mesh).second)continue;
+            const auto address=reinterpret_cast<std::uintptr_t>(mesh),revision=mesh->geometryRevision();
+            bool cached=false;
+            for(auto it=geometry_.lower_bound({address,0});it!=geometry_.end()&&it->first.first==address;++it)
+                if(it->second.gpuTerrain&&it->second.revision==revision&&!it->second.nodes.empty()){cached=true;break;}
+            if(cached||terrainGeometryCache_.containsMatching([&](const auto& key,std::uint64_t version){return key.first==address&&version==revision;}))continue;
+            tasks.push_back({mesh});
+        }
+        // Each task owns one mesh's CPU cache. Terrain callbacks read immutable
+        // height data and never upload OpenGL resources. Publish only after join.
+        const auto run=[](Task& task){try{
+            task.angles=consistentNormalAngles(task.mesh->vertices(),task.mesh->indices());
+        }catch(...){task.error=std::current_exception();}};
+        if(tasks.size()>=4)std::for_each(std::execution::par,tasks.begin(),tasks.end(),run);
+        else for(auto& task:tasks)run(task);
+        for(auto& task:tasks){
+            if(task.error)std::rethrow_exception(task.error);
+            result.emplace(task.mesh,std::move(task.angles));
+        }
+        return result;
+    }
     void update(const std::vector<Entry>& entries){
+        terrainGeometryCache_.nextFrame();
+        auto preparedTerrain=prepareNewTerrain(entries);
+        if(!hardwareSelected_)refitTerrain(entries);
         bool dirty=false,layoutDirty=triangles_.empty();gpuPoseChanged_=false;changedRoots_.clear();std::vector<std::pair<std::uintptr_t,int>> keys;
         // Repeated instances can reference the same material and geometry.
         // These caches live only for this update, so edits and animation always
@@ -624,14 +704,27 @@ private:
             const auto identity=std::pair{e.mesh,e.settings};
             if(auto checked=verifiedGeometry.find(key);checked!=verifiedGeometry.end()&&checked->second==identity)continue;
             verifiedGeometry.insert_or_assign(key,identity);auto& g=geometry_[key];
+            const bool gpuTerrain=hardwareSelected_&&e.mesh->terrainDraw();
             const bool gpuSoft=e.mesh->gpuDeformed()&&(hardwareSelected_||GpuCompute::supported());
             const auto geometryRevision=gpuSoft?e.mesh->gpuTopologyRevision():e.mesh->geometryRevision();
+            if(gpuTerrain&&!g.revision)if(auto cached=terrainGeometryCache_.take(key,geometryRevision)){
+                g=std::move(*cached);g.packedDirty=true;dirty=layoutDirty=true;
+                // Vertex color/legacy surface values are baked into packed data.
+                if(g.color!=e.color||g.metal!=e.metallic||g.rough!=e.roughness)g.revision=0;
+            }
             if(gpuSoft&&g.gpuSoft&&g.revision==geometryRevision&&!g.nodes.empty()){
                 const bool moved=g.pose!=e.mesh->geometryRevision();g.pose=e.mesh->geometryRevision();
                 const auto [low,high]=e.mesh->worldBounds(glm::mat4(1));g.bounds.low=low;g.bounds.high=high;
                 g.gpuPose=true;g.material=m;g.emissiveTriangles.clear();
                 if(glm::dot(linear(m.emissiveColor)*m.emissiveStrength,glm::vec3(.2126f,.7152f,.0722f))>0)for(uint32_t t=0;t<g.packed.size()/16;++t)g.emissiveTriangles.push_back(t);
                 gpuPoseChanged_|=moved;continue;
+            }
+            if(g.gpuTerrain!=gpuTerrain)g.revision=0;
+            if(gpuTerrain&&g.revision==geometryRevision&&!g.nodes.empty()){
+                gpuPoseChanged_|=g.pose!=e.mesh->poseRevision();g.pose=e.mesh->poseRevision();g.gpuPose=true;
+                const auto [low,high]=e.mesh->worldBounds(glm::mat4(1));g.bounds.low=low;g.bounds.high=high;
+                if(!g.material.renderEquivalent(m)){g.material=m;g.emissiveTriangles.clear();if(glm::dot(linear(m.emissiveColor)*m.emissiveStrength,glm::vec3(.2126f,.7152f,.0722f))>0)for(uint32_t t=0;t<g.packed.size()/16;++t)g.emissiveTriangles.push_back(t);}
+                continue;
             }
             if(g.gpuSoft!=gpuSoft)g.revision=0; // Backend/emission changes need fresh CPU or GPU geometry.
             if(g.revision==geometryRevision&&g.pose==e.mesh->poseRevision()&&(!g.gpuPose
@@ -668,20 +761,23 @@ private:
             if(g.revision==geometryRevision&&!g.nodes.empty()){
                 // Skin deformation preserves triangle order and BVH topology.
                 // Refit positions/normals and leaf bounds instead of sorting again.
-                refitCpuPose(g,*e.mesh);
+                if(g.cpuPose!=e.mesh->poseRevision())refitCpuPose(g,*e.mesh);
                 g.pose=e.mesh->poseRevision();g.gpuPose=false;g.material=m;g.emissiveTriangles.clear();
                 if(glm::dot(linear(m.emissiveColor)*m.emissiveStrength,glm::vec3(.2126f,.7152f,.0722f))>0.f)for(uint32_t t=0;t<g.packed.size()/16;++t)g.emissiveTriangles.push_back(t);
-                dirty=true;changedRoots_.push_back(g.root);continue;
+                dirty=true;g.packedDirty=true;continue;
             }
             const auto previousNodes=g.nodes.size(),previousPacked=g.packed.size();
-            dirty=true;layoutDirty|=g.revision==0;changedRoots_.push_back(g.root);g.revision=geometryRevision;g.pose=e.mesh->poseRevision();g.color=e.color;g.metal=e.metallic;g.rough=e.roughness;g.material=m;g.gpuPose=false;g.gpuSoft=gpuSoft;g.cpuPose=UINT64_MAX;g.boneBounds.clear();g.bounds={};g.triangles.clear();
+            dirty=true;layoutDirty|=g.revision==0;g.packedDirty=true;g.revision=geometryRevision;g.terrainIdentity=gpuTerrain?++nextTerrainIdentity_:0;g.pose=e.mesh->poseRevision();g.color=e.color;g.metal=e.metallic;g.rough=e.roughness;g.material=m;g.gpuPose=false;g.gpuSoft=gpuSoft;g.gpuTerrain=gpuTerrain;g.cpuPose=UINT64_MAX;g.boneBounds.clear();g.bounds={};g.triangles.clear();
             auto vertices=gpuSoft?e.mesh->topologyVertices():e.mesh->vertices();auto indices=e.mesh->indices();auto palette=e.mesh->jointPalette();std::vector<Vertex> posed(vertices.begin(),vertices.end());
             bool cpuSkin=true;
 #if defined(ENGINE_VULKAN_RT)
             cpuSkin=!hardwareSelected_;
 #endif
             if(cpuSkin&&!palette.empty())for(auto& v:posed){glm::mat4 skin{0};for(int j=0;j<4;++j)if(v.weights[j]>0&&std::size_t(v.joints[j])<palette.size())skin+=palette[std::size_t(v.joints[j])]*v.weights[j];v.position=glm::vec3(skin*glm::vec4(v.position,1));v.normal=glm::normalize(glm::transpose(glm::inverse(glm::mat3(skin)))*v.normal);}
-            const auto normalAngles=palette.empty()?consistentNormalAngles(posed,indices):std::vector<float>(posed.size(),0.f);
+            const auto prepared=preparedTerrain.find(e.mesh);
+            // Material variants may share a mesh, so keep the prepared angles alive.
+            const auto normalAngles=prepared!=preparedTerrain.end()?prepared->second:
+                palette.empty()?consistentNormalAngles(posed,indices):std::vector<float>(posed.size(),0.f);
             const int textureOffset=texture(e.baseTexture,mapping);
             const auto uv=[&](const Vertex& v){auto value=mapping.uv==1?v.texCoord1:mapping.uv==2?v.texCoord2:v.texCoord;value*=m.tiling*mapping.scale;float c=std::cos(mapping.rotation),sn=std::sin(mapping.rotation);return glm::vec2(c*value.x-sn*value.y,sn*value.x+c*value.y)+mapping.offset;};
             auto count=indices.empty()?posed.size():indices.size();for(std::size_t i=0;i<count;i+=3){Triangle t{};for(int j=0;j<3;++j){const auto& v=posed[indices.empty()?i+j:indices[i+j]];t[j]=glm::vec4(v.position,j==0?e.metallic:j==1?e.roughness:0);t[j+3]=glm::vec4(v.normal,0);g.bounds.add(v.position);auto coord=uv(v);if(j==0){t[7].x=coord.x;t[7].y=coord.y;}else if(j==1){t[7].z=coord.x;t[7].w=coord.y;}else{t[8].x=coord.x;t[8].y=coord.y;}}for(int j=0;j<3;++j){const auto& v=posed[indices.empty()?i+j:indices[i+j]];const auto c=glm::clamp(glm::vec3(v.color),glm::vec3(0),glm::vec3(1));const auto rgb=std::uint32_t(std::round(c.x*255))|(std::uint32_t(std::round(c.y*255))<<8)|(std::uint32_t(std::round(c.z*255))<<16);t[j+2].w=float(rgb);}t[6]=glm::vec4(linear(e.color),float(textureOffset));t[8].z=m.unlit?1.f:0.f;t[8].w=mapping.magFilter==GL_NEAREST?0.f:1.f;t[9]=glm::vec4(linear(m.emissiveColor)*m.emissiveStrength,m.diffuse);t[9].w=float(materialOffset);
@@ -689,9 +785,22 @@ private:
                 t[14].z=posed[indices.empty()?i:indices[i]].color.a;t[14].w=posed[indices.empty()?i+1:indices[i+1]].color.a;t[15].w=posed[indices.empty()?i+2:indices[i+2]].color.a;
                 for(int j=0;j<3;++j)t[15][j]=normalAngles[indices.empty()?i+j:indices[i+j]]; // spare xyz, alpha stays in w
                 g.triangles.push_back(t);}
-            g.nodes.clear();g.triangleOrder.clear();std::vector<Bounds> boxes;for(const auto& t:g.triangles){Bounds b;for(int j=0;j<3;++j)b.add(glm::vec3(t[j]));boxes.push_back(b);}
-            std::vector<int> order(boxes.size());std::iota(order.begin(),order.end(),0);
-            std::vector<glm::vec4> saved;saved.swap(triangles_);build(g.nodes,order,boxes,0,int(order.size()),false,&g.triangles,&g.triangleOrder);g.packed.swap(triangles_);triangles_.swap(saved);
+            g.nodes.clear();g.triangleOrder.clear();
+            if(gpuTerrain){
+                // Vulkan traverses its BLAS, never this software BVH. Keep a single
+                // range leaf for stable slot bookkeeping and preserve topology order.
+                // Switching backends invalidates g.revision and builds a real BVH.
+                g.nodes={glm::vec4(g.bounds.low,0),glm::vec4(g.bounds.high,float(g.triangles.size()))};
+                g.triangleOrder.resize(g.triangles.size());
+                std::iota(g.triangleOrder.begin(),g.triangleOrder.end(),0u);
+                g.packed.resize(g.triangles.size()*16);
+                for(std::size_t t=0;t<g.triangles.size();++t)
+                    std::copy(g.triangles[t].begin(),g.triangles[t].end(),g.packed.begin()+t*16);
+            }else{
+                std::vector<Bounds> boxes;for(const auto& t:g.triangles){Bounds b;for(int j=0;j<3;++j)b.add(glm::vec3(t[j]));boxes.push_back(b);}
+                std::vector<int> order(boxes.size());std::iota(order.begin(),order.end(),0);
+                std::vector<glm::vec4> saved;saved.swap(triangles_);build(g.nodes,order,boxes,0,int(order.size()),false,&g.triangles,&g.triangleOrder);g.packed.swap(triangles_);triangles_.swap(saved);
+            }
             // Cache emissive triangle indices with geometry/material revisions.
             // Rigid motion only changes their world-space area and centroid.
             g.emissiveTriangles.clear();
@@ -708,25 +817,37 @@ private:
             }
 #endif
             if(gpuSoft){const auto [low,high]=e.mesh->worldBounds(glm::mat4(1));g.bounds.low=low;g.bounds.high=high;g.pose=e.mesh->geometryRevision();g.gpuPose=true;gpuPoseChanged_=true;}
+            if(gpuTerrain){const auto [low,high]=e.mesh->worldBounds(glm::mat4(1));g.bounds.low=low;g.bounds.high=high;g.gpuPose=true;gpuPoseChanged_=true;g.cpuPose=e.mesh->poseRevision();}
             layoutDirty|=previousNodes!=g.nodes.size()||previousPacked!=g.packed.size();
             std::vector<Triangle>().swap(g.triangles);
 
         }
-        for(auto it=geometry_.begin();it!=geometry_.end();)if(std::find(keys.begin(),keys.end(),it->first)==keys.end()){it=geometry_.erase(it);dirty=true;layoutDirty=true;}else ++it;
-        // Compact surface IDs and motion records reject new/replaced surfaces locally.
-        // Geometry layout changes still invalidate raw ray samples and probes.
-        if(layoutDirty){resetLightingHistory(true);
-            changedRoots_.clear();
-            nodes_.clear();triangles_.clear();ranges_.clear();for(auto& [key,g]:geometry_){auto first=uint32_t(triangles_.size()/16);g.root=int(nodes_.size()/2);
-                for(std::size_t n=0;n<g.nodes.size();n+=2){auto low=g.nodes[n],high=g.nodes[n+1];if(high.w<0){low.w+=float(g.root);high.w-=float(g.root);}else low.w+=float(first);nodes_.push_back(low);nodes_.push_back(high);}
-                triangles_.insert(triangles_.end(),g.packed.begin(),g.packed.end());ranges_[g.root]={first,uint32_t(g.packed.size()/16)};changedRoots_.push_back(g.root);}upload(0,nodes_);upload(1,triangles_);geometryDirty_=true;
-        } else if(dirty){
-            for(auto& [key,g]:geometry_)if(std::find(changedRoots_.begin(),changedRoots_.end(),g.root)!=changedRoots_.end()){
-                auto first=ranges_.at(g.root).first;
-                for(std::size_t n=0;n<g.nodes.size();n+=2){auto low=g.nodes[n],high=g.nodes[n+1];if(high.w<0){low.w+=float(g.root);high.w-=float(g.root);}else low.w+=float(first);nodes_[g.root*2+n]=low;nodes_[g.root*2+n+1]=high;}
-                std::copy(g.packed.begin(),g.packed.end(),triangles_.begin()+first*16);
-                gl::BindBuffer(0x8C2A,buffers_[0]);gl::BufferSubData(0x8C2A,g.root*2*sizeof(glm::vec4),g.nodes.size()*sizeof(glm::vec4),nodes_.data()+g.root*2);
-                gl::BindBuffer(0x8C2A,buffers_[1]);gl::BufferSubData(0x8C2A,first*16*sizeof(glm::vec4),g.packed.size()*sizeof(glm::vec4),g.packed.data());
+        for(auto it=geometry_.begin();it!=geometry_.end();)if(std::find(keys.begin(),keys.end(),it->first)==keys.end()){
+            auto& g=it->second;ranges_.erase(g.root);nodeSlots_.release(uint32_t(g.root),g.nodeCapacity);triangleSlots_.release(g.firstTriangle,g.triangleCapacity);
+            if(g.gpuTerrain){
+                const auto bytes=sizeof(Geometry)+g.nodes.capacity()*sizeof(glm::vec4)+g.packed.capacity()*sizeof(glm::vec4)+g.triangles.capacity()*sizeof(Triangle)+g.triangleOrder.capacity()*sizeof(uint32_t)+g.emissiveTriangles.capacity()*sizeof(uint32_t)+g.boneBounds.capacity()*sizeof(Bounds);
+                const auto revision=g.revision;g.root=0;g.firstTriangle=g.nodeCapacity=g.triangleCapacity=0;
+                terrainGeometryCache_.put(it->first,revision,std::move(g),bytes);
+            }
+            it=geometry_.erase(it);dirty=true;layoutDirty=true;
+        }else ++it;
+        if(layoutDirty)resetLightingHistory(true);
+        const auto previousNodeSize=nodes_.size(),previousTriangleSize=triangles_.size();
+        for(auto& [key,g]:geometry_)if(g.packedDirty){
+            const auto nodeCount=uint32_t(g.nodes.size()/2),triangleCount=uint32_t(g.packed.size()/16);
+            if(g.nodeCapacity<nodeCount){if(g.nodeCapacity)ranges_.erase(g.root);nodeSlots_.release(uint32_t(g.root),g.nodeCapacity);g.root=int(nodeSlots_.allocate(nodeCount));g.nodeCapacity=nodeCount;}
+            if(g.triangleCapacity<triangleCount){triangleSlots_.release(g.firstTriangle,g.triangleCapacity);g.firstTriangle=triangleSlots_.allocate(triangleCount);g.triangleCapacity=triangleCount;}
+            nodes_.resize(std::max(nodes_.size(),(std::size_t(g.root)+nodeCount)*2));
+            triangles_.resize(std::max(triangles_.size(),(std::size_t(g.firstTriangle)+triangleCount)*16));
+            for(std::size_t n=0;n<g.nodes.size();n+=2){auto low=g.nodes[n],high=g.nodes[n+1];if(high.w<0){low.w+=float(g.root);high.w-=float(g.root);}else low.w+=float(g.firstTriangle);nodes_[std::size_t(g.root)*2+n]=low;nodes_[std::size_t(g.root)*2+n+1]=high;}
+            std::copy(g.packed.begin(),g.packed.end(),triangles_.begin()+std::size_t(g.firstTriangle)*16);
+            ranges_[g.root]={g.firstTriangle,triangleCount};changedRoots_.push_back(g.root);g.packedDirty=false;
+        }
+        if(dirty){
+            if(hardwareSelected_||softwareGeometryDirty_||nodes_.size()!=previousNodeSize||triangles_.size()!=previousTriangleSize)softwareGeometryDirty_=true;
+            else for(const auto& [key,g]:geometry_)if(std::find(changedRoots_.begin(),changedRoots_.end(),g.root)!=changedRoots_.end()){
+                gl::BindBuffer(0x8C2A,buffers_[0]);gl::BufferSubData(0x8C2A,std::size_t(g.root)*2*sizeof(glm::vec4),g.nodes.size()*sizeof(glm::vec4),nodes_.data()+std::size_t(g.root)*2);
+                gl::BindBuffer(0x8C2A,buffers_[1]);gl::BufferSubData(0x8C2A,std::size_t(g.firstTriangle)*16*sizeof(glm::vec4),g.packed.size()*sizeof(glm::vec4),triangles_.data()+std::size_t(g.firstTriangle)*16);
             }
             geometryDirty_=true;
         }
@@ -857,7 +978,7 @@ private:
     std::vector<glm::vec4> samplingEmitterInstances_;
     bool gpuEmitters_=false;RaySoftGeometry softGeometry_;uint64_t softUploadEpoch_=0;
     void updateLightSampling(){
-        gpuEmitters_=std::any_of(geometry_.begin(),geometry_.end(),[](const auto& item){return item.second.gpuSoft&&!item.second.emissiveTriangles.empty();});
+        gpuEmitters_=std::any_of(geometry_.begin(),geometry_.end(),[](const auto& item){return (item.second.gpuSoft||item.second.gpuTerrain)&&!item.second.emissiveTriangles.empty();});
         // A moving non-emitter changes visibility, not the source distribution.
         bool emittersChanged=false;
         if(sceneChanged_||geometryDirty_||gpuPoseChanged_||!samplingOffset_){
@@ -963,17 +1084,17 @@ private:
     bool temporalReset_=true;
     bool nrdDiffuseActive_=false,nrdSpecularActive_=false,nrdTransmissionActive_=false,nrdCameraValid_=false;std::string nrdError_;glm::mat4 nrdView_{1},nrdProjection_{1};glm::vec2 nrdJitter_{0};std::span<const glm::vec4> motionRecords_{};
     GLuint motionTexture_=0;int motionCount_=0;
-    std::string hardwareError_;
+    std::string hardwareError_;bool noGeometry_=false;
     float photonSunBlend_=0.f,photonMaxDistance_=1.5f;std::filesystem::path path_;    bool transmissionActive_=false,classicActive_=false;
     RayTracingDiagnostics diagnostics_;
     bool hardwareSelected_=false;
     RayTracingSettings rayParameters_{};glm::vec2 displaySize_{1};
     bool softShadows_=false,shadowValid_=false,shadowSceneCompatible_=false;float previousAngularDiameter_=-1;int shadowWidth_=0,shadowHeight_=0;std::array<GLuint,2> shadowHistory_{},shadowFilter_{};std::unique_ptr<Shader> shadowTrace_,shadowDenoise_;
     std::unique_ptr<Shader> probeDebugShader_;
-    std::unique_ptr<Shader> shader_,basicShader_,classicShader_,indirectShader_,basicIndirectShader_,classicIndirectShader_;Shader denoise_;std::array<GLuint,5> buffers_{},bufferTextures_{};GLuint framebuffer_=0,depth_=0,vao_=0,softwareImage_=0,image_=0;int width_=0,height_=0,softwareLayers_=0;bool ready_=false,geometryDirty_=true,softwareAllocated_=false,reflectionAllocated_=false;
+    std::unique_ptr<Shader> shader_,basicShader_,classicShader_,indirectShader_,basicIndirectShader_,classicIndirectShader_;Shader denoise_;std::array<GLuint,5> buffers_{},bufferTextures_{};GLuint framebuffer_=0,depth_=0,vao_=0,softwareImage_=0,image_=0;int width_=0,height_=0,softwareLayers_=0;bool ready_=false,geometryDirty_=true,softwareGeometryDirty_=true,softwareAllocated_=false,reflectionAllocated_=false;
     std::array<GLuint,7> reflectionTargets_{};std::array<GLuint,2> filterImages_{},historyImages_{};int denoiseSignals_=0,denoiseWidth_=0,denoiseHeight_=0;int currentBank_=0;glm::mat4 previousVP_{1};glm::vec3 previousSun_{0},previousRadiance_{0};float previousEnvironmentStrength_=-1;int frameIndex_=0,historyFrames_=0;bool denoiseHistoryValid_=false;int lightingRefreshFrames_=0,nrdLightingFrames_=0;bool historyValid_=false,sceneChanged_=false,probeHistoryValid_=false;std::size_t previousPose_=0,probeLodSignature_=0;RayProbeUpdates probeUpdates_;std::uint32_t worldEpoch_=1;
     std::vector<InstanceCache> instanceCache_;bool softwareInstancesDirty_=true;
-    std::map<std::pair<std::uintptr_t,int>,Geometry,KeyLess> geometry_;bool gpuPoseChanged_=false;std::vector<glm::vec4> nodes_,triangles_,instances_,top_;std::map<int,std::pair<uint32_t,uint32_t>> ranges_;std::vector<int> changedRoots_;
+    std::map<std::pair<std::uintptr_t,int>,Geometry,KeyLess> geometry_;RayGeometryCache<std::pair<std::uintptr_t,int>,Geometry,KeyLess> terrainGeometryCache_;uint64_t nextTerrainIdentity_=0;bool gpuPoseChanged_=false;std::vector<glm::vec4> nodes_,triangles_,instances_,top_;RayGeometrySlots nodeSlots_,triangleSlots_;std::map<int,std::pair<uint32_t,uint32_t>> ranges_;std::vector<int> changedRoots_;
 #if defined(ENGINE_VULKAN_RT)
     bool hardwareTexturesDirty_=true,hardwareGeometryDirty_=true;
     std::vector<int> hardwareChangedRoots_;

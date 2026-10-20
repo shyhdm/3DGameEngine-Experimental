@@ -4,10 +4,66 @@
 #include <PxPhysicsAPI.h>
 #include <memory>
 #include <span>
+#include <cstring>
 
 namespace engine {
 class HeightFieldCollision final {
 public:
+    struct Prepared {
+        const TerrainData* source=nullptr;
+        glm::vec4 bounds{};glm::vec2 encoding{};
+        float scale=1;bool tiled=false;
+        std::vector<std::vector<physx::PxU8>> patches;
+    };
+private:
+    struct CookOutput final:physx::PxOutputStream {
+        std::vector<physx::PxU8> bytes;
+        uint64_t write(const void* data,uint64_t size)override{
+            const auto* first=static_cast<const physx::PxU8*>(data);
+            bytes.insert(bytes.end(),first,first+size);return size;
+        }
+    };
+    struct CookInput final:physx::PxInputData {
+        std::span<const physx::PxU8> bytes;uint64_t position=0;
+        explicit CookInput(std::span<const physx::PxU8> value):bytes(value){}
+        uint64_t read(void* destination,uint64_t count)override{
+            count=std::min(count,uint64_t(bytes.size())-position);
+            if(count)std::memcpy(destination,bytes.data()+position,count);
+            position+=count;return count;
+        }
+        uint64_t getLength()const override{return uint64_t(bytes.size());}
+        void seek(uint64_t offset)override{position=std::min(offset,getLength());}
+        uint64_t tell()const override{return position;}
+    };
+    static std::vector<physx::PxHeightFieldSample> makeSamples(const TerrainData& terrain,glm::ivec4 region,glm::vec2 encoding){
+        using namespace physx;
+        const int rows=region.z-region.x+1,columns=region.w-region.y+1;
+        std::vector<PxHeightFieldSample> samples(std::size_t(rows)*columns);
+        for(int x=region.x;x<=region.z;++x)for(int z=region.y;z<=region.w;++z){
+            auto& sample=samples[std::size_t(x-region.x)*columns+z-region.y];
+            const auto p=glm::mix(glm::vec2(terrain.visibleBounds),glm::vec2(terrain.visibleBounds.z,terrain.visibleBounds.w),glm::vec2(x,z)/float(terrain.resolution-1));
+            sample.height=static_cast<PxI16>(std::clamp(std::round(((terrain.visibleBounds==glm::vec4(-.5f,-.5f,.5f,.5f)?terrain.heights[terrain.index(x,z)]:terrain.sample(p.x,p.y))-encoding.x)/encoding.y),-32767.f,32767.f));
+            sample.materialIndex0=0;sample.materialIndex1=0;sample.clearTessFlag();
+        }
+        return samples;
+    }
+public:
+    // Pure cooking: the worker never touches a live actor, shape, scene or physics factory.
+    static std::shared_ptr<const Prepared> prepare(const TerrainData& terrain,float scale,bool tiled){
+        using namespace physx;
+        auto result=std::make_shared<Prepared>();result->source=&terrain;result->bounds=terrain.visibleBounds;
+        result->scale=scale;result->tiled=tiled;result->encoding=quantization(terrain,scale);
+        const int patch=tiled?128:terrain.resolution-1;
+        for(int x=0;x<terrain.resolution-1;x+=patch)for(int z=0;z<terrain.resolution-1;z+=patch){
+            const glm::ivec4 region{x,z,std::min(x+patch,terrain.resolution-1),std::min(z+patch,terrain.resolution-1)};
+            const auto samples=makeSamples(terrain,region,result->encoding);
+            PxHeightFieldDesc desc;desc.nbRows=region.z-region.x+1;desc.nbColumns=region.w-region.y+1;
+            desc.format=PxHeightFieldFormat::eS16_TM;desc.samples.data=samples.data();desc.samples.stride=sizeof(PxHeightFieldSample);
+            CookOutput output;if(!PxCookHeightField(desc,output))throw std::runtime_error("Cannot cook streamed terrain heightfield.");
+            result->patches.push_back(std::move(output.bytes));
+        }
+        return result;
+    }
     static constexpr physx::PxU32 filterTag=0x54455252u;
     static glm::vec2 quantization(const TerrainData& terrain,float verticalScale) {
         using namespace physx;
@@ -16,7 +72,7 @@ public:
         for(float h:terrain.heights){if(!std::isfinite(h)||std::abs(h)>10000)throw std::invalid_argument("Invalid terrain height.");low=std::min(low,h);high=std::max(high,h);}
         return {(low+high)*.5f,std::max({(high-low)/32766.f,.001f/verticalScale,2*PX_MIN_HEIGHTFIELD_Y_SCALE/verticalScale})};
     }
-    HeightFieldCollision(physx::PxPhysics& physics,const TerrainData& terrain,float verticalScale,glm::ivec4 region=glm::ivec4(-1),glm::vec2 encoding=glm::vec2(0)) {
+    HeightFieldCollision(physx::PxPhysics& physics,const TerrainData& terrain,float verticalScale,glm::ivec4 region=glm::ivec4(-1),glm::vec2 encoding=glm::vec2(0),std::span<const physx::PxU8> cooked={}) {
         using namespace physx;
         const auto count=std::size_t(terrain.resolution)*terrain.resolution;
         if(terrain.resolution<17||terrain.resolution>1025||terrain.heights.size()!=count||!std::isfinite(verticalScale)||verticalScale<=0)
@@ -25,14 +81,12 @@ public:
         if(region.x<0||region.y<0||region.z>=terrain.resolution||region.w>=terrain.resolution||region.z<=region.x||region.w<=region.y)throw std::invalid_argument("Invalid terrain collision region.");
         if(encoding.y<=0)encoding=quantization(terrain,verticalScale);offset_=encoding.x;step_=encoding.y;
         const int rows=region.z-region.x+1,columns=region.w-region.y+1;
-        std::vector<PxHeightFieldSample> samples(std::size_t(rows)*columns);
-        for(int x=region.x;x<=region.z;++x)for(int z=region.y;z<=region.w;++z) {
-            auto& sample=samples[std::size_t(x-region.x)*columns+z-region.y];
-            const auto p=glm::mix(glm::vec2(terrain.visibleBounds),glm::vec2(terrain.visibleBounds.z,terrain.visibleBounds.w),glm::vec2(x,z)/float(terrain.resolution-1));
-            sample.height=static_cast<PxI16>(std::clamp(std::round(((terrain.visibleBounds==glm::vec4(-.5f,-.5f,.5f,.5f)?terrain.heights[terrain.index(x,z)]:terrain.sample(p.x,p.y))-offset_)/step_),-32767.f,32767.f));
-            sample.materialIndex0=0;sample.materialIndex1=0;
-            sample.clearTessFlag();
+        if(!cooked.empty()){
+            CookInput input(cooked);field_=physics.createHeightField(input);
+            if(!field_)throw std::runtime_error("Cannot load streamed terrain heightfield.");
+            return;
         }
+        const auto samples=makeSamples(terrain,region,encoding);
         PxHeightFieldDesc desc;desc.nbRows=PxU32(rows);desc.nbColumns=PxU32(columns);
         desc.format=PxHeightFieldFormat::eS16_TM;desc.samples.data=samples.data();desc.samples.stride=sizeof(PxHeightFieldSample);
         field_=PxCreateHeightField(desc,physics.getPhysicsInsertionCallback());

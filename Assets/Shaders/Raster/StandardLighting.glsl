@@ -29,7 +29,7 @@ void main(){
         gl_PointSize=6.0;
     }
     if(!valid||any(isnan(position))||any(isinf(position))){gl_Position=vec4(2,2,2,1);return;}
-    gl_Position=probeVP*vec4(GetPosition(),1);
+    gl_Position=probeVP*vec4(position,1);
     // Offset the diagnostic markers slightly to avoid depth fighting.
     gl_Position.z-=gl_Position.w*.00002;
 }
@@ -379,6 +379,7 @@ uniform float shadowBias;
 uniform int shadowFilterRadius;
 uniform vec3 materialColor;
 uniform vec3 cameraPosition;
+uniform float raySceneRadius;
 uniform vec3 lightDirection;
 uniform vec3 lightColor;
 uniform float ambientStrength;
@@ -933,6 +934,7 @@ vec3 EnvironmentSurface(Surface s,vec3 V,float ao)
 void main()
 {
 #if defined(PASS_RAYINPUTS)
+    if(raySceneRadius>0.0&&distance(i.worldPosition,cameraPosition)>raySceneRadius)discard;
     rayPreviousWorld=rayPreviousPosition;
     rayPosition=vec4(i.worldPosition,max(raySurfaceToken,1.0));rayNormal=vec4(SafeNormalize(i.worldNormal),roughness);
 #endif

@@ -46,7 +46,7 @@ inline std::string readBuildLog(const std::filesystem::path& path) {
         if(line.find("CMake Error")!=std::string::npos)cmakeBlock=true;
         else if(line.empty())cmakeBlock=false;
     }
-    if(!diagnostics.empty())text=std::move(diagnostics);
+    text=std::move(diagnostics);
     if(text.size()>18000){auto start=text.size()-18000;while(start<text.size()&&(static_cast<unsigned char>(text[start])&0xc0)==0x80)++start;text.erase(0,start);}
     return text;
 }

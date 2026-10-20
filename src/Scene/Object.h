@@ -73,10 +73,10 @@ public:
         if(light) {light->elevation=-value.rotationDegrees.x;light->azimuth=value.rotationDegrees.y;}
         transform_=value;
     }
-    void setTerrain(std::shared_ptr<const TerrainData> data,bool enabled,std::span<const physx::PxHeightFieldSample> prepared={}) {
+    void setTerrain(std::shared_ptr<const TerrainData> data,bool enabled,std::span<const physx::PxHeightFieldSample> prepared={},std::shared_ptr<const HeightFieldCollision::Prepared> cooked={}) {
         if(!meshRenderer||!meshRenderer->groundSlab||!body)throw std::logic_error("Terrain requires a ground object.");
         if(enabled&&!data)throw std::invalid_argument("Missing terrain data.");
-        body->SetTerrainGeometry(enabled?data:nullptr,glm::vec3(0),prepared);
+        body->SetTerrainGeometry(enabled?data:nullptr,glm::vec3(0),prepared,std::move(cooked));
         if(enabled&&!meshRenderer->terrainEnabled)meshRenderer->terrainLodEnabled=true;
         meshRenderer->terrain=std::move(data);meshRenderer->terrainEnabled=enabled;
         meshRenderer->terrainGpu.reset();meshRenderer->terrainGpuSource.reset();

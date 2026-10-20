@@ -91,20 +91,26 @@ public:
     enum Phase{Inputs,Hardware,Reflection,Indirect,Transmission,Shadows,Denoise,Count};
     bool enabled=false;
     void setEnabled(bool value){if(value!=enabled){enabled=value;reset();}}
-    void reset(){for(auto& timer:timers_)timer.Reset();cpuMs_=prepareMs_=0;cpuValid_=false;cpuWindow_.clear();prepareWindow_.clear();}
+    void reset(){for(auto& timer:timers_)timer.Reset();cpuMs_=prepareMs_=geometryMs_=hardwareSetupMs_=0;cpuValid_=false;cpuWindow_.clear();prepareWindow_.clear();geometryWindow_.clear();hardwareSetupWindow_.clear();}
     RayGpuTimer* timer(Phase phase){return enabled?&timers_[phase]:nullptr;}
     struct CpuScope {
         RayTracingDiagnostics* owner;
-        std::chrono::steady_clock::time_point begin=owner&&owner->enabled?std::chrono::steady_clock::now():std::chrono::steady_clock::time_point{};
-        ~CpuScope(){if(owner&&owner->enabled){double ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begin).count();owner->cpuMs_=owner->cpuValid_?owner->cpuMs_*.9+ms*.1:ms;owner->cpuValid_=true;owner->cpuWindow_.record(ms);}}
+        std::chrono::steady_clock::time_point begin;
+        explicit CpuScope(RayTracingDiagnostics* value):owner(value),begin(value&&value->enabled?std::chrono::steady_clock::now():std::chrono::steady_clock::time_point{}){if(owner)owner->prepareMs_=owner->geometryMs_=owner->hardwareSetupMs_=0;}
+        ~CpuScope(){if(owner&&owner->enabled){double ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begin).count();owner->cpuMs_=owner->cpuValid_?owner->cpuMs_*.9+ms*.1:ms;owner->cpuValid_=true;owner->cpuWindow_.record(ms);owner->prepareWindow_.record(owner->prepareMs_);owner->geometryWindow_.record(owner->geometryMs_);owner->hardwareSetupWindow_.record(owner->hardwareSetupMs_);}}
     };
-    void prepared(std::chrono::steady_clock::time_point begin){if(enabled){prepareMs_=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begin).count();prepareWindow_.record(prepareMs_);}}
+    // Commit all CPU phases together, including zero for skipped phases. Empty
+    // ray ranges and pipeline warmup must not give each phase a different window.
+    void prepared(std::chrono::steady_clock::time_point begin){if(enabled)prepareMs_=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begin).count();}
+    void geometryPrepared(std::chrono::steady_clock::time_point begin){if(enabled)geometryMs_=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begin).count();}
+    void hardwarePrepared(std::chrono::steady_clock::time_point begin){if(enabled)hardwareSetupMs_=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begin).count();}
     std::vector<double> cpuSamples()const{return {cpuWindow_.samples.begin(),cpuWindow_.samples.end()};}
     std::string text(bool hardware,bool transmission,bool shadows,bool denoise,int width,int height,std::size_t instances,std::size_t triangles)const {
         char line[256];std::snprintf(line,sizeof(line),"Trace %dx%d | Instances %zu | BVH triangles %zu | Window %zu frames\n",width,height,instances,triangles,cpuWindow_.samples.size());std::string result=line;
         if(!enabled)return result+"Timing OFF\n";
         result+="CPU wall time: AVG / P95 / MAX (overlapping scopes; do not add)\n";
         result+=cpuWindow_.format("RayTracing CPU")+" | "+prepareWindow_.format("Prepare CPU")+'\n';
+        result+=geometryWindow_.format("Geometry CPU")+" | "+hardwareSetupWindow_.format("Hardware setup CPU")+" (included in Prepare CPU)\n";
         result+="GPU time (async): AVG / P95 / MAX\n";
         result+=timers_[Inputs].Stats("Inputs")+" | ";
         if(hardware)result+=timers_[Hardware].Stats("HardwareTrace")+'\n';
@@ -121,7 +127,7 @@ public:
     }
 private:
     std::array<RayGpuTimer,Count> timers_{};
-    RayTimingWindow cpuWindow_,prepareWindow_;
-    double cpuMs_=0,prepareMs_=0;bool cpuValid_=false;
+    RayTimingWindow cpuWindow_,prepareWindow_,geometryWindow_,hardwareSetupWindow_;
+    double cpuMs_=0,prepareMs_=0,geometryMs_=0,hardwareSetupMs_=0;bool cpuValid_=false;
 };
 } // namespace engine

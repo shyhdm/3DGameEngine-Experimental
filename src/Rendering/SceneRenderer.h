@@ -58,14 +58,14 @@ public:
         if(object.meshRenderer->importedModel) return models_.Get(object.meshRenderer->importedModel);
         return object.meshRenderer->model==ModelType::Box?cube_:models_.Get(object.meshRenderer->model);
     }
-    template<class Visitor> void visitMeshes(const Object& object,Visitor&& visitor,bool geometryOnly=false,bool preserveCull=true) {
+    template<class Visitor> void visitMeshes(const Object& object,Visitor&& visitor,bool geometryOnly=false,bool preserveCull=true,float rayRadius=0) {
         if(object.meshRenderer&&object.meshRenderer->terrainResizeHidden)return;
         if(object.meshRenderer&&object.meshRenderer->terrainOwner&&object.meshRenderer->terrainOwner!=object.id()){const auto* root=scene_.findObject(object.meshRenderer->terrainOwner);if(!root||!root->meshRenderer||!root->meshRenderer->terrainEnabled||root->meshRenderer->terrainOwner!=root->id())return;}
         if(object.meshRenderer&&object.meshRenderer->terrainOwner==object.id()) {
             if(geometryOnly){if(auto* world=scene_.terrainWorldLod(object.id());world&&world->owner()&&scene_.camera()){
                 std::array<glm::mat4,2> views{scene_.camera()->projection(float(std::max(1,renderWidth_))/std::max(1,renderHeight_))*scene_.camera()->view(),lightSpace_};
                 world->prepare(scene_.camera()->position,views);for(const auto& patch:world->patches())visitor(*patch.mesh,patch.matrix,static_cast<const ImportedPart*>(nullptr));
-            } else for(const auto& tile:scene_.objects())if(tile->id()!=object.id()&&tile->meshRenderer&&tile->meshRenderer->terrainOwner==object.id())visitMeshes(*tile,visitor,true,preserveCull);}
+            } else for(const auto& tile:scene_.objects())if(tile->id()!=object.id()&&tile->meshRenderer&&tile->meshRenderer->terrainOwner==object.id())visitMeshes(*tile,visitor,true,preserveCull,rayRadius);}
             return;
         }
         if(!geometryOnly)if(auto* world=scene_.terrainWorldLod(object.id());world&&world->owns(object.id())) {
@@ -73,6 +73,7 @@ public:
             const auto* camera=scene_.camera();if(!camera)return;
             std::array<glm::mat4,2> views{};std::span<const glm::mat4> activeViews;
             if(preserveCull&&terrainCulling_&&renderWidth_>0&&renderHeight_>0){views={camera->projection(float(renderWidth_)/renderHeight_)*camera->view(),lightSpace_};activeViews=views;}
+            if(rayRadius>0){views[0]=glm::ortho(-rayRadius,rayRadius,-rayRadius,rayRadius,-rayRadius,rayRadius)*glm::translate(glm::mat4(1),-camera->position);activeViews=std::span<const glm::mat4>(views.data(),1);}
             world->prepare(camera->position,activeViews);
             for(const auto& patch:world->patches())if(patch.owner==object.id())visitor(*patch.mesh,patch.matrix,static_cast<const ImportedPart*>(nullptr));
             return;
@@ -88,6 +89,7 @@ public:
             const auto matrix=objectMatrix(object);const auto* camera=scene_.camera();
                         std::array<glm::mat4,2> views{};std::span<const glm::mat4> activeViews;
             if(camera&&preserveCull&&terrainCulling_&&renderWidth_>0&&renderHeight_>0){views={camera->projection(float(renderWidth_)/renderHeight_)*camera->view(),lightSpace_};activeViews=views;}
+            if(camera&&rayRadius>0){views[0]=glm::ortho(-rayRadius,rayRadius,-rayRadius,rayRadius,-rayRadius,rayRadius)*glm::translate(glm::mat4(1),-camera->position);activeViews=std::span<const glm::mat4>(views.data(),1);}
             auto textureMatrix=terrainTextureScale(matrix);
             if(renderer.terrainOwner)if(const auto* root=scene_.findObject(renderer.terrainOwner))textureMatrix=glm::inverse(root->matrix())*matrix;
             renderer.terrainLodGpu->prepare(renderer.terrain,matrix,camera?camera->position:glm::vec3(matrix[3]),renderer.terrainLodEnabled&&camera,activeViews,&textureMatrix,renderer.terrainLodStrength);
@@ -194,6 +196,7 @@ public:
         if(settings.rayParameters.hardware&&reflections_&&!reflections_->hardwareError().empty())
             return "硬件光追已回退："+reflections_->hardwareError()+"（切换或重载场景时重试）";
         if(settings.rayParameters.hardware&&reflections_&&!reflections_->hardwareSupported())return "硬件光追不可用，使用软件光追";
+        if(reflections_&&reflections_->noGeometry())return "光追范围内没有可追踪的几何体";
         if(reflections_&&reflections_->preparing())return "正在准备光追…";
         if(reflections_&&reflections_->active())return {};
         return "光追尚未产生画面";
@@ -254,7 +257,9 @@ public:
         const auto punctualLights=scenePunctualLights(scene_);setPunctualLights(material_,punctualLights);
         material_.set("hasPunctualShadowMap",false);material_.set("punctualShadowMap",31);material_.set("radialShadow",false);
         lightSpace_=lightSpace;
-        terrainCulling_=(settings.wireframe||!settings.rayTracing)&&punctualLights.empty();
+        terrainCulling_=punctualLights.empty();
+        const float rayRadius=std::isfinite(settings.rayParameters.sceneRadius)?std::clamp(settings.rayParameters.sceneRadius,10.f,10000.f):200.f;
+        material_.set("raySceneRadius",rayRadius);
         prepareBodyDraws(cubeStyle,preview);
         if(!settings.wireframe) {
             auto [fixed,moving]=shadowStates(preview);
@@ -353,6 +358,9 @@ public:
             const auto collectRay=[&](const Object& object){if(!object.meshRenderer)return;
                 visitDrawMeshes(object,[&](const Mesh& mesh,const glm::mat4& matrix,const ImportedPart* part,bool){
                     if(!rayTransformInvertible(matrix))return;
+                    const auto [low,high]=mesh.selectionBounds(matrix);
+                    const auto separation=cameraPosition-glm::clamp(cameraPosition,low,high);
+                    if(glm::dot(separation,separation)>rayRadius*rayRadius)return;
                     const auto& renderer=*object.meshRenderer;const auto index=part?static_cast<std::size_t>(part-renderer.importedModel->parts.data()):0;
                     const auto* slot=part&&index<renderer.materialSlots.size()?&renderer.materialSlots[index]:nullptr;
                     const auto& m=slot?slot->material:part?part->material:renderer.material;
@@ -360,7 +368,7 @@ public:
                     const auto color=part?(slot?slot->color:part->color)*renderer.color:renderer.color;
                     const Texture* base=m.images[0]?&materialTextures_.get(m.images[0]):m.texture.empty()?nullptr:&materialTextures_.get(m.texture);
                     entries.push_back({&mesh,matrix,color,m.metallic,m.roughness,&m,base,RayReflections::materialMaps(m,materialTextures_),slot?slot->surface:renderer.surface,object.id()});
-                });
+                },false,false,rayRadius);
             };
             for(const auto& object:scene_.objects())collectRay(*object);if(preview)collectRay(*preview);
             reflections_->setEnvironment(environment_.filtered(),environment_.revision());
@@ -498,10 +506,14 @@ private:
         DrawCalls::Scope passScope(DrawCalls::Stage::Scene,pass);
         bodyDraws_.clear();terrainDraws_.clear();
         const bool shadow=pass=="Shadow",rayInputs=pass=="RayInputs";
+        const auto eye=scene_.camera()->position;
+        const auto configuredRadius=scene_.renderSettings().rayParameters.sceneRadius;
+        const float rayRadius=std::isfinite(configuredRadius)?std::clamp(configuredRadius,10.f,10000.f):200.f;
         const bool canReorder=shadow||(scene_.renderSettings().depthTest&&scene_.renderSettings().depthWrite);
         for(const auto& prepared:shadow?preparedShadowDraws_:preparedMainDraws_){
             auto draw=prepared.draw;const auto& item=*draw.object;const auto& mesh=*draw.mesh;const auto& settings=*draw.settings;
             if(!mesh.visible(shadow?lightSpace_:viewProjection,draw.matrix))continue;
+            if(rayInputs){const auto [low,high]=mesh.selectionBounds(draw.matrix);const auto delta=eye-glm::clamp(eye,low,high);if(glm::dot(delta,delta)>rayRadius*rayRadius)continue;}
             if(shadow&&prepared.transparent)continue;
             if(shadow&&subset!=ShadowSubset::All&&(prepared.moving!=(subset==ShadowSubset::Dynamic)))continue;
             if(pass=="Lit"&& &item!=preview)renderedTriangles_+=std::uint64_t(mesh.indexCount()?mesh.indexCount():mesh.vertexCount())/3;
@@ -517,10 +529,11 @@ private:
         const MaterialSettings* terrainMaterial=nullptr;glm::vec3 terrainColor{0};
         instanceBatches_.draw(graphics_,bodyDraws_,shadow,[&](const SceneMeshDraw& draw,GpuDrawBatch* batch,std::string_view sources) {
             const auto& settings=*draw.settings;
-            const bool terrain=pass=="Lit"&&!batch&&draw.mesh->procedural()&&draw.object->meshRenderer->groundSlab&&draw.object->meshRenderer->terrainEnabled&&settings.volumeScatter<=0;
+            const bool terrain=(pass=="Lit"||rayInputs)&&!batch&&draw.mesh->procedural()&&draw.object->meshRenderer->groundSlab&&draw.object->meshRenderer->terrainEnabled&&settings.volumeScatter<=0;
             const bool reuse=terrain&&terrainMaterial==draw.settings&&terrainColor==draw.color;
             terrainMaterial=terrain?draw.settings:nullptr;terrainColor=draw.color;
-            if(rayInputs)material_.set("raySurfaceId",float(draw.raySurfaceId));
+            if(rayInputs){material_.set("raySurfaceId",float(draw.raySurfaceId));
+                if(reuse)material_.shader().setFloat("raySurfaceId",float(draw.raySurfaceId));}
             DrawCalls::Scope scope(std::nullopt,{},batch?sources:std::string_view(draw.object->name),draw.meshName,draw.object->id());
             // Shadows need coverage and transforms, not the full lighting material.
             auto& drawMaterial=shadow?shadowMaterial_:material_;
@@ -578,7 +591,7 @@ private:
     std::vector<SceneMeshDraw> terrainDraws_;
     TerrainBatchRenderer terrainBatches_;
     SceneInstanceBatches instanceBatches_;
-    template<class Visitor> void visitDrawMeshes(const Object& object,Visitor&& visitor,bool geometryOnly=false) {
+    template<class Visitor> void visitDrawMeshes(const Object& object,Visitor&& visitor,bool geometryOnly=false,bool preserveCull=true,float rayRadius=0) {
         if(const auto* groups=staticBatches_.get(object)) {
             const auto& source=*object.meshRenderer->importedModel;
             auto* pose=source.animation?object.meshRenderer->pose():nullptr;
@@ -588,7 +601,7 @@ private:
                 DrawCalls::Scope groupScope(std::nullopt,{}, {},group.count>1?"StaticBatch":"");
                 visitor(models_.Get(animated?pose->meshes[group.first]:group.mesh),matrix,&part,group.count>1);
             }
-        } else visitMeshes(object,[&](const Mesh& mesh,const glm::mat4& matrix,const ImportedPart* part){visitor(mesh,matrix,part,false);},geometryOnly);
+        } else visitMeshes(object,[&](const Mesh& mesh,const glm::mat4& matrix,const ImportedPart* part){visitor(mesh,matrix,part,false);},geometryOnly,preserveCull,rayRadius);
     }
     struct ShadowItem {
         const Mesh* mesh=nullptr;std::uint64_t geometry=0,pose=0;glm::mat4 matrix{1};bool doubleSided=false;int alpha=0;

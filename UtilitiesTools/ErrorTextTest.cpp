@@ -17,5 +17,9 @@ int main(int argc,char** argv)try{
  check(message==expected&&message.find('\0')==std::string::npos,"Compiler error was truncated at a UTF-16 NUL");
  {std::ofstream out(file,std::ios::binary);out<<"VS banner\n"<<expected<<"\n[9/9] irrelevant build step\n";}
  check(readBuildLog(file)==expected,"Build progress obscured the actual error");
+ {std::ofstream out(file);out<<"Visual Studio Developer PowerShell\n[0/2] Re-checking globbed directories...\n";}
+ check(readBuildLog(file).empty(),"Build banner was shown as an error");
+ {std::ofstream out(file);out<<"Build script error: access denied\n";}
+ check(readBuildLog(file)=="Build script error: access denied","Script failure was hidden");
  std::filesystem::remove(file);std::cout<<"PASS UTF-16 LE/BE, UTF-8/BOM, full Chinese compiler message and diagnostic extraction\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

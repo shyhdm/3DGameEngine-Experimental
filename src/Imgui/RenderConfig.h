@@ -89,6 +89,8 @@ public:
         if(settings.rayTracing&&!rayStatus.empty())ImGui::TextWrapped("%s",rayStatus.c_str());
         if(settings.rayTracing&&ImGui::TreeNode(EditorPresentation::label("presentation/RenderConfig/text/光追参数","光追参数").c_str())) {
             auto& parameters=settings.rayParameters;
+            ImGui::DragFloat(EditorPresentation::label("presentation/RenderConfig/text/光追范围（米）","光追范围（米）").c_str(),&parameters.sceneRadius,1.f,10.f,10000.f,"%.0f",ImGuiSliderFlags_AlwaysClamp);
+            if(ImGui::IsItemHovered())ImGui::SetTooltip("仅摄像机附近的物体参与光追；远景继续正常显示。范围外的物体不会贡献反射、间接光或光追遮挡。");
             const char* giNames[]={"逐像素光追","世界空间探针 (DDGI)","辐射级联 RC"};
             int giMode=parameters.radianceCascades?2:parameters.worldProbes?1:0;
             if(ImGui::BeginCombo(EditorPresentation::label("presentation/RenderConfig/text/全局光照","全局光照").c_str(),giNames[giMode])){

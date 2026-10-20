@@ -290,11 +290,11 @@ public:
         if(pending_.valid()&&pending_.wait_for(std::chrono::seconds(0))==std::future_status::ready) {
             auto& tile=tiles_.at(pendingTile_);
             try {
-                auto data=pending_.get();auto* object=scene_.findObject(tile.id);
+                auto ready=pending_.get();auto data=std::move(ready.data);auto* object=scene_.findObject(tile.id);
                 if(object&&pendingDefinition_==definition_&&object->meshRenderer->terrain==tile.expected&&(distance(tile,camera)<loadRadius_+tileSize_*.5f||physicsNeeded(tile))) {
                     data->visibleBounds=object->meshRenderer->terrain->visibleBounds;
                     if(data->resolution<=tile.preview->resolution)throw std::runtime_error("Detailed terrain must have a higher resolution than its preview.");
-                    object->setTerrain(data,true);object->meshRenderer->terrainLodGpu.reset();tile.expected=std::move(data);
+                    object->setTerrain(data,true,{},std::move(ready.collision));object->meshRenderer->terrainLodGpu.reset();tile.expected=std::move(data);
                 }
             }catch(const std::exception& e){error_=e.what();tile.failed=true;}
         }
@@ -313,7 +313,18 @@ public:
             pendingTile_=candidate;const auto path=tiles_[candidate].path;const auto scale=lodScale_;
             pendingDefinition_=definition_;
             const auto definition=definition_;const int x=tiles_[candidate].x,z=tiles_[candidate].z;
-            pending_=std::async(std::launch::async,[path,scale,definition,x,z]{auto data=(definition->generator||definition->seed)?definition->generate(x,z,definition->resolution):read(path);if(data->resolution!=definition->resolution)data=std::make_shared<TerrainData>(data->resampled(definition->resolution));data->lodRangeScale=scale;return data;});
+            const auto* object=scene_.findObject(tiles_[candidate].id);
+            const float verticalScale=object->body->GetProperties().scale.y;
+            const auto bounds=object->meshRenderer->terrain->visibleBounds;
+            const auto* physicsScene=object->body->GetActor()->getScene();
+            const bool tiled=physicsScene&&physicsScene->getFlags().isSet(physx::PxSceneFlag::eENABLE_GPU_DYNAMICS);
+            pending_=std::async(std::launch::async,[path,scale,definition,x,z,verticalScale,bounds,tiled]{
+                auto data=(definition->generator||definition->seed)?definition->generate(x,z,definition->resolution):read(path);
+                if(data->resolution!=definition->resolution)data=std::make_shared<TerrainData>(data->resampled(definition->resolution));
+                data->lodRangeScale=scale;data->visibleBounds=bounds;
+                auto collision=HeightFieldCollision::prepare(*data,verticalScale,tiled);
+                return PendingTerrain{std::move(data),std::move(collision)};
+            });
         }
     }
     static std::shared_ptr<TerrainData> read(const std::filesystem::path& path) {
@@ -406,7 +417,8 @@ private:
     glm::mat4 worldTransform()const {const auto* root=scene_.findObject(rootId_);return root?root->matrix()*glm::translate(glm::mat4(1),glm::vec3(-gridCenter_.x*tileSize_,0,-gridCenter_.y*tileSize_)):glm::mat4(1);}
     std::shared_ptr<const TerrainGenerator> generator_;
     std::unique_ptr<TerrainWorldLod> world_;
-    std::future<std::shared_ptr<TerrainData>> pending_;std::size_t pendingTile_=0;std::string error_;
+    struct PendingTerrain {std::shared_ptr<TerrainData> data;std::shared_ptr<const HeightFieldCollision::Prepared> collision;};
+    std::future<PendingTerrain> pending_;std::size_t pendingTile_=0;std::string error_;
     static std::shared_ptr<TerrainData> decode(const nlohmann::json& json) {
         if(json.at("version")!=1||!json.at("resolution").is_number_integer())throw std::invalid_argument("Invalid terrain tile format.");
         auto data=std::make_shared<TerrainData>(json.at("resolution").get<int>());const auto& heights=json.at("heights");

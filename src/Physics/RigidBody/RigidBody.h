@@ -24,6 +24,7 @@ struct RigidBodyDesc {
     ConvexDecomposition::Result generatedHulls,authoredHulls;
     bool triangleCollision=false;
     std::shared_ptr<const TerrainData> terrain;
+    std::shared_ptr<const HeightFieldCollision::Prepared> terrainPrepared;
     bool primitiveCollision=false;
     std::uint64_t collisionFamily=0;
     bool excludeFamilyContacts=false;
@@ -58,7 +59,7 @@ private:
         physics_detail::Owner<PxMaterial> material(physics_detail::Require(
             physics.createMaterial(desc.staticFriction,desc.dynamicFriction,desc.restitution)));
         if(desc.createCollisionShape && desc.generation.mode!=CollisionMode::None) {
-            if(desc.terrain)state_->collisions->AttachHeightField(*actor_,size_,*material,*desc.terrain,state_->scene->getFlags().isSet(PxSceneFlag::eENABLE_GPU_DYNAMICS));
+            if(desc.terrain)state_->collisions->AttachHeightField(*actor_,size_,*material,*desc.terrain,state_->scene->getFlags().isSet(PxSceneFlag::eENABLE_GPU_DYNAMICS),desc.terrainPrepared.get());
             else if(desc.generation.mode==CollisionMode::Authored) {
                 if(!sourceDesc_.authoredHulls)sourceDesc_.authoredHulls=desc.generatedHulls;
                 if(!desc.generatedHulls||desc.generatedHulls->empty())throw std::runtime_error("No authored collision proxies for this model node.");
@@ -234,7 +235,7 @@ public:
         if(actor_->getScene())actor_->getScene()->resetFiltering(*actor_);
     }
     // Replace only the shapes, preserving actor identity, pose and physical material.
-    void SetTerrainGeometry(std::shared_ptr<const TerrainData> terrain,glm::vec3 dimensions=glm::vec3(0),std::span<const physx::PxHeightFieldSample> prepared={}) {
+    void SetTerrainGeometry(std::shared_ptr<const TerrainData> terrain,glm::vec3 dimensions=glm::vec3(0),std::span<const physx::PxHeightFieldSample> prepared={},std::shared_ptr<const HeightFieldCollision::Prepared> cooked={}) {
         if(!GetProperties().isStatic)throw std::logic_error("Terrain requires a static body.");
         const bool resize=dimensions!=glm::vec3(0)&&dimensions!=size_;
         if(terrain&&!resize&&sourceDesc_.terrain&&actor_->getNbShapes()>1&&HeightFieldCollision::updateTiled(*actor_,*terrain,*sourceDesc_.terrain,size_,sourceDesc_.collisionOffset)) {sourceDesc_.terrain=std::move(terrain);collisionError_.clear();++poseRevision_;return;}
@@ -249,10 +250,10 @@ public:
         desc.staticFriction=current.staticFriction;desc.dynamicFriction=current.dynamicFriction;desc.restitution=current.restitution;
         desc.generation.mode=CollisionMode::Primitive;desc.createCollisionShape=true;
         desc.generatedHulls.reset();desc.authoredHulls.reset();
-        desc.terrain=std::move(terrain);desc.triangleCollision=false;desc.primitiveCollision=!desc.terrain;
+        desc.terrain=std::move(terrain);desc.terrainPrepared=std::move(cooked);desc.triangleCollision=false;desc.primitiveCollision=!desc.terrain;
         if(resize)desc.size=dimensions;
         desc.shape=BodyShape::Box;desc.collisionVertices.clear();desc.collisionIndices.clear();
-        replaceGeometry(std::move(desc));collisionJob_={};collisionError_.clear();++poseRevision_;
+        replaceGeometry(std::move(desc));sourceDesc_.terrainPrepared.reset();collisionJob_={};collisionError_.clear();++poseRevision_;
     }
     void SetTerrainRootGeometry() {
         auto desc=sourceDesc_;const auto current=GetProperties();desc.size=glm::vec3(1);desc.position=current.position;
