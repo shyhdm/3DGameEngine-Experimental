@@ -5,6 +5,7 @@
 #include <set>
 #include <functional>
 #include <span>
+#include <chrono>
 
 namespace engine {
 class TerrainWorldLod final {
@@ -12,7 +13,7 @@ public:
     struct Source {int x=0,z=0;std::uint64_t id=0;bool active=true;std::shared_ptr<const TerrainData> data,preview;std::uint64_t group=0;};
     struct Update {int x=0,z=0;std::uint64_t id=0;std::shared_ptr<const TerrainData> data,preview;};
     struct Patch {int x=0,z=0,span=0;glm::mat4 matrix{1};const Mesh* mesh=nullptr;std::uint64_t owner=0;bool operator==(const Patch&)const=default;};
-    struct Statistics {std::size_t neighborQueries=0,preparedNodes=0,culledNodes=0;};
+    struct Statistics {std::size_t neighborQueries=0,preparedNodes=0,culledNodes=0,newRefinements=0,deferredRefinements=0;};
     using Sampler=std::function<std::pair<float,glm::vec3>(double,double)>;
     TerrainWorldLod(float tileSize,float range,std::shared_ptr<const TerrainGenerator> generator,Sampler sampler={},int cells=1024):tileSize_(tileSize),range_(range),sourceCells_(cells),generator_(std::move(generator)),sampler_(std::move(sampler)){}
     void sources(std::vector<Source> sources) {
@@ -94,16 +95,24 @@ public:
     void setTransform(const glm::mat4& value){if(transform_!=value){transform_=value;localCamera_=glm::vec3(glm::inverse(transform_)*glm::vec4(camera_,1));++revision_;++selectionRevision_;++descriptorRevision_;}}
     void setBounds(glm::vec4 value){if(bounds_!=value){const float step=spacing_*32;const auto bucket=[step](glm::vec4 bounds){return glm::vec4(glm::floor(glm::vec2(bounds)/step),glm::ceil(glm::vec2(bounds.z,bounds.w)/step));};if(bucket(bounds_)!=bucket(value))++selectionRevision_;bounds_=value;++revision_;++descriptorRevision_;}}
     void setStrength(float value){value=std::isfinite(value)?std::clamp(value,.25f,8.f):1.f;if(strength_!=value){strength_=value;++revision_;++selectionRevision_;}}
+    // Called once per rendered frame, shared by raster, shadow and ray views.
+    // Limit optional refinement, never coverage or required seam balancing.
+    void beginFrame(bool progressive) {
+        if(progressive_!=progressive){progressive_=progressive;++selectionRevision_;}
+        if(refinementPending_){++selectionRevision_;refinementPending_=false;}
+        frameRefinements_=0;selectionStarted_=false;
+    }
     void prepare(glm::vec3 camera,std::span<const glm::mat4> views={}) {
         statistics_={};
         const bool sameView=camera==camera_&&std::equal(views.begin(),views.end(),views_.begin(),views_.end());
-        if(preparedRevision_==revision_&&sameView)return;
+        if(preparedRevision_==revision_&&selectedRevision_==selectionRevision_&&sameView)return;
         const auto localCamera=glm::vec3(glm::inverse(transform_)*glm::vec4(camera,1));
         const bool reselect=selectedRevision_!=selectionRevision_||(localCamera!=selectionAnchor_&&glm::length(localCamera-selectionAnchor_)>=selectionSlack_);
         camera_=camera;views_.assign(views.begin(),views.end());preparedRevision_=revision_;++age_;nextPatches_.clear();
         localCamera_=localCamera;
         if(!owner_){if(!patches_.empty()){patches_.clear();++patchRevision_;}return;}
         if(reselect) {
+            if(!selectionStarted_){selectionStarted_=true;selectionStart_=std::chrono::steady_clock::now();}
             selectionAnchor_=localCamera_;selectionSlack_=std::numeric_limits<float>::max();
             ++selectionEpoch_;selected_.clear();select(0,0,rootTiles_*tileCells_);balance();selectedRevision_=selectionRevision_;
             for(auto* node:selected_) {
@@ -173,6 +182,9 @@ private:
     std::uint64_t selectionRevision_=1,selectedRevision_=0,selectionEpoch_=0;
     std::map<std::tuple<int,int,int>,Node> nodes_;std::vector<Node*> selected_;std::vector<Patch> patches_,nextPatches_;
     glm::vec3 camera_{0},localCamera_{0};std::vector<glm::mat4> views_;
+    bool progressive_=false,refinementPending_=false,selectionStarted_=false;
+    unsigned frameRefinements_=0;
+    std::chrono::steady_clock::time_point selectionStart_{};
     glm::vec3 selectionAnchor_{0};float selectionSlack_=0;
     glm::mat4 transform_{1};
     glm::vec4 bounds_{-1e20f,-1e20f,1e20f,1e20f};
@@ -209,15 +221,30 @@ private:
         const float width=node.span*spacing_;const auto center=glm::vec3(node.matrix[3])+glm::vec3(0,.5f+(node.low+node.high)*.5f,0);
         return glm::length(glm::max(glm::abs(localCamera_-center)-glm::vec3(width*.5f,(node.high-node.low)*.5f,width*.5f),glm::vec3(0)));
     }
-    bool refine(const Node& node)const{return node.span>32&&distance(node)<node.span*spacing_*range_*.5f/strength_;}
+    float refinementThreshold(const Node& node)const {
+        // Preserve the original detail distances. Extending fine LOD residency
+        // increased geometry load in the high-speed regression route.
+        return node.span*spacing_*range_*.5f/strength_;
+    }
+    bool refine(const Node& node)const{return node.span>32&&distance(node)<refinementThreshold(node);}
     bool withinBounds(int x,int z,int span)const {const glm::vec2 low{minX_*tileSize_+x*spacing_,minZ_*tileSize_+z*spacing_},high=low+span*spacing_;return low.x<bounds_.z&&low.y<bounds_.w&&high.x>bounds_.x&&high.y>bounds_.y;}
     void select(int x,int z,int span) {
         if(!withinBounds(x,z,span))return;
         const auto [any,full]=coverage(x,z,span);if(!any)return;
         if(!full){split(x,z,span);return;}
         auto& current=node(x,z,span);
-        current.selectionEpoch=selectionEpoch_;current.refined=refine(current);
-        if(span>32){const float threshold=span*spacing_*range_*.5f/strength_;selectionSlack_=std::min(selectionSlack_,std::max(0.f,std::abs(distance(current)-threshold)-std::max(.001f,threshold*1e-6f)));}
+        const bool wasRefined=current.refined;
+        bool nextRefined=refine(current);
+        if(progressive_&&nextRefined&&!wasRefined&&selectedRevision_){
+            // A soft CPU selection budget plus a hard count of optional splits.
+            // One split is always admitted to guarantee progress. Initial scene
+            // coverage and balance constraints are intentionally not postponed.
+            const bool expired=frameRefinements_&&std::chrono::steady_clock::now()-selectionStart_>=std::chrono::milliseconds(2);
+            if(frameRefinements_>=4||expired){nextRefined=false;refinementPending_=true;++statistics_.deferredRefinements;}
+            else {++frameRefinements_;++statistics_.newRefinements;}
+        }
+        current.selectionEpoch=selectionEpoch_;current.refined=nextRefined;
+        if(span>32){const float threshold=refinementThreshold(current);selectionSlack_=std::min(selectionSlack_,std::max(0.f,std::abs(distance(current)-threshold)-std::max(.001f,threshold*1e-6f)));}
         if(current.refined)split(x,z,span);else selected_.push_back(&current);
     }
     void split(int x,int z,int span){const int half=span/2;for(int q=0;q<4;++q)select(x+(q%2)*half,z+(q/2)*half,half);}

@@ -246,6 +246,8 @@ public:
         const auto lightSpace=directionalShadowView(scene_.camera()->view(),direction,shadow_.resolution());
         const DrawStyle cubeStyle{{1,1},0.4f,48.0f};
         instanceBatches_.beginFrame();
+        for(const auto& object:scene_.objects())if(object->meshRenderer&&object->meshRenderer->terrainOwner==object->id())
+            if(auto* world=scene_.terrainWorldLod(object->id()))world->beginFrame(settings.rayTracing);
         std::vector<const Object*> softObjects;
         for(const auto& object:scene_.objects())if(object->softBody&&object->meshRenderer)softObjects.push_back(object.get());
         if(preview&&preview->softBody&&preview->meshRenderer)softObjects.push_back(preview);

@@ -3,6 +3,8 @@
 #undef WinMain
 #include "Scene/Scene.h"
 #include "Core/EditorPresentation.h"
+#include "Imgui/RenderConfigBridge.h"
+#include <imgui_internal.h>
 #include <imgui.h>
 #include <limits>
 #include <iostream>
@@ -29,6 +31,11 @@ int main(int argc,char** argv)try{
  require(!host.hostDirty&&!host.engineDirty,"Presentation table triggered engine rebuild");
  host.changedFiles({{host.root/"src/Rendering/SceneRenderer.h",stamp}});
  require(!host.hostDirty&&host.engineDirty,"Rendering implementation incorrectly requires launcher restart");
+ host.engineDirty=false;host.hostDirty=false;host.files={};
+ host.changedFiles({{host.root/"src/Imgui/RenderConfig.h",stamp}});
+ require(!host.engineDirty&&!host.hostDirty,"Render panel layout edit requested engine reload");
+ host.files={};host.changedFiles({{host.root/"src/Core/EditorRenderPanelApi.h",stamp}});
+ require(host.engineDirty,"Panel ABI edit was not treated as an engine change");
  engine::PhysicsWorld world(false);TestScene scene;
  auto& camera=scene.createObject("Camera");camera.camera=std::make_unique<engine::SceneCamera>();camera.camera->position={5,6,7};camera.camera->yaw=31;
  engine::RigidBodyDesc desc;desc.position={1,10,2};desc.primitiveCollision=true;
@@ -66,6 +73,36 @@ int main(int argc,char** argv)try{
  calls.keys.clear();
  require(module.draw("settings",&calls,[](void* value,const char* key){static_cast<Calls*>(value)->keys.emplace_back(key);return true;}),"Settings dispatch missing");
  require(calls.keys==std::vector<std::string>{"editor","render","lighting","physics"},"Settings sections changed default order");
+ // Draw the actual hot-loaded panel against a runtime-owned ImGui context.
+ // Both copies of ImGui must use the same allocator and current context.
+ engine::EditorCode::draw=[](void* owner,const char* name,void* data,EditorPanelAction action){const bool result=static_cast<EditorCodeModule*>(owner)->draw(name,data,action);require(result,"Hot-loaded render panel entry was not handled");return result;};
+ auto* panelUi=ImGui::CreateContext();
+ ImGui::GetIO().IniFilename=nullptr;ImGui::GetIO().DisplaySize={960,900};ImGui::GetIO().DeltaTime=1.f/60;
+ ImGui::GetIO().Fonts->GetTexDataAsRGBA32(&pixels,&atlasWidth,&atlasHeight);
+ engine::RenderSettings renderSettings;renderSettings.rayTracing=true;renderSettings.rayParameters.radianceCascades=true;renderSettings.rayParameters.sceneRadius=537;
+ auto drawActualPanels=[&]{
+     engine::EditorCode::owner=&module;
+     ImGui::NewFrame();ImGui::SetNextWindowSize({800,850});ImGui::Begin("Panel reload test");
+     ImGui::SetNextItemOpen(true,ImGuiCond_Always);engine::RenderConfig::draw(renderSettings);
+     ImGui::PushID("LightingConfig");
+     ImGui::GetStateStorage()->SetInt(ImGui::GetID("光追参数"),1);
+     ImGui::GetStateStorage()->SetInt(ImGui::GetID("泛光参数"),1);
+     ImGui::GetStateStorage()->SetInt(ImGui::GetID("体积光参数"),1);
+     ImGui::PopID();
+     ImGui::SetNextItemOpen(true,ImGuiCond_Always);engine::RenderConfig::drawLighting(renderSettings,true);
+     ImGui::End();ImGui::Render();
+     require(ImGui::GetDrawData()->TotalVtxCount>0,"Module panel produced no UI geometry");
+ };
+ drawActualPanels();
+ auto* panelWindow=ImGui::FindWindowByName("Panel reload test");require(panelWindow,"Panel window missing");
+ const auto panelId=panelWindow->ID;
+ const auto frameCount=ImGui::GetFrameCount();
+ module.load(test); // unload the code that just drew widgets, at a frame boundary
+ drawActualPanels();
+ require(ImGui::GetCurrentContext()==panelUi&&ImGui::GetFrameCount()==frameCount+1,"Panel reload replaced runtime ImGui context");
+ require(ImGui::FindWindowByName("Panel reload test")->ID==panelId,"Panel reload lost window identity");
+ require(renderSettings.rayParameters.sceneRadius==537&&renderSettings.rayTracing,"Panel reload reset settings");
+ ImGui::DestroyContext(panelUi);engine::EditorCode::draw=nullptr;
  std::ofstream(test/"EditorCode.dll",std::ios::binary)<<"invalid library";bool failed=false;try{module.load(test);}catch(...){failed=true;}
  require(failed&&field().maximum==120,"Bad reload discarded working code");
  fs::copy_file(source/"EditorCode.dll",test/"EditorCode.dll",fs::copy_options::overwrite_existing);module.load(test);
@@ -78,6 +115,6 @@ int main(int argc,char** argv)try{
  const auto after=object.body->GetProperties();require(actor==object.body->GetActor()&&pose.position==after.position&&pose.velocity==after.velocity,"Physics state was rebuilt");
  engine::EditorCode::owner=nullptr;engine::EditorCode::configure=nullptr;
  world.Update(1.f/60);require(object.body->GetProperties().position!=after.position,"Physics stopped after code swap");
- std::cout<<"PASS routing, ABI boundary, deletion, panel dispatch, failed-load rollback, camera/object identity and ongoing rigid-body simulation\n";return 0;
+ std::cout<<"PASS routing, actual render/lighting panel DLL drawing, shared ImGui context, settings/window continuity, failed-load rollback, camera/object identity and ongoing rigid-body simulation\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 

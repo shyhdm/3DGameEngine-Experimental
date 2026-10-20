@@ -282,6 +282,18 @@ public:
         if(auto* root=scene_.findObject(rootId_);root&&root->matrix()!=rootMatrix_)synchronize();
         if(!scene_.camera())return;
         const auto camera=scene_.camera()->position;
+        const auto cameraNow=std::chrono::steady_clock::now();
+        glm::vec3 predicted=camera;
+        if(cameraSampled_){
+            const float seconds=std::chrono::duration<float>(cameraNow-cameraTime_).count();
+            const auto movement=camera-lastCamera_;
+            const float travel=glm::length(movement);
+            // Ignore teleports/pauses. Keep the prefetch envelope bounded and
+            // prioritize within the existing load radius instead of growing it.
+            if(seconds>=.001f&&seconds<=.25f&&travel>0&&travel<tileSize_*.5f)
+                predicted+=movement*(std::min(travel/seconds*(prepareSeconds_+.05f),tileSize_*.25f)/travel);
+        }
+        lastCamera_=camera;cameraTime_=cameraNow;cameraSampled_=true;
         const auto inverse=glm::inverse(worldTransform());
         const auto distance=[&](const Tile& tile,glm::vec3 p){p=glm::vec3(inverse*glm::vec4(p,1));auto center=glm::vec2((tile.x+.5f)*tileSize_,(tile.z+.5f)*tileSize_);return glm::length(glm::max(glm::abs(glm::vec2(p.x,p.z)-center)-glm::vec2(tileSize_*.5f),glm::vec2(0)));};
         std::vector<glm::vec3> physicalPositions;
@@ -290,6 +302,8 @@ public:
         if(pending_.valid()&&pending_.wait_for(std::chrono::seconds(0))==std::future_status::ready) {
             auto& tile=tiles_.at(pendingTile_);
             try {
+                const float elapsed=std::chrono::duration<float>(cameraNow-pendingStarted_).count();
+                prepareSeconds_=glm::mix(prepareSeconds_,std::clamp(elapsed,.01f,1.f),.2f);
                 auto ready=pending_.get();auto data=std::move(ready.data);auto* object=scene_.findObject(tile.id);
                 if(object&&pendingDefinition_==definition_&&object->meshRenderer->terrain==tile.expected&&(distance(tile,camera)<loadRadius_+tileSize_*.5f||physicsNeeded(tile))) {
                     data->visibleBounds=object->meshRenderer->terrain->visibleBounds;
@@ -306,7 +320,9 @@ public:
             if(!edited&&!selected&&!needed&&tile.expected!=tile.preview&&d>loadRadius_+tileSize_*.5f) {
                 object->setTerrain(tile.preview,true);object->meshRenderer->terrainLodGpu.reset();tile.expected=tile.preview;
             }
-            const float priority=(needed?-tileSize_*8:0)+d;
+            // Nearby physics remains highest priority; among visible candidates,
+            // bring tiles along the motion direction in before reaching them.
+            const float priority=(needed?-tileSize_*8:0)+std::min(d,distance(tile,predicted))+d*.05f;
             if(!edited&&!tile.failed&&tile.expected==tile.preview&&tile.preview->resolution<resolution()&&(needed||d<loadRadius_)&&priority<nearest){nearest=priority;candidate=i;}
         }
         if(!pending_.valid()&&candidate<tiles_.size()) {
@@ -318,6 +334,7 @@ public:
             const auto bounds=object->meshRenderer->terrain->visibleBounds;
             const auto* physicsScene=object->body->GetActor()->getScene();
             const bool tiled=physicsScene&&physicsScene->getFlags().isSet(physx::PxSceneFlag::eENABLE_GPU_DYNAMICS);
+            pendingStarted_=cameraNow;
             pending_=std::async(std::launch::async,[path,scale,definition,x,z,verticalScale,bounds,tiled]{
                 auto data=(definition->generator||definition->seed)?definition->generate(x,z,definition->resolution):read(path);
                 if(data->resolution!=definition->resolution)data=std::make_shared<TerrainData>(data->resampled(definition->resolution));
@@ -417,6 +434,8 @@ private:
     glm::mat4 worldTransform()const {const auto* root=scene_.findObject(rootId_);return root?root->matrix()*glm::translate(glm::mat4(1),glm::vec3(-gridCenter_.x*tileSize_,0,-gridCenter_.y*tileSize_)):glm::mat4(1);}
     std::shared_ptr<const TerrainGenerator> generator_;
     std::unique_ptr<TerrainWorldLod> world_;
+    glm::vec3 lastCamera_{0};bool cameraSampled_=false;float prepareSeconds_=.2f;
+    std::chrono::steady_clock::time_point cameraTime_{},pendingStarted_{};
     struct PendingTerrain {std::shared_ptr<TerrainData> data;std::shared_ptr<const HeightFieldCollision::Prepared> collision;};
     std::future<PendingTerrain> pending_;std::size_t pendingTile_=0;std::string error_;
     static std::shared_ptr<TerrainData> decode(const nlohmann::json& json) {

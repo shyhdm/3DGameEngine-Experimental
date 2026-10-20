@@ -49,7 +49,7 @@ class HardwareRayTracing {
         Buffer storage;
         VkDeviceAddress address = 0;
     };
-    struct Mesh { Buffer vertices,skinBind,skinStaging,skinBones;GLuint softBuffer=0,softMemory=0;HANDLE softHandle=nullptr;VkDeviceSize bindBytes=0,bindCopyBytes=0;bool bindPending=false,skinned=false;Structure structure; uint32_t first=0,skinTriangles=0;uint64_t skinRevision=0,skinPose=UINT64_MAX,terrainIdentity=0;bool terrainRefresh=false;VkDescriptorSet skinSet=VK_NULL_HANDLE; };
+    struct Mesh { Buffer vertices,skinBind,skinStaging,skinBones;GLuint softBuffer=0,softMemory=0;HANDLE softHandle=nullptr;VkDeviceSize bindBytes=0,bindCopyBytes=0;bool bindPending=false,skinned=false;Structure structure; uint32_t first=0,skinTriangles=0;uint64_t skinRevision=0,skinPose=UINT64_MAX,terrainIdentity=0;bool terrainRefresh=false,terrainBuildPending=false;VkDescriptorSet skinSet=VK_NULL_HANDLE; };
 public:
     struct DeviceLostError : std::runtime_error {using std::runtime_error::runtime_error;};
     struct SkinEntry {int root;uint64_t revision,pose;std::span<const Vertex> vertices;std::span<const uint32_t> indices,order;std::span<const glm::mat4> palette;};
@@ -158,7 +158,21 @@ public:
             if(!full&&std::find(changed.begin(),changed.end(),key)==changed.end())continue;
             if(!full){const auto offset=VkDeviceSize(range.first)*16*sizeof(glm::vec4),bytes=VkDeviceSize(range.second)*16*sizeof(glm::vec4);std::memcpy(static_cast<char*>(triangleStaging_.mapped)+offset,triangles.data()+range.first*16,bytes);copies.push_back({offset,offset,bytes});}
             auto& mesh=meshes_[key];mesh.first=range.first;
-            if(auto terrain=terrainIdentities.find(key);terrain!=terrainIdentities.end()&&mesh.terrainIdentity==terrain->second&&mesh.structure.handle){mesh.terrainRefresh=true;topGeometryChanged_=true;continue;}
+            if(auto terrain=terrainIdentities.find(key);terrain!=terrainIdentities.end()){
+                if(mesh.terrainIdentity!=terrain->second||mesh.skinTriangles!=range.second||!mesh.structure.handle){
+                    ReleaseMesh(mesh);mesh={};mesh.first=range.first;
+                    mesh.terrainIdentity=terrain->second;mesh.skinTriangles=range.second;
+                    mesh.vertices=Allocate(VkDeviceSize(range.second)*3*sizeof(glm::vec4),
+                        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR|
+                        VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT|VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+                    // Reserve a stable address for TLAS instances now. Build only
+                    // after GPU deformation, in the same submission as traversal.
+                    auto geometry=SkinGeometry(mesh);
+                    ReserveStructure(mesh.structure,geometry,range.second,false);
+                    mesh.terrainBuildPending=true;
+                }
+                geometryCache_.erase(key);mesh.terrainRefresh=true;topGeometryChanged_=true;continue;
+            }
             auto& cached=geometryCache_[key];mesh.skinPose=UINT64_MAX;
             const auto vertexCount=std::size_t(range.second)*3;
             bool positionsChanged=cached.size()!=vertexCount||!mesh.structure.handle||(!mesh.vertices.mapped&&mesh.skinSet);
@@ -404,7 +418,7 @@ public:
             Barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_WRITE_BIT,VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR|VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR|VK_ACCESS_SHADER_READ_BIT);
             Barrier(VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR|VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR,VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR|VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR);
             std::size_t batchIndex=0;
-            for(const auto& [root,joints]:skinUpdates_){auto& mesh=meshes_.at(root);auto geometry=SkinGeometry(mesh);Build(mesh.structure,geometry,mesh.skinTriangles,false,true,true,skinOffsets[batchIndex++],false);}skinUpdates_.clear();
+            for(const auto& [root,joints]:skinUpdates_){auto& mesh=meshes_.at(root);auto geometry=SkinGeometry(mesh);Build(mesh.structure,geometry,mesh.skinTriangles,false,!mesh.terrainBuildPending,true,skinOffsets[batchIndex++],false,mesh.terrainBuildPending);mesh.terrainBuildPending=false;}skinUpdates_.clear();
             Barrier(VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR,VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR|VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR|VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR|VK_ACCESS_SHADER_READ_BIT);
         }
         if(emitterCount_){
@@ -976,7 +990,21 @@ private:
         VkMemoryBarrier barrier{ VK_STRUCTURE_TYPE_MEMORY_BARRIER }; barrier.srcAccessMask = source; barrier.dstAccessMask = destination;
         vkCmdPipelineBarrier(command_, from, to, 0, 1, &barrier, 0, nullptr, 0, nullptr);
     }
-    void Build(Structure& structure, const VkAccelerationStructureGeometryKHR& geometry, uint32_t count, bool top, bool update, bool recording = false, VkDeviceSize scratchOffset = 0, bool synchronize = true) {
+    void ReserveStructure(Structure& structure,const VkAccelerationStructureGeometryKHR& geometry,uint32_t count,bool top){
+        VkAccelerationStructureBuildGeometryInfoKHR build{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR};
+        build.type=top?VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR:VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
+        build.flags=VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR|VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR;
+        build.geometryCount=1;build.pGeometries=&geometry;
+        VkAccelerationStructureBuildSizesInfoKHR sizes{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR};
+        getSizes_(device_,VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR,&build,&count,&sizes);
+        Release(structure);structure.storage=Allocate(sizes.accelerationStructureSize,VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR|VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT);
+        VkAccelerationStructureCreateInfoKHR create{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR};
+        create.type=build.type;create.buffer=structure.storage.handle;create.size=sizes.accelerationStructureSize;
+        Check(createAS_(device_,&create,nullptr,&structure.handle),"reserve acceleration structure");
+        VkAccelerationStructureDeviceAddressInfoKHR info{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR};
+        info.accelerationStructure=structure.handle;structure.address=getASAddress_(device_,&info);
+    }
+    void Build(Structure& structure, const VkAccelerationStructureGeometryKHR& geometry, uint32_t count, bool top, bool update, bool recording = false, VkDeviceSize scratchOffset = 0, bool synchronize = true, bool reserved = false) {
         VkAccelerationStructureBuildGeometryInfoKHR build{ VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR };
         build.type = top ? VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR : VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
         build.flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR | VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR;
@@ -984,7 +1012,7 @@ private:
         build.geometryCount = 1; build.pGeometries = &geometry;
         VkAccelerationStructureBuildSizesInfoKHR sizes{ VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR };
         getSizes_(device_, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &build, &count, &sizes);
-        if (!update) {
+        if (!update&&!reserved) {
             Release(structure); structure.storage = Allocate(sizes.accelerationStructureSize, VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT);
             VkAccelerationStructureCreateInfoKHR create{ VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR }; create.type = build.type; create.buffer = structure.storage.handle; create.size = sizes.accelerationStructureSize;
             Check(createAS_(device_, &create, nullptr, &structure.handle), "create acceleration structure");

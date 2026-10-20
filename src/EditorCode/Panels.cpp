@@ -1,7 +1,10 @@
 #include "Core/EditorCodeApi.h"
 #include <cstring>
+bool EditorDrawRenderPanel(const char*,void*);
 // Only dispatch synchronous UI actions. The engine owns values, undo and physics.
 extern "C" __declspec(dllexport) bool EditorDraw(const char* panel,void* context,EditorPanelAction action){
+    if(EditorDrawRenderPanel(panel,context))return true;
+    if(!action)return false;
     const auto item=[&](const char* key){return action(context,key);};
     if(std::strcmp(panel,"camera")==0){
         item("type");item("position");item("yaw");item("pitch");

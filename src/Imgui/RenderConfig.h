@@ -1,6 +1,7 @@
 #pragma once
 #include "Core/EditorPresentation.h"
-#include "Rendering/Graphics/RenderCommon.h"
+#include "Rendering/Graphics/RenderSettings.h"
+#include "Core/EditorRenderPanelApi.h"
 #include <imgui.h>
 #include <algorithm>
 #include <functional>
@@ -8,7 +9,7 @@
 namespace engine {
 class RenderConfig final {
 public:
-    static void draw(RenderSettings& settings) {
+    static void draw(RenderSettings& settings,float maximumLineWidth=1.f) {
         if(!ImGui::CollapsingHeader(EditorPresentation::label("presentation/RenderConfig/text/渲染配置","渲染配置").c_str())) return;
         ImGui::PushID("RenderConfig");
         ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x*EditorPresentation::number("presentation/RenderConfig/PushItemWidth/layout/width/1",0.60f));
@@ -18,9 +19,7 @@ public:
         ImGui::Checkbox(EditorPresentation::label("presentation/RenderConfig/text/深度写入","深度写入").c_str(),&settings.depthWrite);
         ImGui::Checkbox(EditorPresentation::label("presentation/RenderConfig/text/背面剔除","背面剔除").c_str(),&settings.cullBackFaces);
         if(settings.wireframe) {
-            GLfloat range[2]={1,1};
-            glGetFloatv(0x846E /* GL_ALIASED_LINE_WIDTH_RANGE */,range);
-            const float maximum=std::max(1.0f,std::min(range[1],10.0f));
+            const float maximum=std::clamp(maximumLineWidth,1.f,10.f);
             ImGui::BeginDisabled(maximum<=1.0f);
             ImGui::SliderFloat(EditorPresentation::label("presentation/RenderConfig/text/线宽","线宽").c_str(),&settings.lineWidth,EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/线宽/minimum/1",1.0f),maximum,"%.1f",ImGuiSliderFlags_AlwaysClamp);
             ImGui::EndDisabled();
@@ -35,7 +34,7 @@ public:
         ImGui::PopItemWidth();
         ImGui::PopID();
     }
-    static void drawLighting(RenderSettings& settings,bool hardware=false,const std::string& rayStatus={},const std::function<bool()>& detectHardware={}) {
+    static void drawLighting(RenderSettings& settings,bool hardware=false,const std::string& rayStatus={},const std::function<bool()>& detectHardware={},EditorRenderPanelState* state=nullptr) {
         if(!ImGui::CollapsingHeader(EditorPresentation::label("presentation/RenderConfig/text/光照配置","光照配置").c_str())) return;
         ImGui::PushID("LightingConfig");
         ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x*EditorPresentation::number("presentation/RenderConfig/PushItemWidth/layout/width/2",0.60f));
@@ -89,8 +88,6 @@ public:
         if(settings.rayTracing&&!rayStatus.empty())ImGui::TextWrapped("%s",rayStatus.c_str());
         if(settings.rayTracing&&ImGui::TreeNode(EditorPresentation::label("presentation/RenderConfig/text/光追参数","光追参数").c_str())) {
             auto& parameters=settings.rayParameters;
-            ImGui::DragFloat(EditorPresentation::label("presentation/RenderConfig/text/光追范围（米）","光追范围（米）").c_str(),&parameters.sceneRadius,1.f,10.f,10000.f,"%.0f",ImGuiSliderFlags_AlwaysClamp);
-            if(ImGui::IsItemHovered())ImGui::SetTooltip("仅摄像机附近的物体参与光追；远景继续正常显示。范围外的物体不会贡献反射、间接光或光追遮挡。");
             const char* giNames[]={"逐像素光追","世界空间探针 (DDGI)","辐射级联 RC"};
             int giMode=parameters.radianceCascades?2:parameters.worldProbes?1:0;
             if(ImGui::BeginCombo(EditorPresentation::label("presentation/RenderConfig/text/全局光照","全局光照").c_str(),giNames[giMode])){
@@ -108,6 +105,8 @@ public:
             }
             if(parameters.radianceCascades||parameters.worldProbes)ImGui::Checkbox(EditorPresentation::label("presentation/RenderConfig/text/显示探针","显示探针").c_str(),&parameters.showProbes);
             if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",EditorPresentation::text("presentation/RenderConfig/text/DDGI 显示网格采样位置，RC 按层级着色；遮挡位置不显示。","DDGI 显示网格采样位置，RC 按层级着色；遮挡位置不显示。").c_str());
+            ImGui::DragFloat(EditorPresentation::label("presentation/RenderConfig/text/光追范围（米）","光追范围（米）").c_str(),&parameters.sceneRadius,1.f,10.f,10000.f,"%.0f",ImGuiSliderFlags_AlwaysClamp);
+            if(ImGui::IsItemHovered())ImGui::SetTooltip("仅摄像机附近的物体参与光追；远景继续正常显示。范围外的物体不会贡献反射、间接光或光追遮挡。");
             ImGui::SliderFloat(EditorPresentation::label("presentation/RenderConfig/text/光追分辨率","光追分辨率").c_str(),&parameters.resolution,EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/光追分辨率/minimum/1",.25f),EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/光追分辨率/maximum/1",1.f),"%.2fx",ImGuiSliderFlags_AlwaysClamp);
             ImGui::SliderInt(EditorPresentation::label("presentation/RenderConfig/text/采样","采样").c_str(),&parameters.samples,EditorPresentation::number("presentation/RenderConfig/SliderInt/采样/minimum/1",1),EditorPresentation::number("presentation/RenderConfig/SliderInt/采样/maximum/1",32),"%d",ImGuiSliderFlags_AlwaysClamp);
             if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",EditorPresentation::text("presentation/RenderConfig/text/用于玻璃透射路径；间接光采样单独设置。","用于玻璃透射路径；间接光采样单独设置。").c_str());
@@ -125,8 +124,10 @@ public:
                 ImGui::BeginDisabled(!hardware);
                 ImGui::Checkbox(EditorPresentation::label("presentation/RenderConfig/text/空间分辨率 LOD","空间分辨率 LOD").c_str(),&parameters.spatialProbeLod);
                 ImGui::Checkbox(EditorPresentation::label("presentation/RenderConfig/text/LOD 彩色图块调试","LOD 彩色图块调试").c_str(),&parameters.probeLodDebug);
-                static int pendingCascadeCount=3;
-                static bool editingCascadeCount=false;
+                static EditorRenderPanelState localState;
+                auto& editState=state?*state:localState;
+                auto& pendingCascadeCount=editState.pendingCascadeCount;
+                auto& editingCascadeCount=editState.editingCascadeCount;
                 if(!editingCascadeCount)pendingCascadeCount=parameters.cascadeCount;
                 bool cascadeCountChanged=ImGui::SliderInt(EditorPresentation::label("presentation/RenderConfig/text/级联层数","级联层数").c_str(),&pendingCascadeCount,EditorPresentation::number("presentation/RenderConfig/SliderInt/级联层数/minimum/1",1),EditorPresentation::number("presentation/RenderConfig/SliderInt/级联层数/maximum/1",7),"%d",ImGuiSliderFlags_AlwaysClamp);
                 editingCascadeCount=ImGui::IsItemActive();

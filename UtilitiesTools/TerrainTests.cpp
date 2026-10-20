@@ -1248,8 +1248,55 @@ static void terrainPreparedCollisionTests() {
 }
 
 
+static void terrainProgressiveLodTests() {
+    WindowConfig config;config.visible=false;config.width=320;config.height=240;Window window(config);
+    const nlohmann::json settings={{"type","rolling_hills"},{"seed",37},{"sample_spacing",1.25},{"layers",nlohmann::json::array({{{"wavelength",200},{"amplitude",5}}})}};
+    auto generator=std::make_shared<TerrainGenerator>(settings);
+    std::vector<TerrainWorldLod::Source> sources;
+    for(int z=0;z<2;++z)for(int x=0;x<2;++x){auto data=generator->generate(x,z,1280,65);sources.push_back({x,z,std::uint64_t(z*2+x+1),true,data,data,0});}
+    TerrainWorldLod world(1280,4,generator);world.sources(sources);
+    world.beginFrame(true);world.prepare({1280,100000,1280});
+    bool deferred=false,settled=false;std::size_t frames=0;
+    for(;frames<120;++frames){
+        world.beginFrame(true);world.prepare({1280,10,1280});
+        const auto stats=world.statistics();
+        check(stats.newRefinements<=4,"Progressive terrain caps optional splits per frame");
+        deferred|=stats.deferredRefinements>0;
+        std::uint64_t area=0;
+        const auto& patches=world.patches();
+        for(std::size_t i=0;i<patches.size();++i){
+            const auto& a=patches[i];area+=std::uint64_t(a.span)*a.span;
+            for(std::size_t j=0;j<i;++j){const auto& b=patches[j];
+                check(a.x+a.span<=b.x||b.x+b.span<=a.x||a.z+a.span<=b.z||b.z+b.span<=a.z,"Progressive terrain has no overlapping replacements");
+            }
+        }
+        check(area==std::uint64_t(2048)*2048,"Progressive terrain retains complete coverage while refinement is pending");
+        check(globalSeamError(world)<.002f,"Progressive terrain preserves neighboring patch seams");
+        const auto revision=world.patchRevision();
+        world.prepare({1280,10,1280});
+        check(world.patchRevision()==revision,"Repeated render passes do not spend a second refinement budget");
+        if(!stats.deferredRefinements){settled=true;break;}
+    }
+    check(deferred&&settled,"Progressive terrain queues work and converges with a stationary camera");
+    TerrainWorldLod reference(1280,4,generator);reference.sources(sources);reference.prepare({1280,10,1280});
+    std::set<std::tuple<int,int,int>> expected,actual;
+    for(const auto& patch:reference.patches())expected.emplace(patch.x,patch.z,patch.span);
+    for(const auto& patch:world.patches())actual.emplace(patch.x,patch.z,patch.span);
+    check(actual==expected,"Stationary progressive terrain reaches the full requested detail, not just an empty work counter");
+    for(int i=0;i<40;++i){
+        world.beginFrame(true);world.prepare({float(i*60),10,1280});
+        check(world.statistics().newRefinements<=4,"Moving terrain preserves its optional split budget");
+        check(globalSeamError(world)<.002f,"Moving progressive terrain remains seamless");
+    }
+    world.beginFrame(false);world.prepare({1280,10,1280});
+    check(globalSeamError(world)<.002f,"Disabling progressive updates preserves seams");
+    std::cout<<"PASS: progressive terrain budget, complete coverage, atomic replacement, seams and convergence in "<<frames+1<<" frames\n";
+}
+
+
 int main(int argc,char** argv) {
     try{if(argc<2||argc>3)throw std::runtime_error("Expected test output directory and optional --gpu");terrainTestsGpu=argc==3&&std::string_view(argv[2])=="--gpu";const std::filesystem::path directory=argv[1];std::filesystem::create_directories(directory);
+        if(argc==3&&std::string_view(argv[2])=="--progressive-lod"){terrainProgressiveLodTests();return 0;}
         if(argc==3&&std::string_view(argv[2])=="--prepared-collision"){terrainPreparedCollisionTests();return 0;}
         if(argc==3&&std::string_view(argv[2])=="--camera-history"){cameraHistoryTests();return 0;}
         if(argc==3&&std::string_view(argv[2])=="--imported-terrain"){importedTerrainTests(directory);return 0;}

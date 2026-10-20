@@ -26,7 +26,7 @@ struct Host {
   if(fs::exists(assets))for(const auto& f:fs::recursive_directory_iterator(assets,fs::directory_options::skip_permission_denied,ec))if(f.is_regular_file(ec))out[f.path()]=f.last_write_time(ec);return out;
  }
  static std::string quotePs(std::string s){size_t p=0;while((p=s.find('\'',p))!=std::string::npos){s.insert(p,"'");p+=2;}return "'"+s+"'";}
- bool editorFile(const fs::path& path)const {auto relative=path.lexically_relative(root/"src/EditorCode");return !relative.empty()&&*relative.begin()!=L"..";}
+ bool editorFile(const fs::path& path)const {if(path.lexically_normal()==root/"src/Imgui/RenderConfig.h")return true;auto relative=path.lexically_relative(root/"src/EditorCode");return !relative.empty()&&*relative.begin()!=L"..";}
  bool hostFile(const fs::path& path)const {
   const auto p=path.lexically_normal();
   if(p==root/"CMakeLists.txt")return true;

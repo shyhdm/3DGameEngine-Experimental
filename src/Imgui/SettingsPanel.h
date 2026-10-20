@@ -2,7 +2,7 @@
 #include "Core/EditorPresentation.h"
 #include "Imgui/PresentationWidgets.h"
 #include "Imgui/EditorConfig.h"
-#include "Imgui/RenderConfig.h"
+#include "Imgui/RenderConfigBridge.h"
 #include "Imgui/PhysicsConfig.h"
 #include <cfloat>
 #include <algorithm>

@@ -1,0 +1,81 @@
+#pragma once
+#include <glm/glm.hpp>
+namespace engine {
+// Main scene settings; shadow and UI passes keep their own render state.
+enum class LightingModel { BlinnPhong=0, CookTorranceGGX=1 };
+struct LightingSettings {
+    float exposureEV=0.76f;
+    float environmentStrength=0.60f;
+};
+struct RayTracingSettings {
+    float resolution=1.f;
+    float sceneRadius=200.f; // Camera-centered ray geometry; distant scenery remains rasterized.
+    int samples=10,bounces=2,giSamples=2;
+    bool denoise=true,reuse=true;
+    bool hardware=true;
+    bool directTextureSampling=true;
+    int textureResolution=0; // 0: automatic; fixed resolution permits equal-quality comparisons.
+    bool radianceCascades=false;
+    bool spatialProbeLod=false;
+    bool probeLodDebug=false;
+    bool showProbes=false;
+    float probeLodPixels=64.f;
+    int cascadeCount=3,gatherCascade=0;
+    float cascadeDistanceMultiplier=1.f,probeStepMultiplier=1.f;
+    bool worldProbes=false;
+    glm::vec3 probeOrigin{-15,-2,-15};
+    glm::ivec3 probeCounts{16,8,16};
+    float probeSpacing=2.f,probeHistory=.9f;
+    int probeUpdatesPerFrame=256;
+    bool roughReflectionReuse=true;
+    bool operator==(const RayTracingSettings&)const=default;
+};
+struct VolumetricFogSettings {
+    bool enabled=true;
+    float density=.035f,anisotropy=.5f,distance=40.f;
+    float heightFalloff=.1f,baseHeight=0.f;
+    glm::vec3 albedo{.9f};
+    bool operator==(const VolumetricFogSettings&)const=default;
+};
+struct BloomSettings {
+    bool enabled=true;
+    float strength=.15f,threshold=1.f,radius=1.f;
+    bool operator==(const BloomSettings&)const=default;
+};
+struct LensFlareSettings {
+    bool enabled=true;
+    float strength=.15f,threshold=4.f,ghostSpacing=.4f,haloRadius=.3f,chromaticAberration=.003f;
+    float starStrength=.2f,starLength=.12f,rotation=0.f,apertureSoftness=.25f;
+    int apertureShape=0;
+    bool operator==(const LensFlareSettings&)const=default;
+};
+struct CausticSettings {
+    bool enabled=false;
+    int photonResolution=128;
+    // Retain the saved radius field for compatibility; PDS smoothing s=radius/.035*2.
+    float radius=.0875f,strength=1.f,maxDistance=1.5f;
+    bool operator==(const CausticSettings&)const=default;
+};
+struct RenderSettings {
+    LightingModel lightingModel=LightingModel::CookTorranceGGX;
+    LightingSettings blinnPhong{0.0f,1.0f};
+    LightingSettings cookTorranceGGX{0.76f,0.60f};
+    LightingSettings& lighting() noexcept {
+        return lightingModel==LightingModel::BlinnPhong?blinnPhong:cookTorranceGGX;
+    }
+    const LightingSettings& lighting() const noexcept {
+        return lightingModel==LightingModel::BlinnPhong?blinnPhong:cookTorranceGGX;
+    }
+    VolumetricFogSettings volumetricFog{};
+    BloomSettings bloom{};
+    LensFlareSettings lensFlare{};
+    CausticSettings caustics{};
+    bool skybox=true;
+    bool rayTracing=false;
+    RayTracingSettings rayParameters{};
+    bool wireframe=false;
+    bool depthTest=true,depthWrite=true,cullBackFaces=true;
+    float lineWidth=1.0f;
+    glm::vec3 background{0.10f,0.16f,0.24f};
+};
+}

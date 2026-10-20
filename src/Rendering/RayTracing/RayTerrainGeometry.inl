@@ -56,7 +56,7 @@ public:
             // SetGeometry can replace the posed buffer when the active tile layout
             // changes. UINT64_MAX is also a valid initial Mesh pose, so a pose
             // sentinel alone cannot force the first dispatch into that buffer.
-            const bool bindingChanged=mesh.vertices.mapped||mesh.skinRevision!=entry.revision||mesh.skinTriangles!=count;
+            const bool bindingChanged=mesh.terrainBuildPending||mesh.vertices.mapped||mesh.skinRevision!=entry.revision||mesh.skinTriangles!=count;
             const auto bytes=(16+std::size_t(count)*3)*sizeof(glm::vec4);
             if(mesh.skinBind.size<bytes){Release(mesh.skinBind);mesh.skinBind=Allocate(bytes,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT);}
             if(mesh.skinStaging.size<bytes){Release(mesh.skinStaging);mesh.skinStaging=Allocate(bytes,VK_BUFFER_USAGE_TRANSFER_SRC_BIT,true,true);}
