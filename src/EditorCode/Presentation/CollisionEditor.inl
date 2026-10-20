@@ -1,0 +1,13 @@
+// Display text and numeric editing/layout rules. Existing object values are never assigned here.
+{"presentation/CollisionEditor/DragInt/凸包数量上限/maximum/1",nullptr,float(128)},
+{"presentation/CollisionEditor/DragInt/凸包数量上限/minimum/1",nullptr,float(1)},
+{"presentation/CollisionEditor/DragInt/凸包数量上限/speed/1",nullptr,float(1)},
+{"presentation/CollisionEditor/DragInt/凸包顶点上限/maximum/1",nullptr,float(255)},
+{"presentation/CollisionEditor/DragInt/凸包顶点上限/minimum/1",nullptr,float(4)},
+{"presentation/CollisionEditor/DragInt/凸包顶点上限/speed/1",nullptr,float(1)},
+{"presentation/CollisionEditor/text/凸包数量上限","凸包数量上限",0.f},
+{"presentation/CollisionEditor/text/凸包顶点上限","凸包顶点上限",0.f},
+{"presentation/CollisionEditor/text/基础碰撞体","基础碰撞体",0.f},
+{"presentation/CollisionEditor/text/正在生成碰撞网格…","正在生成碰撞网格…",0.f},
+{"presentation/CollisionEditor/text/碰撞生成方式","碰撞生成方式",0.f},
+{"presentation/CollisionEditor/text/精细度","精细度",0.f},

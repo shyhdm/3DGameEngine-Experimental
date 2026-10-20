@@ -1,0 +1,10 @@
+// Display text and numeric editing/layout rules. Existing object values are never assigned here.
+{"presentation/EditorConfig/SetNextItemWidth/layout/width/1",nullptr,float(0.60f)},
+{"presentation/EditorConfig/SetNextItemWidth/layout/width/2",nullptr,float(0.60f)},
+{"presentation/EditorConfig/SetNextItemWidth/layout/width/3",nullptr,float(0.60f)},
+{"presentation/EditorConfig/text/圆角与边框","圆角与边框",0.f},
+{"presentation/EditorConfig/text/尺寸与间距","尺寸与间距",0.f},
+{"presentation/EditorConfig/text/恢复默认","恢复默认",0.f},
+{"presentation/EditorConfig/text/编辑器配置","编辑器配置",0.f},
+{"presentation/EditorConfig/text/配色预设","配色预设",0.f},
+{"presentation/EditorConfig/text/颜色","颜色",0.f},

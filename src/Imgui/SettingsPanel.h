@@ -1,4 +1,6 @@
 #pragma once
+#include "Core/EditorPresentation.h"
+#include "Imgui/PresentationWidgets.h"
 #include "Imgui/EditorConfig.h"
 #include "Imgui/RenderConfig.h"
 #include "Imgui/PhysicsConfig.h"
@@ -11,15 +13,19 @@ public:
     void draw(ImGuiSystem& imgui,RenderSettings& render,PhysicsSettings& physics,bool hardware=false,const std::string& rayStatus={},const std::function<bool()>& detectHardware={}) {
         const auto* viewport=ImGui::GetMainViewport();
         const float scale=ImGui::GetStyle().FontScaleDpi;
-        ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x,viewport->WorkPos.y+std::min(248.f*scale,viewport->WorkSize.y*.5f)),ImGuiCond_FirstUseEver);
-        ImGui::SetNextWindowSize(ImVec2(320*scale,480*scale),ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x,viewport->WorkPos.y+std::min(EditorPresentation::number("presentation/SettingsPanel/ImVec2/layout/y/1",248.f)*scale,viewport->WorkSize.y*EditorPresentation::number("presentation/SettingsPanel/ImVec2/layout/y/2",.5f))),ImGuiCond_FirstUseEver);
+        PresentationWidgets::initialSize("SettingsPanel",ImVec2(EditorPresentation::number("presentation/SettingsPanel/ImVec2/layout/x/1",320)*scale,EditorPresentation::number("presentation/SettingsPanel/ImVec2/layout/y/3",480)*scale));
         ImGui::SetNextWindowCollapsed(true,ImGuiCond_FirstUseEver);
-        ImGui::SetNextWindowSizeConstraints(ImVec2(220*scale,160*scale),ImVec2(FLT_MAX,FLT_MAX));
-        if(ImGui::Begin("Setting###Settings",nullptr,ImGuiWindowFlags_NoFocusOnAppearing)) {
-            EditorConfig::draw(imgui);
-            RenderConfig::draw(render);
-            RenderConfig::drawLighting(render,hardware,rayStatus,detectHardware);
-            PhysicsConfig::draw(physics,render.wireframe);
+        ImGui::SetNextWindowSizeConstraints(ImVec2(EditorPresentation::number("presentation/SettingsPanel/ImVec2/layout/x/2",220)*scale,EditorPresentation::number("presentation/SettingsPanel/ImVec2/layout/y/4",160)*scale),ImVec2(FLT_MAX,FLT_MAX));
+        if(ImGui::Begin(EditorPresentation::label("presentation/SettingsPanel/text/Setting###Settings","Setting###Settings").c_str(),nullptr,ImGuiWindowFlags_NoFocusOnAppearing)) {
+            const auto section=[&](const char* key){
+                if(std::strcmp(key,"editor")==0)EditorConfig::draw(imgui);
+                else if(std::strcmp(key,"render")==0)RenderConfig::draw(render);
+                else if(std::strcmp(key,"lighting")==0)RenderConfig::drawLighting(render,hardware,rayStatus,detectHardware);
+                else if(std::strcmp(key,"physics")==0)PhysicsConfig::draw(physics,render.wireframe);
+                return true;
+            };
+            if(!EditorCode::panel("settings",section)){section("editor");section("render");section("lighting");section("physics");}
         }
         ImGui::End();
     }

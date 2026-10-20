@@ -1,0 +1,13 @@
+// Display text and numeric editing/layout rules. Existing object values are never assigned here.
+{"presentation/MeshProperties/DragFloat/播放速度/maximum/1",nullptr,float(4.f)},
+{"presentation/MeshProperties/DragFloat/播放速度/minimum/1",nullptr,float(0.f)},
+{"presentation/MeshProperties/DragFloat/播放速度/speed/1",nullptr,float(.01f)},
+{"presentation/MeshProperties/SliderFloat/动画时间/minimum/1",nullptr,float(0)},
+{"presentation/MeshProperties/text/动画","动画",0.f},
+{"presentation/MeshProperties/text/动画参数","动画参数",0.f},
+{"presentation/MeshProperties/text/动画时间","动画时间",0.f},
+{"presentation/MeshProperties/text/循环","循环",0.f},
+{"presentation/MeshProperties/text/播放","播放",0.f},
+{"presentation/MeshProperties/text/播放速度","播放速度",0.f},
+{"presentation/MeshProperties/text/整体颜色","整体颜色",0.f},
+{"presentation/MeshProperties/text/材质参数","材质参数",0.f},

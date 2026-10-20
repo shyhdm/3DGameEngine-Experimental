@@ -1,4 +1,5 @@
 #pragma once
+#include "Core/EditorPresentation.h"
 #include "Imgui/ImGuiSystem.h"
 #include <imgui.h>
 #include <cfloat>
@@ -8,15 +9,15 @@ class EditorConfig final {
 public:
     inline static int selectedTheme=0;
     static void draw(ImGuiSystem& imgui) {
-        if (!ImGui::CollapsingHeader("编辑器配置")) return;
+        if (!ImGui::CollapsingHeader(EditorPresentation::label("presentation/EditorConfig/text/编辑器配置","编辑器配置").c_str())) return;
         ImGui::PushID("EditorConfig");
 
         auto style=imgui.editorStyle();
         bool changed=false;
-        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x*0.60f);
+        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x*EditorPresentation::number("presentation/EditorConfig/SetNextItemWidth/layout/width/1",0.60f));
         static constexpr const char* themes[]={"默认","深色","浅色","紫色"};
 
-        if (ImGui::BeginCombo("配色预设",themes[selectedTheme])) {
+        if (ImGui::BeginCombo(EditorPresentation::label("presentation/EditorConfig/text/配色预设","配色预设").c_str(),themes[selectedTheme])) {
             for(int i=0;i<4;++i) {
                 const bool selected=selectedTheme==i;
                 if(ImGui::Selectable(themes[i],selected)) {
@@ -39,7 +40,7 @@ public:
         }
         changed|=slider("字体大小",style.FontSizeBase,10.0f,28.0f);
 
-        if (ImGui::TreeNode("颜色")) {
+        if (ImGui::TreeNode(EditorPresentation::label("presentation/EditorConfig/text/颜色","颜色").c_str())) {
             struct ColorEntry { const char* label; ImGuiCol color; };
             static constexpr ColorEntry colors[]={
                 {"面板背景",ImGuiCol_WindowBg},
@@ -80,7 +81,7 @@ public:
                 changed|=ImGui::ColorEdit4(entry.label,&style.Colors[entry.color].x,flags);
             ImGui::TreePop();
         }
-        if (ImGui::TreeNode("圆角与边框")) {
+        if (ImGui::TreeNode(EditorPresentation::label("presentation/EditorConfig/text/圆角与边框","圆角与边框").c_str())) {
             changed|=slider("面板圆角",style.WindowRounding,0.0f,20.0f);
             changed|=slider("子面板圆角",style.ChildRounding,0.0f,20.0f);
             changed|=slider("弹出面板圆角",style.PopupRounding,0.0f,20.0f);
@@ -93,7 +94,7 @@ public:
             changed|=slider("控件边框",style.FrameBorderSize,0.0f,2.0f);
             ImGui::TreePop();
         }
-        if (ImGui::TreeNode("尺寸与间距")) {
+        if (ImGui::TreeNode(EditorPresentation::label("presentation/EditorConfig/text/尺寸与间距","尺寸与间距").c_str())) {
             changed|=spacing("面板内边距（横 / 纵）",style.WindowPadding,0.0f,30.0f);
             changed|=spacing("控件内边距（横 / 纵）",style.FramePadding,0.0f,20.0f);
             changed|=spacing("控件间距（横 / 纵）",style.ItemSpacing,0.0f,30.0f);
@@ -104,7 +105,7 @@ public:
             ImGui::TreePop();
         }
         if (changed) imgui.setEditorStyle(style);
-        if (ImGui::Button("恢复默认")) {
+        if (ImGui::Button(EditorPresentation::label("presentation/EditorConfig/text/恢复默认","恢复默认").c_str())) {
             imgui.resetEditorStyle();
             selectedTheme=0;
         }
@@ -113,7 +114,7 @@ public:
 private:
     static bool slider(const char* label,float& value,float minimum,float maximum,const char* format="%.1f") {
         ImGui::PushID(label);
-        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x*0.60f);
+        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x*EditorPresentation::number("presentation/EditorConfig/SetNextItemWidth/layout/width/2",0.60f));
         const bool changed=ImGui::SliderFloat("##Value",&value,minimum,maximum,format,ImGuiSliderFlags_AlwaysClamp);
         ImGui::SameLine(); ImGui::TextWrapped("%s",label);
         ImGui::PopID();
@@ -121,7 +122,7 @@ private:
     }
     static bool spacing(const char* label,ImVec2& value,float minimum,float maximum) {
         ImGui::PushID(label);
-        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x*0.60f);
+        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x*EditorPresentation::number("presentation/EditorConfig/SetNextItemWidth/layout/width/3",0.60f));
         const bool changed=ImGui::SliderFloat2("##Value",&value.x,minimum,maximum,"%.1f",ImGuiSliderFlags_AlwaysClamp);
         ImGui::SameLine(); ImGui::TextWrapped("%s",label);
         ImGui::PopID();

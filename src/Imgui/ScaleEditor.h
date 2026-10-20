@@ -1,4 +1,5 @@
 #pragma once
+#include "Core/EditorPresentation.h"
 #include "Imgui/EditWidgets.h"
 #include <imgui.h>
 #include <glm/glm.hpp>
@@ -13,17 +14,17 @@ public:
         const auto modeId=ImGui::GetID("UniformScale");
         const bool linked=storage->GetBool(modeId,uniform);
         const float buttonSize=ImGui::GetFrameHeight()*.55f;
-        ImGui::SetNextItemWidth(std::max(1.f,ImGui::CalcItemWidth()-buttonSize-ImGui::GetStyle().ItemInnerSpacing.x));
+        ImGui::SetNextItemWidth(std::max(EditorPresentation::number("presentation/ScaleEditor/SetNextItemWidth/layout/width/1",1.f),ImGui::CalcItemWidth()-buttonSize-ImGui::GetStyle().ItemInnerSpacing.x));
         auto next=scale;
         bool changed=false;
         if(ground) {
             float values[]{scale.x,scale.z};
-            changed=EditWidgets::DragFloat2("##Value",values,std::max(.1f,std::max(scale.x,scale.z)*.005f),.001f,10000.f,"%.3f",ImGuiSliderFlags_AlwaysClamp);
+            changed=EditWidgets::DragFloat2("##Value",values,std::max(.1f,std::max(scale.x,scale.z)*.005f),EditorPresentation::number<float>("presentation/ScaleEditor/DragFloat2/##Value/minimum/1",.001f),EditorPresentation::number<float>("presentation/ScaleEditor/DragFloat2/##Value/maximum/1",10000.f),"%.3f",ImGuiSliderFlags_AlwaysClamp);
             next={values[0],scale.y,values[1]};
-        } else changed=EditWidgets::DragFloat3("##Value",&next.x,.01f,.001f,10000.f,"%.3f",ImGuiSliderFlags_AlwaysClamp);
+        } else changed=EditWidgets::DragFloat3("##Value",&next.x,EditorPresentation::number<float>("presentation/ScaleEditor/DragFloat3/##Value/speed/1",.01f),EditorPresentation::number<float>("presentation/ScaleEditor/DragFloat3/##Value/minimum/1",.001f),EditorPresentation::number<float>("presentation/ScaleEditor/DragFloat3/##Value/maximum/1",10000.f),"%.3f",ImGuiSliderFlags_AlwaysClamp);
         if(editing)*editing=ImGui::IsItemActive();
         ImGui::SameLine(0,ImGui::GetStyle().ItemInnerSpacing.x);
-        ImGui::SetCursorPosY(ImGui::GetCursorPosY()+(ImGui::GetFrameHeight()-buttonSize)*.5f);
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY()+(ImGui::GetFrameHeight()-buttonSize)*EditorPresentation::number("presentation/ScaleEditor/SetCursorPosY/layout/y/1",.5f));
         if(linked)ImGui::PushStyleColor(ImGuiCol_Button,ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
         if(ImGui::Button("##Uniform",ImVec2(buttonSize,buttonSize)))storage->SetBool(modeId,!linked);
         if(linked)ImGui::PopStyleColor();

@@ -1,4 +1,5 @@
 #pragma once
+#include "Core/EditorPresentation.h"
 #include "Diagnostics/SystemResourceMonitor.h"
 #include "Diagnostics/Debuger.h"
 #include "Editor/EditorHistory.h"
@@ -197,20 +198,20 @@ private:
         constexpr ImGuiWindowFlags flags=ImGuiWindowFlags_NoFocusOnAppearing|ImGuiWindowFlags_NoNav;
         ImGui::PushStyleVar(ImGuiStyleVar_TabBarBorderSize,0.0f);
         if(initialize) ImGui::SetNextWindowFocus();
-        ImGui::SetNextWindowSizeConstraints(ImVec2(120*scale,60*scale),ImVec2(FLT_MAX,FLT_MAX));
-        if(ImGui::Begin("Debug",nullptr,flags)) {
+        ImGui::SetNextWindowSizeConstraints(ImVec2(EditorPresentation::number("presentation/DebugPanel/ImVec2/layout/x/1",120)*scale,EditorPresentation::number("presentation/DebugPanel/ImVec2/layout/y/1",60)*scale),ImVec2(FLT_MAX,FLT_MAX));
+        if(ImGui::Begin(EditorPresentation::label("presentation/DebugPanel/text/Debug","Debug").c_str(),nullptr,flags)) {
             ImGui::Text("FPS: %.1f",fps);
             ImGui::SameLine();
-            if (ImGui::Button("复制调试信息")) {
+            if (ImGui::Button(EditorPresentation::label("presentation/DebugPanel/text/复制调试信息","复制调试信息").c_str())) {
                 const auto* viewport=ImGui::GetMainViewport();const auto pixels=ImGui::GetIO().DisplayFramebufferScale;
                 std::string text=combinedDebugText(scene,debugText,fps,int(viewport->Size.x*pixels.x),int(viewport->Size.y*pixels.y));
                 ImGui::SetClipboardText(text.c_str());
             }
             if(!history_.error().empty())ImGui::TextWrapped("%s",history_.error().c_str());
-            ImGui::Checkbox("暂停",&paused_);
+            ImGui::Checkbox(EditorPresentation::label("presentation/DebugPanel/text/暂停","暂停").c_str(),&paused_);
             ImGui::SameLine();
-            ImGui::Checkbox("调试信息",&showDebugInfo_);
-            ImGui::SameLine();ImGui::Checkbox("显示图标",&showIcons_);
+            ImGui::Checkbox(EditorPresentation::label("presentation/DebugPanel/text/调试信息","调试信息").c_str(),&showDebugInfo_);
+            ImGui::SameLine();ImGui::Checkbox(EditorPresentation::label("presentation/DebugPanel/text/显示图标","显示图标").c_str(),&showIcons_);
 
 
         }
@@ -218,16 +219,16 @@ private:
         const auto* panelDock=ImGui::GetWindowDockNode();
         panelPosition_=panelDock?panelDock->Pos:ImGui::GetWindowPos();
         ImGui::End();
-        ImGui::SetNextWindowSizeConstraints(ImVec2(120*scale,60*scale),ImVec2(FLT_MAX,FLT_MAX));
+        ImGui::SetNextWindowSizeConstraints(ImVec2(EditorPresentation::number("presentation/DebugPanel/ImVec2/layout/x/2",120)*scale,EditorPresentation::number("presentation/DebugPanel/ImVec2/layout/y/2",60)*scale),ImVec2(FLT_MAX,FLT_MAX));
         bool openProperties=false;
-        if(ImGui::Begin("Hierarchy",nullptr,flags)) openProperties=ObjectPanels::drawHierarchy(scene,sceneName);
+        if(ImGui::Begin(EditorPresentation::label("presentation/DebugPanel/text/Hierarchy","Hierarchy").c_str(),nullptr,flags)) openProperties=ObjectPanels::drawHierarchy(scene,sceneName);
         ImGui::End();
-        ImGui::SetNextWindowSizeConstraints(ImVec2(120*scale,60*scale),ImVec2(FLT_MAX,FLT_MAX));
+        ImGui::SetNextWindowSizeConstraints(ImVec2(EditorPresentation::number("presentation/DebugPanel/ImVec2/layout/x/3",120)*scale,EditorPresentation::number("presentation/DebugPanel/ImVec2/layout/y/3",60)*scale),ImVec2(FLT_MAX,FLT_MAX));
         if(openProperties) ImGui::SetNextWindowFocus();
-        if(ImGui::Begin("Properties",nullptr,flags)) ObjectPanels::drawProperties(scene);
+        if(ImGui::Begin(EditorPresentation::label("presentation/DebugPanel/text/Properties","Properties").c_str(),nullptr,flags)) ObjectPanels::drawProperties(scene);
         ImGui::End();
-        ImGui::SetNextWindowSizeConstraints(ImVec2(120*scale,60*scale),ImVec2(FLT_MAX,FLT_MAX));
-        if(ImGui::Begin("Prefabs",nullptr,flags)) prefabs_.draw(scene);
+        ImGui::SetNextWindowSizeConstraints(ImVec2(EditorPresentation::number("presentation/DebugPanel/ImVec2/layout/x/4",120)*scale,EditorPresentation::number("presentation/DebugPanel/ImVec2/layout/y/4",60)*scale),ImVec2(FLT_MAX,FLT_MAX));
+        if(ImGui::Begin(EditorPresentation::label("presentation/DebugPanel/text/Prefabs","Prefabs").c_str(),nullptr,flags)) prefabs_.draw(scene);
         ImGui::End();
         ImGui::PopStyleVar();
     }

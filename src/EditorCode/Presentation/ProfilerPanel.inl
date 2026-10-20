@@ -1,0 +1,13 @@
+// Display text and numeric editing/layout rules. Existing object values are never assigned here.
+{"presentation/ProfilerPanel/ImVec2/layout/x/1",nullptr,float(420)},
+{"presentation/ProfilerPanel/ImVec2/layout/x/2",nullptr,float(420)},
+{"presentation/ProfilerPanel/ImVec2/layout/y/1",nullptr,float(320)},
+{"presentation/ProfilerPanel/ImVec2/layout/y/2",nullptr,float(320)},
+{"presentation/ProfilerPanel/SetNextItemWidth/layout/width/1",nullptr,float(.6f)},
+{"presentation/ProfilerPanel/SetNextWindowBgAlpha/layout/alpha/1",nullptr,float(.82f)},
+{"presentation/ProfilerPanel/SliderFloat/尺度 (ms)/maximum/1",nullptr,float(1000.f)},
+{"presentation/ProfilerPanel/SliderFloat/尺度 (ms)/minimum/1",nullptr,float(.1f)},
+{"presentation/ProfilerPanel/SliderInt/历史回退/minimum/1",nullptr,float(0)},
+{"presentation/ProfilerPanel/text/历史回退","历史回退",0.f},
+{"presentation/ProfilerPanel/text/尺度 (ms)","尺度 (ms)",0.f},
+{"presentation/ProfilerPanel/text/暂停采样","暂停采样",0.f},

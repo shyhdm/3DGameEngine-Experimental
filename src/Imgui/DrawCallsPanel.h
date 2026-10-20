@@ -1,4 +1,5 @@
 #pragma once
+#include "Core/EditorPresentation.h"
 #include "Diagnostics/DrawCalls.h"
 #include <imgui.h>
 #include <imgui_stdlib.h>
@@ -21,13 +22,13 @@ public:
                 const auto pos=ImGui::GetWindowPos();const auto size=ImGui::GetWindowSize();const auto bottom=viewport->WorkPos.y+viewport->WorkSize.y;
                 if(pos.y+size.y>bottom)ImGui::SetWindowPos({pos.x,std::max(viewport->WorkPos.y,bottom-size.y)});
             }
-            ImGui::SetNextItemWidth(110*dpi);
-            ImGui::Combo("阶段",&stage_,"All\0Scene\0Outline\0Physics\0Preview\0ImGui\0Other\0");ImGui::SameLine();
+            ImGui::SetNextItemWidth(EditorPresentation::number("presentation/DrawCallsPanel/SetNextItemWidth/layout/width/1",110)*dpi);
+            ImGui::Combo(EditorPresentation::label("presentation/DrawCallsPanel/text/阶段","阶段").c_str(),&stage_,"All\0Scene\0Outline\0Physics\0Preview\0ImGui\0Other\0");ImGui::SameLine();
             const auto& style=ImGui::GetStyle();
             const float copyWidth=ImGui::CalcTextSize("复制").x+2*style.FramePadding.x;
             ImGui::SetNextItemWidth(std::max(40*dpi,ImGui::GetContentRegionAvail().x-ImGui::CalcTextSize("搜索").x-style.ItemInnerSpacing.x-style.ItemSpacing.x-copyWidth));
-            ImGui::InputText("搜索",&filter_);ImGui::SameLine();
-            const bool copy=ImGui::Button("复制");
+            ImGui::InputText(EditorPresentation::label("presentation/DrawCallsPanel/text/搜索","搜索").c_str(),&filter_);ImGui::SameLine();
+            const bool copy=ImGui::Button(EditorPresentation::label("presentation/DrawCallsPanel/text/复制","复制").c_str());
             const auto query=lower(filter_);std::vector<std::size_t> rows;rows.reserve(frame.events.size());
             for(std::size_t i=0;i<frame.events.size();++i) {
                 const auto& e=frame.events[i];if(stage_&&static_cast<int>(e.stage)!=stage_-1)continue;
@@ -52,8 +53,8 @@ public:
                     ImGui::TableSetColumnIndex(3);ImGui::TextUnformatted(e.mesh.empty()?"—":e.mesh.c_str());
                     if(ImGui::IsItemHovered())ImGui::SetTooltip("%s\nResource: %llu",e.mesh.c_str(),static_cast<unsigned long long>(e.resource));
                     ImGui::TableSetColumnIndex(4);ImGui::TextUnformatted(e.api.c_str());
-                    ImGui::TableSetColumnIndex(5);if(e.countsKnown)ImGui::Text("%llu",static_cast<unsigned long long>(e.instances));else ImGui::TextUnformatted("—");
-                    ImGui::TableSetColumnIndex(6);if(e.countsKnown)ImGui::Text("%llu",static_cast<unsigned long long>(e.triangles()));else ImGui::TextUnformatted("—");
+                    ImGui::TableSetColumnIndex(5);if(e.countsKnown)ImGui::Text("%llu",static_cast<unsigned long long>(e.instances));else ImGui::TextUnformatted(EditorPresentation::text("presentation/DrawCallsPanel/text/—","—").c_str());
+                    ImGui::TableSetColumnIndex(6);if(e.countsKnown)ImGui::Text("%llu",static_cast<unsigned long long>(e.triangles()));else ImGui::TextUnformatted(EditorPresentation::text("presentation/DrawCallsPanel/text/—","—").c_str());
 
                 }
                 ImGui::EndTable();

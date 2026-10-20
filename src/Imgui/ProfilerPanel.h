@@ -1,4 +1,6 @@
 #pragma once
+#include "Core/EditorPresentation.h"
+#include "Imgui/PresentationWidgets.h"
 #include "LegitProfiler/ImGuiProfilerRenderer.h"
 #include <cmath>
 #include <cfloat>
@@ -19,9 +21,9 @@ public:
         const float bottom=viewport->WorkPos.y+viewport->WorkSize.y;
         ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x,bottom),ImGuiCond_FirstUseEver,ImVec2(0,1));
         ImGui::SetNextWindowCollapsed(true,ImGuiCond_FirstUseEver);
-        ImGui::SetNextWindowSize(ImVec2(420*dpi,320*dpi),ImGuiCond_FirstUseEver);
-        ImGui::SetNextWindowSizeConstraints(ImVec2(420*dpi,320*dpi),ImVec2(FLT_MAX,FLT_MAX));
-        ImGui::SetNextWindowBgAlpha(.82f);
+        PresentationWidgets::initialSize("ProfilerPanel",ImVec2(EditorPresentation::number("presentation/ProfilerPanel/ImVec2/layout/x/1",420)*dpi,EditorPresentation::number("presentation/ProfilerPanel/ImVec2/layout/y/1",320)*dpi));
+        ImGui::SetNextWindowSizeConstraints(ImVec2(EditorPresentation::number("presentation/ProfilerPanel/ImVec2/layout/x/2",420)*dpi,EditorPresentation::number("presentation/ProfilerPanel/ImVec2/layout/y/2",320)*dpi),ImVec2(FLT_MAX,FLT_MAX));
+        ImGui::SetNextWindowBgAlpha(EditorPresentation::number("presentation/ProfilerPanel/SetNextWindowBgAlpha/layout/alpha/1",.82f));
         const int cpuOffset=std::clamp(offset_,0,std::max(0,cpuCount_-1));
         const int gpuOffset=std::clamp(offset_,0,std::max(0,gpuCount_-1));
         const double cpuMs=profiler.cpuMilliseconds();
@@ -43,16 +45,16 @@ public:
             cpu_.useColoredLegendText=gpu_.useColoredLegendText=true;
             gpu_.RenderTimings(width,legend,height,gpuOffset,range);
             cpu_.RenderTimings(width,legend,height,cpuOffset,range);
-            ImGui::Checkbox("暂停采样",&paused_);ImGui::SameLine();
+            ImGui::Checkbox(EditorPresentation::label("presentation/ProfilerPanel/text/暂停采样","暂停采样").c_str(),&paused_);ImGui::SameLine();
             ImGui::BeginDisabled(!paused_||cpuCount_<=1);
             const auto& style=ImGui::GetStyle();
             const float sliderWidth=std::max(80*dpi,ImGui::GetContentRegionAvail().x-ImGui::CalcTextSize("历史回退").x-ImGui::CalcTextSize("尺度 (ms)").x-2*style.ItemInnerSpacing.x-style.ItemSpacing.x);
             const float scaleWidth=sliderWidth*.4f;
-            ImGui::SetNextItemWidth(sliderWidth*.6f);
-            ImGui::SliderInt("历史回退",&offset_,0,std::max(0,cpuCount_-1));
+            ImGui::SetNextItemWidth(sliderWidth*EditorPresentation::number("presentation/ProfilerPanel/SetNextItemWidth/layout/width/1",.6f));
+            ImGui::SliderInt(EditorPresentation::label("presentation/ProfilerPanel/text/历史回退","历史回退").c_str(),&offset_,EditorPresentation::number("presentation/ProfilerPanel/SliderInt/历史回退/minimum/1",0),std::max(0,cpuCount_-1));
             ImGui::EndDisabled();ImGui::SameLine();
             ImGui::SetNextItemWidth(scaleWidth);
-            ImGui::SliderFloat("尺度 (ms)",&scaleMs_,.1f,1000.f,"%.2f",ImGuiSliderFlags_Logarithmic|ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat(EditorPresentation::label("presentation/ProfilerPanel/text/尺度 (ms)","尺度 (ms)").c_str(),&scaleMs_,EditorPresentation::number<float>("presentation/ProfilerPanel/SliderFloat/尺度 (ms)/minimum/1",.1f),EditorPresentation::number<float>("presentation/ProfilerPanel/SliderFloat/尺度 (ms)/maximum/1",1000.f),"%.2f",ImGuiSliderFlags_Logarithmic|ImGuiSliderFlags_AlwaysClamp);
             if(!std::isfinite(scaleMs_))scaleMs_=5.f;
             scaleMs_=std::clamp(scaleMs_,.1f,1000.f);
             profiler.setPaused(paused_);profiler.setHistoryOffset(offset_);

@@ -1,7 +1,9 @@
 #pragma once
+#include "Core/EditorPresentation.h"
 #include "Imgui/Properties/PropertyWidgets.h"
 #include "Imgui/ScaleEditor.h"
 #include "Imgui/TerrainPanel.h"
+#include <string_view>
 
 namespace engine {
 class RigidBodyProperties final : private PropertyWidgets {
@@ -25,7 +27,25 @@ public:
             if(!scaleError.empty())ImGui::TextWrapped("%s",scaleError.c_str());
         } else readOnlyVector("缩放",p.scale);
         if(scene&&scaleOwner)TerrainPanel::draw(*scene,*scaleOwner);
-        if(anchor||!ImGui::CollapsingHeader("物理参数",ImGuiTreeNodeFlags_DefaultOpen)){ImGui::PopID();return false;}
+        bool physicsOpen=false;
+        const auto livePhysics=[&](const char* raw){
+            const std::string_view key=raw;
+            if(key=="physicsGroup")return physicsOpen=!anchor&&ImGui::CollapsingHeader(EditorPresentation::label("presentation/RigidBodyProperties/text/物理参数","物理参数").c_str(),ImGuiTreeNodeFlags_DefaultOpen);
+            if(key=="dynamic")return !p.isStatic&&!anchor;
+            if(key=="mass"){if(editFloat("质量（kg）",p.mass,.001f,1000000,.1f))body.SetMass(p.mass);}
+            else if(key=="velocity"){if(editVector("线速度",p.velocity))body.SetVelocity(p.velocity);}
+            else if(key=="angularVelocity"){if(editVector("角速度（rad/s）",p.angularVelocity))body.SetAngularVelocity(p.angularVelocity);}
+            else if(key=="linearDamping"){if(editFloat("线性阻尼",p.linearDamping,0,1000))body.SetDamping(p.linearDamping,p.angularDamping);}
+            else if(key=="angularDamping"){if(editFloat("角阻尼",p.angularDamping,0,1000))body.SetDamping(p.linearDamping,p.angularDamping);}
+            else if(key=="state")readOnlyText("状态",p.sleeping?"休眠":"活动");
+            else {bool changed=false;if(key=="staticFriction")changed=editFloat("静摩擦",p.staticFriction,0,1000);
+                else if(key=="dynamicFriction")changed=editFloat("动摩擦",p.dynamicFriction,0,1000);
+                else if(key=="restitution")changed=editFloat("恢复系数",p.restitution,0,1);
+                if(changed)body.SetMaterial(p.staticFriction,p.dynamicFriction,p.restitution);}
+            return true;
+        };
+        if(EditorCode::panel("rigidPhysics",livePhysics)){ImGui::PopID();return physicsOpen;}
+        if(anchor||!ImGui::CollapsingHeader(EditorPresentation::label("presentation/RigidBodyProperties/text/物理参数","物理参数").c_str(),ImGuiTreeNodeFlags_DefaultOpen)){ImGui::PopID();return false;}
         if(!p.isStatic&&!anchor) {
             if(editFloat("质量（kg）",p.mass,0.001f,1000000.0f,0.1f)) body.SetMass(p.mass);
             if(editVector("线速度",p.velocity)) body.SetVelocity(p.velocity);

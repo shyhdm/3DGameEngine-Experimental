@@ -15,6 +15,10 @@
 #include <chrono>
 #include "Core/LiveFiles.h"
 #include "Core/EngineHostBridge.h"
+#include "Core/EditorCode.h"
+#ifdef _WIN32
+#include "Core/ErrorText.h"
+#endif
 
 #include <cstdio>
 #include <stdexcept>
@@ -35,7 +39,7 @@ public:
 
     ~Application() { LiveFiles::forget(this);window_.makeCurrent(); ObjectPanels::releaseSoftScaleEdits();scenes_.clear(); }
 
-    void setHost(const EngineHostBridge* host){host_=host;}
+    void setHost(const EngineHostBridge* host){host_=host;EditorCode::owner=host?host->user:nullptr;EditorCode::configure=host?host->configureEditorField:nullptr;EditorCode::draw=host?host->drawEditorPanel:nullptr;}
     void requestModuleReload(){reloadRequested_=true;}
     using FrameCallback = std::function<void(float, int, int)>;
     int run(const FrameCallback& render = {}) {
@@ -129,10 +133,15 @@ public:
                     ImGui::SetNextWindowPos(view->Pos);ImGui::SetNextWindowSize(view->Size);ImGui::SetNextWindowBgAlpha(.65f);
                     ImGui::PushStyleColor(ImGuiCol_WindowBg,ImVec4(.35f,.35f,.35f,.65f));
                     ImGui::Begin("##ReloadErrorVeil",nullptr,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_NoMove|ImGuiWindowFlags_NoSavedSettings);
-                    ImGui::SetCursorPos({std::max(20.f,(view->Size.x-760.f)*.5f),std::max(20.f,view->Size.y*.3f)});
-                    ImGui::BeginChild("##ReloadErrorText",{std::min(760.f,view->Size.x-40),view->Size.y*.6f});
-                    ImGui::TextUnformatted("热重载出错");ImGui::Separator();ImGui::TextWrapped("%s",error.c_str());
-                    ImGui::TextUnformatted("修正并保存文件后自动重试。");ImGui::EndChild();ImGui::End();ImGui::PopStyleColor();
+#ifdef _WIN32
+                    error=ErrorText::decode(error);
+#endif
+                    const float wrapWidth=std::max(1.f,view->Size.x-80.f);
+                    const auto textSize=ImGui::CalcTextSize(error.c_str(),nullptr,false,wrapWidth);
+                    ImGui::SetCursorScreenPos({view->Pos.x+std::max(40.f,(view->Size.x-textSize.x)*.5f),view->Pos.y+80.f});
+                    ImGui::PushTextWrapPos(ImGui::GetCursorPosX()+wrapWidth);
+                    ImGui::TextUnformatted(error.c_str());
+                    ImGui::PopTextWrapPos();ImGui::End();ImGui::PopStyleColor();
                 }
                 imgui_.render();
             } catch (const std::exception& error) { ObjectPanels::releaseSoftScaleEdits();drawCalls_.cancelFrame();imgui_.cancelFrame();releaseActiveCamera();frameError_=error.what();continue; }

@@ -1,0 +1,83 @@
+#define WinMain EngineHostTestUnusedEntry
+#include "Core/EngineHost.cpp"
+#undef WinMain
+#include "Scene/Scene.h"
+#include "Core/EditorPresentation.h"
+#include <imgui.h>
+#include <limits>
+#include <iostream>
+#include <thread>
+void require(bool value,const char* text){if(!value)throw std::runtime_error(text);}
+struct TestScene:engine::Scene {void render(float,int,int)override{}};
+int main(int argc,char** argv)try{
+ require(argc==4,"Expected runtime directory and test directory");
+ const fs::path source=argv[1],test=argv[2];fs::create_directories(test);
+ fs::copy_file(source/"EditorCode.dll",test/"EditorCode.dll",fs::copy_options::overwrite_existing);
+ Host host;host.root=ENGINE_SOURCE_DIR;
+ const auto stamp=fs::file_time_type::clock::now();
+ host.files={{host.root/"src/EditorCode/Parameters.cpp",stamp}};
+ auto changed=host.files;changed.begin()->second+=std::chrono::seconds(1);host.changedFiles(changed);require(!host.engineDirty,"Editor change requested full reload");
+ changed[host.root/"src/Core/EditorCodeApi.h"]=stamp;host.changedFiles(changed);require(host.engineDirty,"ABI edit did not request full reload");
+ host.engineDirty=false;host.files={{host.root/"src/EditorCode/Removed.cpp",stamp}};host.changedFiles({});require(!host.engineDirty,"Editor deletion requested full reload");
+ host.files={{host.root/"src/Rendering/Removed.h",stamp}};host.changedFiles({});require(host.engineDirty,"Engine deletion was missed");
+
+ host.hostDirty=false;host.engineDirty=false;host.files={};
+ host.changedFiles({{host.root/"src/Core/EngineHost.cpp",stamp}});
+ require(host.hostDirty&&host.engineDirty,"Host source did not request a staged launcher build");
+ host.hostDirty=false;host.engineDirty=false;
+ host.changedFiles({{host.root/"src/EditorCode/Presentation/TerrainPanel.inl",stamp}});
+ require(!host.hostDirty&&!host.engineDirty,"Presentation table triggered engine rebuild");
+ host.changedFiles({{host.root/"src/Rendering/SceneRenderer.h",stamp}});
+ require(!host.hostDirty&&host.engineDirty,"Rendering implementation incorrectly requires launcher restart");
+ engine::PhysicsWorld world(false);TestScene scene;
+ auto& camera=scene.createObject("Camera");camera.camera=std::make_unique<engine::SceneCamera>();camera.camera->position={5,6,7};camera.camera->yaw=31;
+ engine::RigidBodyDesc desc;desc.position={1,10,2};desc.primitiveCollision=true;
+ auto& object=scene.addObject(std::make_unique<engine::Object>(world,desc,engine::ModelType::Box,glm::vec3{1},"Added object"));object.body->SetVelocity({3,0,1});world.Update(1.f/60);
+ const auto id=object.id(),cameraId=camera.id();const auto* actor=object.body->GetActor();const auto pose=object.body->GetProperties();const auto count=scene.objectCount();
+ EditorCodeModule module;module.load(test);
+ auto field=[&]{EditorField f{"视野（度）",{},0,0,0,.6f};module.configure(&f);return f;};
+ require(field().maximum==120,"Editor parameters were not loaded");
+
+ engine::EditorCode::owner=&module;
+ engine::EditorCode::configure=[](void* owner,EditorField* value){static_cast<EditorCodeModule*>(owner)->configure(value);};
+ require(engine::EditorPresentation::number<float>("presentation/TerrainPanel/DragFloat/笔刷半径（米）/maximum/1",-1)==10000,"Terrain rules missing");
+ require(engine::EditorPresentation::number<float>("presentation/MaterialEditor/SliderFloat/金属度/maximum/1",-1)==1,"Material rules missing");
+ require(engine::EditorPresentation::number<float>("presentation/PhysicsConfig/DragFloat/速度/maximum/1",-1)==100,"Physics launch rules missing");
+ require(engine::EditorPresentation::text("presentation/SettingsPanel/text/Setting###Settings","missing")=="Setting###Settings","Settings title missing");
+ // Identity and malformed-value checks do not require a graphics driver.
+ auto* ui=ImGui::CreateContext();
+ engine::EditorCode::configure=[](void*,EditorField* value){std::snprintf(value->label,sizeof(value->label),"%s","Changed name");value->minimum=std::numeric_limits<float>::quiet_NaN();};
+
+ ImGui::GetIO().IniFilename=nullptr;ImGui::GetIO().DisplaySize={320,240};ImGui::GetIO().DeltaTime=1.f/60;
+ unsigned char* pixels;int atlasWidth,atlasHeight;ImGui::GetIO().Fonts->GetTexDataAsRGBA32(&pixels,&atlasWidth,&atlasHeight);
+ ImGui::NewFrame();ImGui::Begin("Test");
+ ImGui::PushID("IdentityRegression");
+ require(ImGui::GetID("Original")==ImGui::GetID(engine::EditorPresentation::label("test","Original").c_str()),"Renaming changed widget ID");
+ require(ImGui::GetID("Setting###Settings")==ImGui::GetID(engine::EditorPresentation::label("test","Setting###Settings").c_str()),"Renaming changed window ID");
+ ImGui::PopID();ImGui::End();ImGui::EndFrame();ImGui::DestroyContext(ui);
+ require(engine::EditorPresentation::number<float>("invalid",12.f)==12,"Nonfinite presentation setting escaped validation");
+ engine::EditorCode::configure=[](void*,EditorField* value){value->minimum=.5f;};
+ require(engine::EditorPresentation::number<int>("invalid",12)==12,"Fractional integer setting escaped validation");
+ engine::EditorCode::configure=[](void* owner,EditorField* value){static_cast<EditorCodeModule*>(owner)->configure(value);};
+ struct Calls {std::vector<std::string> keys;};Calls calls;
+ require(module.draw("camera",&calls,[](void* value,const char* key){static_cast<Calls*>(value)->keys.emplace_back(key);return true;}),"Camera layout missing");
+ require(calls.keys.size()==9&&calls.keys[0]=="type"&&calls.keys.back()=="far","Camera panel dispatch differs");
+
+ calls.keys.clear();
+ require(module.draw("settings",&calls,[](void* value,const char* key){static_cast<Calls*>(value)->keys.emplace_back(key);return true;}),"Settings dispatch missing");
+ require(calls.keys==std::vector<std::string>{"editor","render","lighting","physics"},"Settings sections changed default order");
+ std::ofstream(test/"EditorCode.dll",std::ios::binary)<<"invalid library";bool failed=false;try{module.load(test);}catch(...){failed=true;}
+ require(failed&&field().maximum==120,"Bad reload discarded working code");
+ fs::copy_file(source/"EditorCode.dll",test/"EditorCode.dll",fs::copy_options::overwrite_existing);module.load(test);
+ fs::copy_file(fs::path(argv[3])/"EditorCode.dll",test/"EditorCode.dll",fs::copy_options::overwrite_existing);module.load(test);
+ require(field().maximum==77,"Replacement code did not execute");
+ require(engine::EditorPresentation::number<float>("presentation/MaterialEditor/SliderFloat/金属度/maximum/1",1)==.75f,"Replacement presentation rule did not execute");
+ require(engine::EditorPresentation::label("presentation/SettingsPanel/text/Setting###Settings","Setting###Settings")=="Renamed settings###Settings","Replacement title lost stable identity");
+ require(scene.objectCount()==count&&scene.findObject(id)==&object&&scene.findObject(cameraId)==&camera,"Scene identity changed");
+ require(camera.camera->position==glm::vec3(5,6,7)&&camera.camera->yaw==31,"Camera was reset");
+ const auto after=object.body->GetProperties();require(actor==object.body->GetActor()&&pose.position==after.position&&pose.velocity==after.velocity,"Physics state was rebuilt");
+ engine::EditorCode::owner=nullptr;engine::EditorCode::configure=nullptr;
+ world.Update(1.f/60);require(object.body->GetProperties().position!=after.position,"Physics stopped after code swap");
+ std::cout<<"PASS routing, ABI boundary, deletion, panel dispatch, failed-load rollback, camera/object identity and ongoing rigid-body simulation\n";return 0;
+}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
+

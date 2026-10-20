@@ -1,0 +1,11 @@
+// Display text and numeric editing/layout rules. Existing object values are never assigned here.
+{"presentation/PrefabPhysicsEditor/DragFloat/密度/maximum/1",nullptr,float(1e6f)},
+{"presentation/PrefabPhysicsEditor/DragFloat/密度/minimum/1",nullptr,float(.0001f)},
+{"presentation/PrefabPhysicsEditor/DragFloat/密度/speed/1",nullptr,float(.05f)},
+{"presentation/PrefabPhysicsEditor/DragFloat/最大角度（度）/maximum/1",nullptr,float(179)},
+{"presentation/PrefabPhysicsEditor/DragFloat/最大角度（度）/speed/1",nullptr,float(.1f)},
+{"presentation/PrefabPhysicsEditor/DragFloat/最小角度（度）/minimum/1",nullptr,float(-179)},
+{"presentation/PrefabPhysicsEditor/DragFloat/最小角度（度）/speed/1",nullptr,float(.1f)},
+{"presentation/PrefabPhysicsEditor/text/密度","密度",0.f},
+{"presentation/PrefabPhysicsEditor/text/最大角度（度）","最大角度（度）",0.f},
+{"presentation/PrefabPhysicsEditor/text/最小角度（度）","最小角度（度）",0.f},

@@ -1,7 +1,9 @@
 #pragma once
+#include "Core/EditorPresentation.h"
 #include "Imgui/Properties/PropertyWidgets.h"
 #include "Imgui/ScaleEditor.h"
 #include "Scene/Scene.h"
+#include <string_view>
 
 namespace engine {
 class SoftBodyProperties final : private PropertyWidgets {
@@ -12,14 +14,26 @@ public:
     template<class Hold> static bool drawBody(SoftBody& body,std::string& scaleError,Hold&& holdScale) {
         Transform transform{body.GetPosition(),body.GetRotation(),body.GetScaleXYZ()};bool changed=editVector("位置",transform.position);
         changed|=editVector("旋转（度）",transform.rotationDegrees,.5f);
-        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x*.60f);
+        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x*EditorPresentation::number("presentation/SoftBodyProperties/SetNextItemWidth/layout/width/1",.60f));
         bool scaling=false;const bool scaleChanged=ScaleEditor::draw("缩放",transform.scale,false,false,&scaling);
         if(scaling||scaleChanged){holdScale();transform.rotationDegrees=body.GetRotation();}
         changed|=scaleChanged;
-        const bool physicsOpen=ImGui::CollapsingHeader("物理参数",ImGuiTreeNodeFlags_DefaultOpen);
-        try {if(changed)body.SetTransform(transform.position,transform.rotationDegrees,transform.scale);if(physicsOpen){float mass=body.GetMass();if(editFloat("质量（kg）",mass,.001f,1000000.f,.1f))body.SetMass(mass);}scaleError.clear();}
+        const bool physicsOpen=ImGui::CollapsingHeader(EditorPresentation::label("presentation/SoftBodyProperties/text/物理参数","物理参数").c_str(),ImGuiTreeNodeFlags_DefaultOpen);
+        try {if(changed)body.SetTransform(transform.position,transform.rotationDegrees,transform.scale);if(physicsOpen&&!EditorCode::draw){float mass=body.GetMass();if(editFloat("质量（kg）",mass,.001f,1000000.f,.1f))body.SetMass(mass);}scaleError.clear();}
         catch(const std::exception& e){scaleError=e.what();}
         if(!scaleError.empty())ImGui::TextWrapped("%s",scaleError.c_str());
+        const auto livePhysics=[&](const char* raw){
+            const std::string_view key=raw;
+            if(key=="mass"){float value=body.GetMass();if(editFloat("质量（kg）",value,.001f,1000000,.1f)){try{body.SetMass(value);scaleError.clear();}catch(const std::exception& e){scaleError=e.what();}}}
+            else if(key=="linearDamping"){float value=body.GetActor().getLinearDamping();if(editFloat("线性阻尼",value,0,1000))body.SetLinearDamping(value);}
+            else if(key=="state")readOnlyText("状态",body.IsEditorMoving()?"编辑中":(!body.GetActor().getScene()||body.GetActor().isSleeping()?"休眠":"活动"));
+            else if(key=="dynamicFriction"){float value=body.GetPhysicalMaterial().getDynamicFriction();if(editFloat("动摩擦",value,0,1000))body.SetDynamicFriction(value);}
+            else if(key=="stiffness"){float value=body.GetBaseStiffness();if(editFloat("硬度",value,.001f,10,.005f))body.SetMaterial(value,body.GetPhysicalMaterial().getPoissons());}
+            else if(key=="poisson"){float value=body.GetPhysicalMaterial().getPoissons();if(editFloat("泊松比",value,0,.49f,.01f))body.SetMaterial(body.GetBaseStiffness(),value);}
+            else if(key=="elasticityDamping"){float value=body.GetPhysicalMaterial().getElasticityDamping();if(editFloat("弹性阻尼",value,0,1000))body.SetElasticityDamping(value);}
+            return true;
+        };
+        if(physicsOpen&&EditorCode::panel("softPhysics",livePhysics))return true;
         if(physicsOpen){
             float linearDamping=body.GetActor().getLinearDamping();
             if(editFloat("线性阻尼",linearDamping,0,1000))body.SetLinearDamping(linearDamping);

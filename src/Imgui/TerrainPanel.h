@@ -1,4 +1,5 @@
 #pragma once
+#include "Core/EditorPresentation.h"
 #include "Scene/Scene.h"
 #include "Editor/EditorHistory.h"
 #include "Imgui/CheckboxFlow.h"
@@ -17,7 +18,7 @@ public:
         if(!world&&(!active||sourceId!=activeId)){resizeSource=object.meshRenderer->terrain;sourceSize=size;sourceId=activeId;}
         if(active)size={storage->GetFloat(xId,size.x),storage->GetFloat(zId,size.y)};
         const float speed=active?storage->GetFloat(speedId):std::clamp(std::max(size.x,size.y)*.005f,.1f,4.f);
-        const bool changed=ImGui::DragFloat2("尺寸（米）",&size.x,speed,.01f,0,"%.2f");
+        const bool changed=ImGui::DragFloat2(EditorPresentation::label("presentation/TerrainPanel/text/尺寸（米）","尺寸（米）").c_str(),&size.x,speed,EditorPresentation::number<float>("presentation/TerrainPanel/DragFloat2/尺寸（米）/minimum/1",.01f),EditorPresentation::number<float>("presentation/TerrainPanel/DragFloat2/尺寸（米）/maximum/1",0),"%.2f");
         storage->SetFloat(xId,size.x);storage->SetFloat(zId,size.y);storage->SetFloat(speedId,speed);storage->SetBool(activeId,ImGui::IsItemActive());
         if(changed)try {
             if(world){EditorHistory::beginTerrainResize(object);scene.resizeTerrainWorld(object.id(),size,[](Object& item){EditorHistory::touchTerrainResize(item);});}
@@ -32,7 +33,7 @@ public:
         ImGui::PushID("Terrain");
         CheckboxFlow flags;flags.next("启用地形");
         bool enabled=mesh.terrainEnabled;
-        if(ImGui::Checkbox("启用地形",&enabled))try {
+        if(ImGui::Checkbox(EditorPresentation::label("presentation/TerrainPanel/text/启用地形","启用地形").c_str(),&enabled))try {
             EditorHistory::touch(&object);
             scene.configureTerrain(object,mesh.terrain?mesh.terrain:std::make_shared<TerrainData>(),enabled);
             if(!enabled&&editor.target==object.id())editor.editing=false;
@@ -41,29 +42,29 @@ public:
         if(mesh.terrainEnabled) {
             bool lod=mesh.terrainLodEnabled;
             flags.next("地形 LOD");
-            if(ImGui::Checkbox("地形 LOD",&lod)){EditorHistory::touch(&object);mesh.terrainLodEnabled=lod;}
-            if(lod){float strength=mesh.terrainLodStrength;if(ImGui::SliderFloat("LOD 强度",&strength,.25f,8.f,"%.2f",ImGuiSliderFlags_Logarithmic|ImGuiSliderFlags_AlwaysClamp)){EditorHistory::touch(&object);mesh.terrainLodStrength=strength;}}
+            if(ImGui::Checkbox(EditorPresentation::label("presentation/TerrainPanel/text/地形 LOD","地形 LOD").c_str(),&lod)){EditorHistory::touch(&object);mesh.terrainLodEnabled=lod;}
+            if(lod){float strength=mesh.terrainLodStrength;if(ImGui::SliderFloat(EditorPresentation::label("presentation/TerrainPanel/text/LOD 强度","LOD 强度").c_str(),&strength,EditorPresentation::number<float>("presentation/TerrainPanel/SliderFloat/LOD 强度/minimum/1",.25f),EditorPresentation::number<float>("presentation/TerrainPanel/SliderFloat/LOD 强度/maximum/1",8.f),"%.2f",ImGuiSliderFlags_Logarithmic|ImGuiSliderFlags_AlwaysClamp)){EditorHistory::touch(&object);mesh.terrainLodStrength=strength;}}
         }
-        if(mesh.terrainEnabled&&ImGui::CollapsingHeader("地形编辑",ImGuiTreeNodeFlags_DefaultOpen)) {
+        if(mesh.terrainEnabled&&ImGui::CollapsingHeader(EditorPresentation::label("presentation/TerrainPanel/text/地形编辑","地形编辑").c_str(),ImGuiTreeNodeFlags_DefaultOpen)) {
             const bool active=editor.editing&&editor.target==object.id();
             if(active)ImGui::PushStyleColor(ImGuiCol_Button,ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
             if(ImGui::Button(active?"结束地形编辑":"地形编辑工具")){editor.editing=!active;editor.target=object.id();editor.status.clear();}
-            if(ImGui::IsItemHovered())ImGui::SetTooltip("Shift + 左键：反向抬高/降低，擦除颜色\nCtrl + 左键：取样压平高度");
+            if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",EditorPresentation::text("presentation/TerrainPanel/text/Shift + 左键：反向抬高/降低，擦除颜色\\nCtrl + 左键：取样压平高度","Shift + 左键：反向抬高/降低，擦除颜色\nCtrl + 左键：取样压平高度").c_str());
             if(active)ImGui::PopStyleColor();
             const bool managed=mesh.terrainOwner==object.id();
             int resolution=managed?scene.terrainWorldResolution(object.id()):mesh.terrain->resolution;
-            if(ImGui::SliderInt("分辨率",&resolution,17,1025,"%d",ImGuiSliderFlags_AlwaysClamp))try {
+            if(ImGui::SliderInt(EditorPresentation::label("presentation/TerrainPanel/text/分辨率","分辨率").c_str(),&resolution,EditorPresentation::number("presentation/TerrainPanel/SliderInt/分辨率/minimum/1",17),EditorPresentation::number("presentation/TerrainPanel/SliderInt/分辨率/maximum/1",1025),"%d",ImGuiSliderFlags_AlwaysClamp))try {
                 if(managed)scene.setTerrainResolution(object.id(),resolution,[](Object& item){EditorHistory::touch(&item);});
                 else {EditorHistory::touch(&object);scene.configureTerrain(object,std::make_shared<TerrainData>(mesh.terrain->resampled(resolution)),true);}editor.status.clear();
             }catch(const std::exception& e){editor.status=e.what();}
             int tool=static_cast<int>(editor.brush.tool);
-            if(ImGui::Combo("笔刷工具",&tool,"抬高\0降低\0平滑\0压平\0绘制颜色\0"))editor.brush.tool=static_cast<TerrainTool>(tool);
-            ImGui::DragFloat("笔刷半径（米）",&editor.brush.radius,.05f,.01f,10000,"%.2f",ImGuiSliderFlags_AlwaysClamp);
-            ImGui::DragFloat("笔刷强度",&editor.brush.strength,.05f,.01f,100,"%.2f",ImGuiSliderFlags_AlwaysClamp);
-            ImGui::SliderFloat("边缘硬度",&editor.brush.hardness,0,.99f,"%.2f");
-            if(editor.brush.tool==TerrainTool::Flatten)ImGui::DragFloat("目标高度（米）",&editor.brush.targetHeight,.05f,-10000,10000,"%.2f",ImGuiSliderFlags_AlwaysClamp);
-            if(editor.brush.tool==TerrainTool::Paint)ImGui::ColorEdit3("笔刷颜色",&editor.brush.color.x);
-            if(ImGui::Button("重置"))try {
+            if(ImGui::Combo(EditorPresentation::label("presentation/TerrainPanel/text/笔刷工具","笔刷工具").c_str(),&tool,"抬高\0降低\0平滑\0压平\0绘制颜色\0"))editor.brush.tool=static_cast<TerrainTool>(tool);
+            ImGui::DragFloat(EditorPresentation::label("presentation/TerrainPanel/text/笔刷半径（米）","笔刷半径（米）").c_str(),&editor.brush.radius,EditorPresentation::number<float>("presentation/TerrainPanel/DragFloat/笔刷半径（米）/speed/1",.05f),EditorPresentation::number<float>("presentation/TerrainPanel/DragFloat/笔刷半径（米）/minimum/1",.01f),EditorPresentation::number<float>("presentation/TerrainPanel/DragFloat/笔刷半径（米）/maximum/1",10000),"%.2f",ImGuiSliderFlags_AlwaysClamp);
+            ImGui::DragFloat(EditorPresentation::label("presentation/TerrainPanel/text/笔刷强度","笔刷强度").c_str(),&editor.brush.strength,EditorPresentation::number<float>("presentation/TerrainPanel/DragFloat/笔刷强度/speed/1",.05f),EditorPresentation::number<float>("presentation/TerrainPanel/DragFloat/笔刷强度/minimum/1",.01f),EditorPresentation::number<float>("presentation/TerrainPanel/DragFloat/笔刷强度/maximum/1",100),"%.2f",ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat(EditorPresentation::label("presentation/TerrainPanel/text/边缘硬度","边缘硬度").c_str(),&editor.brush.hardness,EditorPresentation::number<float>("presentation/TerrainPanel/SliderFloat/边缘硬度/minimum/1",0),EditorPresentation::number<float>("presentation/TerrainPanel/SliderFloat/边缘硬度/maximum/1",.99f),"%.2f");
+            if(editor.brush.tool==TerrainTool::Flatten)ImGui::DragFloat(EditorPresentation::label("presentation/TerrainPanel/text/目标高度（米）","目标高度（米）").c_str(),&editor.brush.targetHeight,EditorPresentation::number<float>("presentation/TerrainPanel/DragFloat/目标高度（米）/speed/1",.05f),EditorPresentation::number<float>("presentation/TerrainPanel/DragFloat/目标高度（米）/minimum/1",-10000),EditorPresentation::number<float>("presentation/TerrainPanel/DragFloat/目标高度（米）/maximum/1",10000),"%.2f",ImGuiSliderFlags_AlwaysClamp);
+            if(editor.brush.tool==TerrainTool::Paint)ImGui::ColorEdit3(EditorPresentation::label("presentation/TerrainPanel/text/笔刷颜色","笔刷颜色").c_str(),&editor.brush.color.x);
+            if(ImGui::Button(EditorPresentation::label("presentation/TerrainPanel/text/重置","重置").c_str()))try {
                 if(managed)scene.resetTerrainWorld(object.id(),[](Object& tile){EditorHistory::touch(&tile);});
                 else {EditorHistory::touch(&object);object.setTerrain(std::make_shared<TerrainData>(mesh.terrain->resolution),true);}
                 editor.status.clear();

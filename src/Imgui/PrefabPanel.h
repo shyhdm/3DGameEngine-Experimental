@@ -1,4 +1,5 @@
 #pragma once
+#include "Core/EditorPresentation.h"
 #include "Scene/Scene.h"
 #include "Scene/Prefab.h"
 #include "Imgui/PrefabPreview.h"
@@ -15,10 +16,10 @@ public:
     void drawPreview(const RenderSettings& settings) { preview_.draw(settings.lightingModel,settings.lighting().exposureEV,settings.lighting().environmentStrength,settings.rayTracing,settings.rayParameters,settings.caustics,settings.bloom); }
     void draw(Scene*) {
         const auto& prefabs=Prefab::all();
-        ImGui::Text("Prefabs: %zu",prefabs.size());
+        ImGui::Text("%s %zu",EditorPresentation::text("presentation/PrefabPanel/title","Prefabs:").c_str(),prefabs.size());
         ImGui::Separator();
         ImGui::SetNextItemWidth(-FLT_MIN);
-        if(ImGui::InputTextWithHint("##PrefabSearch","搜索",filter_.InputBuf,IM_ARRAYSIZE(filter_.InputBuf)))filter_.Build();
+        if(ImGui::InputTextWithHint("##PrefabSearch",EditorPresentation::text("presentation/PrefabPanel/searchHint","搜索").c_str(),filter_.InputBuf,IM_ARRAYSIZE(filter_.InputBuf)))filter_.Build();
         if(ImGui::BeginChild("PrefabObjects",ImVec2(0,0))) {
             const auto drawPrefab=[&](const Prefab& prefab) {
                 ImGui::PushID(prefab.templateId.c_str());

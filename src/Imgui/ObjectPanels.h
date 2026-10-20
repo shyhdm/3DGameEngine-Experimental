@@ -1,4 +1,5 @@
 #pragma once
+#include "Core/EditorPresentation.h"
 #include "Imgui/EditWidgets.h"
 #include "Editor/SelectionGroup.h"
 #include "Imgui/CollisionEditor.h"
@@ -125,7 +126,7 @@ public:
             if(ImGui::BeginPopupContextWindow("HierarchyContextMenu",ImGuiPopupFlags_MouseButtonRight|ImGuiPopupFlags_NoOpenOverItems)) {
                 ImGui::BeginDisabled(scene->manipulatingObject());
                 createKind=createMenu();
-                if(ImGui::MenuItem("删除",nullptr,false,scene->selectedObject()!=nullptr))deleteId=scene->selectedObject()->id();
+                if(ImGui::MenuItem(EditorPresentation::label("presentation/ObjectPanels/text/删除","删除").c_str(),nullptr,false,scene->selectedObject()!=nullptr))deleteId=scene->selectedObject()->id();
                 ImGui::EndDisabled();ImGui::EndPopup();
             }
         }
@@ -152,15 +153,15 @@ public:
         }
         auto* object=scene?scene->selectedObject():nullptr;
         EditorHistory::ObjectEdit edit(object);
-        if(!object) ImGui::TextUnformatted("未选中对象");
+        if(!object) ImGui::TextUnformatted(EditorPresentation::text("presentation/ObjectPanels/text/未选中对象","未选中对象").c_str());
         else if(object->assembly&&scene->selectedNode()<object->assembly->parts().size()) {
             const auto node=scene->selectedNode();auto& part=object->assembly->parts()[node];
             object->assembly->sync();
-            ImGui::PushID(static_cast<int>(node));ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x*.60f);
-            EditWidgets::InputText("名称",&part.name);
+            ImGui::PushID(static_cast<int>(node));ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x*EditorPresentation::number("presentation/ObjectPanels/PushItemWidth/layout/width/1",.60f));
+            EditWidgets::InputText(EditorPresentation::label("presentation/ObjectPanels/text/名称","名称").c_str(),&part.name);
             readOnlyText("所属对象",object->name.c_str());
             ImGui::BeginDisabled(scene->manipulatingObject());
-            const bool detach=ImGui::Button("脱离父对象");
+            const bool detach=ImGui::Button(EditorPresentation::label("presentation/ObjectPanels/text/脱离父对象","脱离父对象").c_str());
             ImGui::EndDisabled();
             if(detach) {
                 EditorHistory::touch(object);
@@ -171,14 +172,14 @@ public:
             if(part.soft){
                 if(staticControl(scene,object)){ImGui::PopItemWidth();ImGui::PopID();return;}
                 if(SoftBodyProperties::drawBody(*part.softCache,scaleError_,[&]{holdSoftScaleBody(*scene,part.softCache);}))HingeProperties::draw(part);
-                if(ImGui::CollapsingHeader("材质参数",ImGuiTreeNodeFlags_DefaultOpen))MeshProperties::materialSlots(*object,scene->renderSettings().lightingModel==LightingModel::CookTorranceGGX,part.node);
+                if(ImGui::CollapsingHeader(EditorPresentation::label("presentation/ObjectPanels/text/材质参数","材质参数").c_str(),ImGuiTreeNodeFlags_DefaultOpen))MeshProperties::materialSlots(*object,scene->renderSettings().lightingModel==LightingModel::CookTorranceGGX,part.node);
                 ImGui::PopItemWidth();ImGui::PopID();return;
             }
             if(staticControl(scene,object)){ImGui::PopItemWidth();ImGui::PopID();return;}
             const bool physicsOpen=RigidBodyProperties::draw(*part.body,scaleError_,false);
             if(physicsOpen)CollisionEditor::body(*part.body,scene,object->id(),part.node);
             if(physicsOpen)HingeProperties::draw(part);
-            if(ImGui::CollapsingHeader("材质参数",ImGuiTreeNodeFlags_DefaultOpen))MeshProperties::materialSlots(*object,scene->renderSettings().lightingModel==LightingModel::CookTorranceGGX,part.node);
+            if(ImGui::CollapsingHeader(EditorPresentation::label("presentation/ObjectPanels/text/材质参数","材质参数").c_str(),ImGuiTreeNodeFlags_DefaultOpen))MeshProperties::materialSlots(*object,scene->renderSettings().lightingModel==LightingModel::CookTorranceGGX,part.node);
             ImGui::PopItemWidth();ImGui::PopID();
         } else properties(scene,*object,scene->renderSettings().lightingModel==LightingModel::CookTorranceGGX);
     }
@@ -215,7 +216,7 @@ private:
     }
     static void multiSelectionControl(Scene* scene,Object& object) {
         bool value=object.multiSelectionDisabled();ImGui::BeginDisabled(object.multiSelectionLocked()||(scene&&scene->selectedNode()!=Scene::noNode));
-        if(ImGui::Checkbox("禁止多选",&value)){EditorHistory::touch(&object);object.setMultiSelectionDisabled(value);if(value&&scene&&scene->selectionCount()>1)scene->selectObject(&object);}
+        if(ImGui::Checkbox(EditorPresentation::label("presentation/ObjectPanels/text/禁止多选","禁止多选").c_str(),&value)){EditorHistory::touch(&object);object.setMultiSelectionDisabled(value);if(value&&scene&&scene->selectionCount()>1)scene->selectObject(&object);}
         ImGui::EndDisabled();
     }
     struct SoftScaleEdit {std::weak_ptr<SoftBody> body;Scene* scene=nullptr;bool renewed=false;};
@@ -242,7 +243,7 @@ private:
             }
             if(hasBody) {
                 bool value=anyStatic&&!anyDynamic;if(anyStatic&&anyDynamic)ImGui::PushItemFlag(ImGuiItemFlags_MixedValue,true);
-                const bool changed=ImGui::Checkbox("静态",&value);if(anyStatic&&anyDynamic)ImGui::PopItemFlag();
+                const bool changed=ImGui::Checkbox(EditorPresentation::label("presentation/ObjectPanels/text/静态","静态").c_str(),&value);if(anyStatic&&anyDynamic)ImGui::PopItemFlag();
                 if(changed)SelectionGroup::setStatic(scene,value);
             }
             ImGui::BeginDisabled(childSelection);transformControlsOpen=true;
@@ -262,18 +263,18 @@ private:
         }catch(const std::exception& e){if(transformControlsOpen)ImGui::EndDisabled();staticError_=e.what();}
         ImGui::EndDisabled();if(!staticError_.empty())ImGui::TextWrapped("%s",staticError_.c_str());
         const auto materials=SelectionMaterials::targets(scene);
-        if(!materials.empty()&&ImGui::CollapsingHeader("材质参数",ImGuiTreeNodeFlags_DefaultOpen)) {
+        if(!materials.empty()&&ImGui::CollapsingHeader(EditorPresentation::label("presentation/ObjectPanels/text/材质参数","材质参数").c_str(),ImGuiTreeNodeFlags_DefaultOpen)) {
             const auto& active=materials.back();
             const MaterialSlot before{*active.material,*active.color,*active.surface};auto after=before;
             bool preset=false;
-            ImGui::PushID("SelectionMaterials");ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x*.60f);
+            ImGui::PushID("SelectionMaterials");ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x*EditorPresentation::number("presentation/ObjectPanels/PushItemWidth/layout/width/2",.60f));
             MaterialEditor::draw(after.material,after.color,after.surface,scene.renderSettings().lightingModel==LightingModel::CookTorranceGGX,active.original,true,&preset);
             if(preset||before!=after)SelectionMaterials::apply(materials,before,after,preset);
             ImGui::PopItemWidth();ImGui::PopID();
         }
     }
     static void detachControl(Scene& scene) {
-        ImGui::BeginDisabled(scene.manipulatingObject());const bool detach=ImGui::Button("脱离父对象");ImGui::EndDisabled();
+        ImGui::BeginDisabled(scene.manipulatingObject());const bool detach=ImGui::Button(EditorPresentation::label("presentation/ObjectPanels/text/脱离父对象","脱离父对象").c_str());ImGui::EndDisabled();
         if(detach)detachSelected(scene);
     }
     static void detachSelected(Scene& scene) {
@@ -327,9 +328,9 @@ private:
     struct ContextMenuLayout {
         ContextMenuLayout() {
             const float scale=ImGui::GetFontSize()/16.f;
-            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,ImVec2(12*scale,9*scale));
-            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,ImVec2(4*scale,5*scale));
-            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,ImVec2(4*scale,2*scale));
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,ImVec2(EditorPresentation::number("presentation/ObjectPanels/ImVec2/layout/x/1",12)*scale,EditorPresentation::number("presentation/ObjectPanels/ImVec2/layout/y/1",9)*scale));
+            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,ImVec2(EditorPresentation::number("presentation/ObjectPanels/ImVec2/layout/x/2",4)*scale,EditorPresentation::number("presentation/ObjectPanels/ImVec2/layout/y/2",5)*scale));
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,ImVec2(EditorPresentation::number("presentation/ObjectPanels/ImVec2/layout/x/3",4)*scale,EditorPresentation::number("presentation/ObjectPanels/ImVec2/layout/y/3",2)*scale));
             const float labelWidth=std::max(ImGui::CalcTextSize("创建").x,ImGui::CalcTextSize("删除").x);
             const float width=labelWidth+ImGui::GetFontSize()*.64f+ImGui::GetStyle().WindowPadding.x*2+2*scale;
             ImGui::SetNextWindowSizeConstraints(ImVec2(width,0),ImVec2(width,FLT_MAX));
@@ -347,14 +348,14 @@ private:
         ImGui::PushStyleColor(ImGuiCol_Text,ImVec4(0,0,0,0));
         const float submenuWidth=std::max(ImGui::CalcTextSize("点光源").x,ImGui::CalcTextSize("聚光灯").x)+ImGui::GetStyle().WindowPadding.x*2+unit/8;
         ImGui::SetNextWindowSizeConstraints(ImVec2(submenuWidth,0),ImVec2(submenuWidth,FLT_MAX));
-        const bool open=ImGui::BeginMenu("创建");
+        const bool open=ImGui::BeginMenu(EditorPresentation::label("presentation/ObjectPanels/text/创建","创建").c_str());
         ImGui::PopStyleColor();
         draw->AddText(position,color,"创建");
         const float x=position.x+labelSize.x+unit*.3f,y=position.y+labelSize.y*.5f;
-        draw->AddTriangleFilled(ImVec2(x,y-unit*.28f),ImVec2(x+unit*.34f,y),ImVec2(x,y+unit*.28f),color);
+        draw->AddTriangleFilled(ImVec2(x,y-unit*EditorPresentation::number("presentation/ObjectPanels/ImVec2/layout/y/4",.28f)),ImVec2(x+unit*EditorPresentation::number("presentation/ObjectPanels/ImVec2/layout/x/4",.34f),y),ImVec2(x,y+unit*EditorPresentation::number("presentation/ObjectPanels/ImVec2/layout/y/5",.28f)),color);
         if(open) {
-            if(ImGui::MenuItem("点光源"))kind=1;
-            if(ImGui::MenuItem("聚光灯"))kind=2;
+            if(ImGui::MenuItem(EditorPresentation::label("presentation/ObjectPanels/text/点光源","点光源").c_str()))kind=1;
+            if(ImGui::MenuItem(EditorPresentation::label("presentation/ObjectPanels/text/聚光灯","聚光灯").c_str()))kind=2;
             ImGui::EndMenu();
         }
         return kind;
@@ -371,7 +372,7 @@ private:
             }
             ImGui::BeginDisabled(busy);
             if(createKind)*createKind=createMenu();
-            remove=ImGui::MenuItem("删除",nullptr,false,scene.selectedObject()!=nullptr);
+            remove=ImGui::MenuItem(EditorPresentation::label("presentation/ObjectPanels/text/删除","删除").c_str(),nullptr,false,scene.selectedObject()!=nullptr);
             ImGui::EndDisabled();
             ImGui::EndPopup();
         }
@@ -389,9 +390,9 @@ private:
         const int type=scene.physicalType(object,scene.selectedNode());if(type==-2)return false;
         int choice=type;bool changed=false;
         ImGui::BeginDisabled(scene.manipulatingObject()||(object.meshRenderer&&object.meshRenderer->groundSlab));
-        if(ImGui::BeginCombo("物理类型",type<0?"混合":type==1?"软体":"刚体")) {
-            if(ImGui::Selectable("刚体",type==0)){choice=0;changed=type!=0;}
-            if(ImGui::Selectable("软体",type==1)){choice=1;changed=type!=1;}
+        if(ImGui::BeginCombo(EditorPresentation::label("presentation/ObjectPanels/text/物理类型","物理类型").c_str(),type<0?"混合":type==1?"软体":"刚体")) {
+            if(ImGui::Selectable(EditorPresentation::label("presentation/ObjectPanels/text/刚体","刚体").c_str(),type==0)){choice=0;changed=type!=0;}
+            if(ImGui::Selectable(EditorPresentation::label("presentation/ObjectPanels/text/软体","软体").c_str(),type==1)){choice=1;changed=type!=1;}
             ImGui::EndCombo();
         }
         ImGui::EndDisabled();
@@ -419,7 +420,7 @@ private:
         CheckboxFlow flags;flags.next("禁止多选");multiSelectionControl(scene,*object);flags.next("静态");
         ImGui::BeginDisabled(object->meshRenderer&&object->meshRenderer->groundSlab);
         if(staticState==-1)ImGui::PushItemFlag(ImGuiItemFlags_MixedValue,true);
-        const bool staticChanged=EditWidgets::Checkbox("静态",&value);
+        const bool staticChanged=EditWidgets::Checkbox(EditorPresentation::label("presentation/ObjectPanels/text/静态","静态").c_str(),&value);
         if(staticState==-1)ImGui::PopItemFlag();
         if(staticChanged) {
             try {
@@ -441,8 +442,8 @@ private:
     static void properties(Scene* scene,Object& object,bool pbr) {
         const auto id=std::to_string(object.id());
         ImGui::PushID(id.c_str());
-        ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x*0.60f);
-        EditWidgets::InputText("名称",&object.name);
+        ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x*EditorPresentation::number("presentation/ObjectPanels/PushItemWidth/layout/width/3",0.60f));
+        EditWidgets::InputText(EditorPresentation::label("presentation/ObjectPanels/text/名称","名称").c_str(),&object.name);
         readOnlyText("ID",id.c_str());
         if(!object.body&&!object.softBody&&scene->physicalType(object)!=-2){
             readOnlyText("类型",object.isPrefabGroup()?"预置件组":"对象组");if(physicsTypeControl(*scene,object)){ImGui::PopItemWidth();ImGui::PopID();return;}

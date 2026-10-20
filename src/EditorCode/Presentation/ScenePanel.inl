@@ -1,0 +1,11 @@
+// Display text and numeric editing/layout rules. Existing object values are never assigned here.
+{"presentation/ScenePanel/ImVec2/layout/x/1",nullptr,float(300)},
+{"presentation/ScenePanel/ImVec2/layout/x/2",nullptr,float(180)},
+{"presentation/ScenePanel/ImVec2/layout/x/3",nullptr,float(8)},
+{"presentation/ScenePanel/ImVec2/layout/x/4",nullptr,float(8)},
+{"presentation/ScenePanel/ImVec2/layout/y/1",nullptr,float(260)},
+{"presentation/ScenePanel/ImVec2/layout/y/2",nullptr,float(100)},
+{"presentation/ScenePanel/ImVec2/layout/y/3",nullptr,float(2)},
+{"presentation/ScenePanel/ImVec2/layout/y/4",nullptr,float(6)},
+{"presentation/ScenePanel/ImVec2/layout/y/5",nullptr,float(22)},
+{"presentation/ScenePanel/text/Scene","Scene",0.f},
