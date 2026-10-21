@@ -1,3 +1,6 @@
+#if defined(PASS_AAINPUTS)
+#define PASS_RAYINPUTS
+#endif
 #if defined(PASS_AODEPTH)
 #define PASS_SHADOW
 #endif
@@ -400,12 +403,19 @@ uniform float emissiveStrength = 0.0;
 uniform vec2 textureTiling;
 uniform vec2 texturePatternCells;
 uniform sampler2D shadowMap;
+uniform int shadowCascadeCount;
+uniform mat4 shadowCascadeMatrices[4],shadowCameraView;
+uniform vec4 shadowCascadeSplits,shadowCascadeBiasScales;
 uniform bool hasShadowMap;
 uniform float shadowStrength;
 uniform float shadowBias;
 uniform int shadowFilterRadius;
 uniform vec3 materialColor;
 uniform vec3 cameraPosition;
+#if defined(PASS_AAINPUTS)
+uniform mat4 aaPreviousViewProjection,aaPreviousView;
+uniform bool aaReactive;
+#endif
 uniform float raySceneRadius;
 uniform vec3 lightDirection;
 uniform vec3 lightColor;
@@ -664,43 +674,71 @@ vec3 MapNormal(vec3 N,sampler2D image,int slot,float strength)
     vec2 uv=MapUV(slot);vec3 value=texture(image,uv).xyz*2.0-1.0;value.xy*=max(strength,0.0);return dot(value,value)>1e-12?SafeNormalize(TangentFrame(N,uv)*value):N;
 }
 
-float CalculateShadow(vec3 N, vec3 L)
-{
-    if(RaySurfaceValid())return 1.0-(hasRaySoftShadows?SoftShadowVisibility(0):float(uint(RayLighting().a)>>16)/255.0);
-    if (!hasShadowMap || i.lightPosition.w <= 0.0) return 0.0;
-    vec3 projected = i.lightPosition.xyz / i.lightPosition.w * 0.5 + 0.5;
-    float bias = max(max(shadowBias, 0.0) * (1.0 - max(dot(N,L),0.0)), max(shadowBias, 0.00005) * 0.5);
-    vec2 shadowSize = vec2(textureSize(shadowMap,0));
-    vec2 texel = 1.0 / shadowSize;
-    // Correct each PCF tap to the receiver plane at the sampled texel.
-    vec3 dx = dFdx(projected), dy = dFdy(projected);
-    float determinant = dx.x * dy.y - dx.y * dy.x;
-    vec2 depthGradient = vec2(0.0);
-    if (abs(determinant) > 1e-12)
-        depthGradient = vec2(dy.y * dx.z - dx.y * dy.z,
-                             dx.x * dy.z - dy.x * dx.z) / determinant;
-    // Evaluate derivatives before the per-fragment coverage branch.
-    if (any(lessThan(projected, vec3(0.0))) || any(greaterThan(projected, vec3(1.0)))) return 0.0;
-    // Fractional tent PCF: compare depths first, then interpolate visibility.
-    // Snapping the entire filter to a texel produces visible stair steps.
-    vec2 texelPosition = projected.xy * shadowSize - 0.5;
-    vec2 base = floor(texelPosition);
-    vec2 fraction = fract(texelPosition);
-    int radius = clamp(shadowFilterRadius,0,3);
-    float support = float(radius + 1);
-    float shadow = 0.0, totalWeight = 0.0;
-    for (int x=-radius; x<=radius+1; ++x)
-        for (int y=-radius; y<=radius+1; ++y)
-        {
-            vec2 weightXY = max(vec2(support) - abs(vec2(x,y) - fraction), vec2(0.0));
-            float weight = weightXY.x * weightXY.y;
-            vec2 sampleUV = (base + vec2(x,y) + 0.5) * texel;
-            float depth = texture(shadowMap,sampleUV).r;
-            float receiverDepth = projected.z + dot(depthGradient, sampleUV - projected.xy);
-            shadow += (receiverDepth-bias > depth ? 1.0 : 0.0) * weight;
-            totalWeight += weight;
+// Coordinates remain local to a cascade until the final atlas lookup. Clamp
+// each PCF tap inside its own tile so neighboring cascades never leak in.
+int DirectionalCascade(float depth){
+    if(shadowCascadeCount<=1)return 0;
+    return depth<shadowCascadeSplits.y?1:depth<shadowCascadeSplits.z?2:3;
+}
+float NearShadowWeight(vec3 world){
+    vec4 clip=shadowCascadeMatrices[0]*vec4(world,1);vec3 p=clip.xyz/clip.w*.5+.5;
+    if(clip.w<=0.0||p.z<0.0||p.z>1.0)return 0.0;
+    float edge=min(min(p.x,p.y),min(1.0-p.x,1.0-p.y));
+    // Only the outer 1.26m of the 36m legacy footprint changes resolution.
+    // A covered receiver never drops to a coarse map just past 16m view depth.
+    float depthMargin=1.26*shadowCascadeBiasScales.x/99.0;
+    return smoothstep(.001,.035,edge)*smoothstep(0.0,depthMargin,min(p.z,1.0-p.z));
+}
+vec4 DirectionalTile(int cascade){
+    if(shadowCascadeCount<=1)return vec4(0,0,1,1);
+    if(cascade==0)return vec4(0,0,.5,1);
+    return vec4(.5+float((cascade-1)%2)*.25,float((cascade-1)/2)*.5,.25,.5);
+}
+float DirectionalCascadeSample(int cascade,vec3 world,vec3 worldDx,vec3 worldDy,float normalDotLight,int radius){
+    mat4 matrix=shadowCascadeCount>1?shadowCascadeMatrices[cascade]:lightSpaceMatrix;
+    vec4 clip=matrix*vec4(world,1);vec3 projected=clip.xyz/clip.w*.5+.5;
+    vec3 dx=(matrix*vec4(worldDx,0)).xyz*.5,dy=(matrix*vec4(worldDy,0)).xyz*.5;
+    float determinant=dx.x*dy.y-dx.y*dy.x;vec2 gradient=vec2(0);
+    if(abs(determinant)>1e-12)gradient=vec2(dy.y*dx.z-dx.y*dy.z,dx.x*dy.z-dy.x*dx.z)/determinant;
+    if(any(lessThan(projected,vec3(0)))||any(greaterThan(projected,vec3(1))))return 0.0;
+    float scale=shadowCascadeCount>1?shadowCascadeBiasScales[cascade]:1.0;
+    float bias=max(max(shadowBias,0.0)*(1.0-normalDotLight),max(shadowBias,.00005)*.5)*scale;
+    vec4 tile=DirectionalTile(cascade);
+    vec2 tileSize=vec2(textureSize(shadowMap,0))*tile.zw,texel=1.0/tileSize;
+    // A compact bilinear kernel at full-resolution near shadows; retain
+    // modest spatial filtering for the lower-resolution distant layers.
+    if(shadowCascadeCount>1)radius=cascade==0?0:min(radius,1);
+    vec2 texelPosition=projected.xy*tileSize-.5,base=floor(texelPosition),fraction=fract(texelPosition);
+    float support=float(radius+1),shadow=0,total=0;
+    for(int x=-radius;x<=radius+1;++x)for(int y=-radius;y<=radius+1;++y){
+        vec2 weightXY=max(vec2(support)-abs(vec2(x,y)-fraction),vec2(0));float weight=weightXY.x*weightXY.y;
+        vec2 local=clamp((base+vec2(x,y)+.5)*texel,texel*.5,vec2(1)-texel*.5);
+        float depth=texture(shadowMap,tile.xy+local*tile.zw).r;
+        shadow+=float(projected.z+dot(gradient,local-projected.xy)-bias>depth)*weight;total+=weight;
+    }
+    return shadow/max(total,1e-8);
+}
+float DirectionalShadowAt(vec3 world,vec3 worldDx,vec3 worldDy,float normalDotLight,int radius){
+    if(!hasShadowMap)return 0.0;
+    if(shadowCascadeCount<=1)return DirectionalCascadeSample(0,world,worldDx,worldDy,normalDotLight,radius)*clamp(shadowStrength,0.0,1.0);
+    float depth=-(shadowCameraView*vec4(world,1)).z,nearWeight=NearShadowWeight(world),shadow=0.0;
+    if(nearWeight<1.0){
+        int cascade=DirectionalCascade(depth);
+        shadow=DirectionalCascadeSample(cascade,world,worldDx,worldDy,normalDotLight,radius);
+        if(cascade<3){
+            float begin=cascade==1?0.0:shadowCascadeSplits[cascade-1],end=shadowCascadeSplits[cascade];
+            float blend=smoothstep(end-(end-begin)*.1,end,depth);
+            if(blend>0.0)shadow=mix(shadow,DirectionalCascadeSample(cascade+1,world,worldDx,worldDy,normalDotLight,radius),blend);
         }
-    return shadow/max(totalWeight,0.00001)*clamp(shadowStrength,0.0,1.0);
+    }
+    if(nearWeight>0.0)shadow=mix(shadow,DirectionalCascadeSample(0,world,worldDx,worldDy,normalDotLight,radius),nearWeight);
+    float end=shadowCascadeSplits.w,fade=smoothstep(end-(end-shadowCascadeSplits.z)*.1,end,depth);
+    return shadow*(1.0-fade)*clamp(shadowStrength,0.0,1.0);
+}
+float CalculateShadow(vec3 N,vec3 L){
+    vec3 dx=dFdx(i.worldPosition),dy=dFdy(i.worldPosition);
+    if(RaySurfaceValid())return 1.0-(hasRaySoftShadows?SoftShadowVisibility(0):float(uint(RayLighting().a)>>16)/255.0);
+    return DirectionalShadowAt(i.worldPosition,dx,dy,max(dot(N,L),0.0),clamp(shadowFilterRadius,0,3));
 }
 // Thin-film interference adapted from Khronos glTF-Sample-Renderer (Apache-2.0).
 // Adapted from Khronos glTF-Sample-Renderer; see Licenses/glTF-Sample-Renderer.txt.
@@ -848,11 +886,7 @@ vec3 ScatterBackLight(Surface s,vec3 V,vec3 L)
 float BackShadow(vec3 position)
 {
     if(!hasShadowMap)return 0.0;
-    vec4 projected=lightSpaceMatrix*vec4(position,1.0);if(projected.w<=0.0)return 0.0;
-    vec3 p=projected.xyz/projected.w*0.5+0.5;if(any(lessThan(p,vec3(0)))||any(greaterThan(p,vec3(1))))return 0.0;
-    vec2 texel=1.0/vec2(textureSize(shadowMap,0));float blocked=0.0;
-    for(int x=-1;x<=1;++x)for(int y=-1;y<=1;++y)blocked+=p.z-max(shadowBias*2.0,0.0001)>texture(shadowMap,p.xy+vec2(x,y)*texel).r?1.0:0.0;
-    return blocked/9.0*clamp(shadowStrength,0.0,1.0);
+    return DirectionalShadowAt(position,dFdx(position),dFdy(position),0.0,1);
 }
 vec3 ScatterLight(Surface s,vec3 V,vec3 L)
 {
@@ -986,7 +1020,9 @@ void StoreReflectionGeometry(vec3 n){
 void main()
 {
 #if defined(PASS_RAYINPUTS)
+    #if !defined(PASS_AAINPUTS)
     if(raySceneRadius>0.0&&distance(i.worldPosition,cameraPosition)>raySceneRadius)discard;
+    #endif
     rayPreviousWorld=rayPreviousPosition;
     rayPosition=vec4(i.worldPosition,max(raySurfaceToken,1.0));rayNormal=vec4(SafeNormalize(i.worldNormal),roughness);
 #endif
@@ -1002,6 +1038,12 @@ void main()
 #if defined(PASS_REFLECTIONINPUTS)
     if(alphaMode==2||(!unlit&&transmission>0.0))discard;
     StoreReflectionGeometry(geometric);
+#endif
+#if defined(PASS_AAINPUTS)
+    if(alpha<=.001)discard;
+    vec4 previousClip=aaPreviousViewProjection*vec4(rayPreviousPosition.xyz,1);
+    bool valid=rayPreviousPosition.w>.5&&previousClip.w>0.0&&alphaMode!=2&&transmission<=0.0&&!aaReactive;
+    outputColor=vec4(previousClip.xy/max(previousClip.w,1e-6)*.5+.5,-(aaPreviousView*vec4(rayPreviousPosition.xyz,1)).z,valid?1.0:0.0);return;
 #endif
     vec3 albedo=SrgbToLinear(clamp(materialColor*i.tint,0.0,1.0))*SrgbToLinear(baseSample.rgb)*i.vertexColor.rgb;
     if(hasCaustics&&!unlit&&transmission<=.001){float metal=clamp(metallic*(hasMetallicTexture?texture(metallicTexture,MapUV(2))[clamp(metallicChannel,0,3)]:1.0),0.0,1.0);causticResponse=albedo*(1.0-metal)/3.141592654;}

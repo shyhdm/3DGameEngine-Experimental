@@ -81,7 +81,7 @@ int main(int argc,char** argv)try{
  auto* panelUi=ImGui::CreateContext();
  ImGui::GetIO().IniFilename=nullptr;ImGui::GetIO().DisplaySize={960,900};ImGui::GetIO().DeltaTime=1.f/60;
  ImGui::GetIO().Fonts->GetTexDataAsRGBA32(&pixels,&atlasWidth,&atlasHeight);
- engine::RenderSettings renderSettings;renderSettings.screenSpaceGI.radius=7.3f;renderSettings.screenSpaceGI.quality=2;renderSettings.rayTracing=true;renderSettings.rayParameters.radianceCascades=true;renderSettings.rayParameters.sceneRadius=537;
+ engine::RenderSettings renderSettings;renderSettings.antiAliasing.mode=engine::AntiAliasingMode::TAA;renderSettings.antiAliasing.historyWeight=.83f;renderSettings.directionalShadows.distance=1234.f;renderSettings.directionalShadows.cascaded=true;renderSettings.screenSpaceGI.radius=7.3f;renderSettings.screenSpaceGI.quality=2;renderSettings.rayTracing=true;renderSettings.rayParameters.radianceCascades=true;renderSettings.rayParameters.sceneRadius=537;
  auto drawActualPanels=[&]{
      engine::EditorCode::owner=&module;
      ImGui::NewFrame();ImGui::SetNextWindowSize({800,850});ImGui::Begin("Panel reload test");
@@ -105,6 +105,8 @@ int main(int argc,char** argv)try{
  require(ImGui::GetCurrentContext()==panelUi&&ImGui::GetFrameCount()==frameCount+1,"Panel reload replaced runtime ImGui context");
  require(ImGui::FindWindowByName("Panel reload test")->ID==panelId,"Panel reload lost window identity");
  require(renderSettings.rayParameters.sceneRadius==537&&renderSettings.rayTracing,"Panel reload reset settings");
+ require(renderSettings.directionalShadows.cascaded&&renderSettings.directionalShadows.distance==1234.f,"Panel reload reset cascaded shadows");
+ require(renderSettings.antiAliasing.mode==engine::AntiAliasingMode::TAA&&renderSettings.antiAliasing.historyWeight==.83f,"Panel reload reset antialiasing settings");
  require(renderSettings.screenSpaceGI.radius==7.3f&&renderSettings.screenSpaceGI.quality==2,"Panel reload reset indirect lighting settings");
  ImGui::DestroyContext(panelUi);engine::EditorCode::draw=nullptr;
  std::ofstream(test/"EditorCode.dll",std::ios::binary)<<"invalid library";bool failed=false;try{module.load(test);}catch(...){failed=true;}

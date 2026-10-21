@@ -3,6 +3,10 @@
 namespace engine {
 // Main scene settings; shadow and UI passes keep their own render state.
 enum class LightingModel { BlinnPhong=0, CookTorranceGGX=1 };
+struct DirectionalShadowSettings {
+    bool cascaded=true;float distance=4000.f;
+    bool operator==(const DirectionalShadowSettings&)const=default;
+};
 struct LightingSettings {
     float exposureEV=0.76f;
     float environmentStrength=0.60f;
@@ -75,6 +79,12 @@ struct ScreenSpaceReflectionsSettings {
     int quality=1; // 4/2/1-pixel projected stride
     bool operator==(const ScreenSpaceReflectionsSettings&)const=default;
 };
+enum class AntiAliasingMode { Off=0, FXAA=1, SMAA=2, TAA=3 };
+struct AntiAliasingSettings {
+    AntiAliasingMode mode=AntiAliasingMode::FXAA;
+    float historyWeight=.9f;
+    bool operator==(const AntiAliasingSettings&)const=default;
+};
 struct RenderSettings {
     LightingModel lightingModel=LightingModel::CookTorranceGGX;
     LightingSettings blinnPhong{0.0f,1.0f};
@@ -85,6 +95,8 @@ struct RenderSettings {
     const LightingSettings& lighting() const noexcept {
         return lightingModel==LightingModel::BlinnPhong?blinnPhong:cookTorranceGGX;
     }
+    AntiAliasingSettings antiAliasing{};
+    DirectionalShadowSettings directionalShadows{};
     AmbientOcclusionSettings ambientOcclusion{};
     ScreenSpaceGISettings screenSpaceGI{};
     ScreenSpaceReflectionsSettings screenSpaceReflections{};

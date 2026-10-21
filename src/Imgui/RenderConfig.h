@@ -15,6 +15,10 @@ public:
         ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x*EditorPresentation::number("presentation/RenderConfig/PushItemWidth/layout/width/1",0.60f));
         int mode=settings.wireframe?1:0;
         if(ImGui::Combo(EditorPresentation::label("presentation/RenderConfig/text/显示模式","显示模式").c_str(),&mode,"渲染\0线框\0")) settings.wireframe=mode==1;
+        int antiAliasing=std::clamp(static_cast<int>(settings.antiAliasing.mode),0,3);
+        if(ImGui::Combo("抗锯齿",&antiAliasing,"关闭\0FXAA\0SMAA\0TAA\0"))settings.antiAliasing.mode=static_cast<AntiAliasingMode>(antiAliasing);
+        if(ImGui::IsItemHovered())ImGui::SetTooltip("FXAA：快速平滑边缘；SMAA：更精细的单帧边缘处理；TAA：结合多帧降低边缘闪烁，转动和遮挡变化时校验历史。");
+        if(settings.antiAliasing.mode==AntiAliasingMode::TAA){ImGui::SliderFloat("TAA 稳定程度",&settings.antiAliasing.historyWeight,.5f,.97f,"%.2f",ImGuiSliderFlags_AlwaysClamp);if(ImGui::IsItemHovered())ImGui::SetTooltip("较高值更稳定，较低值对画面变化响应更快。");}
         ImGui::Checkbox(EditorPresentation::label("presentation/RenderConfig/text/深度测试","深度测试").c_str(),&settings.depthTest);
         ImGui::Checkbox(EditorPresentation::label("presentation/RenderConfig/text/深度写入","深度写入").c_str(),&settings.depthWrite);
         ImGui::Checkbox(EditorPresentation::label("presentation/RenderConfig/text/背面剔除","背面剔除").c_str(),&settings.cullBackFaces);
@@ -29,7 +33,7 @@ public:
         ImGui::EndDisabled();
         if(ImGui::Button(EditorPresentation::label("presentation/RenderConfig/text/恢复默认","恢复默认").c_str())) {
             const auto previous=settings;settings=RenderSettings{};
-            settings.rayTracing=previous.rayTracing;settings.skybox=previous.skybox;settings.lightingModel=previous.lightingModel;settings.blinnPhong=previous.blinnPhong;settings.cookTorranceGGX=previous.cookTorranceGGX;settings.rayParameters=previous.rayParameters;settings.ambientOcclusion=previous.ambientOcclusion;settings.screenSpaceGI=previous.screenSpaceGI;settings.screenSpaceReflections=previous.screenSpaceReflections;settings.volumetricFog=previous.volumetricFog;settings.bloom=previous.bloom;settings.lensFlare=previous.lensFlare;settings.caustics=previous.caustics;
+            settings.rayTracing=previous.rayTracing;settings.skybox=previous.skybox;settings.lightingModel=previous.lightingModel;settings.blinnPhong=previous.blinnPhong;settings.cookTorranceGGX=previous.cookTorranceGGX;settings.rayParameters=previous.rayParameters;settings.ambientOcclusion=previous.ambientOcclusion;settings.screenSpaceGI=previous.screenSpaceGI;settings.screenSpaceReflections=previous.screenSpaceReflections;settings.volumetricFog=previous.volumetricFog;settings.bloom=previous.bloom;settings.lensFlare=previous.lensFlare;settings.caustics=previous.caustics;settings.directionalShadows=previous.directionalShadows;
         }
         ImGui::PopItemWidth();
         ImGui::PopID();
@@ -42,6 +46,8 @@ public:
         if(ImGui::Combo(EditorPresentation::label("presentation/RenderConfig/text/光照模型","光照模型").c_str(),&model,"Lambert + Blinn-Phong\0PBR+GGX\0"))
             settings.lightingModel=static_cast<LightingModel>(model);
         if(settings.lightingModel!=LightingModel::CookTorranceGGX)settings.rayTracing=false;
+        settings.directionalShadows.cascaded=true; // Normal rendering always selects cascaded sun shadows.
+        {ImGui::SliderFloat("阴影距离（米）",&settings.directionalShadows.distance,10.f,20000.f,"%.0f",ImGuiSliderFlags_Logarithmic|ImGuiSliderFlags_AlwaysClamp);if(ImGui::IsItemHovered())ImGui::SetTooltip("四层太阳阴影，覆盖距离受相机远裁剪面限制。扩大距离会增加远处投影物的绘制开销。");}
         auto& lighting=settings.lighting();
         ImGui::SliderFloat(EditorPresentation::label("presentation/RenderConfig/text/曝光（EV）","曝光（EV）").c_str(),&lighting.exposureEV,EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/曝光（EV）/minimum/1",-6),EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/曝光（EV）/maximum/1",6),"%.2f",ImGuiSliderFlags_AlwaysClamp);
         ImGui::SliderFloat(EditorPresentation::label("presentation/RenderConfig/text/环境光强度","环境光强度").c_str(),&lighting.environmentStrength,EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/环境光强度/minimum/1",0),EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/环境光强度/maximum/1",4),"%.2f",ImGuiSliderFlags_AlwaysClamp);

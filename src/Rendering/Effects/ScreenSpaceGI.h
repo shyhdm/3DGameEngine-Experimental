@@ -15,7 +15,10 @@ public:
     GLuint samplingTexture()const noexcept{return textures_[3];}
     template<class Draw> void prepare(int width,int height,const glm::mat4& projection,const ScreenSpaceGISettings& settings,Draw&& inputDraw,const glm::mat4& view=glm::mat4(1)){
         State saved;
-        if(!(settings==previousSettings_)||projection!=previousProjection_)invalidateHistory();
+        // Subpixel TAA jitter is reprojected by the previous projection; only
+        // changes to the underlying lens/clip settings invalidate GI history.
+        auto stableProjection=projection;stableProjection[2][0]=previousProjection_[2][0];stableProjection[2][1]=previousProjection_[2][1];stableProjection[3][0]=previousProjection_[3][0];stableProjection[3][1]=previousProjection_[3][1];
+        if(!(settings==previousSettings_)||stableProjection!=previousProjection_)invalidateHistory();
         if(historyValid_){const auto relative=previousView_*glm::inverse(view);if(glm::length(glm::vec3(relative[3]))>std::max(settings.radius*.5f,1.f)||glm::dot(glm::vec3(relative[2]),glm::vec3(0,0,1))<.85f)invalidateHistory();}
         if(!shader_){shader_=std::make_unique<Shader>(path_,std::initializer_list<std::string>{"Evaluate","Blur","Upsample","Temporal"});glGenTextures(9,textures_);gl::GenFramebuffers(1,&framebuffer_);gl::GenVertexArrays(1,&vao_);}
         gl::ActiveTexture(gl::Texture0);gl::BindSampler(0,0);

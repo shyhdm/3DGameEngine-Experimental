@@ -1,5 +1,6 @@
 #pragma once
 #include "Rendering/Material.h"
+#include "Rendering/DirectionalShadowView.h"
 #include "Diagnostics/RayTracingDiagnostics.h"
 #include <fstream>
 #include <sstream>
@@ -16,7 +17,7 @@ public:
                  glm::vec3 camera,glm::vec3 sun,glm::vec3 radiance,const glm::mat4& lightSpace,
                  GLuint shadow,const VolumetricFogSettings& settings,
                  const std::vector<PunctualLightData>& lights,const std::array<glm::vec4,16>& shadowInfo,
-                 const std::array<glm::mat4,16>& shadowMatrices,GLuint localShadow) {
+                 const std::array<glm::mat4,16>& shadowMatrices,GLuint localShadow,const DirectionalCascades* cascades=nullptr) {
         active_=false;
         if(!settings.enabled){timer_.Reset();error_.clear();return false;}
         if(!error_.empty())return false;
@@ -37,6 +38,8 @@ public:
             glm::vec4 medium{std::clamp(settings.density,0.f,.2f),std::clamp(settings.anisotropy,-.9f,.9f),std::clamp(settings.heightFalloff,0.f,2.f),settings.baseHeight};
             gl::Uniform4fv(location("fogMedium"),1,glm::value_ptr(medium));glm::vec2 range{near_,far_};gl::Uniform2fv(location("depthRange"),1,glm::value_ptr(range));
             glBindTexture(GL_TEXTURE_2D,shadow);gl::Uniform1i(location("sunShadow"),0);
+            gl::Uniform1i(location("shadowCascadeCount"),cascades?cascades->count:1);matrix("shadowCameraView",view);
+            if(cascades){gl::Uniform4fv(location("shadowCascadeSplits"),1,glm::value_ptr(cascades->splits));gl::Uniform4fv(location("shadowCascadeBiasScales"),1,glm::value_ptr(cascades->biasScales));gl::UniformMatrix4fv(location("shadowCascadeMatrices[0]"),4,GL_FALSE,glm::value_ptr(cascades->matrices[0]));}
             const int count=localShadow?std::min(int(lights.size()),16):0;
             gl::Uniform1i(location("localLightCount"),count);
             for(int index=0;index<count;++index){

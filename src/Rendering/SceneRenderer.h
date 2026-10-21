@@ -21,6 +21,7 @@
 #include "Rendering/Effects/OutlineEffect.h"
 #include "Rendering/Effects/VolumetricFog.h"
 #include "Rendering/Effects/BloomEffect.h"
+#include "Rendering/Effects/AntiAliasingEffect.h"
 #include "Rendering/Effects/CausticEffect.h"
 #include "Rendering/Effects/SubsurfaceEffect.h"
 #include "Rendering/Effects/AmbientOcclusion.h"
@@ -33,7 +34,7 @@ namespace engine {
 class SceneRenderer final {
 public:
     SceneRenderer(Scene& scene,const std::filesystem::path& shaderPath,std::shared_ptr<SceneRenderResources> resources={})
-        :scene_(scene),resources_(std::move(resources)),shaderOwner_(acquireLighting(resources_,shaderPath)),shader_(*shaderOwner_),cube_(Mesh::cube()),plane_(ground()),environmentOwner_(acquireEnvironment(resources_,shaderPath)),environment_(*environmentOwner_),skyboxOwner_(acquireSkybox(resources_,shaderPath)),skybox_(*skyboxOwner_),material_(shader_),shadowMaterial_(shader_),outline_(shaderPath),subsurface_(ShaderAssets::rootFromLighting(shaderPath)/"PostProcess"/"Subsurface.glsl"),screenSpaceReflections_(ShaderAssets::rootFromLighting(shaderPath)/"PostProcess"/"ScreenSpaceReflections.glsl"),screenSpaceGI_(ShaderAssets::rootFromLighting(shaderPath)/"PostProcess"/"ScreenSpaceGI.glsl"),ambientOcclusion_(ShaderAssets::rootFromLighting(shaderPath)/"PostProcess"/"AmbientOcclusion.glsl"),fog_(ShaderAssets::rootFromLighting(shaderPath)/"Environment"/"VolumetricFog.comp"),bloom_(ShaderAssets::rootFromLighting(shaderPath)/"PostProcess"/"Bloom.glsl") {
+        :scene_(scene),resources_(std::move(resources)),shaderOwner_(acquireLighting(resources_,shaderPath)),shader_(*shaderOwner_),cube_(Mesh::cube()),plane_(ground()),environmentOwner_(acquireEnvironment(resources_,shaderPath)),environment_(*environmentOwner_),skyboxOwner_(acquireSkybox(resources_,shaderPath)),skybox_(*skyboxOwner_),material_(shader_),shadowMaterial_(shader_),outline_(shaderPath),subsurface_(ShaderAssets::rootFromLighting(shaderPath)/"PostProcess"/"Subsurface.glsl"),screenSpaceReflections_(ShaderAssets::rootFromLighting(shaderPath)/"PostProcess"/"ScreenSpaceReflections.glsl"),screenSpaceGI_(ShaderAssets::rootFromLighting(shaderPath)/"PostProcess"/"ScreenSpaceGI.glsl"),ambientOcclusion_(ShaderAssets::rootFromLighting(shaderPath)/"PostProcess"/"AmbientOcclusion.glsl"),fog_(ShaderAssets::rootFromLighting(shaderPath)/"Environment"/"VolumetricFog.comp"),bloom_(ShaderAssets::rootFromLighting(shaderPath)/"PostProcess"/"Bloom.glsl"),antiAliasing_(ShaderAssets::rootFromLighting(shaderPath)/"PostProcess"/"AntiAliasing.glsl") {
         rayShaderPath_=ShaderAssets::rootFromLighting(shaderPath);
         environment_.configure(material_);
         material_.set("hasShadowMap",true);material_.set("shadowMap",1);
@@ -61,21 +62,25 @@ public:
         if(object.meshRenderer->importedModel) return models_.Get(object.meshRenderer->importedModel);
         return object.meshRenderer->model==ModelType::Box?cube_:models_.Get(object.meshRenderer->model);
     }
+    std::array<glm::mat4,5> terrainShadowViews()const {
+        std::array<glm::mat4,5> views;views[0]=scene_.camera()->projection(float(std::max(1,renderWidth_))/std::max(1,renderHeight_))*scene_.camera()->view();
+        for(int c=0;c<cascades_.count;++c)views[c+1]=cascades_.matrices[c];return views;
+    }
     template<class Visitor> void visitMeshes(const Object& object,Visitor&& visitor,bool geometryOnly=false,bool preserveCull=true,float rayRadius=0) {
         if(object.meshRenderer&&object.meshRenderer->terrainResizeHidden)return;
         if(object.meshRenderer&&object.meshRenderer->terrainOwner&&object.meshRenderer->terrainOwner!=object.id()){const auto* root=scene_.findObject(object.meshRenderer->terrainOwner);if(!root||!root->meshRenderer||!root->meshRenderer->terrainEnabled||root->meshRenderer->terrainOwner!=root->id())return;}
         if(object.meshRenderer&&object.meshRenderer->terrainOwner==object.id()) {
             if(geometryOnly){if(auto* world=scene_.terrainWorldLod(object.id());world&&world->owner()&&scene_.camera()){
-                std::array<glm::mat4,2> views{scene_.camera()->projection(float(std::max(1,renderWidth_))/std::max(1,renderHeight_))*scene_.camera()->view(),lightSpace_};
-                world->prepare(scene_.camera()->position,views);for(const auto& patch:world->patches())visitor(*patch.mesh,patch.matrix,static_cast<const ImportedPart*>(nullptr));
+                auto views=terrainShadowViews();
+                world->prepare(scene_.camera()->position,std::span<const glm::mat4>(views.data(),cascades_.count+1));for(const auto& patch:world->patches())visitor(*patch.mesh,patch.matrix,static_cast<const ImportedPart*>(nullptr));
             } else for(const auto& tile:scene_.objects())if(tile->id()!=object.id()&&tile->meshRenderer&&tile->meshRenderer->terrainOwner==object.id())visitMeshes(*tile,visitor,true,preserveCull,rayRadius);}
             return;
         }
         if(!geometryOnly)if(auto* world=scene_.terrainWorldLod(object.id());world&&world->owns(object.id())) {
             if(!world->drawOwner(object.id()))return;
             const auto* camera=scene_.camera();if(!camera)return;
-            std::array<glm::mat4,2> views{};std::span<const glm::mat4> activeViews;
-            if(preserveCull&&terrainCulling_&&renderWidth_>0&&renderHeight_>0){views={camera->projection(float(renderWidth_)/renderHeight_)*camera->view(),lightSpace_};activeViews=views;}
+            std::array<glm::mat4,5> views{};std::span<const glm::mat4> activeViews;
+            if(preserveCull&&terrainCulling_&&renderWidth_>0&&renderHeight_>0){views=terrainShadowViews();activeViews=std::span<const glm::mat4>(views.data(),cascades_.count+1);}
             if(rayRadius>0){views[0]=glm::ortho(-rayRadius,rayRadius,-rayRadius,rayRadius,-rayRadius,rayRadius)*glm::translate(glm::mat4(1),-camera->position);activeViews=std::span<const glm::mat4>(views.data(),1);}
             world->prepare(camera->position,activeViews);
             for(const auto& patch:world->patches())if(patch.owner==object.id())visitor(*patch.mesh,patch.matrix,static_cast<const ImportedPart*>(nullptr));
@@ -90,8 +95,8 @@ public:
         if(object.meshRenderer&&object.meshRenderer->terrainEnabled&&object.meshRenderer->terrain) {
             auto& renderer=*object.meshRenderer;if(!renderer.terrainLodGpu)renderer.terrainLodGpu=std::make_shared<TerrainLodMesh>();
             const auto matrix=objectMatrix(object);const auto* camera=scene_.camera();
-                        std::array<glm::mat4,2> views{};std::span<const glm::mat4> activeViews;
-            if(camera&&preserveCull&&terrainCulling_&&renderWidth_>0&&renderHeight_>0){views={camera->projection(float(renderWidth_)/renderHeight_)*camera->view(),lightSpace_};activeViews=views;}
+                        std::array<glm::mat4,5> views{};std::span<const glm::mat4> activeViews;
+            if(camera&&preserveCull&&terrainCulling_&&renderWidth_>0&&renderHeight_>0){views=terrainShadowViews();activeViews=std::span<const glm::mat4>(views.data(),cascades_.count+1);}
             if(camera&&rayRadius>0){views[0]=glm::ortho(-rayRadius,rayRadius,-rayRadius,rayRadius,-rayRadius,rayRadius)*glm::translate(glm::mat4(1),-camera->position);activeViews=std::span<const glm::mat4>(views.data(),1);}
             auto textureMatrix=terrainTextureScale(matrix);
             if(renderer.terrainOwner)if(const auto* root=scene_.findObject(renderer.terrainOwner))textureMatrix=glm::inverse(root->matrix())*matrix;
@@ -157,15 +162,15 @@ public:
         return matrix;
     }
     void resetRayTracingScene() {
-        rayFailed_=false;rayError_.clear();rayMotion_.clear();caustics_.reset();causticFailed_=false;
+        rayFailed_=false;rayError_.clear();rayMotion_.clear();taaMotion_.clear();antiAliasing_.resetHistory();caustics_.reset();causticFailed_=false;
         if(reflections_)reflections_->resetScene();
         else {rayCapabilityChecked_=false;glFinish();}
         for(const auto* name:materialMapNames)material_.clearTexture(name);
         materialTextures_.clear();
         transparentDraws_.clear();scatterDraws_.clear();bodyDraws_.clear();preparedMainDraws_.clear();preparedShadowDraws_.clear();
         instanceBatches_.clear();staticBatches_.clear();models_.clearImported();
-        staticShadowState_={};dynamicShadowState_={};punctualShadowStates_.clear();
-        shadowValid_=staticShadowValid_=hadDynamicShadow_=false;
+        directionalShadowCache_={};punctualShadowStates_.clear();
+        cascadeCount_=0;
     }
     bool rayTracingHardwareSupported() {
         if(!usesPbr())return false;
@@ -246,7 +251,12 @@ public:
         const auto radiance=source?source->radiance():glm::vec3{0};
         material_.set("lightDirection",-direction);
         material_.set("lightColor",radiance);
-        const auto lightSpace=directionalShadowView(scene_.camera()->view(),direction,shadow_.resolution());
+        const auto* shadowCamera=scene_.camera();
+        cascades_=directionalCascades(shadowCamera->view(),shadowCamera->projection(float(width)/height),direction,shadowCamera->nearPlane,shadowCamera->farPlane,settings.directionalShadows.distance,4096,settings.directionalShadows.cascaded);
+        if(cascadeCount_!=cascades_.count){directionalShadowCache_={};cascadeCount_=cascades_.count;}
+        const auto lightSpace=cascades_.matrices[0];
+        material_.set("shadowCascadeCount",cascades_.count);material_.set("shadowCascadeSplits",cascades_.splits);material_.set("shadowCascadeBiasScales",cascades_.biasScales);material_.set("shadowCameraView",shadowCamera->view());
+        for(int c=0;c<4;++c)material_.set("shadowCascadeMatrices["+std::to_string(c)+"]",cascades_.matrices[c]);
         const DrawStyle cubeStyle{{1,1},0.4f,48.0f};
         instanceBatches_.beginFrame();
         for(const auto& object:scene_.objects())if(object->meshRenderer&&object->meshRenderer->terrainOwner==object->id())
@@ -266,37 +276,43 @@ public:
         const float rayRadius=std::isfinite(settings.rayParameters.sceneRadius)?std::clamp(settings.rayParameters.sceneRadius,10.f,10000.f):200.f;
         material_.set("raySceneRadius",rayRadius);
         prepareBodyDraws(cubeStyle,preview);
-        if(!settings.wireframe) {
+        if(!settings.wireframe) for(int cascade=0;cascade<cascades_.count;++cascade){
+            lightSpace_=cascades_.matrices[cascade];shadowMaterial_.set("lightSpaceMatrix",lightSpace_);
+            auto& cache=directionalShadowCache_[cascade];const int columns=cascades_.count==4?2:1;
             auto [fixed,moving]=shadowStates(preview);
-            const bool fixedChanged=!shadowValid_||fixed!=staticShadowState_;
+            const bool fixedChanged=!cache.valid||fixed!=cache.fixed;
             const bool hasMoving=!moving.draws.empty();
             // An empty static set needs only the normal depth clear, not a
             // full-resolution copy of an empty cached shadow map.
             const bool redrawStatic=fixed.draws.empty();
             if(hasMoving&&redrawStatic) {
-                if(fixedChanged||!shadowValid_||moving!=dynamicShadowState_||moving.animated||!hadDynamicShadow_||staticShadowValid_) {
-                    auto target=shadow_.bind();drawBodies(glm::mat4(1),"Shadow",cubeStyle,preview);
+                if(fixedChanged||!cache.valid||moving!=cache.moving||moving.animated||!cache.hadDynamic||cache.staticValid) {
+                    auto target=shadow_.bindTile(cascade,columns);drawBodies(glm::mat4(1),"Shadow",cubeStyle,preview);
                 }
-                staticShadowValid_=false;
+                cache.staticValid=false;
             } else if(hasMoving) {
-                if(!staticShadow_)staticShadow_=std::make_unique<ShadowMap>();
-                if(fixedChanged||!staticShadowValid_) {
-                    auto target=staticShadow_->bind();drawBodies(glm::mat4(1),"Shadow",cubeStyle,preview,ShadowSubset::Static);
-                    staticShadowValid_=true;
+                if(!staticShadow_)staticShadow_=std::make_unique<ShadowMap>(8192,4096);
+                if(fixedChanged||!cache.staticValid) {
+                    auto target=staticShadow_->bindTile(cascade,columns);drawBodies(glm::mat4(1),"Shadow",cubeStyle,preview,ShadowSubset::Static);
+                    cache.staticValid=true;
                 }
-                if(fixedChanged||!shadowValid_||moving!=dynamicShadowState_||moving.animated||!hadDynamicShadow_) {
-                    auto target=shadow_.bind();shadow_.copyDepthFrom(*staticShadow_);
+                if(fixedChanged||!cache.valid||moving!=cache.moving||moving.animated||!cache.hadDynamic) {
+                    auto target=shadow_.bindTile(cascade,columns);shadow_.copyDepthFrom(*staticShadow_,cascade,columns);
                     drawBodies(glm::mat4(1),"Shadow",cubeStyle,preview,ShadowSubset::Dynamic);
                 }
             } else {
-                if(fixedChanged||hadDynamicShadow_) {auto target=shadow_.bind();drawBodies(glm::mat4(1),"Shadow",cubeStyle,preview,ShadowSubset::Static);}
-                staticShadowValid_=false;
+                if(fixedChanged||cache.hadDynamic) {auto target=shadow_.bindTile(cascade,columns);drawBodies(glm::mat4(1),"Shadow",cubeStyle,preview,ShadowSubset::Static);}
+                cache.staticValid=false;
             }
-            staticShadowState_=std::move(fixed);dynamicShadowState_=std::move(moving);hadDynamicShadow_=hasMoving;shadowValid_=true;
+            cache.fixed=std::move(fixed);cache.moving=std::move(moving);cache.hadDynamic=hasMoving;cache.valid=true;
         }
+        lightSpace_=lightSpace;shadowMaterial_.set("lightSpaceMatrix",lightSpace);
         const bool probeLodDebug=usesPbr()&&settings.rayTracing&&settings.rayParameters.radianceCascades&&settings.rayParameters.probeLodDebug;
         const auto view=scene_.camera()->view();
-        const auto projection=scene_.camera()->projection(float(width)/height);
+        auto antiAliasingSettings=settings.antiAliasing;if(probeLodDebug||settings.wireframe||!settings.depthTest||!settings.depthWrite)antiAliasingSettings.mode=AntiAliasingMode::Off;
+        const bool antialiased=antiAliasing_.begin(width,height,antiAliasingSettings,scene_.camera()->projection(float(width)/height),view);
+        struct AntiAliasingGuard{AntiAliasingEffect& effect;~AntiAliasingGuard(){effect.cancel();}} antiAliasingGuard{antiAliasing_};
+        const auto projection=antiAliasing_.projection();
         const bool hdr=bloom_.begin(width,height,!probeLodDebug&&!settings.wireframe&&((settings.bloom.enabled&&settings.bloom.strength>0)||(settings.lensFlare.enabled&&settings.lensFlare.strength>0)),settings.lensFlare.enabled&&settings.lensFlare.strength>0);
         struct BloomGuard{BloomEffect& effect;~BloomGuard(){effect.cancel();}} bloomGuard{bloom_};
         material_.set("hdrOutput",hdr);
@@ -309,7 +325,7 @@ public:
         const bool fogLocalShadows=fogSettings.enabled&&!punctualLights.empty();
         if(fogLocalShadows)renderPunctualShadows(punctualLights,cubeStyle,preview);
         material_.set("hasPunctualShadowMap",false);
-        fog_.prepare(width,height,projection,view,cameraPosition,direction,radiance,lightSpace,shadow_.textureId(),fogSettings,punctualLights,punctualShadowInfo_,punctualShadowMatrices_,fogLocalShadows?punctualShadows_.textureId():0);fog_.bind(material_);
+        fog_.prepare(width,height,projection,view,cameraPosition,direction,radiance,lightSpace,shadow_.textureId(),fogSettings,punctualLights,punctualShadowInfo_,punctualShadowMatrices_,fogLocalShadows?punctualShadows_.textureId():0,&cascades_);fog_.bind(material_);
         bloom_.emissionOutput(false);
         environment_.update(skybox_,direction,rayShaderPath_/"Environment"/"EnvironmentFilter.glsl");
         if(settings.skybox)skybox_.draw(projection,view,direction,hdr);
@@ -427,6 +443,11 @@ public:
         }
         if(hdr)bloom_.finish(settings.bloom,settings.lensFlare,flareSun,glm::min(radiance*8.f*std::exp2(settings.lighting().exposureEV),glm::vec3(512)));
         material_.set("hdrOutput",false);
+        if(antialiased){
+            const bool temporal=antiAliasing_.temporal();
+            if(temporal){material_.set("aaPreviousViewProjection",antiAliasing_.previousViewProjection());material_.set("aaPreviousView",antiAliasing_.previousView());antiAliasing_.motion([&]{drawBodies(viewProjection,"AAInputs",cubeStyle,preview);});}
+            antiAliasing_.finish(antiAliasingSettings);if(temporal)taaMotion_.commit();
+        }
         if(scene_.wireframe()) {
             DrawCalls::Scope debugScope(DrawCalls::Stage::Physics,"Collision","World","CollisionLines");physicsDebug_.Draw(physics,viewProjection);
             std::vector<SoftBody*> bodies;for(const auto& object:scene_.objects())object->forEachSoftBody([&](SoftBody& body){bodies.push_back(&body);});
@@ -456,7 +477,7 @@ private:
     }
     static std::shared_ptr<Shader> acquireLighting(const std::shared_ptr<SceneRenderResources>& resources,const std::filesystem::path& path) {
         if(resources&&resources->lighting&&resources->lightingPath==path)return resources->lighting;
-        auto shader=std::make_shared<Shader>(path,std::initializer_list<std::string>{"Lit","LitBasic","LitBasicPunctual","LitClassic","LitClassicPunctual","Shadow","AODepth","GIInputs","ReflectionInputs","Wireframe","Scatter","ScatterDepth","RayInputs"});
+        auto shader=std::make_shared<Shader>(path,std::initializer_list<std::string>{"Lit","LitBasic","LitBasicPunctual","LitClassic","LitClassicPunctual","Shadow","AODepth","GIInputs","ReflectionInputs","AAInputs","Wireframe","Scatter","ScatterDepth","RayInputs"});
         if(resources&&!resources->lighting){resources->lightingPath=path;resources->lighting=shader;}
         return shader;
     }
@@ -505,7 +526,7 @@ private:
             DrawCalls::Scope scope(DrawCalls::Stage::Scene,settings.alphaMode==2?"Transparent":"Transmission",draw.object->name,draw.meshName,draw.object->id());const auto cull=glIsEnabled(GL_CULL_FACE);if(settings.doubleSided)glDisable(GL_CULL_FACE);glFrontFace(glm::determinant(glm::mat3(draw.matrix))<0?GL_CW:GL_CCW);graphics_.DrawMesh(*draw.mesh,material_,draw.matrix,viewProjection,"Lit",draw.style);if(cull)glEnable(GL_CULL_FACE);
         }glFrontFace(GL_CCW);
     }
-    ShadowMap shadow_;PunctualShadowMap punctualShadows_;
+    ShadowMap shadow_{8192,4096};PunctualShadowMap punctualShadows_;
     Material material_,shadowMaterial_;
     Graphics graphics_;
     OutlineEffect outline_;
@@ -513,6 +534,7 @@ private:
     SubsurfaceEffect subsurface_;
     ScreenSpaceReflections screenSpaceReflections_;
     ScreenSpaceGI screenSpaceGI_;
+    AntiAliasingEffect antiAliasing_;
     AmbientOcclusion ambientOcclusion_;
     std::uint64_t renderedTriangles_=0;bool terrainCulling_=true;
     VolumetricFog fog_;
@@ -535,7 +557,7 @@ private:
     void drawBodies(const glm::mat4& viewProjection,const std::string& pass,const DrawStyle& style,const Object* preview,ShadowSubset subset=ShadowSubset::All) {
         DrawCalls::Scope passScope(DrawCalls::Stage::Scene,pass);
         bodyDraws_.clear();terrainDraws_.clear();
-        const bool shadow=pass=="Shadow",rayInputs=pass=="RayInputs",aoDepth=pass=="AODepth",giInputs=pass=="GIInputs",reflectionInputs=pass=="ReflectionInputs";
+        const bool shadow=pass=="Shadow",aaInputs=pass=="AAInputs",rayInputs=pass=="RayInputs"||aaInputs,aoDepth=pass=="AODepth",giInputs=pass=="GIInputs",reflectionInputs=pass=="ReflectionInputs";
         const bool depthOnly=shadow||aoDepth;
         const auto eye=scene_.camera()->position;
         const auto configuredRadius=scene_.renderSettings().rayParameters.sceneRadius;
@@ -544,7 +566,7 @@ private:
         for(const auto& prepared:shadow?preparedShadowDraws_:preparedMainDraws_){
             auto draw=prepared.draw;const auto& item=*draw.object;const auto& mesh=*draw.mesh;const auto& settings=*draw.settings;
             if(!mesh.visible(shadow?lightSpace_:viewProjection,draw.matrix))continue;
-            if(rayInputs){const auto [low,high]=mesh.selectionBounds(draw.matrix);const auto delta=eye-glm::clamp(eye,low,high);if(glm::dot(delta,delta)>rayRadius*rayRadius)continue;}
+            if(rayInputs&&!aaInputs){const auto [low,high]=mesh.selectionBounds(draw.matrix);const auto delta=eye-glm::clamp(eye,low,high);if(glm::dot(delta,delta)>rayRadius*rayRadius)continue;}
             if((depthOnly||giInputs||reflectionInputs)&&prepared.transparent)continue;
             if(shadow&&subset!=ShadowSubset::All&&(prepared.moving!=(subset==ShadowSubset::Dynamic)))continue;
             if(pass=="Lit"&& &item!=preview)renderedTriangles_+=std::uint64_t(mesh.indexCount()?mesh.indexCount():mesh.vertexCount())/3;
@@ -556,13 +578,14 @@ private:
             if(canReorder&&(depthOnly||pass=="Lit"||giInputs||reflectionInputs)&&!prepared.scatter&&terrainBatches_.accepts(draw)){terrainDraws_.push_back(draw);continue;}
             bodyDraws_.push_back(draw);
         }
-        if(rayInputs){rayMotion_.prepare(bodyDraws_);reflections_->setMotionTransforms(rayMotion_.texture(),rayMotion_.count(),rayMotion_.records());material_.set("rayMotionLookup",9);gl::ActiveTexture(gl::Texture0+9);glBindTexture(0x8C2A,rayMotion_.texture());gl::BindSampler(9,0);}
+        if(rayInputs){auto& motion=aaInputs?taaMotion_:rayMotion_;motion.prepare(bodyDraws_);if(!aaInputs)reflections_->setMotionTransforms(motion.texture(),motion.count(),motion.records());material_.set("rayMotionLookup",9);gl::ActiveTexture(gl::Texture0+9);glBindTexture(0x8C2A,motion.texture());gl::BindSampler(9,0);}
         const MaterialSettings* terrainMaterial=nullptr;glm::vec3 terrainColor{0};
         instanceBatches_.draw(graphics_,bodyDraws_,shadow,[&](const SceneMeshDraw& draw,GpuDrawBatch* batch,std::string_view sources) {
             const auto& settings=*draw.settings;
             const bool terrain=(pass=="Lit"||rayInputs||aoDepth||giInputs||reflectionInputs)&&!batch&&draw.mesh->procedural()&&draw.object->meshRenderer->groundSlab&&draw.object->meshRenderer->terrainEnabled&&settings.volumeScatter<=0;
             const bool reuse=terrain&&terrainMaterial==draw.settings&&terrainColor==draw.color;
             terrainMaterial=terrain?draw.settings:nullptr;terrainColor=draw.color;
+            if(aaInputs)material_.set("aaReactive",bool(draw.object->softBody)||(draw.object->assembly&&draw.object->assembly->hasSoft()));
             if(rayInputs){material_.set("raySurfaceId",float(draw.raySurfaceId));
                 if(reuse)material_.shader().setFloat("raySurfaceId",float(draw.raySurfaceId));}
             DrawCalls::Scope scope(std::nullopt,{},batch?sources:std::string_view(draw.object->name),draw.meshName,draw.object->id());
@@ -617,7 +640,7 @@ private:
         };
         for(const auto& item:scene_.objects())collect(*item);if(preview)collect(*preview);
     }
-    RayMotionHistory rayMotion_;
+    RayMotionHistory rayMotion_,taaMotion_;
     std::vector<SceneMeshDraw> bodyDraws_;
     std::vector<SceneMeshDraw> terrainDraws_;
     TerrainBatchRenderer terrainBatches_;
@@ -707,8 +730,9 @@ private:
         punctualShadows_.bindTexture();material_.set("hasPunctualShadowMap",true);
     }
     StaticModelBatches staticBatches_;
-    glm::mat4 lightSpace_{1};bool shadowValid_=false,staticShadowValid_=false,hadDynamicShadow_=false;
-    std::unique_ptr<ShadowMap> staticShadow_;ShadowState staticShadowState_,dynamicShadowState_;
+    glm::mat4 lightSpace_{1};DirectionalCascades cascades_;int cascadeCount_=0;
+    struct DirectionalShadowCache {ShadowState fixed,moving;bool valid=false,staticValid=false,hadDynamic=false;};
+    std::array<DirectionalShadowCache,4> directionalShadowCache_;std::unique_ptr<ShadowMap> staticShadow_;
     void captureScatterThickness(const Mesh& mesh,const glm::mat4& matrix,const glm::mat4& vp,const DrawStyle& style) {
         glFrontFace(glm::determinant(glm::mat3(matrix))<0?GL_CW:GL_CCW);
         const float scale=std::max({glm::length(glm::vec3(matrix[0])),glm::length(glm::vec3(matrix[1])),glm::length(glm::vec3(matrix[2]))});
