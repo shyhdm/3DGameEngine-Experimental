@@ -247,7 +247,7 @@
     "src/Rendering/Graphics/GpuBuffer.h": "70306b34edf6341a469ae519a850e4a1cc39d5af14e41c5738941bcf33864794",
     "src/Rendering/Graphics/Graphics.h": "5606ee200458d14e0a6e1196cd90b1c01cf98ddd61d2ac43a9f8c2add754339d",
     "src/Rendering/Graphics/RenderCommon.h": "970f8792b2ff2bca98c1b284e1375039b0631f1ff4b0482b22cf4df369509e5f",
-    "src/Rendering/Graphics/RenderSettings.h": "9010b9b8abcea1c7cb1902b7f46e971aaa09e12865d7857a12944539631fb794",
+    "src/Rendering/Graphics/RenderSettings.h": "cf9117ef0effd64538276ce08fa8ef3780a66558d6ad8f358e9df4dda9f75468",
     "src/Rendering/Lights/DirectionalLight.h": "224664e3133b3224c34fcb70c45f1116c19e799c7275acffda06d5daef67152b",
     "src/Rendering/Lights/PunctualLight.h": "62058cfddfe86ccbb8197da70f842bcf7f67b25136ed37166f3c051a0c9dc94d",
     "src/Rendering/Material.h": "e174eb68eb8eb6af11a754d39e21409b36d8242973421ddf0b6c7684e3e9e2dd",
@@ -322,7 +322,7 @@
     "vcpkg.json": "f2ea76fc9ffd973f58f7a73cdfc377602ff3e379bdc7db16b443c1f90d84ba7e"
   },
   "documents": {
-    "AI Builder/Navigation/project-index.json": "4f079ac962e72a7c5e5def938667948254fa858b9a65446c961d690c45a79c24",
+    "AI Builder/Navigation/project-index.json": "611121e836a322c532a35a7d6abb62e3beb20b764c279ba32956393453e5b910",
     "AI Builder/README.md": "774720b5de992d6a95e0ca6b30f5bd444fade4afef86b538e92c8c74c8670fe6",
     "AI Builder/Workflows/Build-and-Reload.md": "d0eecb4f85e548265593f97bc862dc1d1be02c66a9b310cbcf5b18d0ab40dd63"
   },

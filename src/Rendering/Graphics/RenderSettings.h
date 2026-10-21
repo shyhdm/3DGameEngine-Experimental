@@ -68,13 +68,13 @@ struct AmbientOcclusionSettings {
     bool operator==(const AmbientOcclusionSettings&)const=default;
 };
 struct ScreenSpaceGISettings {
-    bool enabled=true;
+    bool enabled=false;
     float radius=12.f,strength=1.f;
     int quality=1; // 4/8/16 rays, 16/24/32 depth steps
     bool operator==(const ScreenSpaceGISettings&)const=default;
 };
 struct ScreenSpaceReflectionsSettings {
-    bool enabled=true;
+    bool enabled=false;
     float distance=40.f,strength=1.f,maxRoughness=.65f;
     int quality=1; // 4/2/1-pixel projected stride
     bool operator==(const ScreenSpaceReflectionsSettings&)const=default;
