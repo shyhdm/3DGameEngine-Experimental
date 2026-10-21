@@ -3,6 +3,7 @@
 #include "Scene/Scene.h"
 #include "Editor/EditorHistory.h"
 #include "Imgui/CheckboxFlow.h"
+#include "Rendering/TerrainSurfaceLibrary.h"
 #include <imgui.h>
 
 namespace engine {
@@ -58,11 +59,25 @@ public:
                 else {EditorHistory::touch(&object);scene.configureTerrain(object,std::make_shared<TerrainData>(mesh.terrain->resampled(resolution)),true);}editor.status.clear();
             }catch(const std::exception& e){editor.status=e.what();}
             int tool=static_cast<int>(editor.brush.tool);
-            if(ImGui::Combo(EditorPresentation::label("presentation/TerrainPanel/text/笔刷工具","笔刷工具").c_str(),&tool,"抬高\0降低\0平滑\0压平\0绘制颜色\0"))editor.brush.tool=static_cast<TerrainTool>(tool);
+            if(ImGui::Combo(EditorPresentation::label("presentation/TerrainPanel/text/笔刷工具","笔刷工具").c_str(),&tool,"抬高\0降低\0平滑\0压平\0绘制颜色\0绘制纹理\0"))editor.brush.tool=static_cast<TerrainTool>(tool);
             ImGui::DragFloat(EditorPresentation::label("presentation/TerrainPanel/text/笔刷半径（米）","笔刷半径（米）").c_str(),&editor.brush.radius,EditorPresentation::number<float>("presentation/TerrainPanel/DragFloat/笔刷半径（米）/speed/1",.05f),EditorPresentation::number<float>("presentation/TerrainPanel/DragFloat/笔刷半径（米）/minimum/1",.01f),EditorPresentation::number<float>("presentation/TerrainPanel/DragFloat/笔刷半径（米）/maximum/1",10000),"%.2f",ImGuiSliderFlags_AlwaysClamp);
             ImGui::DragFloat(EditorPresentation::label("presentation/TerrainPanel/text/笔刷强度","笔刷强度").c_str(),&editor.brush.strength,EditorPresentation::number<float>("presentation/TerrainPanel/DragFloat/笔刷强度/speed/1",.05f),EditorPresentation::number<float>("presentation/TerrainPanel/DragFloat/笔刷强度/minimum/1",.01f),EditorPresentation::number<float>("presentation/TerrainPanel/DragFloat/笔刷强度/maximum/1",100),"%.2f",ImGuiSliderFlags_AlwaysClamp);
             ImGui::SliderFloat(EditorPresentation::label("presentation/TerrainPanel/text/边缘硬度","边缘硬度").c_str(),&editor.brush.hardness,EditorPresentation::number<float>("presentation/TerrainPanel/SliderFloat/边缘硬度/minimum/1",0),EditorPresentation::number<float>("presentation/TerrainPanel/SliderFloat/边缘硬度/maximum/1",.99f),"%.2f");
             if(editor.brush.tool==TerrainTool::Flatten)ImGui::DragFloat(EditorPresentation::label("presentation/TerrainPanel/text/目标高度（米）","目标高度（米）").c_str(),&editor.brush.targetHeight,EditorPresentation::number<float>("presentation/TerrainPanel/DragFloat/目标高度（米）/speed/1",.05f),EditorPresentation::number<float>("presentation/TerrainPanel/DragFloat/目标高度（米）/minimum/1",-10000),EditorPresentation::number<float>("presentation/TerrainPanel/DragFloat/目标高度（米）/maximum/1",10000),"%.2f",ImGuiSliderFlags_AlwaysClamp);
+            if(editor.brush.tool==TerrainTool::Texture){
+                auto& library=TerrainSurfaceLibrary::instance();library.poll();
+                if(!library.error.empty())ImGui::TextWrapped("%s",library.error.c_str());
+                if(!library.surfaces.empty()){
+                    editor.brush.texture=std::clamp(editor.brush.texture,0,int(library.surfaces.size())-1);
+                    if(ImGui::BeginCombo("地形纹理",library.surfaces[editor.brush.texture].name.c_str())){for(int i=0;i<int(library.surfaces.size());++i)if(ImGui::Selectable(library.surfaces[i].name.c_str(),i==editor.brush.texture))editor.brush.texture=i;ImGui::EndCombo();}
+                    auto& surface=library.surfaces[editor.brush.texture];
+                    library.request(editor.brush.texture);
+                    ImGui::Checkbox("视差遮挡 (POM)",&surface.pom);
+                    if(surface.pom)ImGui::DragFloat("凹凸幅度（米）",&surface.heightMeters,.001f,0.f,2.f,"%.3f",ImGuiSliderFlags_AlwaysClamp);
+                    if(!surface.error.empty())ImGui::TextWrapped("%s",surface.error.c_str());
+                    else if(surface.pending.valid())ImGui::TextUnformatted("纹理后台加载中…");
+                }
+            }
             if(editor.brush.tool==TerrainTool::Paint)ImGui::ColorEdit3(EditorPresentation::label("presentation/TerrainPanel/text/笔刷颜色","笔刷颜色").c_str(),&editor.brush.color.x);
             if(ImGui::Button(EditorPresentation::label("presentation/TerrainPanel/text/重置","重置").c_str()))try {
                 if(managed)scene.resetTerrainWorld(object.id(),[](Object& tile){EditorHistory::touch(&tile);});

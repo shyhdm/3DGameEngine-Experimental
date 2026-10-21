@@ -271,11 +271,12 @@ public:
     }
 private:
     inline static const std::chrono::steady_clock::time_point animationStart_=std::chrono::steady_clock::now();
-    std::map<std::array<int,4>,GLuint> samplers_;
+    std::map<std::array<int,5>,GLuint> samplers_;
     GLuint sampler(const MaterialMapping& mapping) {
-        const std::array<int,4> key={mapping.wrapS,mapping.wrapT,mapping.minFilter,mapping.magFilter};
+        const bool eligible=mapping.magFilter==GL_LINEAR&&(mapping.minFilter==0x2701||mapping.minFilter==0x2703);
+        const std::array<int,5> key={mapping.wrapS,mapping.wrapT,mapping.minFilter,mapping.magFilter,eligible?TextureFiltering::effective():1};
         if(auto it=samplers_.find(key);it!=samplers_.end())return it->second;
-        GLuint id=0;gl::GenSamplers(1,&id);gl::SamplerParameteri(id,GL_TEXTURE_WRAP_S,key[0]);gl::SamplerParameteri(id,GL_TEXTURE_WRAP_T,key[1]);gl::SamplerParameteri(id,GL_TEXTURE_MIN_FILTER,key[2]);gl::SamplerParameteri(id,GL_TEXTURE_MAG_FILTER,key[3]);samplers_.emplace(key,id);return id;
+        GLuint id=0;gl::GenSamplers(1,&id);gl::SamplerParameteri(id,GL_TEXTURE_WRAP_S,key[0]);gl::SamplerParameteri(id,GL_TEXTURE_WRAP_T,key[1]);gl::SamplerParameteri(id,GL_TEXTURE_MIN_FILTER,key[2]);gl::SamplerParameteri(id,GL_TEXTURE_MAG_FILTER,key[3]);TextureFiltering::applySampler(id,eligible);samplers_.emplace(key,id);return id;
     }
     std::map<std::filesystem::path,std::unique_ptr<Texture>> textures_;
     std::map<std::shared_ptr<const std::vector<std::uint8_t>>,std::unique_ptr<Texture>,std::owner_less<std::shared_ptr<const std::vector<std::uint8_t>>>> embedded_;

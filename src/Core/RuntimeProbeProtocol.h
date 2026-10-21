@@ -17,6 +17,7 @@ inline void settings(const Json& s){
  const std::set<std::string> booleans={"ao","ssr","ssgi","bloom","fog","lens_flare","skybox","ray_tracing","depth_test","depth_write","cull_back_faces"};
  for(auto i=s.begin();i!=s.end();++i){const auto& key=i.key();if(booleans.contains(key)){require(i.value().is_boolean(),"Setting must be boolean");continue;}
   if(key=="aa"){require(i.value().is_string(),"AA must be string");const auto a=i.value().get<std::string>();require(a=="off"||a=="fxaa"||a=="smaa"||a=="taa","Unsupported AA");}
+  else if(key=="anisotropic_filtering"){require(i.value().is_number_integer(),"Filtering must be integer");number(i.value(),1,16);const int level=i.value().get<int>();require(level==1||level==2||level==4||level==8||level==16,"Invalid filtering level");}
   else if(key=="ao_quality"||key=="ssr_quality"||key=="ssgi_quality"){require(i.value().is_number_integer(),"Quality must be integer");number(i.value(),0,2);}
   else if(key=="exposure")number(i.value(),-10,10);
   else if(key=="shadow_distance")number(i.value(),1,70000);
@@ -28,7 +29,8 @@ inline void settings(const Json& s){
 }
 inline void materials(const Json& objects){
  require(objects.is_array()&&objects.size()<=128,"Expected object edits array (max 128)");std::set<std::string> names;
- for(const auto& o:objects){for(auto i=o.begin();i!=o.end();++i)require(i.key()=="name"||i.key()=="material","Unsupported object edit");const auto name=o.at("name").get<std::string>();require(!name.empty()&&name.size()<256&&names.insert(name).second,"Invalid or duplicate object selector");const auto& m=o.at("material");require(m.is_object(),"Expected material edits");for(auto i=m.begin();i!=m.end();++i){if(i.key()=="color"){vector3(i.value());for(const auto& v:i.value())number(v,0,100);}else{require(i.key()=="roughness"||i.key()=="metallic"||i.key()=="opacity","Unsupported material field");number(i.value(),0,1);}}}
+ for(const auto& o:objects){for(auto i=o.begin();i!=o.end();++i)require(i.key()=="name"||i.key()=="material"||i.key()=="terrain","Unsupported object edit");const auto name=o.at("name").get<std::string>();require(!name.empty()&&name.size()<256&&names.insert(name).second,"Invalid or duplicate object selector");if(o.contains("terrain")){const auto& t=o.at("terrain");require(t.is_object(),"Terrain edit must be object");for(auto i=t.begin();i!=t.end();++i)require(i.key()=="layer"||i.key()=="position"||i.key()=="radius"||i.key()=="pom"||i.key()=="height_meters","Unsupported terrain edit");require(t.at("layer").is_number_integer(),"Terrain layer must be integer");number(t.at("layer"),0,15);vector3(t.at("position"));number(t.at("radius"),.1,64);if(t.contains("height_meters"))number(t.at("height_meters"),0,2);for(const auto* key:{"pom"})if(t.contains(key))require(t.at(key).is_boolean(),"Terrain flag must be boolean");}
+ const auto m=o.value("material",Json::object());require(m.is_object(),"Expected material edits");for(auto i=m.begin();i!=m.end();++i){if(i.key()=="color"){vector3(i.value());for(const auto& v:i.value())number(v,0,100);}else{require(i.key()=="roughness"||i.key()=="metallic"||i.key()=="opacity","Unsupported material field");number(i.value(),0,1);}}}
 }
 inline Json pathCamera(const Json& points,double time){
  const double t=std::clamp(time,0.,1.);std::size_t right=1;while(right+1<points.size()&&points[right].at("t").get<double>()<t)++right;

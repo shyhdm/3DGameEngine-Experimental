@@ -73,10 +73,11 @@ private:
                 for(int z=z0;z<=z1;++z)for(int x=x0;x<=x1;++x) {
                     const auto [height,color]=sample(node.x+x*stride,node.z+z*stride);const auto index=node.data->index(x,z);
                     const auto& current=next?std::as_const(*next):*node.data;
-                    if(current.heights[index]==height&&current.colors[index]==color)continue;
+                    const auto weights=sampleSurfaces(node.x+x*stride,node.z+z*stride);if(current.heights[index]==height&&current.colors[index]==color&&current.surfaces[index]==weights)continue;
                     if(!next)next=std::make_shared<TerrainData>(*node.data);
                     if(std::as_const(next->heights)[index]!=height)next->heights[index]=height;
                     if(std::as_const(next->colors)[index]!=color)next->colors[index]=color;
+                    if(std::as_const(next->surfaces)[index]!=weights){next->surfaces[index]=weights;for(int c=0;c<16;++c)if(weights[c]>0)next->surfaceMask|=std::uint16_t(1u<<c);}
                 }
             }
             if(next){node.low=1e30f;node.high=-1e30f;for(float h:std::as_const(next->heights)){node.low=std::min(node.low,h);node.high=std::max(node.high,h);}node.data=std::move(next);if(node.selectionEpoch==selectionEpoch_&&node.refined!=refine(node))++selectionRevision_;}
@@ -145,7 +146,7 @@ public:
         std::erase_if(nodes_,[&](const auto& entry){return entry.second.age+240<age_&&entry.second.selectionEpoch!=selectionEpoch_;});
     }
 private:
-    bool sameSurface(const Source& a,const Source& b)const{return a.data==b.data||((generator_||sampler_)&&a.data&&b.data&&a.data->isGenerated()&&b.data->isGenerated())||(a.data&&b.data&&a.data->resolution==b.data->resolution&&a.data->heights.sharesStorage(b.data->heights)&&a.data->colors.sharesStorage(b.data->colors));}
+    bool sameSurface(const Source& a,const Source& b)const{return a.data==b.data||((generator_||sampler_)&&a.data&&b.data&&a.data->isGenerated()&&b.data->isGenerated())||(a.data&&b.data&&a.data->resolution==b.data->resolution&&a.data->heights.sharesStorage(b.data->heights)&&a.data->colors.sharesStorage(b.data->colors)&&a.data->surfaces.sharesStorage(b.data->surfaces));}
     void remapNodes(const std::vector<Source>& previous,int oldMinX,int oldMinZ) {
         std::map<std::pair<int,int>,const Source*> before,after;
         for(const auto& source:previous)if(source.active)before[{source.x,source.z}]=&source;
@@ -208,11 +209,21 @@ private:
         const auto color=glm::mix(glm::mix(data.colors[data.index(ix,iz)],data.colors[data.index(ix+1,iz)],fx-ix),glm::mix(data.colors[data.index(ix,iz+1)],data.colors[data.index(ix+1,iz+1)],fx-ix),fz-iz);
         return {data.sample(u-.5f,v-.5f),color};
     }
+    TerrainData::SurfaceWeights sampleSurfaces(int x,int z)const {
+        int tx=x/tileCells_,tz=z/tileCells_,index=sourceAt(tx,tz);
+        if(index<0&&x%tileCells_==0)index=sourceAt(tx-1,tz);
+        if(index<0&&z%tileCells_==0)index=sourceAt(tx,tz-1);
+        if(index<0&&x%tileCells_==0&&z%tileCells_==0)index=sourceAt(tx-1,tz-1);
+        if(index<0)return {};
+        const auto& source=sources_[index];const auto& data=*source.data;if(!data.surfaceMask)return {};
+        const double wx=double(minX_)*tileSize_+double(x)*spacing_,wz=double(minZ_)*tileSize_+double(z)*spacing_;
+        return data.sampleSurfaces(float((wx-source.x*double(tileSize_))/tileSize_)-.5f,float((wz-source.z*double(tileSize_))/tileSize_)-.5f);
+    }
     Node& node(int x,int z,int span) {
         auto& result=nodes_[{x,z,span}];result.age=age_;
         if(!result.data){result.x=x;result.z=z;result.span=span;auto data=std::make_shared<TerrainData>(33);data->lodRangeScale=range_;data->lodMorphStart=.8f;
             result.low=1e30f;result.high=-1e30f;
-            for(int j=0;j<=32;++j)for(int i=0;i<=32;++i){auto [height,color]=sample(x+i*(span/32),z+j*(span/32));const auto index=data->index(i,j);data->heights[index]=height;data->colors[index]=color;result.low=std::min(result.low,height);result.high=std::max(result.high,height);}
+            for(int j=0;j<=32;++j)for(int i=0;i<=32;++i){auto [height,color]=sample(x+i*(span/32),z+j*(span/32));const auto index=data->index(i,j);data->heights[index]=height;data->colors[index]=color;const auto weights=sampleSurfaces(x+i*(span/32),z+j*(span/32));for(int c=0;c<16;++c)if(weights[c]>0)data->surfaceMask|=std::uint16_t(1u<<c);if(data->surfaceMask)data->surfaces[index]=weights;result.low=std::min(result.low,height);result.high=std::max(result.high,height);}
             const float width=span*spacing_;result.matrix=glm::scale(glm::translate(glm::mat4(1),glm::vec3(minX_*tileSize_+x*spacing_+width*.5f,-.5f,minZ_*tileSize_+z*spacing_+width*.5f)),glm::vec3(width,1,width));result.data=std::move(data);
         }
         return result;

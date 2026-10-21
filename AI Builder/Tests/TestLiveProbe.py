@@ -21,12 +21,25 @@ class LiveTests(unittest.TestCase):
         self.root=Path(self.temp.name)
         self.profile=json.loads((root/'AI Builder/Profiles/ssr-room.json').read_text(encoding='utf-8'))
 
+    def test_anisotropic_filtering(self):
+        for value in (1,2,4,8,16):live.validate_settings({'anisotropic_filtering':value})
+        for value in (0,3,32,True,8.0,'8'):
+            with self.subTest(value=value), self.assertRaises(ValueError):live.validate_settings({'anisotropic_filtering':value})
+
     def test_profile_validation(self):
         live.validate_profile(self.profile)
         for key,value in [('sample_frames',False),('timeout_seconds',999),('warmup_frames',2.5)]:
             with self.subTest(key=key):
                 bad=dict(self.profile,**{key:value})
                 with self.assertRaises(ValueError):live.validate_profile(bad)
+
+    def test_terrain_brush_validation(self):
+        edit={'name':'Ground','terrain':{'layer':13,'position':[0,0,0],'radius':12,'pom':True,'height_meters':.12}}
+        live.validate_objects([edit])
+        for key,value in [('layer',16),('layer',True),('radius',1000),('pom','yes'),('position',[0,0]),('displacement',True),('height_meters',-1),('height_meters',3),('height_meters','bad')]:
+            with self.subTest(key=key,value=value):
+                invalid=json.loads(json.dumps(edit));invalid['terrain'][key]=value
+                with self.assertRaises((ValueError,TypeError)):live.validate_objects([invalid])
 
     def test_duplicate_and_invalid_variant(self):
         self.profile['variants'][1]['name']=self.profile['variants'][0]['name']

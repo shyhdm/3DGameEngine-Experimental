@@ -129,17 +129,17 @@ public:
             for(auto& index:relevant)index=candidates.at(index);std::erase_if(relevant,[&](auto index){return index>=edits.size();});std::sort(relevant.begin(),relevant.end());
             for(auto index:relevant){auto& edit=edits[index];const auto local=glm::vec3(edit.inverse*glm::vec4(point,1));auto localBrush=brush;localBrush.targetHeight=((edit.inverse*glm::vec4(point.x,brush.targetHeight,point.z,1)).y-.5f)*edit.scale.y;edit.data->brush(local,edit.scale,localBrush,dt/points.size(),invert);}
             if(relevant.size()<2)continue;
-            std::map<std::tuple<int,int,int>,std::pair<float,glm::vec3>> edges;
+            std::map<std::tuple<int,int,int>,std::tuple<float,glm::vec3,TerrainData::SurfaceWeights>> edges;
             for(auto index:relevant){auto& edit=edits[index];const int n=edit.data->resolution;
                 const auto local=glm::vec3(edit.inverse*glm::vec4(point,1));const auto scale=edit.scale;
                 const auto low=glm::clamp(glm::ivec2(glm::floor((glm::vec2(local.x,local.z)-glm::vec2(brush.radius)/glm::vec2(scale.x,scale.z)+.5f)*float(n-1))),glm::ivec2(0),glm::ivec2(n-1));
                 const auto high=glm::clamp(glm::ivec2(glm::ceil((glm::vec2(local.x,local.z)+glm::vec2(brush.radius)/glm::vec2(scale.x,scale.z)+.5f)*float(n-1))),glm::ivec2(0),glm::ivec2(n-1));
-                const auto share=[&](int x,int z){const auto i=edit.data->index(x,z);const auto& data=std::as_const(*edit.data);const auto key=std::tuple(edit.tile->x*(n-1)+x,edit.tile->z*(n-1)+z,n);const auto [entry,inserted]=edges.emplace(key,std::pair(data.heights[i],data.colors[i]));if(!inserted){if(data.heights[i]!=entry->second.first)edit.data->heights[i]=entry->second.first;if(data.colors[i]!=entry->second.second)edit.data->colors[i]=entry->second.second;}};
+                const auto share=[&](int x,int z){const auto i=edit.data->index(x,z);const auto& data=std::as_const(*edit.data);const auto key=std::tuple(edit.tile->x*(n-1)+x,edit.tile->z*(n-1)+z,n);const auto [entry,inserted]=edges.emplace(key,std::tuple(data.heights[i],data.colors[i],data.surfaces[i]));if(!inserted){if(data.heights[i]!=std::get<0>(entry->second))edit.data->heights[i]=std::get<0>(entry->second);if(data.colors[i]!=std::get<1>(entry->second))edit.data->colors[i]=std::get<1>(entry->second);if(data.surfaces[i]!=std::get<2>(entry->second))edit.data->surfaces[i]=std::get<2>(entry->second);}};
                 for(int i=low.x;i<=high.x;++i){if(low.y==0)share(i,0);if(high.y==n-1)share(i,n-1);}
                 for(int i=std::max(1,low.y);i<=std::min(n-2,high.y);++i){if(low.x==0)share(0,i);if(high.x==n-1)share(n-1,i);}
             }
         }
-        for(auto& edit:edits){const auto& before=*edit.object->meshRenderer->terrain;if(!edit.data->heights.sharesStorage(before.heights)||!edit.data->colors.sharesStorage(before.colors))edit.object->setTerrain(std::move(edit.data),true);}
+        for(auto& edit:edits){const auto& before=*edit.object->meshRenderer->terrain;if(!edit.data->heights.sharesStorage(before.heights)||!edit.data->colors.sharesStorage(before.colors)||!edit.data->surfaces.sharesStorage(before.surfaces)){if(edit.data->heights.sharesStorage(before.heights))edit.object->meshRenderer->terrain=std::move(edit.data);else edit.object->setTerrain(std::move(edit.data),true);}}
         std::vector<TerrainWorldLod::Update> updates;updates.reserve(edits.size());for(const auto& edit:edits)updates.push_back({edit.tile->x,edit.tile->z,edit.tile->id,edit.object->meshRenderer->terrain,edit.tile->preview});
         if(!world_->updateSources(updates))synchronize();
     }

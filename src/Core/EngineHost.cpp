@@ -3,6 +3,7 @@
 #include "EngineHostBridge.h"
 #include "EditorCodeModule.h"
 #include "ErrorText.h"
+#include "ExitConfirmation.h"
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -29,7 +30,7 @@ struct Host {
  bool editorFile(const fs::path& path)const {if(path.lexically_normal()==root/"src/Imgui/RenderConfig.h")return true;auto relative=path.lexically_relative(root/"src/EditorCode");return !relative.empty()&&*relative.begin()!=L"..";}
  bool hostFile(const fs::path& path)const {
   const auto p=path.lexically_normal();
-  for(const auto* name:{"EngineHost.cpp","EngineHostBridge.h","EditorCodeApi.h","EditorCodeModule.h","ErrorText.h"})if(p==root/"src/Core"/name)return true;
+  for(const auto* name:{"EngineHost.cpp","EngineHostBridge.h","EditorCodeApi.h","EditorCodeModule.h","ErrorText.h","ExitConfirmation.h"})if(p==root/"src/Core"/name)return true;
   return false; // Build configuration changes update the runtime, never the outer window.
  }
  void markChanged(const fs::path& path){if(!editorFile(path))engineDirty=true;if(hostFile(path))hostDirty=true;if(path.lexically_normal()==root/"src/Core/EngineHostBridge.h")hostAbiPending=true;}
@@ -109,7 +110,7 @@ struct Host {
 };
 LRESULT CALLBACK windowProc(HWND hwnd,UINT msg,WPARAM w,LPARAM l){auto* host=reinterpret_cast<Host*>(GetWindowLongPtrW(hwnd,GWLP_USERDATA));
  if(msg==WM_SETFOCUS || (msg==WM_PARENTNOTIFY && (LOWORD(w)==WM_LBUTTONDOWN || LOWORD(w)==WM_RBUTTONDOWN || LOWORD(w)==WM_MBUTTONDOWN))){if(auto child=GetWindow(hwnd,GW_CHILD))SetFocus(child);if(msg==WM_SETFOCUS)return 0;}
- if(msg==WM_CLOSE){if(host)host->quit=true;return 0;}
+ if(msg==WM_CLOSE || (msg==WM_KEYDOWN && w==VK_ESCAPE && !(l&(1LL<<30)))){if(host&&!host->quit&&engine::confirmExit(hwnd))host->quit=true;return 0;}
  if(msg==WM_PAINT){PAINTSTRUCT ps;auto dc=BeginPaint(hwnd,&ps);RECT r;GetClientRect(hwnd,&r);FillRect(dc,&r,reinterpret_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)));SetBkMode(dc,TRANSPARENT);SetTextColor(dc,RGB(235,235,235));if(host){std::wstring text=host->message;if(!host->error.empty()){int n=MultiByteToWideChar(CP_UTF8,0,host->error.data(),int(host->error.size()),nullptr,0);text.resize(n);MultiByteToWideChar(CP_UTF8,0,host->error.data(),int(host->error.size()),text.data(),n);auto gray=CreateSolidBrush(RGB(80,80,80));FillRect(dc,&r,gray);DeleteObject(gray);}r.left+=40;r.right-=40;r.top+=80;DrawTextW(dc,text.c_str(),-1,&r,DT_CENTER|DT_WORDBREAK);}EndPaint(hwnd,&ps);return 0;}
  return DefWindowProcW(hwnd,msg,w,l);
 }

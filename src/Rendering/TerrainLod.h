@@ -1,5 +1,6 @@
 #pragma once
 #include "Rendering/TerrainMesh.h"
+#include "Rendering/TerrainSurfaceGpu.h"
 #include <array>
 #include <map>
 
@@ -89,6 +90,7 @@ private:
         std::shared_ptr<const TerrainData> data;
         std::shared_ptr<const TerrainData> uploaded;
         GLuint heights=0,colors=0;
+        TerrainSurfaceWeightsGpu surfaceWeights;std::shared_ptr<TerrainSurfaceGpu> surfaceCache=TerrainSurfaceGpu::acquire();
         std::array<std::array<GLuint,2>,3> textures{};std::array<std::size_t,2> textureSlot{};
         ~Resource(){for(auto& pair:textures)for(auto texture:pair)if(texture)glDeleteTextures(1,&texture);}
         glm::ivec4 update(const std::shared_ptr<const TerrainData>& next,Statistics& stats,bool deferred) {
@@ -228,7 +230,7 @@ private:
             const auto parametersRevision=cached.draw->parametersRevision+1;
             *cached.draw={resource->data,topology,resource->id,matrix,textureMatrix,rect,edges,resource->data->visibleBounds,limit,morph,camera_};cached.draw->parametersRevision=parametersRevision;mesh->setTerrainDraw(cached.draw);
             mesh->setProceduralDraw([resource,rect,limit,morph,matrix,textureMatrix,pose,edges](Shader& shader){
-                resource->synchronizeTextures();
+                resource->synchronizeTextures();resource->surfaceCache->bind(shader,resource->data->surfaceMask);resource->surfaceWeights.bind(shader,resource->data);
                 shader.setMatrix4("terrainTextureMatrix",textureMatrix);shader.setVector4("terrainBounds",resource->data->visibleBounds);
                 GLint active=0;glGetIntegerv(0x84E0,&active);
                 gl::ActiveTexture(gl::Texture0+35);glBindTexture(GL_TEXTURE_2D,resource->heights);gl::BindSampler(35,0);

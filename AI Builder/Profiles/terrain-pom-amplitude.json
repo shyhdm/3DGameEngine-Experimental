@@ -1,0 +1,116 @@
+{
+  "scene": "@current",
+  "camera": {
+    "position": [
+      0,
+      1295,
+      6
+    ],
+    "yaw": -90,
+    "pitch": -25,
+    "fov": 65
+  },
+  "settings_base": "current",
+  "settings": {
+    "ray_tracing": false,
+    "ssr": false,
+    "ssgi": false
+  },
+  "sample_frames": 120,
+  "warmup_frames": 30,
+  "warmup_seconds": 0.6,
+  "timeout_seconds": 90,
+  "pause_simulation": true,
+  "require_stable_image": true,
+  "fixed_time": 0,
+  "variants": [
+    {
+      "name": "flat",
+      "settings": {},
+      "objects": [
+        {
+          "name": "Ground",
+          "terrain": {
+            "layer": 0,
+            "position": [
+              0,
+              1292,
+              -3
+            ],
+            "radius": 12,
+            "pom": true,
+            "height_meters": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "default",
+      "settings": {},
+      "objects": [
+        {
+          "name": "Ground",
+          "terrain": {
+            "layer": 0,
+            "position": [
+              0,
+              1292,
+              -3
+            ],
+            "radius": 12,
+            "pom": true,
+            "height_meters": 0.04
+          }
+        }
+      ]
+    },
+    {
+      "name": "strong",
+      "settings": {},
+      "objects": [
+        {
+          "name": "Ground",
+          "terrain": {
+            "layer": 0,
+            "position": [
+              0,
+              1292,
+              -3
+            ],
+            "radius": 12,
+            "pom": true,
+            "height_meters": 0.16
+          }
+        }
+      ]
+    },
+    {
+      "name": "flat_repeat",
+      "settings": {},
+      "objects": [
+        {
+          "name": "Ground",
+          "terrain": {
+            "layer": 0,
+            "position": [
+              0,
+              1292,
+              -3
+            ],
+            "radius": 12,
+            "pom": true,
+            "height_meters": 0
+          }
+        }
+      ]
+    }
+  ],
+  "comparison": {
+    "reference": 0,
+    "candidate": 2,
+    "repeat": 3,
+    "expect_change": true,
+    "min_effect_mae": 0.2,
+    "max_control_mae": 0.2
+  }
+}

@@ -149,6 +149,8 @@ private:
     }
     static void drawGraphics(RenderSettings& settings){
         ImGui::PushID("Graphics");ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x*.6f);
+        int filtering=settings.anisotropicFiltering>=16?4:settings.anisotropicFiltering>=8?3:settings.anisotropicFiltering>=4?2:settings.anisotropicFiltering>=2?1:0;
+        if(ImGui::Combo("各向异性过滤",&filtering,"关闭\0" "2×\0" "4×\0" "8×\0" "16×\0")){constexpr int levels[]={1,2,4,8,16};settings.anisotropicFiltering=levels[filtering];}
         int antiAliasing=std::clamp(static_cast<int>(settings.antiAliasing.mode),0,3);
         if(ImGui::Combo("抗锯齿",&antiAliasing,"关闭\0FXAA\0SMAA\0TAA\0"))settings.antiAliasing.mode=static_cast<AntiAliasingMode>(antiAliasing);
         if(ImGui::IsItemHovered())ImGui::SetTooltip("FXAA：快速平滑边缘；SMAA：更精细的单帧边缘处理；TAA：结合多帧降低边缘闪烁，转动和遮挡变化时校验历史。");
@@ -221,7 +223,7 @@ private:
             ImGui::TreePop();
         }
         if(ImGui::Button("恢复默认")){
-            RenderSettings defaults;settings.antiAliasing=defaults.antiAliasing;settings.directionalShadows=defaults.directionalShadows;settings.skybox=defaults.skybox;settings.bloom=defaults.bloom;settings.lensFlare=defaults.lensFlare;settings.volumetricFog=defaults.volumetricFog;settings.screenSpaceReflections=defaults.screenSpaceReflections;settings.screenSpaceGI=defaults.screenSpaceGI;settings.ambientOcclusion=defaults.ambientOcclusion;
+            RenderSettings defaults;settings.antiAliasing=defaults.antiAliasing;settings.anisotropicFiltering=defaults.anisotropicFiltering;settings.directionalShadows=defaults.directionalShadows;settings.skybox=defaults.skybox;settings.bloom=defaults.bloom;settings.lensFlare=defaults.lensFlare;settings.volumetricFog=defaults.volumetricFog;settings.screenSpaceReflections=defaults.screenSpaceReflections;settings.screenSpaceGI=defaults.screenSpaceGI;settings.ambientOcclusion=defaults.ambientOcclusion;
         }
         ImGui::PopItemWidth();ImGui::PopID();
     }

@@ -73,6 +73,8 @@ def validate_settings(settings):
         elif key in {'ao_quality','ssr_quality','ssgi_quality'}:
             if type(value) is not int:raise ValueError('Quality must be integer')
             bounded(value,0,2)
+        elif key=='anisotropic_filtering':
+            if type(value) is not int or value not in {1,2,4,8,16}:raise ValueError('Invalid anisotropic filtering')
         elif key=='aa':
             if value not in {'off','fxaa','smaa','taa'}:raise ValueError('Invalid AA')
         else:raise ValueError('Unsupported render setting: '+key)
@@ -81,12 +83,23 @@ def validate_objects(objects):
     if not isinstance(objects,list) or len(objects)>128:raise ValueError('Invalid object edits')
     names=set()
     for obj in objects:
-        if obj.keys()-{'name','material'}:raise ValueError('Unsupported object edit')
+        if obj.keys()-{'name','material','terrain'}:raise ValueError('Unsupported object edit')
         name=obj['name']
         if not isinstance(name,str) or not 0<len(name)<256 or name in names:raise ValueError('Invalid object selector')
         names.add(name)
-        if not isinstance(obj['material'],dict):raise ValueError('Invalid material')
-        for key,value in obj['material'].items():
+        if 'terrain' in obj:
+            t=obj['terrain']
+            if not isinstance(t,dict) or t.keys()-{'layer','position','radius','pom','height_meters'}:raise ValueError('Invalid terrain edit')
+            if type(t['layer']) is not int:raise ValueError('Invalid terrain layer')
+            bounded(t['layer'],0,15);bounded(t['radius'],.1,64)
+            if 'height_meters' in t:bounded(t['height_meters'],0,2)
+            if not isinstance(t['position'],list) or len(t['position'])!=3:raise ValueError('Invalid terrain point')
+            for part in t['position']:bounded(part,-1e6,1e6)
+            for key in ('pom',):
+                if key in t and type(t[key]) is not bool:raise ValueError('Invalid terrain flag')
+        material=obj.get('material',{})
+        if not isinstance(material,dict):raise ValueError('Invalid material')
+        for key,value in material.items():
             if key=='color':
                 if not isinstance(value,list) or len(value)!=3:raise ValueError('Invalid color')
                 for part in value:bounded(part,0,100)

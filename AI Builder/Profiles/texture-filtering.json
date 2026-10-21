@@ -1,0 +1,87 @@
+{
+  "scene": "TerrainDemo",
+  "camera": {
+    "position": [
+      0,
+      1293.6,
+      6
+    ],
+    "yaw": -90,
+    "pitch": -12,
+    "fov": 65
+  },
+  "settings_base": "current",
+  "settings": {
+    "ray_tracing": false,
+    "ssr": false,
+    "ssgi": false
+  },
+  "sample_frames": 120,
+  "warmup_frames": 30,
+  "warmup_seconds": 1.0,
+  "timeout_seconds": 150,
+  "pause_simulation": true,
+  "require_stable_image": true,
+  "fixed_time": 0,
+  "variants": [
+    {
+      "name": "filter_1",
+      "settings": {
+        "anisotropic_filtering": 1
+      }
+    },
+    {
+      "name": "filter_2",
+      "settings": {
+        "anisotropic_filtering": 2
+      }
+    },
+    {
+      "name": "filter_4",
+      "settings": {
+        "anisotropic_filtering": 4
+      }
+    },
+    {
+      "name": "filter_8",
+      "settings": {
+        "anisotropic_filtering": 8
+      }
+    },
+    {
+      "name": "filter_16",
+      "settings": {
+        "anisotropic_filtering": 16
+      }
+    },
+    {
+      "name": "filter_1_repeat",
+      "settings": {
+        "anisotropic_filtering": 1
+      }
+    }
+  ],
+  "comparison": {
+    "reference": 0,
+    "candidate": 4,
+    "repeat": 5,
+    "expect_change": true,
+    "min_effect_mae": 0.1,
+    "max_control_mae": 0.8
+  },
+  "objects": [
+    {
+      "name": "Ground",
+      "terrain": {
+        "layer": 4,
+        "position": [
+          0,
+          1292,
+          -3
+        ],
+        "radius": 14,
+        "pom": false
+      }
+    }
+  ]
+}

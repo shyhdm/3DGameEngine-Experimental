@@ -12,7 +12,10 @@
         "热更新",
         "DLL",
         "宿主",
-        "后台编译"
+        "后台编译",
+        "退出确认",
+        "ESC",
+        "关闭窗口"
       ],
       "entry": [
         "src/Core/EngineHost.cpp"
@@ -22,7 +25,9 @@
         "src/Core/EngineHostBridge.h",
         "src/Core/EditorCodeModule.h",
         "src/Core/EditorCodeApi.h",
-        "src/Core/ErrorText.h"
+        "src/Core/ErrorText.h",
+        "src/Core/Window.h",
+        "src/Core/ExitConfirmation.h"
       ],
       "test_files": [
         "AI Builder/Tests/HostUpdateTest.cpp",
@@ -40,7 +45,7 @@
       "cmake_options": [
         "ENGINE_BUILD_HOST_INPUT_TESTS"
       ],
-      "notes": "UI DLL、引擎 DLL、宿主 EXE 是不同边界；普通更新不得关闭用户窗口。详见 Workflows/Build-and-Reload.md。"
+      "notes": "UI DLL、引擎 DLL、宿主 EXE 是不同边界；普通更新不得关闭用户窗口。详见 Workflows/Build-and-Reload.md。 ESC与窗口叉号使用Windows原生确定/取消退出确认框，默认取消；弹框叉号与ESC均取消退出并保持窗口，程序主动Window.close不弹框。宿主WM_CLOSE处理更新须下次正常启动生效，不主动重启当前窗口。"
     },
     {
       "id": "settings-ui",
@@ -51,7 +56,9 @@
         "参数",
         "渲染标签",
         "光照标签",
-        "图形标签"
+        "图形标签",
+        "各向异性过滤",
+        "纹理过滤"
       ],
       "entry": [
         "src/Imgui/RenderConfig.h",
@@ -65,7 +72,8 @@
         "src/EditorCode/Panels.cpp",
         "src/EditorCode/Parameters.cpp",
         "src/EditorCode/Presentation.cpp",
-        "src/EditorCode/Presentation"
+        "src/EditorCode/Presentation",
+        "src/Rendering/TextureFiltering.h"
       ],
       "test_files": [
         "AI Builder/Tests/EditorCodeReloadTest.cpp"
@@ -76,7 +84,7 @@
       "cmake_options": [
         "ENGINE_BUILD_HOST_INPUT_TESTS"
       ],
-      "notes": "统一渲染配置含渲染、光照、图形三个标签；RenderConfig 绘制在 EditorCode.dll，设置数据结构变化仍需要引擎更新；展示规则查找键保持稳定。"
+      "notes": "统一渲染配置含渲染、光照、图形三个标签；RenderConfig 绘制在 EditorCode.dll，设置数据结构变化仍需要引擎更新；展示规则查找键保持稳定。 全局各向异性过滤由图形标签控制：关闭(1)/2/4/8/16，默认8，恢复默认包含此项；TextureFiltering按当前GL上下文能力钳制。地形数组与普通Texture绑定时更新已有GPU参数，GLB材质采样器缓存键包含过滤级别，保留最近点及非mipmap过滤语义；不重解码、不重新上传贴图。此项控制OpenGL纹理采样，不修改Vulkan硬件光追的独立采样实现。"
     },
     {
       "id": "raster",
@@ -88,7 +96,9 @@
         "曝光",
         "光照",
         "着色器",
-        "shader"
+        "shader",
+        "各向异性过滤",
+        "纹理过滤"
       ],
       "entry": [
         "src/Rendering/SceneRenderer.h"
@@ -101,10 +111,24 @@
         "src/Rendering/Shader.h",
         "src/Rendering/ShaderAssets.h",
         "src/Rendering/SceneRenderResources.h",
-        "Assets/Shaders/Raster/StandardLighting.glsl"
+        "Assets/Shaders/Raster/StandardLighting.glsl",
+        "Licenses/SurfaceAssets-CC0.txt",
+        "UtilitiesTools/PackTextureBundle.py",
+        "Assets/Textures/terrain",
+        "src/Rendering/TextureBundle.h",
+        "src/Rendering/TerrainSurfaceLibrary.h",
+        "src/Rendering/TerrainSurfaceGpu.h",
+        "Assets/Scripts/Config/TerrainTextures.lua",
+        "src/Imgui/TerrainPanel.h",
+        "src/Rendering/TextureFiltering.h",
+        "src/Rendering/Graphics/RenderSettings.h",
+        "AI Builder/Profiles/texture-filtering.json",
+        ".gitattributes"
       ],
       "test_files": [
-        "AI Builder/Tests/ResourceReloadTest.cpp"
+        "AI Builder/Tests/ResourceReloadTest.cpp",
+        "AI Builder/Tests/TextureFilteringTests.cpp",
+        "AI Builder/Tests/TestTextureFiltering.py"
       ],
       "ctest": [
         "Graphics.ResourceReload"
@@ -112,7 +136,13 @@
       "cmake_options": [
         "ENGINE_BUILD_RELOAD_RESOURCE_TESTS"
       ],
-      "notes": "SceneRenderer 是渲染调度入口；资源更新失败回退行为须用测试核验。"
+      "notes": "SceneRenderer 是渲染调度入口；资源更新失败回退行为须用测试核验。 地形纹理：Assets/Textures/terrain 每材质一个 .tex（无损ZIP64）；TextureBundle 按目录读取并校验CRC，TerrainSurfaceLibrary 按 Lua 配置后台解码，TerrainSurfaceGpu 按已绘制权重加载共享 GPU 缓存，保留16位高度。TerrainPanel 绘制纹理支持16层权重、Shift擦除、法线贴图与POM（不改地形几何或碰撞）。TerrainData权重采用写时复制，LOD/流式采样和尺寸调整保留纹理；配置列表顺序是稳定层ID，只追加不要重排。GPU默认保留4K，可在Lua设gpu_resolution；POM仅近处计算。 POM凹凸幅度在地形工具中用米调节（0..2），实时写入当前纹理的heightMeters，无需重载或重新上传贴图；默认值来自Lua的height_meters。面板已去除POM说明提示及只读幅度文本。 纹理解码：颜色/法线直接RGBA8，粗糙度Gray8，AO/高度Gray16；原尺寸绕过缩放器。out/texture-cache/terrain 存储按源路径/ID/尺寸/修改时间/分辨率失效的已解码派生缓存，原.tex不改；缓存损坏/缺失自动回退PNG，原子发布。已在内存的材质不重复请求，同一窗口GPU缓存由SceneRenderResources持有，切换场景继续复用。选中纹理即后台预取；等待加载时不再显示“地形纹理后台加载中，请稍候再绘制”状态提示，仍等待纹理就绪再绘制。凹凸方式下拉已改为视差遮挡 (POM) 勾选框。 地形纹理使用全局可调各向异性过滤，默认8倍（扩展不支持回退三线性）；世界坐标三角格网的随机UV：每个格点哈希生成偏移、90度旋转及0.85..1.15缩放，最多三邻域连续混合，八次幂权重减少重影；颜色/法线/粗糙度/AO/高度和POM共用变换，法线XY反向旋转，显式梯度同步变换。高度与绘制权重共同参与归一化混合，背景以中性高度参与，不改变原始权重或几何；极小权重邻域跳过，最多三组采样，GPU开销须实测。 全局各向异性过滤由图形标签控制：关闭(1)/2/4/8/16，默认8，恢复默认包含此项；TextureFiltering按当前GL上下文能力钳制。地形数组与普通Texture绑定时更新已有GPU参数，GLB材质采样器缓存键包含过滤级别，保留最近点及非mipmap过滤语义；不重解码、不重新上传贴图。此项控制OpenGL纹理采样，不修改Vulkan硬件光追的独立采样实现。 Assets/Textures/terrain/*.tex 使用Git LFS管理；仓库记录指针，本地仍为完整纹理。克隆后须安装Git LFS并拉取对象，不能将LFS指针当作纹理包读取。",
+      "script_tests": [
+        {
+          "path": "AI Builder/Tests/TestTextureFiltering.py",
+          "kind": "manual"
+        }
+      ]
     },
     {
       "id": "shadows",
@@ -377,7 +407,12 @@
         "LOD",
         "高速移动",
         "刷地形",
-        "地形碰撞"
+        "地形碰撞",
+        "POM",
+        "视差遮蔽",
+        "凹凸幅度",
+        "各向异性过滤",
+        "纹理过滤"
       ],
       "entry": [
         "src/Scene/TerrainData.h",
@@ -392,11 +427,30 @@
         "src/Rendering/TerrainBatchRenderer.h",
         "src/Rendering/TerrainRaycast.h",
         "src/Editor/TerrainInteraction.h",
-        "Assets/Scripts/Scene/TerrainDemo.lua"
+        "Assets/Scripts/Scene/TerrainDemo.lua",
+        "Licenses/SurfaceAssets-CC0.txt",
+        "UtilitiesTools/PackTextureBundle.py",
+        "Assets/Textures/terrain",
+        "src/Rendering/TextureBundle.h",
+        "src/Rendering/TerrainSurfaceLibrary.h",
+        "src/Rendering/TerrainSurfaceGpu.h",
+        "Assets/Scripts/Config/TerrainTextures.lua",
+        "src/Imgui/TerrainPanel.h",
+        "AI Builder/Profiles/terrain-textures.json",
+        "AI Builder/Profiles/terrain-pom-amplitude.json",
+        "AI Builder/Profiles/terrain-sampling.json",
+        "src/Rendering/TextureFiltering.h",
+        "src/Rendering/Graphics/RenderSettings.h",
+        "AI Builder/Profiles/terrain-randomization.json",
+        ".gitattributes"
       ],
       "test_files": [
         "AI Builder/Tests/TerrainTests.cpp",
-        "AI Builder/Tests/TerrainMaterialTest.cpp"
+        "AI Builder/Tests/TerrainMaterialTest.cpp",
+        "AI Builder/Tests/TerrainTextureTests.cpp",
+        "AI Builder/Tests/TestTerrainTextures.py",
+        "AI Builder/Tests/TestTerrainSurfaceShaders.py",
+        "AI Builder/Tests/TestTerrainPattern.py"
       ],
       "ctest": [
         "Editor.Terrain",
@@ -406,7 +460,21 @@
       "cmake_options": [
         "ENGINE_BUILD_TERRAIN_TESTS"
       ],
-      "notes": "区分网格生成、流式上传、物理高度场、阴影重复提交和光追几何构建造成的尖峰。"
+      "notes": "区分网格生成、流式上传、物理高度场、阴影重复提交和光追几何构建造成的尖峰。 地形纹理：Assets/Textures/terrain 每材质一个 .tex（无损ZIP64）；TextureBundle 按目录读取并校验CRC，TerrainSurfaceLibrary 按 Lua 配置后台解码，TerrainSurfaceGpu 按已绘制权重加载共享 GPU 缓存，保留16位高度。TerrainPanel 绘制纹理支持16层权重、Shift擦除、法线贴图与POM（不改地形几何或碰撞）。TerrainData权重采用写时复制，LOD/流式采样和尺寸调整保留纹理；配置列表顺序是稳定层ID，只追加不要重排。GPU默认保留4K，可在Lua设gpu_resolution；POM仅近处计算。 地形权重只上传笔刷修改矩形；TestTerrainTextures.py 在 VS x64 开发环境运行，不创建引擎窗口，临时测试EXE在项目外且退出清理。高度置换功能已移除，高度图仅用于POM。 现场绘制回归使用 Profiles/terrain-textures.json，须当前窗口已在 TerrainDemo；固定原点测试视角，覆盖混合/POM/恢复。缓存扩容先保持目标纹理单层完整，再复制旧层并生成mipmap，避免旧材质变黑。 POM凹凸幅度在地形工具中用米调节（0..2），实时写入当前纹理的heightMeters，无需重载或重新上传贴图；默认值来自Lua的height_meters。面板已去除POM说明提示及只读幅度文本。 Profiles/terrain-pom-amplitude.json 在当前TerrainDemo窗口对比0、0.04、0.16米及重复基线，临时绘制与幅度均恢复。 纹理解码：颜色/法线直接RGBA8，粗糙度Gray8，AO/高度Gray16；原尺寸绕过缩放器。out/texture-cache/terrain 存储按源路径/ID/尺寸/修改时间/分辨率失效的已解码派生缓存，原.tex不改；缓存损坏/缺失自动回退PNG，原子发布。已在内存的材质不重复请求，同一窗口GPU缓存由SceneRenderResources持有，切换场景继续复用。选中纹理即后台预取；等待加载时不再显示“地形纹理后台加载中，请稍候再绘制”状态提示，仍等待纹理就绪再绘制。凹凸方式下拉已改为视差遮挡 (POM) 勾选框。 地形纹理使用全局可调各向异性过滤，默认8倍（扩展不支持回退三线性）；世界坐标三角格网的随机UV：每个格点哈希生成偏移、90度旋转及0.85..1.15缩放，最多三邻域连续混合，八次幂权重减少重影；颜色/法线/粗糙度/AO/高度和POM共用变换，法线XY反向旋转，显式梯度同步变换。高度与绘制权重共同参与归一化混合，背景以中性高度参与，不改变原始权重或几何；极小权重邻域跳过，最多三组采样，GPU开销须实测。 全局各向异性过滤由图形标签控制：关闭(1)/2/4/8/16，默认8，恢复默认包含此项；TextureFiltering按当前GL上下文能力钳制。地形数组与普通Texture绑定时更新已有GPU参数，GLB材质采样器缓存键包含过滤级别，保留最近点及非mipmap过滤语义；不重解码、不重新上传贴图。此项控制OpenGL纹理采样，不修改Vulkan硬件光追的独立采样实现。 Assets/Textures/terrain/*.tex 使用Git LFS管理；仓库记录指针，本地仍为完整纹理。克隆后须安装Git LFS并拉取对象，不能将LFS指针当作纹理包读取。",
+      "script_tests": [
+        {
+          "path": "AI Builder/Tests/TestTerrainTextures.py",
+          "kind": "manual"
+        },
+        {
+          "path": "AI Builder/Tests/TestTerrainSurfaceShaders.py",
+          "kind": "manual"
+        },
+        {
+          "path": "AI Builder/Tests/TestTerrainPattern.py",
+          "kind": "python-stdlib"
+        }
+      ]
     },
     {
       "id": "scene-lua",
@@ -684,7 +752,7 @@
           "kind": "manual"
         }
       ],
-      "notes": "排查与复测默认复用用户当前窗口，先live-status/live-inspect再live；普通实验不另开后台或隐藏引擎。仅窗口生命周期/故障隔离等确需独立进程的测试例外，并说明原因；仅排查不写回原始项目文件。接口未覆盖须如实说明，不等于任意函数或面板均可调用。协议2：inspect只读现场，run按配置修改渲染参数/命名对象材质/相机路线。AI接管时顶部与蓝色渐变边框可见，可结束托管；成功、取消、失败均解除，干净截图排除提示层。SSR、AO及相机路线共用机制。无comparison仅captured，不等于正确；配置断言通过也不自动证明根因。场景切换可能重建对象，不能恢复完整物理状态。"
+      "notes": "排查与复测默认复用用户当前窗口，先live-status/live-inspect再live；普通实验不另开后台或隐藏引擎。仅窗口生命周期/故障隔离等确需独立进程的测试例外，并说明原因；仅排查不写回原始项目文件。接口未覆盖须如实说明，不等于任意函数或面板均可调用。协议2：inspect只读现场，run按配置修改渲染参数/命名对象材质/相机路线。AI接管时顶部与蓝色渐变边框可见，可结束托管；成功、取消、失败均解除，干净截图排除提示层。SSR、AO及相机路线共用机制。无comparison仅captured，不等于正确；配置断言通过也不自动证明根因。场景切换可能重建对象，不能恢复完整物理状态。 现场 objects 支持临时 terrain 编辑：layer、position、radius、pom；按变体与结束时恢复原始地形数据及POM，不保存资源。 临时terrain编辑支持height_meters（0..2），结束与变体切换时恢复原幅度；inspect的terrain_textures可读取POM状态与幅度。 inspect提供纹理load_starts/decode_loads/disk_loads/last_load_ms和terrain_gpu_uploads，用于证明复用且未重复解码或上传。 现场settings支持anisotropic_filtering=1/2/4/8/16；每阶段返回requested/effective/terrain_actual和GPU上传计数，验证切换后真实采样参数且无重复上传。"
     }
   ]
 }

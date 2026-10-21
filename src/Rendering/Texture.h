@@ -1,5 +1,6 @@
 #pragma once
 #include "Rendering/OpenGL.h"
+#include "Rendering/TextureFiltering.h"
 #include "Core/LiveFiles.h"
 #include <algorithm>
 #include <cstdint>
@@ -115,23 +116,9 @@ public:
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,options.generateMipmaps?
             (options.linear?GL_LINEAR_MIPMAP_LINEAR:GL_NEAREST_MIPMAP_NEAREST):(options.linear?GL_LINEAR:GL_NEAREST));
         if (options.generateMipmaps) gl::GenerateMipmap(GL_TEXTURE_2D);
-        if (options.linear && options.generateMipmaps) {
-        // Preserve detail on oblique surfaces using the hardware footprint filter.
-        // Unsupported drivers retain ordinary trilinear mipmap filtering.
-        const auto context = glfwGetCurrentContext();
-        const int major = glfwGetWindowAttrib(context, GLFW_CONTEXT_VERSION_MAJOR);
-        const int minor = glfwGetWindowAttrib(context, GLFW_CONTEXT_VERSION_MINOR);
-        if (major > 4 || (major == 4 && minor >= 6) ||
-            glfwExtensionSupported("GL_ARB_texture_filter_anisotropic") ||
-            glfwExtensionSupported("GL_EXT_texture_filter_anisotropic"))
-        {
-            constexpr GLenum maxAnisotropy = 0x84FF;
-            constexpr GLenum textureAnisotropy = 0x84FE;
-            GLfloat maximum = 1.0f;
-            glGetFloatv(maxAnisotropy, &maximum);
-            glTexParameterf(GL_TEXTURE_2D, textureAnisotropy, std::clamp(maximum, 1.0f, 16.0f));
-        }
-        }
+        replacement.filterEligible_=options.linear&&options.generateMipmaps;
+        TextureFiltering::applyBound(GL_TEXTURE_2D,replacement.filterEligible_);
+        replacement.filterLevel_=TextureFiltering::requested();
         glPixelStorei(GL_UNPACK_ALIGNMENT,alignment); glBindTexture(GL_TEXTURE_2D,static_cast<GLuint>(binding));
         swap(replacement);
     }
@@ -141,6 +128,7 @@ public:
         GLint limit=0; glGetIntegerv(gl::MaxTextureUnits,&limit);
         if (unit>=static_cast<unsigned int>(limit)) throw std::out_of_range("Invalid texture unit.");
         gl::ActiveTexture(gl::Texture0+unit); glBindTexture(GL_TEXTURE_2D,id_);
+        if(filterLevel_!=TextureFiltering::requested()){TextureFiltering::applyBound(GL_TEXTURE_2D,filterEligible_);filterLevel_=TextureFiltering::requested();}
     }
     [[nodiscard]] GLuint id() const noexcept { return id_; }
     [[nodiscard]] int width() const noexcept { return width_; }
@@ -159,9 +147,10 @@ public:
 private:
     std::filesystem::path file_;TextureOptions options_;
     void watchFile(){if(!file_.empty())LiveFiles::watch(this,file_,[this]{load(file_,options_);});}
+    bool filterEligible_=false;mutable int filterLevel_=-1;
     GLuint id_=0;
     int width_=0,height_=0;
     void release() noexcept { if (id_) glDeleteTextures(1,&id_); id_=0; width_=height_=0; }
-    void swap(Texture& other) noexcept { std::swap(id_,other.id_); std::swap(width_,other.width_); std::swap(height_,other.height_); }
+    void swap(Texture& other) noexcept { std::swap(id_,other.id_); std::swap(width_,other.width_); std::swap(height_,other.height_);std::swap(filterEligible_,other.filterEligible_);std::swap(filterLevel_,other.filterLevel_); }
 };
 } // namespace engine

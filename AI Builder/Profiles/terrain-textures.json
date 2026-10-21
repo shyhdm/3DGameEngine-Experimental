@@ -1,0 +1,108 @@
+{
+  "scene": "@current",
+  "camera": {
+    "position": [
+      0,
+      1296.1,
+      6
+    ],
+    "yaw": -90,
+    "pitch": -32,
+    "fov": 65
+  },
+  "settings_base": "current",
+  "settings": {
+    "ray_tracing": false,
+    "ssr": false,
+    "ssgi": false
+  },
+  "sample_frames": 120,
+  "warmup_frames": 30,
+  "warmup_seconds": 1.0,
+  "timeout_seconds": 150,
+  "pause_simulation": true,
+  "require_stable_image": true,
+  "fixed_time": 0,
+  "variants": [
+    {
+      "name": "baseline",
+      "settings": {}
+    },
+    {
+      "name": "mixed_grass_soil",
+      "settings": {},
+      "objects": [
+        {
+          "name": "Ground",
+          "terrain": {
+            "layer": 13,
+            "position": [
+              0,
+              1292,
+              -3
+            ],
+            "radius": 12,
+            "pom": false
+          }
+        },
+        {
+          "name": "Terrain 0, 0",
+          "terrain": {
+            "layer": 0,
+            "position": [
+              6,
+              1292,
+              -3
+            ],
+            "radius": 9,
+            "pom": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "mixed_pom",
+      "settings": {},
+      "objects": [
+        {
+          "name": "Ground",
+          "terrain": {
+            "layer": 13,
+            "position": [
+              0,
+              1292,
+              -3
+            ],
+            "radius": 12,
+            "pom": true
+          }
+        },
+        {
+          "name": "Terrain 0, 0",
+          "terrain": {
+            "layer": 0,
+            "position": [
+              6,
+              1292,
+              -3
+            ],
+            "radius": 9,
+            "pom": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "baseline_repeat",
+      "settings": {}
+    }
+  ],
+  "comparison": {
+    "reference": 0,
+    "candidate": 1,
+    "repeat": 3,
+    "expect_change": true,
+    "min_effect_mae": 1.0,
+    "max_control_mae": 1.0
+  }
+}

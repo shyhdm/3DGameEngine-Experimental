@@ -1,5 +1,6 @@
 #pragma once
 #include "Editor/EditorHistory.h"
+#include "Rendering/TerrainSurfaceLibrary.h"
 
 #include "Physics/DebugTools/MousePicker.h"
 #include "Tools/TranslationGizmo.h"
@@ -40,6 +41,8 @@ public:
             const auto scale=world?glm::vec3(1):object->transform().scale;
             const bool shift=input.keyDown(GLFW_KEY_LEFT_SHIFT)||input.keyDown(GLFW_KEY_RIGHT_SHIFT);
             TerrainBrush brush=editor.brush;
+            if(brush.tool==TerrainTool::Texture){auto& library=TerrainSurfaceLibrary::instance();library.poll();library.request(brush.texture);if(brush.texture<0||brush.texture>=int(library.surfaces.size()))throw std::runtime_error("请选择有效的地形纹理");const auto& surface=library.surfaces[brush.texture];if(!surface.error.empty())throw std::runtime_error(surface.error);if(!surface.pixels){editor.status.clear();return true;}editor.status.clear();
+            }
             const float dt=std::clamp(ImGui::GetIO().DeltaTime,.001f,.1f);
             int steps=1;
             if(lastPoint_)steps=std::clamp(int(std::ceil(glm::length((center_-previous_)*scale)/std::max(.01f,brush.radius*.2f))),1,64);
@@ -51,7 +54,7 @@ public:
             bool changed=false;
             for(int i=1;i<=steps;++i)changed|=data->brush(lastPoint_?glm::mix(previous_,center_,float(i)/steps):center_,scale,brush,dt/steps,shift);
             if(changed) {
-                object->meshRenderer->terrain=std::move(data);collisionDirty_|=brush.tool!=TerrainTool::Paint;
+                object->meshRenderer->terrain=std::move(data);collisionDirty_|=brush.tool!=TerrainTool::Paint&&brush.tool!=TerrainTool::Texture;
                 if(collisionDirty_){object->syncTerrainCollision();collisionDirty_=false;}
             }
             }

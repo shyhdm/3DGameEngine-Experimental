@@ -1,5 +1,7 @@
 #pragma once
 #include "Core/RuntimeProbeProtocol.h"
+#include "Rendering/TerrainSurfaceLibrary.h"
+#include "Rendering/TerrainSurfaceGpu.h"
 #include "Scene/SceneManager.h"
 #include "Rendering/Graphics/RenderSettings.h"
 #include "Diagnostics/DrawCalls.h"
@@ -28,6 +30,9 @@ class RuntimeProbe final {
  Clock::time_point started_{},phaseStart_{},nextPoll_{},nextStatus_{};
  std::vector<unsigned char> thumbnail_;std::vector<Sample> samples_;
  struct MaterialBackup{std::uint64_t id;MaterialSettings material;glm::vec3 color;std::vector<MaterialSlot> slots;};std::vector<MaterialBackup> materials_;
+ struct TerrainBackup{std::uint64_t id;std::shared_ptr<const TerrainData> data;};std::vector<TerrainBackup> terrainBackups_;struct SurfaceBackup{bool pom;float height;};std::map<int,SurfaceBackup> pomBackups_;
+ void restoreTerrain(Scene& scene){for(const auto& backup:terrainBackups_)if(auto* object=scene.findObject(backup.id);object&&object->meshRenderer&&object->meshRenderer->terrain!=backup.data){if(object->meshRenderer->terrain->heights.sharesStorage(backup.data->heights))object->meshRenderer->terrain=backup.data;else object->setTerrain(backup.data,true);}terrainBackups_.clear();auto& library=TerrainSurfaceLibrary::instance();for(auto [id,saved]:pomBackups_)if(id<int(library.surfaces.size())){library.surfaces[id].pom=saved.pom;library.surfaces[id].heightMeters=saved.height;}pomBackups_.clear();}
+ bool terrainReady(const Json& edits){auto& library=TerrainSurfaceLibrary::instance();library.poll();for(const auto& e:edits)if(e.contains("terrain")){const int id=e.at("terrain").at("layer");probe::require(id<int(library.surfaces.size()),"Terrain layer is not configured");library.request(id);probe::require(library.surfaces[id].error.empty(),"Terrain texture decode failed");if(!library.surfaces[id].pixels)return false;}return true;}
  static long long epoch(){return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();}
  static void write(const fs& file,const Json& value){
   const fs temp=file.string()+".tmp";{std::ofstream out(temp,std::ios::binary);out<<value.dump(2);if(!out)throw std::runtime_error("Cannot write runtime probe JSON");}
@@ -40,6 +45,7 @@ class RuntimeProbe final {
  }
  static Json camera(const Camera& c){return{{"position",{c.position.x,c.position.y,c.position.z}},{"yaw",c.yaw},{"pitch",c.pitch},{"fov",c.fieldOfView}};}
  void restore(SceneManager& scenes){
+  if(scenes.currentName()==profile_.value("scene",std::string{})&&scenes.current())restoreTerrain(*scenes.current());
   if(scenes.currentName()==profile_.value("scene",std::string{})&&scenes.current())for(const auto& saved:materials_)for(const auto& o:scenes.current()->objects())if(o->id()==saved.id&&o->meshRenderer){o->meshRenderer->material=saved.material;o->meshRenderer->color=saved.color;o->meshRenderer->materialSlots=saved.slots;}
   materials_.clear();
   if(scenes.currentName()==originalScene_){if(haveCamera_&&scenes.current()&&scenes.current()->camera())static_cast<Camera&>(*scenes.current()->camera())=originalCamera_;}
@@ -64,6 +70,7 @@ class RuntimeProbe final {
    else if(k=="depth_test")out.depthTest=v.get<bool>();else if(k=="depth_write")out.depthWrite=v.get<bool>();else if(k=="cull_back_faces")out.cullBackFaces=v.get<bool>();
    else if(k=="aa"){const auto a=v.get<std::string>();out.antiAliasing.mode=a=="off"?AntiAliasingMode::Off:a=="fxaa"?AntiAliasingMode::FXAA:a=="smaa"?AntiAliasingMode::SMAA:AntiAliasingMode::TAA;}
    else if(k=="exposure")out.lighting().exposureEV=v.get<float>();else if(k=="ambient")out.lighting().environmentStrength=v.get<float>();else if(k=="shadow_distance")out.directionalShadows.distance=v.get<float>();
+   else if(k=="anisotropic_filtering")out.anisotropicFiltering=v.get<int>();
    else if(k=="ao_quality")out.ambientOcclusion.quality=v.get<int>();else if(k=="ssr_quality")out.screenSpaceReflections.quality=v.get<int>();else if(k=="ssgi_quality")out.screenSpaceGI.quality=v.get<int>();
    else if(k=="ao_radius")out.ambientOcclusion.radius=v.get<float>();else if(k=="ssgi_radius")out.screenSpaceGI.radius=v.get<float>();else if(k=="ssr_distance")out.screenSpaceReflections.distance=v.get<float>();
    else if(k=="ao_strength")out.ambientOcclusion.strength=v.get<float>();else if(k=="ssr_strength")out.screenSpaceReflections.strength=v.get<float>();else if(k=="ssgi_strength")out.screenSpaceGI.strength=v.get<float>();
@@ -72,15 +79,23 @@ class RuntimeProbe final {
  void patchObjects(Scene& scene,const Json& edits){
   for(const auto& edit:edits){Object* object=nullptr;for(const auto& o:scene.objects())if(o->name==edit.at("name").get<std::string>()){probe::require(object==nullptr,"Object selector is ambiguous");object=o.get();}probe::require(object&&object->meshRenderer,"Material target not found");
    if(std::none_of(materials_.begin(),materials_.end(),[&](const auto& b){return b.id==object->id();}))materials_.push_back({object->id(),object->meshRenderer->material,object->meshRenderer->color,object->meshRenderer->materialSlots});
-   const auto& values=edit.at("material");auto patch=[&](MaterialSettings& m,glm::vec3& color){for(auto i=values.begin();i!=values.end();++i){if(i.key()=="roughness")m.roughness=i.value().get<float>();else if(i.key()=="metallic")m.metallic=i.value().get<float>();else if(i.key()=="opacity")m.opacity=i.value().get<float>();else if(i.key()=="color")color={i.value()[0].get<float>(),i.value()[1].get<float>(),i.value()[2].get<float>()};}};
+   if(edit.contains("terrain")){
+    probe::require(object->meshRenderer->terrainEnabled,"Terrain target is not enabled");const auto& t=edit.at("terrain");const int layer=t.at("layer");auto& surface=TerrainSurfaceLibrary::instance().surfaces[layer];pomBackups_.try_emplace(layer,SurfaceBackup{surface.pom,surface.heightMeters});surface.pom=t.value("pom",false);if(t.contains("height_meters"))surface.heightMeters=t.at("height_meters").get<float>();
+    TerrainBrush brush;brush.tool=TerrainTool::Texture;brush.texture=layer;brush.radius=t.at("radius");brush.strength=8;
+    const glm::vec3 point(t.at("position")[0].get<float>(),t.at("position")[1].get<float>(),t.at("position")[2].get<float>());
+    const auto capture=[&](Object& o){if(std::none_of(terrainBackups_.begin(),terrainBackups_.end(),[&](const auto& b){return b.id==o.id();}))terrainBackups_.push_back({o.id(),o.meshRenderer->terrain});};
+    if(object->meshRenderer->terrainOwner){for(const auto& o:scene.objects())if(o->meshRenderer&&o->meshRenderer->terrainEnabled&&o->meshRenderer->terrain)capture(*o);const std::array<glm::vec3,1> points{point};scene.brushTerrainWorld(object->meshRenderer->terrainOwner,points,brush,.75f,false,capture);}
+    else{capture(*object);auto data=std::make_shared<TerrainData>(*object->meshRenderer->terrain);const auto matrix=object->terrainMatrix();data->brush(glm::vec3(glm::inverse(matrix)*glm::vec4(point,1)),object->transform().scale,brush,.75f);object->meshRenderer->terrain=std::move(data);}
+   }
+   const auto values=edit.value("material",Json::object());auto patch=[&](MaterialSettings& m,glm::vec3& color){for(auto i=values.begin();i!=values.end();++i){if(i.key()=="roughness")m.roughness=i.value().get<float>();else if(i.key()=="metallic")m.metallic=i.value().get<float>();else if(i.key()=="opacity")m.opacity=i.value().get<float>();else if(i.key()=="color")color={i.value()[0].get<float>(),i.value()[1].get<float>(),i.value()[2].get<float>()};}};
    patch(object->meshRenderer->material,object->meshRenderer->color);for(auto& slot:object->meshRenderer->materialSlots)patch(slot.material,slot.color);
   }
  }
  static Json snapshot(SceneManager& scenes,const RenderSettings& settings){
   Json value={{"scene",scenes.currentName()},{"activation",scenes.activationRevision()},{"objects",Json::array()},{"settings",{{"ao",settings.ambientOcclusion.enabled},{"ssr",settings.screenSpaceReflections.enabled},{"ssgi",settings.screenSpaceGI.enabled},{"ray_tracing",settings.rayTracing},{"shadow_distance",settings.directionalShadows.distance}}}};
   if(auto* scene=scenes.current()){if(scene->camera())value["camera"]=camera(*scene->camera());value["script_error"]=scene->scriptError();value["ray_status"]=scene->rayTracingDebugText();
-   for(const auto& o:scene->objects()){if(value["objects"].size()>=4096){value["objects_truncated"]=true;break;}const auto t=o->transform();Json item={{"id",o->id()},{"name",o->name},{"position",{t.position.x,t.position.y,t.position.z}},{"rigid_body",bool(o->body)},{"soft_body",bool(o->softBody)}};if(o->meshRenderer){const auto& m=*o->meshRenderer;item["material"]={{"roughness",m.material.roughness},{"metallic",m.material.metallic},{"color",{m.color.x,m.color.y,m.color.z}},{"slots",m.materialSlots.size()}};}value["objects"].push_back(item);}
-  }return value;
+   for(const auto& o:scene->objects()){if(value["objects"].size()>=4096){value["objects_truncated"]=true;break;}const auto t=o->transform();Json item={{"id",o->id()},{"name",o->name},{"position",{t.position.x,t.position.y,t.position.z}},{"rigid_body",bool(o->body)},{"soft_body",bool(o->softBody)}};if(o->meshRenderer){const auto& m=*o->meshRenderer;if(m.terrainEnabled&&m.terrain)item["terrain"]={{"surface_mask",m.terrain->surfaceMask},{"resolution",m.terrain->resolution},{"surface_revision",m.terrain->surfaces.revision()}};item["material"]={{"roughness",m.material.roughness},{"metallic",m.material.metallic},{"color",{m.color.x,m.color.y,m.color.z}},{"slots",m.materialSlots.size()}};}value["objects"].push_back(item);}
+  }value["terrain_textures"]=Json::array();for(const auto& s:TerrainSurfaceLibrary::instance().surfaces)value["terrain_textures"].push_back({{"id",s.id},{"pom",s.pom},{"height_meters",s.heightMeters},{"load_starts",s.loadStarts},{"decode_loads",s.decodeLoads},{"disk_loads",s.diskLoads},{"last_load_ms",s.pixels?s.pixels->loadMilliseconds:0.0}});value["anisotropic_filtering"]={{"requested",TextureFiltering::requested()},{"effective",TextureFiltering::effective()},{"maximum",TextureFiltering::maximum()},{"terrain_actual",TerrainSurfaceGpu::acquire()->appliedFiltering()}};value["terrain_gpu_uploads"]=TerrainSurfaceGpu::acquire()->uploads();return value;
  }
  void saveImage(const fs& path,int width,int height){const auto data=pixels(width,height);std::ofstream out(path,std::ios::binary);out<<"P6\n"<<width<<' '<<height<<"\n255\n";for(int y=height-1;y>=0;--y)out.write(reinterpret_cast<const char*>(data.data()+std::size_t(y)*width*3),width*3);if(!out)throw std::runtime_error("Cannot save probe image");}
 public:
@@ -127,6 +142,8 @@ public:
   probe::require(activation_==scenes.activationRevision(),"Scene was reloaded during capture");
   const auto& variant=profile_["variants"][variant_];
   if(appliedVariant_!=variant_){
+   if(!terrainReady(profile_.value("objects",Json::array()))||!terrainReady(variant.value("objects",Json::array())))return;
+   restoreTerrain(scene);
    settings_=baseSettings_;patchSettings(settings_,profile_.value("settings",Json::object()));patchSettings(settings_,variant.value("settings",Json::object()));
    for(const auto& saved:materials_)for(const auto& o:scene.objects())if(o->id()==saved.id&&o->meshRenderer){o->meshRenderer->material=saved.material;o->meshRenderer->color=saved.color;o->meshRenderer->materialSlots=saved.slots;}
    patchObjects(scene,profile_.value("objects",Json::array()));patchObjects(scene,variant.value("objects",Json::array()));appliedVariant_=variant_;
@@ -137,7 +154,7 @@ public:
   c->position={config["position"][0].get<float>(),config["position"][1].get<float>(),config["position"][2].get<float>()};c->yaw=config["yaw"].get<float>();c->pitch=config["pitch"].get<float>();c->fieldOfView=config["fov"].get<float>();c->reset();
  }
  void afterScene(SceneManager& scenes,int width,int height){
-  width_=width;height_=height;if(!active_||!prepared_)return;
+  width_=width;height_=height;if(!active_||!prepared_||appliedVariant_!=variant_)return;
   probe::require(scenes.current()&&scenes.current()->camera(),"Scene camera disappeared during probe");
   if(!runWidth_){runWidth_=width;runHeight_=height;}probe::require(width==runWidth_&&height==runHeight_,"Framebuffer resized during capture");
   probe::require(scenes.current()->scriptError().empty(),"Scene Lua error during capture");
@@ -152,7 +169,7 @@ public:
   }
  }
  void afterFrame(SceneManager& scenes,const DrawCalls& calls,double frame,double cpu,double update,double draw,double present,double gpu){
-  if(!active_||!prepared_)return;
+  if(!active_||!prepared_||appliedVariant_!=variant_)return;
   probe::require(scenes.current()&&scenes.current()->camera(),"Scene camera disappeared during probe");
   std::set<std::string> passes;for(const auto& event:calls.frame().events)passes.insert(event.pass);
   const auto expected=profile_["variants"][variant_].value("expected_passes",Json::object());
@@ -164,7 +181,7 @@ public:
   Json timing;const char* names[]={"frame","cpu_before_present","scene_update","render_submit","present","scene_gpu"};for(int column=0;column<6;++column){std::vector<double> values;for(const auto& s:samples_){const double v=column==0?s.frame:column==1?s.cpu:column==2?s.update:column==3?s.draw:column==4?s.present:s.gpu;if(v>=0&&std::isfinite(v))values.push_back(v);}timing[names[column]]=stats(values);}
   std::ofstream csv(run_/(std::to_string(variant_)+".csv"));csv<<"frame_ms,cpu_before_present_ms,scene_update_ms,render_submit_ms,present_ms,scene_gpu_ms,x,y,z,yaw,pitch\n";for(const auto& s:samples_)csv<<s.frame<<','<<s.cpu<<','<<s.update<<','<<s.draw<<','<<s.present<<','<<s.gpu<<','<<s.position.x<<','<<s.position.y<<','<<s.position.z<<','<<s.yaw<<','<<s.pitch<<'\n';
   csv.flush();if(!csv)throw std::runtime_error("Cannot save probe frame times");csv.close();
-  results_.push_back({{"name",profile_["variants"][variant_]["name"]},{"settings",profile_["variants"][variant_].value("settings",Json::object())},{"observed_passes",passes},{"width",width_},{"height",height_},{"warmup_frames",warmFrames_},{"stable_frames",stableFrames_},{"samples",samples_.size()},{"camera_end",camera(*scenes.current()->camera())},{"timings",timing},{"image",std::to_string(variant_)+".ppm"},{"csv",std::to_string(variant_)+".csv"}});
+  results_.push_back({{"name",profile_["variants"][variant_]["name"]},{"settings",profile_["variants"][variant_].value("settings",Json::object())},{"observed_passes",passes},{"width",width_},{"height",height_},{"warmup_frames",warmFrames_},{"stable_frames",stableFrames_},{"samples",samples_.size()},{"camera_end",camera(*scenes.current()->camera())},{"timings",timing},{"anisotropic_filtering",{{"requested",TextureFiltering::requested()},{"effective",TextureFiltering::effective()},{"terrain_actual",TerrainSurfaceGpu::acquire()->appliedFiltering()}}},{"terrain_gpu_uploads",TerrainSurfaceGpu::acquire()->uploads()},{"image",std::to_string(variant_)+".ppm"},{"csv",std::to_string(variant_)+".csv"}});
   if(++variant_>=profile_["variants"].size())finish(scenes);else resetPhase();
  }
  void fail(SceneManager& scenes,const std::string& message)noexcept{try{finish(scenes,message);}catch(...){active_=false;}}

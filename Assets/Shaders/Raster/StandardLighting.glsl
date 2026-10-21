@@ -236,6 +236,7 @@ out VS_OUT
     vec2 uv;
     vec2 uv1,uv2;vec4 vertexColor,worldTangent;
     vec3 worldPosition;
+    vec3 terrainSurfaceUV;
     vec3 worldNormal;
     vec3 tint;
     flat vec2 surface;
@@ -264,6 +265,7 @@ void main()
     v.uv = terrainGpu?TerrainUV(posedPosition):pbrUV0;v.uv1=terrainGpu?v.uv:pbrUV1;v.uv2=terrainGpu?v.uv:pbrUV2;v.vertexColor=terrainGpu?TerrainColor():pbrColor;
     v.worldTangent=vec4(mat3(objectModel)*mat3(skin)*pbrTangent.xyz,pbrTangent.w*(determinant(mat3(objectModel))<0.0?-1.0:1.0));
     v.worldPosition = worldPosition.xyz;
+    v.terrainSurfaceUV=terrainGpu?vec3((terrainCoordinate+.5)/(patchRect.w+1.0),float(patchLayer*4)):vec3(0);
     // The explicit uniform-scale contract avoids the per-vertex inverse for rigid instances.
     v.worldNormal = uniformScaleInstances ? mat3(objectModel) * posedNormal : transpose(inverse(mat3(objectModel))) * posedNormal;
     v.tint = instanceColors ? instanceColor.rgb : vec3(1.0);
@@ -339,6 +341,7 @@ in VS_OUT
     vec2 uv;
     vec2 uv1,uv2;vec4 vertexColor,worldTangent;
     vec3 worldPosition;
+    vec3 terrainSurfaceUV;
     vec3 worldNormal;
     vec3 tint;
     flat vec2 surface;
@@ -347,6 +350,12 @@ in VS_OUT
 uniform sampler2D baseTexture;
 uniform bool hasBaseTexture;
 uniform sampler2D normalTexture,metallicTexture,roughnessTexture,aoTexture,emissiveTexture;
+uniform bool terrainSurfaceEnabled;
+uniform sampler2DArray terrainSurfaceColor,terrainSurfaceNormalRoughness,terrainSurfaceAoHeight,terrainSurfaceWeights;
+uniform vec4 terrainSurfaceInfo[16];
+struct TerrainSurfaceResult{vec3 color,normal;float roughness,ao,coverage;};
+
+
 uniform bool hasNormalTexture,hasMetallicTexture,hasRoughnessTexture,hasAoTexture,hasEmissiveTexture;
 
 uniform sampler2D clearcoatTexture,clearcoatRoughnessTexture,clearcoatNormalTexture,sheenColorTexture,sheenRoughnessTexture,specularTexture,specularColorTexture,anisotropyTexture,iridescenceTexture,iridescenceThicknessTexture,transmissionTexture,thicknessTexture,diffuseTransmissionTexture,diffuseTransmissionColorTexture,retroreflectionTexture;
@@ -1017,6 +1026,69 @@ void StoreReflectionGeometry(vec3 n){
     reflectionGeometry=vec4(ReflectionNormal(SafeNormalize(mat3(reflectionViewMatrix)*n)),r,max(-(reflectionViewMatrix*vec4(i.worldPosition,1)).z,0.0));
 }
 #endif
+float TerrainPatternHash(vec2 p){
+    vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);
+}
+struct TerrainPatternData {vec3 weights;vec4 a,b,c;};
+vec4 TerrainPatternTransform(vec2 cell){
+    float seed=TerrainPatternHash(cell+vec2(37,19));
+    float angle=floor(seed*4.0)*1.57079632679,scale=mix(.85,1.15,TerrainPatternHash(cell+vec2(71,113)));
+    return vec4(TerrainPatternHash(cell+vec2(17,53)),TerrainPatternHash(cell+vec2(97,29)),cos(angle)*scale,sin(angle)*scale);
+}
+TerrainPatternData TerrainPattern(vec2 uv){
+    vec2 grid=mat2(1,0,-.57735026919,1.15470053838)*uv*.65,cell=floor(grid),f=fract(grid);vec2 a,b,c;vec3 weights;
+    if(f.x+f.y<1.0){a=cell;b=cell+vec2(1,0);c=cell+vec2(0,1);weights=vec3(1.0-f.x-f.y,f.x,f.y);}
+    else{a=cell+vec2(1);b=cell+vec2(0,1);c=cell+vec2(1,0);weights=vec3(f.x+f.y-1.0,1.0-f.x,1.0-f.y);}
+    weights=pow(max(weights,vec3(0)),vec3(8));weights/=max(dot(weights,vec3(1)),1e-8);
+    TerrainPatternData result;result.weights=weights;result.a=TerrainPatternTransform(a);result.b=TerrainPatternTransform(b);result.c=TerrainPatternTransform(c);return result;
+}
+vec4 TerrainSamplePatch(sampler2DArray image,vec2 uv,float layer,vec2 dx,vec2 dy,vec4 patch,bool normalMap){
+    mat2 rotation=mat2(patch.z,patch.w,-patch.w,patch.z);
+    vec4 value=textureGrad(image,vec3(rotation*uv+patch.xy,layer),rotation*dx,rotation*dy);
+    if(normalMap){vec2 normal=(value.xy*2.0-1.0);normal=transpose(rotation)*normal/max(length(patch.zw),1e-6);value.xy=normal*.5+.5;}
+    return value;
+}
+vec4 TerrainSample(sampler2DArray image,vec2 uv,float layer,vec2 dx,vec2 dy,TerrainPatternData pattern,bool normalMap){
+    vec4 result=vec4(0);float total=0.0;
+    if(pattern.weights.x>.001){result+=TerrainSamplePatch(image,uv,layer,dx,dy,pattern.a,normalMap)*pattern.weights.x;total+=pattern.weights.x;}
+    if(pattern.weights.y>.001){result+=TerrainSamplePatch(image,uv,layer,dx,dy,pattern.b,normalMap)*pattern.weights.y;total+=pattern.weights.y;}
+    if(pattern.weights.z>.001){result+=TerrainSamplePatch(image,uv,layer,dx,dy,pattern.c,normalMap)*pattern.weights.z;total+=pattern.weights.z;}
+    return result/max(total,1e-6);
+}
+TerrainSurfaceResult TerrainSurface(vec3 geometric){
+    TerrainSurfaceResult result;result.color=vec3(0);result.normal=vec3(0);result.roughness=0.0;result.ao=0.0;result.coverage=0.0;
+    if(!terrainSurfaceEnabled)return result;
+    vec3 T=normalize(abs(geometric.x)<.95?vec3(1,0,0)-geometric*geometric.x:vec3(0,0,-1)-geometric*(-geometric.z));vec3 B=normalize(cross(geometric,T));
+    vec3 V=normalize(cameraPosition-i.worldPosition);vec3 view=vec3(dot(V,T),dot(V,B),dot(V,geometric));
+    vec2 worldDx=dFdx(i.worldPosition.xz)*vec2(1,-1),worldDy=dFdy(i.worldPosition.xz)*vec2(1,-1);
+    vec4 colorsHeight[16],normalsRoughness[16];vec2 weightsAo[16];int count=0;float coverage=0.0,maxScore=-1.0;
+    for(int plane=0;plane<4;++plane){vec4 weights=texture(terrainSurfaceWeights,vec3(i.terrainSurfaceUV.xy,i.terrainSurfaceUV.z+float(plane)));
+        for(int channel=0;channel<4;++channel){int id=plane*4+channel;float weight=weights[channel];vec4 meta=terrainSurfaceInfo[id];if(weight<.001||meta.x<0.0)continue;
+            vec2 uv=i.worldPosition.xz*vec2(1,-1)/meta.y;vec2 dx=worldDx/meta.y,dy=worldDy/meta.y;TerrainPatternData pattern=TerrainPattern(uv);
+            float fade=1.0-smoothstep(30.0,80.0,length(cameraPosition-i.worldPosition));
+            if(meta.w>.5&&fade>0.0&&view.z>.05){
+                int steps=int(mix(24.0,8.0,clamp(view.z,0.0,1.0)));float stepDepth=1.0/float(steps);vec2 delta=view.xy/max(view.z,.15)*(meta.z/meta.y)*fade*stepDepth;
+                float depth=0.0;vec2 previous=uv;float before=0.0;float sampled=1.0-TerrainSample(terrainSurfaceAoHeight,uv,meta.x,dx,dy,pattern,false).g;
+                for(int step=0;step<24;++step){if(step>=steps||depth>=sampled)break;previous=uv;before=sampled-depth;uv-=delta;depth+=stepDepth;sampled=1.0-TerrainSample(terrainSurfaceAoHeight,uv,meta.x,dx,dy,pattern,false).g;}
+                float after=sampled-depth;float alpha=clamp(before/max(before-after,1e-6),0.0,1.0);uv=mix(previous,uv,alpha);
+            }
+            vec3 c=TerrainSample(terrainSurfaceColor,uv,meta.x,dx,dy,pattern,false).rgb;c=mix(c/12.92,pow((c+.055)/1.055,vec3(2.4)),step(vec3(.04045),c));
+            vec4 nr=TerrainSample(terrainSurfaceNormalRoughness,uv,meta.x,dx,dy,pattern,true);vec3 n=nr.xyz*2.0-1.0;
+            vec2 ah=TerrainSample(terrainSurfaceAoHeight,uv,meta.x,dx,dy,pattern,false).rg;
+            colorsHeight[count]=vec4(c,ah.g);normalsRoughness[count]=vec4(T*n.x+B*n.y+geometric*n.z,nr.w);weightsAo[count]=vec2(weight,ah.r);++count;
+            coverage+=weight;maxScore=max(maxScore,weight+ah.g*.35);
+        }
+    }
+    float baseWeight=max(1.0-coverage,0.0),baseScore=baseWeight+.175;
+    if(baseWeight>0.0)maxScore=max(maxScore,baseScore);
+    float threshold=maxScore-.25,total=baseWeight*max(baseScore-threshold,0.0),surfaceTotal=0.0;
+    for(int layer=0;layer<16;++layer){if(layer>=count)break;
+        float weight=weightsAo[layer].x*max(weightsAo[layer].x+colorsHeight[layer].a*.35-threshold,0.0);
+        result.color+=colorsHeight[layer].rgb*weight;result.normal+=normalsRoughness[layer].xyz*weight;result.roughness+=normalsRoughness[layer].w*weight;result.ao+=weightsAo[layer].y*weight;surfaceTotal+=weight;
+    }
+    total+=surfaceTotal;
+    if(surfaceTotal>0.0){result.color/=surfaceTotal;result.normal=SafeNormalize(result.normal);result.roughness/=surfaceTotal;result.ao/=surfaceTotal;result.coverage=surfaceTotal/max(total,1e-6);}return result;
+}
 void main()
 {
 #if defined(PASS_RAYINPUTS)
@@ -1046,6 +1118,7 @@ void main()
     outputColor=vec4(previousClip.xy/max(previousClip.w,1e-6)*.5+.5,-(aaPreviousView*vec4(rayPreviousPosition.xyz,1)).z,valid?1.0:0.0);return;
 #endif
     vec3 albedo=SrgbToLinear(clamp(materialColor*i.tint,0.0,1.0))*SrgbToLinear(baseSample.rgb)*i.vertexColor.rgb;
+    TerrainSurfaceResult terrainSurface=TerrainSurface(geometric);if(terrainSurface.coverage>0.0)albedo=mix(albedo,terrainSurface.color*SrgbToLinear(clamp(materialColor*i.tint,0.0,1.0))*i.vertexColor.rgb,terrainSurface.coverage);
     if(hasCaustics&&!unlit&&transmission<=.001){float metal=clamp(metallic*(hasMetallicTexture?texture(metallicTexture,MapUV(2))[clamp(metallicChannel,0,3)]:1.0),0.0,1.0);causticResponse=albedo*(1.0-metal)/3.141592654;}
     vec3 emission=SrgbToLinear(clamp(emissiveColor,0.0,1.0))*max(emissiveStrength,0.0);if(hasEmissiveTexture)emission*=SrgbToLinear(texture(emissiveTexture,MapUV(5)).rgb);
 #if !defined(PASS_RAYINPUTS)
@@ -1057,11 +1130,12 @@ void main()
 #endif
 #endif
     vec3 N=hasNormalTexture?MapNormal(geometric,normalTexture,1,normalScale):geometric;
+    if(terrainSurface.coverage>0.0)N=normalize(mix(N,terrainSurface.normal,terrainSurface.coverage));
 #if defined(PASS_REFLECTIONINPUTS)
-    StoreReflectionGeometry(N);
+    StoreReflectionGeometry(N);reflectionGeometry.z=clamp(mix(reflectionGeometry.z,terrainSurface.roughness,terrainSurface.coverage),.04,1.0);
 #endif
 #if defined(PASS_RAYINPUTS)
-    rayNormal=vec4(N,clamp(roughness*(hasRoughnessTexture?texture(roughnessTexture,MapUV(3))[clamp(roughnessChannel,0,3)]:1.0),0.04,1.0));
+    rayNormal=vec4(N,clamp(mix(roughness*(hasRoughnessTexture?texture(roughnessTexture,MapUV(3))[clamp(roughnessChannel,0,3)]:1.0),terrainSurface.roughness,terrainSurface.coverage),0.04,1.0));
 #endif
 #if defined(PASS_RAYINPUTS)
     if(lightingModel==0){float exponent=dynamicBatch?i.surface.y:shininess;rayNormal.w=clamp(pow(2.0/(max(exponent,1.0)+2.0),.25),.04,1.0);}
@@ -1082,6 +1156,7 @@ void main()
         vec3 diffuseWeight=albedo*.96*(1.0-metal)*(1.0-clamp(diffuseTransmission,0.0,1.0))/3.141592654;
         vec3 skyDiffuse=hasEnvironmentMap?texture(environmentIrradiance,N).rgb:EnvironmentColor(N.y);
         float sourceAo=hasAoTexture?mix(1.0,texture(aoTexture,MapUV(4)).r,clamp(aoStrength,0.0,1.0)):1.0;
+        sourceAo*=mix(1.0,terrainSurface.ao,terrainSurface.coverage);
         source+=diffuseWeight*3.141592654*skyDiffuse*max(ambientStrength,0.0)*max(environmentStrength,0.0)*sourceAo;
         source+=diffuseWeight*max(dot(N,L),0.0)*(1.0-shadow)*max(lightColor,vec3(0));
         for(int index=0;index<min(punctualCount,16);++index){vec3 localL,radiance;GetPunctualLight(index,localL,radiance);source+=diffuseWeight*max(dot(N,localL),0.0)*radiance;}
@@ -1090,6 +1165,7 @@ void main()
     outputColor=vec4(clamp(source,vec3(0),vec3(64)),1);return;
 #endif
     float ao=hasAoTexture?mix(1.0,texture(aoTexture,MapUV(4)).r,clamp(aoStrength,0.0,1.0)):1.0;
+    ao*=mix(1.0,terrainSurface.ao,terrainSurface.coverage);
     if(hasSceneAo&&alphaMode!=2&&transmission<=0.0)ao*=texture(sceneAoImage,gl_FragCoord.xy/sceneAoViewport).r;
 #if defined(CLASSIC_LIGHTING)
     {
@@ -1111,7 +1187,7 @@ void main()
 #if !defined(CLASSIC_LIGHTING)
 #if defined(BASIC_PBR)
     float metal=clamp(metallic*(hasMetallicTexture?texture(metallicTexture,MapUV(2))[clamp(metallicChannel,0,3)]:1.0),0.0,1.0);
-    float r=clamp(roughness*(hasRoughnessTexture?texture(roughnessTexture,MapUV(3))[clamp(roughnessChannel,0,3)]:1.0),0.04,1.0);
+    float r=clamp(mix(roughness*(hasRoughnessTexture?texture(roughnessTexture,MapUV(3))[clamp(roughnessChannel,0,3)]:1.0),terrainSurface.roughness,terrainSurface.coverage),0.04,1.0);
     vec3 f0=mix(vec3(0.04),albedo,metal);
     vec3 color=EnvironmentLight(N,V,albedo,f0,metal,r)*ao;
     Surface s;s.base=albedo;s.N=N;s.C=N;s.T=vec3(1,0,0);s.B=vec3(0,1,0);s.f0=f0;s.sheen=vec3(0);s.diffuseColor=vec3(1);
@@ -1124,7 +1200,7 @@ void main()
 #else
     Surface s;s.base=albedo;s.N=N;s.C=hasMap[8]?MapNormal(geometric,clearcoatNormalTexture,8,clearcoatNormalScale):geometric;
     s.metal=clamp(metallic*(hasMetallicTexture?texture(metallicTexture,MapUV(2))[clamp(metallicChannel,0,3)]:1.0),0.0,1.0);
-    s.r=clamp(roughness*(hasRoughnessTexture?texture(roughnessTexture,MapUV(3))[clamp(roughnessChannel,0,3)]:1.0),0.04,1.0);
+    s.r=clamp(mix(roughness*(hasRoughnessTexture?texture(roughnessTexture,MapUV(3))[clamp(roughnessChannel,0,3)]:1.0),terrainSurface.roughness,terrainSurface.coverage),0.04,1.0);
     float specFactor=specularFactor*(hasMap[11]?texture(specularTexture,MapUV(11)).a:1.0);vec3 specColor=specularColor*(hasMap[12]?SrgbToLinear(texture(specularColorTexture,MapUV(12)).rgb):vec3(1));float dielectricF0=sq((max(ior,1.0)-1.0)/(max(ior,1.0)+1.0));s.f0=mix(min(vec3(dielectricF0)*specColor,vec3(1))*specFactor,albedo,s.metal);s.specWeight=mix(specFactor,1.0,s.metal);
     s.coat=clamp(clearcoat*(hasMap[6]?texture(clearcoatTexture,MapUV(6)).r:1.0),0.0,1.0);s.coatR=clamp(clearcoatRoughness*(hasMap[7]?texture(clearcoatRoughnessTexture,MapUV(7)).g:1.0),0.04,1.0);
     s.sheen=sheenColor*(hasMap[9]?SrgbToLinear(texture(sheenColorTexture,MapUV(9)).rgb):vec3(1));s.sheenR=clamp(sheenRoughness*(hasMap[10]?texture(sheenRoughnessTexture,MapUV(10)).a:1.0),0.04,1.0);

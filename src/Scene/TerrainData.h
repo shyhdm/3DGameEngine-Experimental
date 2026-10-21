@@ -8,21 +8,23 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <array>
 
 namespace engine {
-enum class TerrainTool { Raise,Lower,Smooth,Flatten,Paint };
+enum class TerrainTool { Raise,Lower,Smooth,Flatten,Paint,Texture };
 struct TerrainBrush {
     TerrainTool tool=TerrainTool::Raise;
     float radius=5,strength=2,hardness=.25f,targetHeight=0;
+    int texture=0;
     glm::vec3 color{.25f,.5f,.12f};
 };
 // Heights are relative to the top of the original ground slab, in object space.
 // Published instances are immutable: history and renderer can safely share them.
 struct TerrainData {
     bool generated=false;
-    std::uint64_t generatedHeights=0,generatedColors=0;
-    void markGenerated(){generated=true;generatedHeights=heights.revision();generatedColors=colors.revision();}
-    bool isGenerated()const{return generated&&generatedHeights==heights.revision()&&generatedColors==colors.revision();}
+    std::uint64_t generatedHeights=0,generatedColors=0,generatedSurfaces=0;
+    void markGenerated(){generated=true;generatedHeights=heights.revision();generatedColors=colors.revision();generatedSurfaces=surfaces.revision();}
+    bool isGenerated()const{return generated&&generatedHeights==heights.revision()&&generatedColors==colors.revision()&&generatedSurfaces==surfaces.revision();}
     int resolution=129;
     float skirtDepth=0,lodRangeScale=0;
     float lodMorphStart=.7f;
@@ -30,16 +32,29 @@ struct TerrainData {
     glm::vec4 visibleBounds{-.5f,-.5f,.5f,.5f};
     TerrainSamples<float> heights;
     TerrainSamples<glm::vec3> colors;
+    using SurfaceWeights=std::array<float,16>;
+    TerrainSamples<SurfaceWeights> surfaces;
+    std::uint16_t surfaceMask=0;
+    SurfaceWeights sampleSurfaces(float x,float z)const {
+        const auto f=glm::clamp(glm::vec2(x,z)+.5f,glm::vec2(0),glm::vec2(1))*float(resolution-1);
+        const int ix=std::min(int(f.x),resolution-2),iz=std::min(int(f.y),resolution-2);SurfaceWeights result{};
+        for(int c=0;c<16;++c)result[c]=glm::mix(glm::mix(surfaces[index(ix,iz)][c],surfaces[index(ix+1,iz)][c],f.x-ix),glm::mix(surfaces[index(ix,iz+1)][c],surfaces[index(ix+1,iz+1)][c],f.x-ix),f.y-iz);
+        return result;
+    }
     explicit TerrainData(int size=129):resolution(size) {
         if(size<17||size>1025)throw std::invalid_argument("Terrain resolution must be between 17 and 1025.");
-        heights.resize(std::size_t(size)*size);colors.resize(heights.size(),glm::vec3(1));
+        heights.resize(std::size_t(size)*size);colors.resize(heights.size(),glm::vec3(1));surfaces.resize(heights.size());
     }
     std::size_t index(int x,int z)const{return std::size_t(z)*resolution+x;}
     glm::ivec4 changedBounds(const TerrainData& previous,bool heightOnly=false)const {
         const int n=resolution;if(n!=previous.resolution)return {0,0,n-1,n-1};
         glm::ivec4 bounds(n,n,-1,-1);
         const auto changed=[&](std::size_t i){const int x=int(i%n),z=int(i/n);bounds.x=std::min(bounds.x,x);bounds.y=std::min(bounds.y,z);bounds.z=std::max(bounds.z,x);bounds.w=std::max(bounds.w,z);};
-        heights.forEachDifference(previous.heights,changed);if(!heightOnly)colors.forEachDifference(previous.colors,changed);return bounds;
+        heights.forEachDifference(previous.heights,changed);if(!heightOnly){colors.forEachDifference(previous.colors,changed);surfaces.forEachDifference(previous.surfaces,changed);}return bounds;
+    }
+    glm::ivec4 changedSurfaceBounds(const TerrainData& previous)const {
+        const int n=resolution;if(n!=previous.resolution)return {0,0,n-1,n-1};glm::ivec4 bounds(n,n,-1,-1);
+        surfaces.forEachDifference(previous.surfaces,[&](std::size_t i){const int x=int(i%n),z=int(i/n);bounds.x=std::min(bounds.x,x);bounds.y=std::min(bounds.y,z);bounds.z=std::max(bounds.z,x);bounds.w=std::max(bounds.w,z);});return bounds;
     }
     glm::ivec4 changedColorBounds(const TerrainData& previous)const {
         const int n=resolution;if(n!=previous.resolution)return {0,0,n-1,n-1};
@@ -67,10 +82,11 @@ struct TerrainData {
         return u+v<=1?a+(b-a)*u+(c-a)*v:d+(c-d)*(1-u)+(b-d)*(1-v);
     }
     TerrainData resampled(int size)const {
-        TerrainData result(size);result.skirtDepth=skirtDepth;result.lodRangeScale=lodRangeScale;
+        TerrainData result(size);result.surfaceMask=surfaceMask;result.skirtDepth=skirtDepth;result.lodRangeScale=lodRangeScale;
         for(int z=0;z<size;++z)for(int x=0;x<size;++x) {
             const float u=float(x)/(size-1),v=float(z)/(size-1);
             result.heights[result.index(x,z)]=sample(u-.5f,v-.5f);
+            if(surfaceMask)result.surfaces[result.index(x,z)]=sampleSurfaces(u-.5f,v-.5f);
             const float fx=u*(resolution-1),fz=v*(resolution-1);const int ix=std::min(int(fx),resolution-2),iz=std::min(int(fz),resolution-2);
             result.colors[result.index(x,z)]=glm::mix(glm::mix(colors[index(ix,iz)],colors[index(ix+1,iz)],fx-ix),glm::mix(colors[index(ix,iz+1)],colors[index(ix+1,iz+1)],fx-ix),fz-iz);
         }
@@ -81,11 +97,11 @@ struct TerrainData {
         const auto ratio=after/before;
         const double cells=std::ceil(double(resolution-1)*std::max(ratio.x,ratio.y)*.5)*2;
         if(cells>1024)throw std::invalid_argument("单块地形尺寸超出采样容量，请使用分块地形扩展范围。");
-        TerrainData result(std::max(17,int(cells)+1));result.skirtDepth=skirtDepth;result.lodRangeScale=lodRangeScale;result.lodMorphStart=lodMorphStart;
+        TerrainData result(std::max(17,int(cells)+1));result.surfaceMask=surfaceMask;result.skirtDepth=skirtDepth;result.lodRangeScale=lodRangeScale;result.lodMorphStart=lodMorphStart;
         for(int z=0;z<result.resolution;++z)for(int x=0;x<result.resolution;++x) {
             const auto p=glm::vec2(float(x),float(z))/float(result.resolution-1)-.5f;
             const auto source=p*ratio;const auto clamped=glm::clamp(source,glm::vec2(-.5f),glm::vec2(.5f));
-            const auto i=result.index(x,z);result.heights[i]=sample(clamped.x,clamped.y);
+            const auto i=result.index(x,z);result.heights[i]=sample(clamped.x,clamped.y);if(surfaceMask)result.surfaces[i]=sampleSurfaces(clamped.x,clamped.y);
             const auto f=(clamped+.5f)*float(resolution-1);const int ix=std::min(int(f.x),resolution-2),iz=std::min(int(f.y),resolution-2);
             result.colors[i]=glm::mix(glm::mix(colors[index(ix,iz)],colors[index(ix+1,iz)],f.x-ix),glm::mix(colors[index(ix,iz+1)],colors[index(ix+1,iz+1)],f.x-ix),f.y-iz);
             if(f.x==std::floor(f.x)&&f.y==std::floor(f.y)){const auto original=index(int(f.x),int(f.y));result.heights[i]=heights[original];result.colors[i]=colors[original];}
@@ -107,6 +123,14 @@ struct TerrainData {
             const float t=std::clamp((distance-hardness)/(1-hardness),0.f,1.f),weight=1-t*t*(3-2*t);
             const auto i=index(x,z);const float old=std::as_const(heights)[i];
             const float blend=1-std::exp(-brush.strength*weight*dt);
+            if(brush.tool==TerrainTool::Texture){
+                if(brush.texture<0||brush.texture>=16)continue;
+                auto weights=std::as_const(surfaces)[i];const auto previous=weights;
+                for(auto& value:weights)value*=1-blend;
+                if(!invert)weights[brush.texture]+=blend;
+                if(weights!=previous){surfaces[i]=weights;surfaceMask|=std::uint16_t(1u<<brush.texture);changed=true;}
+                continue;
+            }
             if(brush.tool==TerrainTool::Paint) {
                 const auto oldColor=std::as_const(colors)[i];const auto color=glm::mix(oldColor,invert?glm::vec3(1):glm::clamp(brush.color,glm::vec3(0),glm::vec3(1)),blend);
                 if(color!=oldColor){colors[i]=color;changed=true;}continue;

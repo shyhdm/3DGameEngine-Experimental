@@ -35,13 +35,15 @@ class SceneRenderer final {
 public:
     SceneRenderer(Scene& scene,const std::filesystem::path& shaderPath,std::shared_ptr<SceneRenderResources> resources={})
         :scene_(scene),resources_(std::move(resources)),shaderOwner_(acquireLighting(resources_,shaderPath)),shader_(*shaderOwner_),cube_(Mesh::cube()),plane_(ground()),environmentOwner_(acquireEnvironment(resources_,shaderPath)),environment_(*environmentOwner_),skyboxOwner_(acquireSkybox(resources_,shaderPath)),skybox_(*skyboxOwner_),material_(shader_),shadowMaterial_(shader_),outline_(shaderPath),subsurface_(ShaderAssets::rootFromLighting(shaderPath)/"PostProcess"/"Subsurface.glsl"),screenSpaceReflections_(ShaderAssets::rootFromLighting(shaderPath)/"PostProcess"/"ScreenSpaceReflections.glsl"),screenSpaceGI_(ShaderAssets::rootFromLighting(shaderPath)/"PostProcess"/"ScreenSpaceGI.glsl"),ambientOcclusion_(ShaderAssets::rootFromLighting(shaderPath)/"PostProcess"/"AmbientOcclusion.glsl"),fog_(ShaderAssets::rootFromLighting(shaderPath)/"Environment"/"VolumetricFog.comp"),bloom_(ShaderAssets::rootFromLighting(shaderPath)/"PostProcess"/"Bloom.glsl"),antiAliasing_(ShaderAssets::rootFromLighting(shaderPath)/"PostProcess"/"AntiAliasing.glsl") {
+        if(resources_&&!resources_->terrainSurfaces)resources_->terrainSurfaces=TerrainSurfaceGpu::acquire();
+        TerrainSurfaceLibrary::instance().initialize(ShaderAssets::rootFromLighting(shaderPath).parent_path());
         rayShaderPath_=ShaderAssets::rootFromLighting(shaderPath);
         environment_.configure(material_);
         material_.set("hasShadowMap",true);material_.set("shadowMap",1);
         material_.set("shadowBias",.0002f);material_.set("shadowStrength",.85f);
         material_.set("shadowFilterRadius",2);
     }
-    void setRenderResources(const std::shared_ptr<SceneRenderResources>& resources) {if(!resources_)resources_=resources;}
+    void setRenderResources(const std::shared_ptr<SceneRenderResources>& resources) {if(!resources_)resources_=resources;if(resources_&&!resources_->terrainSurfaces)resources_->terrainSurfaces=TerrainSurfaceGpu::acquire();}
     std::string volumetricFogStatus()const{return fog_.status();}
     std::uint64_t triangleCount()const{return renderedTriangles_;}
     nlohmann::json softDiagnostics()const{return instanceBatches_.softDiagnostics();}
@@ -210,6 +212,7 @@ public:
         return "光追尚未产生画面";
     }
     void render(PhysicsWorld& physics,int width,int height,const Object* preview=nullptr) {
+        TextureFiltering::setLevel(scene_.renderSettings().anisotropicFiltering);
         renderedTriangles_=0;
         if (width<=0 || height<=0) return;
         renderWidth_=width;renderHeight_=height;staticBatches_.beginFrame();

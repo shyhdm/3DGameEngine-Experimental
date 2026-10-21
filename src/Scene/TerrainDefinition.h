@@ -20,6 +20,7 @@ struct TerrainDefinition {
         if(generator&&size<=generator->resolution(tileSize)&&((size-1)&(size-2))==0)return generator->generate(x,z,tileSize,size);
         auto data=std::make_shared<TerrainData>(size);data->lodRangeScale=lodScale;
         for(int j=0;j<size;++j)for(int i=0;i<size;++i){const auto [height,color]=sample((double(x)+double(i)/(size-1))*tileSize,(double(z)+double(j)/(size-1))*tileSize);const auto index=data->index(i,j);if(height!=0)data->heights[index]=height;if(color!=glm::vec3(1))data->colors[index]=color;}
+        if(seed&&seed->surfaceMask){data->surfaceMask=seed->surfaceMask;for(int j=0;j<size;++j)for(int i=0;i<size;++i){const auto point=glm::clamp((glm::vec2((float(x)+float(i)/(size-1))*tileSize,(float(z)+float(j)/(size-1))*tileSize)-center*tileSize)/seedDimensions,glm::vec2(-.5f),glm::vec2(.5f));data->surfaces[data->index(i,j)]=seed->sampleSurfaces(point.x,point.y);}}
         data->markGenerated();return data;
     }
     int cells()const {int count=32;while(count<resolution-1)count*=2;return count;}

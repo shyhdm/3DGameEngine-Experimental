@@ -96,6 +96,7 @@ struct RenderSettings {
         return lightingModel==LightingModel::BlinnPhong?blinnPhong:cookTorranceGGX;
     }
     AntiAliasingSettings antiAliasing{};
+    int anisotropicFiltering=8;
     DirectionalShadowSettings directionalShadows{};
     AmbientOcclusionSettings ambientOcclusion{};
     ScreenSpaceGISettings screenSpaceGI{};

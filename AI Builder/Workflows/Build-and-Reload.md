@@ -23,7 +23,7 @@ cmake --build out/build/windows-release --target 3DGameEngineDemo -j 2
 | --- | --- | --- |
 | `src/EditorCode/**`、`src/Imgui/RenderConfig.h` | `EngineEditorCode`，帧边界替换 | 保留窗口与现有场景；共享数据接口不能随意改布局 |
 | 其他引擎源码、普通 CMake 配置 | `3DGameEngineDemo`，重新加载 EngineRuntime | 保留外层窗口；场景可重新初始化，不能保证相机/对象/物理状态保留 |
-| `src/Core/EngineHost.cpp`、`EngineHostBridge.h`、`EditorCodeApi.h`、`EditorCodeModule.h`、`ErrorText.h` | `EngineHostUpdate` 暂存宿主 | 不主动关闭窗口；用户正常退出后安装，下次手动启动生效 |
+| `src/Core/EngineHost.cpp`、`EngineHostBridge.h`、`EditorCodeApi.h`、`EditorCodeModule.h`、`ErrorText.h`、`ExitConfirmation.h` | `EngineHostUpdate` 暂存宿主 | 不主动关闭窗口；用户正常退出后安装，下次手动启动生效 |
 | GLSL/贴图/材质等资源 | 资源各自的文件监听与重编/重载 | 按资源实现处理；并非所有 GPU 缓存都能仅靠保存即时刷新 |
 | 场景 Lua | 场景重初始化 | 不等同于保留场景的 UI 替换 |
 | 本导航/索引/测试文件 | 不属于当前宿主源码扫描目录 | 测试须手动构建运行；仅文档变化无需更新引擎 |

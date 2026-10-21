@@ -41,6 +41,7 @@
     "AI Builder/Tests/StbnGpuTest.cpp",
     "AI Builder/Tests/TerrainMaterialTest.cpp",
     "AI Builder/Tests/TerrainTests.cpp",
+    "AI Builder/Tests/TerrainTextureTests.cpp",
     "AI Builder/Tests/TestAIBuilder.py",
     "AI Builder/Tests/TestAIIndex.py",
     "AI Builder/Tests/TestDenoiseHistoryPacking.py",
@@ -53,7 +54,12 @@
     "AI Builder/Tests/TestSceneSwitchPhysics.py",
     "AI Builder/Tests/TestShadowHistory.py",
     "AI Builder/Tests/TestStbnSampling.py",
-    "AI Builder/Tests/TestWorldProbeGI.py"
+    "AI Builder/Tests/TestTerrainPattern.py",
+    "AI Builder/Tests/TestTerrainSurfaceShaders.py",
+    "AI Builder/Tests/TestTerrainTextures.py",
+    "AI Builder/Tests/TestTextureFiltering.py",
+    "AI Builder/Tests/TestWorldProbeGI.py",
+    "AI Builder/Tests/TextureFilteringTests.cpp"
   ],
   "sources": [
     {

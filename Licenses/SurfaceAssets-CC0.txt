@@ -1,0 +1,6 @@
+Downloaded terrain surface texture assets: CC0-1.0.
+Poly Haven: https://polyhaven.com/license
+ambientCG: https://docs.ambientcg.com/license/
+CC0: https://creativecommons.org/publicdomain/zero/1.0/
+Asset-level sources, authors, file hashes and map semantics: manifest.json inside each Assets/Textures/terrain/*.tex bundle
+Powered by Poly Haven. These are downloaded, locally hosted assets.

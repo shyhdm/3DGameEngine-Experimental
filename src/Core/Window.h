@@ -9,6 +9,11 @@
 #endif
 
 #include "Rendering/OpenGL.h"
+#ifdef _WIN32
+#define GLFW_EXPOSE_NATIVE_WIN32
+#include <GLFW/glfw3native.h>
+#include "Core/ExitConfirmation.h"
+#endif
 
 #include <cstdio>
 #include <algorithm>
@@ -142,9 +147,13 @@ public:
         });
         if (config.visible) glfwShowWindow(handle_);
         glfwSwapInterval(config.vsync ? 1 : 0);
+        glfwSetWindowCloseCallback(handle_, [](GLFWwindow* window) {
+            glfwSetWindowShouldClose(window, GLFW_FALSE);
+            static_cast<Window*>(glfwGetWindowUserPointer(window))->requestClose();
+        });
         glfwSetKeyCallback(handle_, [](GLFWwindow* window, int key, int, int action, int) {
             if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS) {
-                glfwSetWindowShouldClose(window, GLFW_TRUE);
+                static_cast<Window*>(glfwGetWindowUserPointer(window))->requestClose();
             }
         });
     }
@@ -163,6 +172,13 @@ public:
     [[nodiscard]] GLFWwindow* nativeHandle() const noexcept { return handle_; }
     [[nodiscard]] unsigned int focusRevision() const noexcept { return focusRevision_; }
     [[nodiscard]] bool shouldClose() const { return glfwWindowShouldClose(handle_) == GLFW_TRUE; }
+    void requestClose() {
+#ifdef _WIN32
+        auto owner=GetAncestor(glfwGetWin32Window(handle_),GA_ROOT);
+        if(!confirmExit(owner))return;
+#endif
+        close();
+    }
     void close() { glfwSetWindowShouldClose(handle_, GLFW_TRUE); }
     void makeCurrent() const { glfwMakeContextCurrent(handle_); }
     void swapBuffers() const { glfwSwapBuffers(handle_); }

@@ -1,0 +1,136 @@
+{
+  "scene": "@current",
+  "camera": {
+    "position": [
+      0,
+      1296.1,
+      6
+    ],
+    "yaw": -90,
+    "pitch": -32,
+    "fov": 65
+  },
+  "settings_base": "current",
+  "settings": {
+    "ray_tracing": false,
+    "ssr": false,
+    "ssgi": false
+  },
+  "sample_frames": 120,
+  "warmup_frames": 30,
+  "warmup_seconds": 1.0,
+  "timeout_seconds": 150,
+  "pause_simulation": true,
+  "require_stable_image": true,
+  "fixed_time": 0,
+  "variants": [
+    {
+      "name": "pebbles",
+      "settings": {},
+      "objects": [
+        {
+          "name": "Ground",
+          "terrain": {
+            "layer": 4,
+            "position": [
+              0,
+              1292,
+              -3
+            ],
+            "radius": 14,
+            "pom": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "height_blend",
+      "settings": {},
+      "objects": [
+        {
+          "name": "Ground",
+          "terrain": {
+            "layer": 4,
+            "position": [
+              0,
+              1292,
+              -3
+            ],
+            "radius": 14,
+            "pom": false
+          }
+        },
+        {
+          "name": "Terrain 0, 0",
+          "terrain": {
+            "layer": 13,
+            "position": [
+              8,
+              1292,
+              -3
+            ],
+            "radius": 9,
+            "pom": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "grazing_pom",
+      "settings": {},
+      "objects": [
+        {
+          "name": "Ground",
+          "terrain": {
+            "layer": 4,
+            "position": [
+              0,
+              1292,
+              -3
+            ],
+            "radius": 14,
+            "pom": true,
+            "height_meters": 0.08
+          }
+        }
+      ],
+      "camera": {
+        "position": [
+          0,
+          1293.6,
+          6
+        ],
+        "yaw": -90,
+        "pitch": -12,
+        "fov": 65
+      }
+    },
+    {
+      "name": "pebbles_repeat",
+      "settings": {},
+      "objects": [
+        {
+          "name": "Ground",
+          "terrain": {
+            "layer": 4,
+            "position": [
+              0,
+              1292,
+              -3
+            ],
+            "radius": 14,
+            "pom": false
+          }
+        }
+      ]
+    }
+  ],
+  "comparison": {
+    "reference": 0,
+    "candidate": 1,
+    "repeat": 3,
+    "expect_change": true,
+    "min_effect_mae": 0.1,
+    "max_control_mae": 0.8
+  }
+}
