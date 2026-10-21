@@ -71,3 +71,7 @@ python "AI Builder/Tests/TestShadowHistory.py"
 run 使用独占文件锁防止本工具重复执行，并在执行前检查全机 Ninja/cl/CMake/MSBuild 进程；检查不到进程状态或检测到构建时拒绝执行，不结束其他程序。这是保守检查，可能阻止与本项目无关的构建；外部宿主不共享该锁，因此不能声称与后来启动的外部构建具有原子互斥。不要在测试期间继续改宿主监听的源码来触发另一个构建。
 
 普通 CTest 不会自动执行未登记的独立 Vulkan/NRD 脚本或性能基准。这些条目会列入 manual_scripts / not_executed；报告 passed 仅代表本次选定并执行的测试通过，不表示整个引擎或 GPU 脚本全部通过。
+
+## 日常启动项与测试产物
+
+日常 windows-debug/windows-release 构建目录只用于原有引擎启动，不得为 AI 复测在其中开启 ENGINE_BUILD_*TESTS 或添加测试启动项。需要独立编译的测试放到项目外的专用测试构建目录，完成后删除临时测试 EXE；不新增引擎启动配置。 现有测试命令中的测试开关和 --test-dir 应指向该专用目录；不要重新污染日常缓存。

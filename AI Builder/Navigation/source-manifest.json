@@ -11,7 +11,7 @@
     "AI Builder/Profiles"
   ],
   "files": {
-    "AGENTS.md": "40bdf3db538e3b9a1c2359705f7ad0344f574a2794508f275dc5990867bd1dce",
+    "AGENTS.md": "6615a4a3e5b0c0c5ba17e40a56e5885cc979623f24717e0c98f08e9f496a42cd",
     "AI Builder/Profiles/ao-room.json": "f6d9120fb3e8a05d1858f9bc1983daf2cbcbf2f53bcdb68a3bdad30c88197bc5",
     "AI Builder/Profiles/camera-route.json": "642c4bc2b994e5b776393ad0871324f75a4e2dec83fd167ad9927638dcfab24b",
     "AI Builder/Profiles/ssr-room.json": "f8895642ed85e6477ca4654443d8e209ae07263b7d1533ec2d3cc689b69eba3d",
@@ -324,7 +324,7 @@
   "documents": {
     "AI Builder/Navigation/project-index.json": "4f079ac962e72a7c5e5def938667948254fa858b9a65446c961d690c45a79c24",
     "AI Builder/README.md": "774720b5de992d6a95e0ca6b30f5bd444fade4afef86b538e92c8c74c8670fe6",
-    "AI Builder/Workflows/Build-and-Reload.md": "4cf2c27269ff86599054b1b000bbfc46c9fccc45d6e3ae635df3e9c9651121de"
+    "AI Builder/Workflows/Build-and-Reload.md": "d0eecb4f85e548265593f97bc862dc1d1be02c66a9b310cbcf5b18d0ab40dd63"
   },
   "semantic_review": "Refresh certifies a snapshot, not semantic accuracy or test success."
 }
