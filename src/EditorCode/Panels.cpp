@@ -23,7 +23,7 @@ extern "C" __declspec(dllexport) bool EditorDraw(const char* panel,void* context
         item("type");item("enabled");item("debugGrid");item("position");item("rotation");
         if(item("lightGroup")){item("color");item("intensity");item("range");item("innerCone");item("outerCone");}
     }else if(std::strcmp(panel,"settings")==0){
-        item("editor");item("render");item("lighting");item("physics");
+        item("editor");item("render");item("physics");
     }else return false;
     return true;
 }

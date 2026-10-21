@@ -22,7 +22,7 @@ bool EditorDrawRenderPanel(const char* panel,void* context) {
         ~Borrow(){engine::EditorCode::owner=nullptr;engine::EditorCode::configure=nullptr;ImGui::SetCurrentContext(previous);ImGui::SetAllocatorFunctions(allocate,release,user);}
     } borrow(request);
     auto& settings=*static_cast<engine::RenderSettings*>(request.settings);
-    if(render)engine::RenderConfig::draw(settings,request.maximumLineWidth);
-    else engine::RenderConfig::drawLighting(settings,request.hardware,request.rayStatus?request.rayStatus:"",[&]{return request.detectHardware?request.detectHardware(request.detectUser):request.hardware;},request.state);
+    if(render)engine::RenderConfig::draw(settings,request.maximumLineWidth,request.hardware,request.rayStatus?request.rayStatus:"",[&]{return request.detectHardware?request.detectHardware(request.detectUser):request.hardware;},request.state);
+    // Older runtimes may still request the retired standalone lighting section.
     return true;
 }

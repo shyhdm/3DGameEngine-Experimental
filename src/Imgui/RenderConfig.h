@@ -9,16 +9,22 @@
 namespace engine {
 class RenderConfig final {
 public:
-    static void draw(RenderSettings& settings,float maximumLineWidth=1.f) {
-        if(!ImGui::CollapsingHeader(EditorPresentation::label("presentation/RenderConfig/text/渲染配置","渲染配置").c_str())) return;
+    static void draw(RenderSettings& settings,float maximumLineWidth=1.f,bool hardware=false,const std::string& rayStatus={},const std::function<bool()>& detectHardware={},EditorRenderPanelState* state=nullptr) {
+        if(!ImGui::CollapsingHeader(EditorPresentation::label("presentation/RenderConfig/text/渲染配置","渲染配置").c_str()))return;
         ImGui::PushID("RenderConfig");
-        ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x*EditorPresentation::number("presentation/RenderConfig/PushItemWidth/layout/width/1",0.60f));
+        if(ImGui::BeginTabBar("ConfigurationTabs")){
+            if(ImGui::BeginTabItem("渲染")){drawRendering(settings,maximumLineWidth);ImGui::EndTabItem();}
+            if(ImGui::BeginTabItem("光照")){drawLighting(settings,hardware,rayStatus,detectHardware,state);ImGui::EndTabItem();}
+            if(ImGui::BeginTabItem("图形")){drawGraphics(settings);ImGui::EndTabItem();}
+            ImGui::EndTabBar();
+        }
+        ImGui::PopID();
+    }
+private:
+    static void drawRendering(RenderSettings& settings,float maximumLineWidth){
+        ImGui::PushID("Rendering");ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x*.6f);
         int mode=settings.wireframe?1:0;
         if(ImGui::Combo(EditorPresentation::label("presentation/RenderConfig/text/显示模式","显示模式").c_str(),&mode,"渲染\0线框\0")) settings.wireframe=mode==1;
-        int antiAliasing=std::clamp(static_cast<int>(settings.antiAliasing.mode),0,3);
-        if(ImGui::Combo("抗锯齿",&antiAliasing,"关闭\0FXAA\0SMAA\0TAA\0"))settings.antiAliasing.mode=static_cast<AntiAliasingMode>(antiAliasing);
-        if(ImGui::IsItemHovered())ImGui::SetTooltip("FXAA：快速平滑边缘；SMAA：更精细的单帧边缘处理；TAA：结合多帧降低边缘闪烁，转动和遮挡变化时校验历史。");
-        if(settings.antiAliasing.mode==AntiAliasingMode::TAA){ImGui::SliderFloat("TAA 稳定程度",&settings.antiAliasing.historyWeight,.5f,.97f,"%.2f",ImGuiSliderFlags_AlwaysClamp);if(ImGui::IsItemHovered())ImGui::SetTooltip("较高值更稳定，较低值对画面变化响应更快。");}
         ImGui::Checkbox(EditorPresentation::label("presentation/RenderConfig/text/深度测试","深度测试").c_str(),&settings.depthTest);
         ImGui::Checkbox(EditorPresentation::label("presentation/RenderConfig/text/深度写入","深度写入").c_str(),&settings.depthWrite);
         ImGui::Checkbox(EditorPresentation::label("presentation/RenderConfig/text/背面剔除","背面剔除").c_str(),&settings.cullBackFaces);
@@ -31,91 +37,20 @@ public:
         ImGui::BeginDisabled(settings.skybox);
         ImGui::ColorEdit3(EditorPresentation::label("presentation/RenderConfig/text/背景颜色","背景颜色").c_str(),&settings.background.x,ImGuiColorEditFlags_NoInputs);
         ImGui::EndDisabled();
-        if(ImGui::Button(EditorPresentation::label("presentation/RenderConfig/text/恢复默认","恢复默认").c_str())) {
-            const auto previous=settings;settings=RenderSettings{};
-            settings.rayTracing=previous.rayTracing;settings.skybox=previous.skybox;settings.lightingModel=previous.lightingModel;settings.blinnPhong=previous.blinnPhong;settings.cookTorranceGGX=previous.cookTorranceGGX;settings.rayParameters=previous.rayParameters;settings.ambientOcclusion=previous.ambientOcclusion;settings.screenSpaceGI=previous.screenSpaceGI;settings.screenSpaceReflections=previous.screenSpaceReflections;settings.volumetricFog=previous.volumetricFog;settings.bloom=previous.bloom;settings.lensFlare=previous.lensFlare;settings.caustics=previous.caustics;settings.directionalShadows=previous.directionalShadows;
+        if(ImGui::Button("恢复默认")){
+            RenderSettings defaults;settings.wireframe=defaults.wireframe;settings.depthTest=defaults.depthTest;settings.depthWrite=defaults.depthWrite;settings.cullBackFaces=defaults.cullBackFaces;settings.lineWidth=defaults.lineWidth;settings.background=defaults.background;
         }
-        ImGui::PopItemWidth();
-        ImGui::PopID();
+        ImGui::PopItemWidth();ImGui::PopID();
     }
-    static void drawLighting(RenderSettings& settings,bool hardware=false,const std::string& rayStatus={},const std::function<bool()>& detectHardware={},EditorRenderPanelState* state=nullptr) {
-        if(!ImGui::CollapsingHeader(EditorPresentation::label("presentation/RenderConfig/text/光照配置","光照配置").c_str())) return;
-        ImGui::PushID("LightingConfig");
-        ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x*EditorPresentation::number("presentation/RenderConfig/PushItemWidth/layout/width/2",0.60f));
+    static void drawLighting(RenderSettings& settings,bool hardware,const std::string& rayStatus,const std::function<bool()>& detectHardware,EditorRenderPanelState* state){
+        ImGui::PushID("LightingConfig");ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x*.6f);
         int model=static_cast<int>(settings.lightingModel);
         if(ImGui::Combo(EditorPresentation::label("presentation/RenderConfig/text/光照模型","光照模型").c_str(),&model,"Lambert + Blinn-Phong\0PBR+GGX\0"))
             settings.lightingModel=static_cast<LightingModel>(model);
         if(settings.lightingModel!=LightingModel::CookTorranceGGX)settings.rayTracing=false;
-        settings.directionalShadows.cascaded=true; // Normal rendering always selects cascaded sun shadows.
-        {ImGui::SliderFloat("阴影距离（米）",&settings.directionalShadows.distance,10.f,20000.f,"%.0f",ImGuiSliderFlags_Logarithmic|ImGuiSliderFlags_AlwaysClamp);if(ImGui::IsItemHovered())ImGui::SetTooltip("四层太阳阴影，覆盖距离受相机远裁剪面限制。扩大距离会增加远处投影物的绘制开销。");}
         auto& lighting=settings.lighting();
         ImGui::SliderFloat(EditorPresentation::label("presentation/RenderConfig/text/曝光（EV）","曝光（EV）").c_str(),&lighting.exposureEV,EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/曝光（EV）/minimum/1",-6),EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/曝光（EV）/maximum/1",6),"%.2f",ImGuiSliderFlags_AlwaysClamp);
         ImGui::SliderFloat(EditorPresentation::label("presentation/RenderConfig/text/环境光强度","环境光强度").c_str(),&lighting.environmentStrength,EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/环境光强度/minimum/1",0),EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/环境光强度/maximum/1",4),"%.2f",ImGuiSliderFlags_AlwaysClamp);
-        ImGui::Checkbox(EditorPresentation::label("presentation/RenderConfig/text/天空盒","天空盒").c_str(),&settings.skybox);
-        ImGui::Checkbox(EditorPresentation::label("presentation/RenderConfig/text/Bloom 泛光","Bloom 泛光").c_str(),&settings.bloom.enabled);
-        if(settings.bloom.enabled&&ImGui::TreeNode(EditorPresentation::label("presentation/RenderConfig/text/泛光参数","泛光参数").c_str())){
-            ImGui::SliderFloat(EditorPresentation::label("presentation/RenderConfig/text/强度","强度").c_str(),&settings.bloom.strength,EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/强度/minimum/1",0),EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/强度/maximum/1",2),"%.3f",ImGuiSliderFlags_AlwaysClamp);
-            ImGui::SliderFloat(EditorPresentation::label("presentation/RenderConfig/text/阈值","阈值").c_str(),&settings.bloom.threshold,EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/阈值/minimum/1",0),EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/阈值/maximum/1",20),"%.2f",ImGuiSliderFlags_AlwaysClamp);
-            ImGui::SliderFloat(EditorPresentation::label("presentation/RenderConfig/text/扩散范围","扩散范围").c_str(),&settings.bloom.radius,EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/扩散范围/minimum/1",.5f),EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/扩散范围/maximum/1",3),"%.2f",ImGuiSliderFlags_AlwaysClamp);
-            ImGui::TreePop();
-        }
-        ImGui::Checkbox(EditorPresentation::label("presentation/RenderConfig/text/镜头耀斑","镜头耀斑").c_str(),&settings.lensFlare.enabled);
-        if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",EditorPresentation::text("presentation/RenderConfig/text/可见太阳和明亮表面的镜头光斑与光环；独立于 Bloom，屏幕外光源不生成耀斑。","可见太阳和明亮表面的镜头光斑与光环；独立于 Bloom，屏幕外光源不生成耀斑。").c_str());
-        if(settings.lensFlare.enabled&&ImGui::TreeNode(EditorPresentation::label("presentation/RenderConfig/text/耀斑参数","耀斑参数").c_str())){
-            auto& flare=settings.lensFlare;
-            ImGui::SliderFloat(EditorPresentation::label("presentation/RenderConfig/text/强度","强度").c_str(),&flare.strength,EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/强度/minimum/2",0),EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/强度/maximum/2",2),"%.3f",ImGuiSliderFlags_AlwaysClamp);
-            ImGui::SliderFloat(EditorPresentation::label("presentation/RenderConfig/text/阈值","阈值").c_str(),&flare.threshold,EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/阈值/minimum/2",0),EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/阈值/maximum/2",30),"%.2f",ImGuiSliderFlags_AlwaysClamp);
-            ImGui::SliderFloat(EditorPresentation::label("presentation/RenderConfig/text/光斑间距","光斑间距").c_str(),&flare.ghostSpacing,EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/光斑间距/minimum/1",.1f),EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/光斑间距/maximum/1",1),"%.2f",ImGuiSliderFlags_AlwaysClamp);
-            ImGui::SliderFloat(EditorPresentation::label("presentation/RenderConfig/text/光环半径","光环半径").c_str(),&flare.haloRadius,EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/光环半径/minimum/1",.05f),EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/光环半径/maximum/1",.6f),"%.2f",ImGuiSliderFlags_AlwaysClamp);
-            ImGui::SliderFloat(EditorPresentation::label("presentation/RenderConfig/text/色散","色散").c_str(),&flare.chromaticAberration,EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/色散/minimum/1",0),EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/色散/maximum/1",.02f),"%.4f",ImGuiSliderFlags_AlwaysClamp);
-            ImGui::SliderFloat(EditorPresentation::label("presentation/RenderConfig/text/星芒强度","星芒强度").c_str(),&flare.starStrength,EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/星芒强度/minimum/1",0),EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/星芒强度/maximum/1",2),"%.2f",ImGuiSliderFlags_AlwaysClamp);
-            ImGui::SliderFloat(EditorPresentation::label("presentation/RenderConfig/text/星芒长度","星芒长度").c_str(),&flare.starLength,EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/星芒长度/minimum/1",.02f),EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/星芒长度/maximum/1",.3f),"%.2f",ImGuiSliderFlags_AlwaysClamp);
-            ImGui::SliderFloat(EditorPresentation::label("presentation/RenderConfig/text/旋转角度","旋转角度").c_str(),&flare.rotation,EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/旋转角度/minimum/1",0),EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/旋转角度/maximum/1",180),"%.1f",ImGuiSliderFlags_AlwaysClamp);
-            ImGui::Combo(EditorPresentation::label("presentation/RenderConfig/text/光斑形状","光斑形状").c_str(),&flare.apertureShape,"圆形\0六边形\0");
-            ImGui::SliderFloat(EditorPresentation::label("presentation/RenderConfig/text/光斑柔化","光斑柔化").c_str(),&flare.apertureSoftness,EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/光斑柔化/minimum/1",.05f),EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/光斑柔化/maximum/1",1),"%.2f",ImGuiSliderFlags_AlwaysClamp);
-            ImGui::TreePop();
-        }
-        ImGui::Checkbox(EditorPresentation::label("presentation/RenderConfig/text/体积光","体积光").c_str(),&settings.volumetricFog.enabled);
-        if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",EditorPresentation::text("presentation/RenderConfig/text/太阳、点光源和聚光灯在空气中的散射与光束；复用阴影遮挡。增加渲染开销，独立于光追开关。","太阳、点光源和聚光灯在空气中的散射与光束；复用阴影遮挡。增加渲染开销，独立于光追开关。").c_str());
-        if(settings.volumetricFog.enabled&&ImGui::TreeNode(EditorPresentation::label("presentation/RenderConfig/text/体积光参数","体积光参数").c_str())) {
-            auto& fog=settings.volumetricFog;
-            ImGui::SliderFloat(EditorPresentation::label("presentation/RenderConfig/text/雾密度","雾密度").c_str(),&fog.density,EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/雾密度/minimum/1",0),EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/雾密度/maximum/1",.2f),"%.3f",ImGuiSliderFlags_AlwaysClamp);
-            ImGui::SliderFloat(EditorPresentation::label("presentation/RenderConfig/text/前向散射","前向散射").c_str(),&fog.anisotropy,EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/前向散射/minimum/1",-.9f),EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/前向散射/maximum/1",.9f),"%.2f",ImGuiSliderFlags_AlwaysClamp);
-            ImGui::SliderFloat(EditorPresentation::label("presentation/RenderConfig/text/雾范围","雾范围").c_str(),&fog.distance,EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/雾范围/minimum/1",1),EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/雾范围/maximum/1",100),"%.1f",ImGuiSliderFlags_AlwaysClamp);
-            ImGui::SliderFloat(EditorPresentation::label("presentation/RenderConfig/text/高度衰减","高度衰减").c_str(),&fog.heightFalloff,EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/高度衰减/minimum/1",0),EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/高度衰减/maximum/1",2),"%.2f",ImGuiSliderFlags_AlwaysClamp);
-            ImGui::ColorEdit3(EditorPresentation::label("presentation/RenderConfig/text/雾散射颜色","雾散射颜色").c_str(),&fog.albedo.x,ImGuiColorEditFlags_NoInputs);
-            ImGui::TreePop();
-        }
-        ImGui::BeginDisabled(settings.lightingModel!=LightingModel::CookTorranceGGX);
-        ImGui::Checkbox("局部反射（SSR）",&settings.screenSpaceReflections.enabled);
-        if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))ImGui::SetTooltip("PBR 不透明光滑表面反射屏幕内物体；未命中、屏幕边缘及粗糙表面回退环境贴图。光追生效时自动停用；不改变材质粗糙度。");
-        if(settings.screenSpaceReflections.enabled&&ImGui::TreeNode("局部反射参数")){
-            ImGui::SliderFloat("反射距离（米）",&settings.screenSpaceReflections.distance,.25f,100.f,"%.1f",ImGuiSliderFlags_AlwaysClamp);
-            ImGui::SliderFloat("反射混合强度",&settings.screenSpaceReflections.strength,0.f,1.f,"%.2f",ImGuiSliderFlags_AlwaysClamp);
-            ImGui::SliderFloat("最大反射粗糙度",&settings.screenSpaceReflections.maxRoughness,.1f,.9f,"%.2f",ImGuiSliderFlags_AlwaysClamp);
-            ImGui::Combo("反射质量",&settings.screenSpaceReflections.quality,"低\0中\0高\0");
-            if(ImGui::IsItemHovered())ImGui::SetTooltip("所有质量均使用半分辨率计算；质量仅调整采样数量或追踪精度。");
-            ImGui::TreePop();
-        }
-        ImGui::Checkbox("局部间接光（SSGI）",&settings.screenSpaceGI.enabled);
-        if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))ImGui::SetTooltip("PBR 下可见表面之间的单次漫反射反弹，包含颜色渗透。屏幕外信息由环境光补底；光追有效运行时自动停用。透明材质不参与。");
-        if(settings.screenSpaceGI.enabled&&ImGui::TreeNode("局部间接光参数")){
-            ImGui::SliderFloat("反弹范围（米）",&settings.screenSpaceGI.radius,.25f,20.f,"%.2f",ImGuiSliderFlags_AlwaysClamp);
-            ImGui::SliderFloat("反弹强度",&settings.screenSpaceGI.strength,0.f,3.f,"%.2f",ImGuiSliderFlags_AlwaysClamp);
-            ImGui::Combo("反弹质量",&settings.screenSpaceGI.quality,"低\0中\0高\0");
-            if(ImGui::IsItemHovered())ImGui::SetTooltip("所有质量均使用半分辨率计算；质量仅调整采样数量或追踪精度。");
-            ImGui::TreePop();
-        }
-        ImGui::EndDisabled();
-        ImGui::Checkbox("环境光遮蔽（AO）",&settings.ambientOcclusion.enabled);
-        if(ImGui::IsItemHovered())ImGui::SetTooltip("压暗柱脚、墙角和物体间的接触处，仅影响环境照明。光追有效运行时自动停用，避免重复遮蔽。");
-        if(settings.ambientOcclusion.enabled&&ImGui::TreeNode("环境光遮蔽参数")){
-            ImGui::SliderFloat("遮蔽半径（米）",&settings.ambientOcclusion.radius,.05f,5.f,"%.2f",ImGuiSliderFlags_AlwaysClamp);
-            ImGui::SliderFloat("遮蔽强度",&settings.ambientOcclusion.strength,0.f,3.f,"%.2f",ImGuiSliderFlags_AlwaysClamp);
-            ImGui::Combo("遮蔽质量",&settings.ambientOcclusion.quality,"低\0中\0高\0");
-            if(ImGui::IsItemHovered())ImGui::SetTooltip("所有质量均使用半分辨率计算；质量仅调整采样数量或追踪精度。");
-            ImGui::TreePop();
-        }
         if(settings.lightingModel==LightingModel::CookTorranceGGX){
         if(ImGui::Checkbox(settings.rayTracing&&hardware?"光线追踪(硬件)###RayTracing":"光线追踪###RayTracing",&settings.rayTracing)&&settings.rayTracing) {
             hardware=detectHardware?detectHardware():hardware;
@@ -206,9 +141,87 @@ public:
             }
         }
         }
-        if(ImGui::Button(EditorPresentation::label("presentation/RenderConfig/text/恢复默认","恢复默认").c_str())) {
+        if(ImGui::Button("恢复默认")){
             RenderSettings defaults;defaults.lightingModel=settings.lightingModel;
-            lighting=defaults.lighting();settings.ambientOcclusion=defaults.ambientOcclusion;settings.screenSpaceGI=defaults.screenSpaceGI;settings.screenSpaceReflections=defaults.screenSpaceReflections;settings.volumetricFog=defaults.volumetricFog;settings.bloom=defaults.bloom;settings.lensFlare=defaults.lensFlare;settings.caustics=defaults.caustics;settings.skybox=defaults.skybox;settings.rayTracing=defaults.rayTracing;settings.rayParameters=defaults.rayParameters;settings.rayParameters.hardware=hardware;
+            lighting=defaults.lighting();settings.caustics=defaults.caustics;settings.rayTracing=defaults.rayTracing;settings.rayParameters=defaults.rayParameters;settings.rayParameters.hardware=hardware;
+        }
+        ImGui::PopItemWidth();ImGui::PopID();
+    }
+    static void drawGraphics(RenderSettings& settings){
+        ImGui::PushID("Graphics");ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x*.6f);
+        int antiAliasing=std::clamp(static_cast<int>(settings.antiAliasing.mode),0,3);
+        if(ImGui::Combo("抗锯齿",&antiAliasing,"关闭\0FXAA\0SMAA\0TAA\0"))settings.antiAliasing.mode=static_cast<AntiAliasingMode>(antiAliasing);
+        if(ImGui::IsItemHovered())ImGui::SetTooltip("FXAA：快速平滑边缘；SMAA：更精细的单帧边缘处理；TAA：结合多帧降低边缘闪烁，转动和遮挡变化时校验历史。");
+        if(settings.antiAliasing.mode==AntiAliasingMode::TAA){ImGui::SliderFloat("TAA 稳定程度",&settings.antiAliasing.historyWeight,.5f,.97f,"%.2f",ImGuiSliderFlags_AlwaysClamp);if(ImGui::IsItemHovered())ImGui::SetTooltip("较高值更稳定，较低值对画面变化响应更快。");}
+        settings.directionalShadows.cascaded=true; // Normal rendering always selects cascaded sun shadows.
+        {ImGui::SliderFloat("阴影距离（米）",&settings.directionalShadows.distance,10.f,20000.f,"%.0f",ImGuiSliderFlags_Logarithmic|ImGuiSliderFlags_AlwaysClamp);if(ImGui::IsItemHovered())ImGui::SetTooltip("四层太阳阴影，覆盖距离受相机远裁剪面限制。扩大距离会增加远处投影物的绘制开销。");}
+        ImGui::Checkbox(EditorPresentation::label("presentation/RenderConfig/text/天空盒","天空盒").c_str(),&settings.skybox);
+        ImGui::Checkbox(EditorPresentation::label("presentation/RenderConfig/text/Bloom 泛光","Bloom 泛光").c_str(),&settings.bloom.enabled);
+        if(settings.bloom.enabled&&ImGui::TreeNode(EditorPresentation::label("presentation/RenderConfig/text/泛光参数","泛光参数").c_str())){
+            ImGui::SliderFloat(EditorPresentation::label("presentation/RenderConfig/text/强度","强度").c_str(),&settings.bloom.strength,EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/强度/minimum/1",0),EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/强度/maximum/1",2),"%.3f",ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat(EditorPresentation::label("presentation/RenderConfig/text/阈值","阈值").c_str(),&settings.bloom.threshold,EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/阈值/minimum/1",0),EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/阈值/maximum/1",20),"%.2f",ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat(EditorPresentation::label("presentation/RenderConfig/text/扩散范围","扩散范围").c_str(),&settings.bloom.radius,EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/扩散范围/minimum/1",.5f),EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/扩散范围/maximum/1",3),"%.2f",ImGuiSliderFlags_AlwaysClamp);
+            ImGui::TreePop();
+        }
+        ImGui::Checkbox(EditorPresentation::label("presentation/RenderConfig/text/镜头耀斑","镜头耀斑").c_str(),&settings.lensFlare.enabled);
+        if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",EditorPresentation::text("presentation/RenderConfig/text/可见太阳和明亮表面的镜头光斑与光环；独立于 Bloom，屏幕外光源不生成耀斑。","可见太阳和明亮表面的镜头光斑与光环；独立于 Bloom，屏幕外光源不生成耀斑。").c_str());
+        if(settings.lensFlare.enabled&&ImGui::TreeNode(EditorPresentation::label("presentation/RenderConfig/text/耀斑参数","耀斑参数").c_str())){
+            auto& flare=settings.lensFlare;
+            ImGui::SliderFloat(EditorPresentation::label("presentation/RenderConfig/text/强度","强度").c_str(),&flare.strength,EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/强度/minimum/2",0),EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/强度/maximum/2",2),"%.3f",ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat(EditorPresentation::label("presentation/RenderConfig/text/阈值","阈值").c_str(),&flare.threshold,EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/阈值/minimum/2",0),EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/阈值/maximum/2",30),"%.2f",ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat(EditorPresentation::label("presentation/RenderConfig/text/光斑间距","光斑间距").c_str(),&flare.ghostSpacing,EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/光斑间距/minimum/1",.1f),EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/光斑间距/maximum/1",1),"%.2f",ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat(EditorPresentation::label("presentation/RenderConfig/text/光环半径","光环半径").c_str(),&flare.haloRadius,EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/光环半径/minimum/1",.05f),EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/光环半径/maximum/1",.6f),"%.2f",ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat(EditorPresentation::label("presentation/RenderConfig/text/色散","色散").c_str(),&flare.chromaticAberration,EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/色散/minimum/1",0),EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/色散/maximum/1",.02f),"%.4f",ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat(EditorPresentation::label("presentation/RenderConfig/text/星芒强度","星芒强度").c_str(),&flare.starStrength,EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/星芒强度/minimum/1",0),EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/星芒强度/maximum/1",2),"%.2f",ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat(EditorPresentation::label("presentation/RenderConfig/text/星芒长度","星芒长度").c_str(),&flare.starLength,EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/星芒长度/minimum/1",.02f),EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/星芒长度/maximum/1",.3f),"%.2f",ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat(EditorPresentation::label("presentation/RenderConfig/text/旋转角度","旋转角度").c_str(),&flare.rotation,EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/旋转角度/minimum/1",0),EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/旋转角度/maximum/1",180),"%.1f",ImGuiSliderFlags_AlwaysClamp);
+            ImGui::Combo(EditorPresentation::label("presentation/RenderConfig/text/光斑形状","光斑形状").c_str(),&flare.apertureShape,"圆形\0六边形\0");
+            ImGui::SliderFloat(EditorPresentation::label("presentation/RenderConfig/text/光斑柔化","光斑柔化").c_str(),&flare.apertureSoftness,EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/光斑柔化/minimum/1",.05f),EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/光斑柔化/maximum/1",1),"%.2f",ImGuiSliderFlags_AlwaysClamp);
+            ImGui::TreePop();
+        }
+        ImGui::Checkbox(EditorPresentation::label("presentation/RenderConfig/text/体积光","体积光").c_str(),&settings.volumetricFog.enabled);
+        if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",EditorPresentation::text("presentation/RenderConfig/text/太阳、点光源和聚光灯在空气中的散射与光束；复用阴影遮挡。增加渲染开销，独立于光追开关。","太阳、点光源和聚光灯在空气中的散射与光束；复用阴影遮挡。增加渲染开销，独立于光追开关。").c_str());
+        if(settings.volumetricFog.enabled&&ImGui::TreeNode(EditorPresentation::label("presentation/RenderConfig/text/体积光参数","体积光参数").c_str())) {
+            auto& fog=settings.volumetricFog;
+            ImGui::SliderFloat(EditorPresentation::label("presentation/RenderConfig/text/雾密度","雾密度").c_str(),&fog.density,EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/雾密度/minimum/1",0),EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/雾密度/maximum/1",.2f),"%.3f",ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat(EditorPresentation::label("presentation/RenderConfig/text/前向散射","前向散射").c_str(),&fog.anisotropy,EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/前向散射/minimum/1",-.9f),EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/前向散射/maximum/1",.9f),"%.2f",ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat(EditorPresentation::label("presentation/RenderConfig/text/雾范围","雾范围").c_str(),&fog.distance,EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/雾范围/minimum/1",1),EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/雾范围/maximum/1",100),"%.1f",ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat(EditorPresentation::label("presentation/RenderConfig/text/高度衰减","高度衰减").c_str(),&fog.heightFalloff,EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/高度衰减/minimum/1",0),EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/高度衰减/maximum/1",2),"%.2f",ImGuiSliderFlags_AlwaysClamp);
+            ImGui::ColorEdit3(EditorPresentation::label("presentation/RenderConfig/text/雾散射颜色","雾散射颜色").c_str(),&fog.albedo.x,ImGuiColorEditFlags_NoInputs);
+            ImGui::TreePop();
+        }
+        ImGui::BeginDisabled(settings.lightingModel!=LightingModel::CookTorranceGGX);
+        ImGui::Checkbox("局部反射（SSR）",&settings.screenSpaceReflections.enabled);
+        if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))ImGui::SetTooltip("PBR 不透明光滑表面反射屏幕内物体；未命中、屏幕边缘及粗糙表面回退环境贴图。光追生效时自动停用；不改变材质粗糙度。");
+        if(settings.screenSpaceReflections.enabled&&ImGui::TreeNode("局部反射参数")){
+            ImGui::SliderFloat("反射距离（米）",&settings.screenSpaceReflections.distance,.25f,100.f,"%.1f",ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("反射混合强度",&settings.screenSpaceReflections.strength,0.f,1.f,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("最大反射粗糙度",&settings.screenSpaceReflections.maxRoughness,.1f,.9f,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+            ImGui::Combo("反射质量",&settings.screenSpaceReflections.quality,"低\0中\0高\0");
+            if(ImGui::IsItemHovered())ImGui::SetTooltip("所有质量均使用半分辨率计算；质量仅调整采样数量或追踪精度。");
+            ImGui::TreePop();
+        }
+        ImGui::Checkbox("局部间接光（SSGI）",&settings.screenSpaceGI.enabled);
+        if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))ImGui::SetTooltip("PBR 下可见表面之间的单次漫反射反弹，包含颜色渗透。屏幕外信息由环境光补底；光追有效运行时自动停用。透明材质不参与。");
+        if(settings.screenSpaceGI.enabled&&ImGui::TreeNode("局部间接光参数")){
+            ImGui::SliderFloat("反弹范围（米）",&settings.screenSpaceGI.radius,.25f,20.f,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("反弹强度",&settings.screenSpaceGI.strength,0.f,3.f,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+            ImGui::Combo("反弹质量",&settings.screenSpaceGI.quality,"低\0中\0高\0");
+            if(ImGui::IsItemHovered())ImGui::SetTooltip("所有质量均使用半分辨率计算；质量仅调整采样数量或追踪精度。");
+            ImGui::TreePop();
+        }
+        ImGui::EndDisabled();
+        ImGui::Checkbox("环境光遮蔽（AO）",&settings.ambientOcclusion.enabled);
+        if(ImGui::IsItemHovered())ImGui::SetTooltip("压暗柱脚、墙角和物体间的接触处，仅影响环境照明。光追有效运行时自动停用，避免重复遮蔽。");
+        if(settings.ambientOcclusion.enabled&&ImGui::TreeNode("环境光遮蔽参数")){
+            ImGui::SliderFloat("遮蔽半径（米）",&settings.ambientOcclusion.radius,.05f,5.f,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("遮蔽强度",&settings.ambientOcclusion.strength,0.f,3.f,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+            ImGui::Combo("遮蔽质量",&settings.ambientOcclusion.quality,"低\0中\0高\0");
+            if(ImGui::IsItemHovered())ImGui::SetTooltip("所有质量均使用半分辨率计算；质量仅调整采样数量或追踪精度。");
+            ImGui::TreePop();
+        }
+        if(ImGui::Button("恢复默认")){
+            RenderSettings defaults;settings.antiAliasing=defaults.antiAliasing;settings.directionalShadows=defaults.directionalShadows;settings.skybox=defaults.skybox;settings.bloom=defaults.bloom;settings.lensFlare=defaults.lensFlare;settings.volumetricFog=defaults.volumetricFog;settings.screenSpaceReflections=defaults.screenSpaceReflections;settings.screenSpaceGI=defaults.screenSpaceGI;settings.ambientOcclusion=defaults.ambientOcclusion;
         }
         ImGui::PopItemWidth();ImGui::PopID();
     }

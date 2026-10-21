@@ -74,7 +74,7 @@ int main(int argc,char** argv)try{
 
  calls.keys.clear();
  require(module.draw("settings",&calls,[](void* value,const char* key){static_cast<Calls*>(value)->keys.emplace_back(key);return true;}),"Settings dispatch missing");
- require(calls.keys==std::vector<std::string>{"editor","render","lighting","physics"},"Settings sections changed default order");
+ require(calls.keys==std::vector<std::string>{"editor","render","physics"},"Settings sections changed default order");
  // Draw the actual hot-loaded panel against a runtime-owned ImGui context.
  // Both copies of ImGui must use the same allocator and current context.
  engine::EditorCode::draw=[](void* owner,const char* name,void* data,EditorPanelAction action){const bool result=static_cast<EditorCodeModule*>(owner)->draw(name,data,action);require(result,"Hot-loaded render panel entry was not handled");return result;};
@@ -82,27 +82,27 @@ int main(int argc,char** argv)try{
  ImGui::GetIO().IniFilename=nullptr;ImGui::GetIO().DisplaySize={960,900};ImGui::GetIO().DeltaTime=1.f/60;
  ImGui::GetIO().Fonts->GetTexDataAsRGBA32(&pixels,&atlasWidth,&atlasHeight);
  engine::RenderSettings renderSettings;renderSettings.antiAliasing.mode=engine::AntiAliasingMode::TAA;renderSettings.antiAliasing.historyWeight=.83f;renderSettings.directionalShadows.distance=1234.f;renderSettings.directionalShadows.cascaded=true;renderSettings.screenSpaceGI.radius=7.3f;renderSettings.screenSpaceGI.quality=2;renderSettings.rayTracing=true;renderSettings.rayParameters.radianceCascades=true;renderSettings.rayParameters.sceneRadius=537;
- auto drawActualPanels=[&]{
+ ImGuiID tabsId=0;
+ auto drawActualPanels=[&](const char* desired=nullptr){
      engine::EditorCode::owner=&module;
      ImGui::NewFrame();ImGui::SetNextWindowSize({800,850});ImGui::Begin("Panel reload test");
-     ImGui::SetNextItemOpen(true,ImGuiCond_Always);engine::RenderConfig::draw(renderSettings);
-     ImGui::PushID("LightingConfig");
-     ImGui::GetStateStorage()->SetInt(ImGui::GetID("光追参数"),1);
-     ImGui::GetStateStorage()->SetInt(ImGui::GetID("泛光参数"),1);
-     ImGui::GetStateStorage()->SetInt(ImGui::GetID("局部间接光参数"),1);
-     ImGui::GetStateStorage()->SetInt(ImGui::GetID("体积光参数"),1);
-     ImGui::PopID();
-     ImGui::SetNextItemOpen(true,ImGuiCond_Always);engine::RenderConfig::drawLighting(renderSettings,true);
+     ImGui::PushID("RenderConfig");tabsId=ImGui::GetID("ConfigurationTabs");ImGui::PopID();
+     if(desired)if(auto* tabs=ImGui::GetCurrentContext()->TabBars.GetByKey(tabsId))for(auto& tab:tabs->Tabs)if(std::strcmp(ImGui::TabBarGetTabName(tabs,&tab),desired)==0)tabs->NextSelectedTabId=tab.ID;
+     ImGui::SetNextItemOpen(true,ImGuiCond_Always);engine::RenderConfig::draw(renderSettings,1.f,true);
      ImGui::End();ImGui::Render();
      require(ImGui::GetDrawData()->TotalVtxCount>0,"Module panel produced no UI geometry");
  };
  drawActualPanels();
  auto* panelWindow=ImGui::FindWindowByName("Panel reload test");require(panelWindow,"Panel window missing");
+ auto* tabs=ImGui::GetCurrentContext()->TabBars.GetByKey(tabsId);require(tabs&&tabs->Tabs.Size==3,"Unified render configuration does not have three tabs");
+ for(const char* label:{"渲染","光照","图形"}){drawActualPanels(label);drawActualPanels(label);tabs=ImGui::GetCurrentContext()->TabBars.GetByKey(tabsId);auto* tab=ImGui::TabBarFindTabByID(tabs,tabs->SelectedTabId);require(tab&&std::strcmp(ImGui::TabBarGetTabName(tabs,tab),label)==0,"Configuration tab cannot be selected");}
+ const auto selectedTab=tabs->SelectedTabId;
  const auto panelId=panelWindow->ID;
  const auto frameCount=ImGui::GetFrameCount();
  module.load(test); // unload the code that just drew widgets, at a frame boundary
  drawActualPanels();
  require(ImGui::GetCurrentContext()==panelUi&&ImGui::GetFrameCount()==frameCount+1,"Panel reload replaced runtime ImGui context");
+ require(ImGui::GetCurrentContext()->TabBars.GetByKey(tabsId)->SelectedTabId==selectedTab,"Panel reload lost selected graphics tab");
  require(ImGui::FindWindowByName("Panel reload test")->ID==panelId,"Panel reload lost window identity");
  require(renderSettings.rayParameters.sceneRadius==537&&renderSettings.rayTracing,"Panel reload reset settings");
  require(renderSettings.directionalShadows.cascaded&&renderSettings.directionalShadows.distance==1234.f,"Panel reload reset cascaded shadows");

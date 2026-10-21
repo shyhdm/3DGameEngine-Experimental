@@ -20,12 +20,11 @@ public:
         if(ImGui::Begin(EditorPresentation::label("presentation/SettingsPanel/text/Setting###Settings","Setting###Settings").c_str(),nullptr,ImGuiWindowFlags_NoFocusOnAppearing)) {
             const auto section=[&](const char* key){
                 if(std::strcmp(key,"editor")==0)EditorConfig::draw(imgui);
-                else if(std::strcmp(key,"render")==0)RenderConfig::draw(render);
-                else if(std::strcmp(key,"lighting")==0)RenderConfig::drawLighting(render,hardware,rayStatus,detectHardware);
+                else if(std::strcmp(key,"render")==0)RenderConfig::draw(render,1.f,hardware,rayStatus,detectHardware);
                 else if(std::strcmp(key,"physics")==0)PhysicsConfig::draw(physics,render.wireframe);
                 return true;
             };
-            if(!EditorCode::panel("settings",section)){section("editor");section("render");section("lighting");section("physics");}
+            if(!EditorCode::panel("settings",section)){section("editor");section("render");section("physics");}
         }
         ImGui::End();
     }

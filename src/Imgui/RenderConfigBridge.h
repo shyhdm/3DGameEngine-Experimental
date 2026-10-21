@@ -22,8 +22,7 @@ class RenderConfig final {
         if(!EditorCode::draw(EditorCode::owner,name,&request,nullptr))ImGui::TextUnformatted("界面模块版本不匹配，请等待引擎更新完成。");
     }
 public:
-    static void draw(RenderSettings& settings){drawPanel("renderConfig.draw",settings,false,{},{});}
-    static void drawLighting(RenderSettings& settings,bool hardware=false,const std::string& status={},const std::function<bool()>& detect={}){drawPanel("renderConfig.lighting",settings,hardware,status,detect);}
+    static void draw(RenderSettings& settings,float=1.f,bool hardware=false,const std::string& status={},const std::function<bool()>& detect={}){drawPanel("renderConfig.draw",settings,hardware,status,detect);}
 };
 }
 #else
