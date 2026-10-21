@@ -1,6 +1,6 @@
 from pathlib import Path
 import subprocess
-repo=Path(__file__).resolve().parent.parent;out=repo/'out/scene-switch-tests';out.mkdir(parents=True,exist_ok=True)
+repo=Path(__file__).resolve().parents[2];out=repo/'out/scene-switch-tests';out.mkdir(parents=True,exist_ok=True)
 code=r'''
 #include "Physics/PhysicsWorld/PhysicsWorld.h"
 #include <iostream>

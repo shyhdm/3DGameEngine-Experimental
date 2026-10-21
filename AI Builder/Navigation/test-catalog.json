@@ -1,0 +1,382 @@
+{
+  "schema_version": 1,
+  "warning": "CMake declarations only; not enabled-test or pass status. Use ctest -N for the selected build. Standalone scripts are not all registered.",
+  "files": [
+    "AI Builder/Tests/AmbientOcclusionTests.cpp",
+    "AI Builder/Tests/AntiAliasingSceneTests.cpp",
+    "AI Builder/Tests/AntiAliasingTests.cpp",
+    "AI Builder/Tests/BenchmarkRayTextureSampling.ps1",
+    "AI Builder/Tests/BenchmarkSoftBodies.cpp",
+    "AI Builder/Tests/CascadedShadowSamplingTests.cpp",
+    "AI Builder/Tests/CascadedShadowSceneTests.cpp",
+    "AI Builder/Tests/DirectionalShadowViewTest.cpp",
+    "AI Builder/Tests/EditorCodeReloadTest.cpp",
+    "AI Builder/Tests/EditorCodeVariant.cpp",
+    "AI Builder/Tests/ErrorTextTest.cpp",
+    "AI Builder/Tests/HostInputTest.cpp",
+    "AI Builder/Tests/HostUpdateTest.cpp",
+    "AI Builder/Tests/ImportedSoftBodyTest.cpp",
+    "AI Builder/Tests/ImportedSoftHingeTest.cpp",
+    "AI Builder/Tests/LuaReloadTest.cpp",
+    "AI Builder/Tests/PhysicsTypeSwitchTest.cpp",
+    "AI Builder/Tests/PrefabLivePreviewTest.cpp",
+    "AI Builder/Tests/RadianceCascadeLodTest.cpp",
+    "AI Builder/Tests/RadianceCascadeStorageTest.cpp",
+    "AI Builder/Tests/RayGeometrySlotsTest.cpp",
+    "AI Builder/Tests/RayMotionGpuTest.h",
+    "AI Builder/Tests/RayNrdDenoiserTest.cpp",
+    "AI Builder/Tests/ResourceReloadTest.cpp",
+    "AI Builder/Tests/ScreenSpaceGITests.cpp",
+    "AI Builder/Tests/ScreenSpaceGIVisibilityTests.cpp",
+    "AI Builder/Tests/ScreenSpaceReflectionVisibilityTests.cpp",
+    "AI Builder/Tests/ScreenSpaceReflectionsTests.cpp",
+    "AI Builder/Tests/ScreenSpaceResolutionTests.cpp",
+    "AI Builder/Tests/SoftAssemblyCollisionTest.cpp",
+    "AI Builder/Tests/SoftAssemblyDynamicDragTest.cpp",
+    "AI Builder/Tests/SoftBodyBatchCacheTest.cpp",
+    "AI Builder/Tests/SoftBodyPortTest.cpp",
+    "AI Builder/Tests/SoftRigidAssemblyCollisionTest.cpp",
+    "AI Builder/Tests/StaticImportedSoftImpactTest.cpp",
+    "AI Builder/Tests/StbnGpuTest.cpp",
+    "AI Builder/Tests/TerrainMaterialTest.cpp",
+    "AI Builder/Tests/TerrainTests.cpp",
+    "AI Builder/Tests/TestAIBuilder.py",
+    "AI Builder/Tests/TestAIIndex.py",
+    "AI Builder/Tests/TestDenoiseHistoryPacking.py",
+    "AI Builder/Tests/TestNrdDiffuse.py",
+    "AI Builder/Tests/TestProbeDependencies.py",
+    "AI Builder/Tests/TestRadianceCascadeLod.py",
+    "AI Builder/Tests/TestRadianceCascadeStorage.py",
+    "AI Builder/Tests/TestSceneSwitchPhysics.py",
+    "AI Builder/Tests/TestShadowHistory.py",
+    "AI Builder/Tests/TestStbnSampling.py",
+    "AI Builder/Tests/TestWorldProbeGI.py"
+  ],
+  "sources": [
+    {
+      "target": "3DGameEngineAmbientOcclusionTests",
+      "path": "AI Builder/Tests/AmbientOcclusionTests.cpp"
+    },
+    {
+      "target": "3DGameEngineAntiAliasingSceneTests",
+      "path": "AI Builder/Tests/AntiAliasingSceneTests.cpp"
+    },
+    {
+      "target": "3DGameEngineAntiAliasingTests",
+      "path": "AI Builder/Tests/AntiAliasingTests.cpp"
+    },
+    {
+      "target": "3DGameEngineCascadedShadowSamplingTests",
+      "path": "AI Builder/Tests/CascadedShadowSamplingTests.cpp"
+    },
+    {
+      "target": "3DGameEngineCascadedShadowSceneTests",
+      "path": "AI Builder/Tests/CascadedShadowSceneTests.cpp"
+    },
+    {
+      "target": "3DGameEngineDirectionalShadowTests",
+      "path": "AI Builder/Tests/DirectionalShadowViewTest.cpp"
+    },
+    {
+      "target": "3DGameEngineEditorCodeTests",
+      "path": "AI Builder/Tests/EditorCodeReloadTest.cpp"
+    },
+    {
+      "target": "3DGameEngineErrorTextTests",
+      "path": "AI Builder/Tests/ErrorTextTest.cpp"
+    },
+    {
+      "target": "3DGameEngineHostInputTests",
+      "path": "AI Builder/Tests/HostInputTest.cpp"
+    },
+    {
+      "target": "3DGameEngineHostUpdateTests",
+      "path": "AI Builder/Tests/HostUpdateTest.cpp"
+    },
+    {
+      "target": "3DGameEngineImportedSoftBodyTests",
+      "path": "AI Builder/Tests/ImportedSoftBodyTest.cpp"
+    },
+    {
+      "target": "3DGameEngineImportedSoftHingeTests",
+      "path": "AI Builder/Tests/ImportedSoftHingeTest.cpp"
+    },
+    {
+      "target": "3DGameEngineLuaReloadTests",
+      "path": "AI Builder/Tests/LuaReloadTest.cpp"
+    },
+    {
+      "target": "3DGameEnginePhysicsTypeSwitchTests",
+      "path": "AI Builder/Tests/PhysicsTypeSwitchTest.cpp"
+    },
+    {
+      "target": "3DGameEnginePrefabLivePreviewTests",
+      "path": "AI Builder/Tests/PrefabLivePreviewTest.cpp"
+    },
+    {
+      "target": "3DGameEngineResourceReloadTests",
+      "path": "AI Builder/Tests/ResourceReloadTest.cpp"
+    },
+    {
+      "target": "3DGameEngineScreenSpaceGITests",
+      "path": "AI Builder/Tests/ScreenSpaceGITests.cpp"
+    },
+    {
+      "target": "3DGameEngineScreenSpaceGIVisibilityTests",
+      "path": "AI Builder/Tests/ScreenSpaceGIVisibilityTests.cpp"
+    },
+    {
+      "target": "3DGameEngineScreenSpaceReflectionVisibilityTests",
+      "path": "AI Builder/Tests/ScreenSpaceReflectionVisibilityTests.cpp"
+    },
+    {
+      "target": "3DGameEngineScreenSpaceReflectionsTests",
+      "path": "AI Builder/Tests/ScreenSpaceReflectionsTests.cpp"
+    },
+    {
+      "target": "3DGameEngineScreenSpaceResolutionTests",
+      "path": "AI Builder/Tests/ScreenSpaceResolutionTests.cpp"
+    },
+    {
+      "target": "3DGameEngineSoftAssemblyCollisionTests",
+      "path": "AI Builder/Tests/SoftAssemblyCollisionTest.cpp"
+    },
+    {
+      "target": "3DGameEngineSoftAssemblyDynamicDragTests",
+      "path": "AI Builder/Tests/SoftAssemblyDynamicDragTest.cpp"
+    },
+    {
+      "target": "3DGameEngineSoftBodyBatchCacheTests",
+      "path": "AI Builder/Tests/SoftBodyBatchCacheTest.cpp"
+    },
+    {
+      "target": "3DGameEngineSoftBodyBenchmark",
+      "path": "AI Builder/Tests/BenchmarkSoftBodies.cpp"
+    },
+    {
+      "target": "3DGameEngineSoftBodyTests",
+      "path": "AI Builder/Tests/SoftBodyPortTest.cpp"
+    },
+    {
+      "target": "3DGameEngineSoftRigidAssemblyCollisionTests",
+      "path": "AI Builder/Tests/SoftRigidAssemblyCollisionTest.cpp"
+    },
+    {
+      "target": "3DGameEngineStaticImportedSoftImpactTests",
+      "path": "AI Builder/Tests/StaticImportedSoftImpactTest.cpp"
+    },
+    {
+      "target": "3DGameEngineTerrainMaterialTests",
+      "path": "AI Builder/Tests/TerrainMaterialTest.cpp"
+    },
+    {
+      "target": "3DGameEngineTerrainTests",
+      "path": "AI Builder/Tests/TerrainTests.cpp"
+    },
+    {
+      "target": "EditorCodeVariant",
+      "path": "AI Builder/Tests/EditorCodeVariant.cpp"
+    },
+    {
+      "target": "EngineRayGeometrySlotsTests",
+      "path": "AI Builder/Tests/RayGeometrySlotsTest.cpp"
+    }
+  ],
+  "ctest_declarations": [
+    {
+      "name": "Graphics.Rendering",
+      "target": "3DGameEngineGraphicsTests",
+      "cmake_line": 86
+    },
+    {
+      "name": "Graphics.ResourceReload",
+      "target": "3DGameEngineResourceReloadTests",
+      "cmake_line": 93
+    },
+    {
+      "name": "Graphics.DirectionalShadow",
+      "target": "3DGameEngineDirectionalShadowTests",
+      "cmake_line": 96
+    },
+    {
+      "name": "Editor.ErrorText",
+      "target": "3DGameEngineErrorTextTests",
+      "cmake_line": 106
+    },
+    {
+      "name": "Editor.HostUpdate",
+      "target": "3DGameEngineHostUpdateTests",
+      "cmake_line": 113
+    },
+    {
+      "name": "Editor.HostInput",
+      "target": "3DGameEngineHostInputTests",
+      "cmake_line": 118
+    },
+    {
+      "name": "Editor.CodeReload",
+      "target": "3DGameEngineEditorCodeTests",
+      "cmake_line": 131
+    },
+    {
+      "name": "Graphics.ResourceReload",
+      "target": "3DGameEngineResourceReloadTests",
+      "cmake_line": 206
+    },
+    {
+      "name": "Physics.ImportedSoftBody",
+      "target": "3DGameEngineImportedSoftBodyTests",
+      "cmake_line": 242
+    },
+    {
+      "name": "Physics.ImportedSoftHinge",
+      "target": "3DGameEngineImportedSoftHingeTests",
+      "cmake_line": 251
+    },
+    {
+      "name": "Editor.PhysicsTypeSwitch",
+      "target": "3DGameEnginePhysicsTypeSwitchTests",
+      "cmake_line": 260
+    },
+    {
+      "name": "Physics.SoftAssemblyDynamicDrag",
+      "target": "3DGameEngineSoftAssemblyDynamicDragTests",
+      "cmake_line": 269
+    },
+    {
+      "name": "Editor.LuaReload",
+      "target": "3DGameEngineLuaReloadTests",
+      "cmake_line": 277
+    },
+    {
+      "name": "Physics.StaticImportedSoftImpact",
+      "target": "3DGameEngineStaticImportedSoftImpactTests",
+      "cmake_line": 285
+    },
+    {
+      "name": "Physics.SoftAssemblyCollision",
+      "target": "3DGameEngineSoftAssemblyCollisionTests",
+      "cmake_line": 294
+    },
+    {
+      "name": "Physics.SoftRigidAssemblyCollision",
+      "target": "3DGameEngineSoftRigidAssemblyCollisionTests",
+      "cmake_line": 303
+    },
+    {
+      "name": "Editor.PrefabLivePreview",
+      "target": "3DGameEnginePrefabLivePreviewTests",
+      "cmake_line": 312
+    },
+    {
+      "name": "Physics.SoftBodyBatchCache",
+      "target": "3DGameEngineSoftBodyBatchCacheTests",
+      "cmake_line": 314
+    },
+    {
+      "name": "Physics.SoftBody",
+      "target": "3DGameEngineSoftBodyTests",
+      "cmake_line": 316
+    },
+    {
+      "name": "Editor.Terrain",
+      "target": "3DGameEngineTerrainTests",
+      "cmake_line": 331
+    },
+    {
+      "name": "Editor.TerrainProgressiveLOD",
+      "target": "3DGameEngineTerrainTests",
+      "cmake_line": 332
+    },
+    {
+      "name": "Editor.TerrainMaterial",
+      "target": "3DGameEngineTerrainMaterialTests",
+      "cmake_line": 339
+    },
+    {
+      "name": "Rendering.RayGeometrySlots",
+      "target": "EngineRayGeometrySlotsTests",
+      "cmake_line": 349
+    },
+    {
+      "name": "Graphics.AmbientOcclusion",
+      "target": "3DGameEngineAmbientOcclusionTests",
+      "cmake_line": 362
+    },
+    {
+      "name": "Graphics.AmbientOcclusionTerrain",
+      "target": "3DGameEngineAmbientOcclusionTests",
+      "cmake_line": 363
+    },
+    {
+      "name": "Graphics.ScreenSpaceGI",
+      "target": "3DGameEngineScreenSpaceGITests",
+      "cmake_line": 375
+    },
+    {
+      "name": "Graphics.ScreenSpaceGITerrain",
+      "target": "3DGameEngineScreenSpaceGITests",
+      "cmake_line": 376
+    },
+    {
+      "name": "Graphics.ScreenSpaceGIVisibility",
+      "target": "3DGameEngineScreenSpaceGIVisibilityTests",
+      "cmake_line": 387
+    },
+    {
+      "name": "Graphics.ScreenSpaceResolution",
+      "target": "3DGameEngineScreenSpaceResolutionTests",
+      "cmake_line": 398
+    },
+    {
+      "name": "Graphics.ScreenSpaceReflections",
+      "target": "3DGameEngineScreenSpaceReflectionsTests",
+      "cmake_line": 413
+    },
+    {
+      "name": "Graphics.ScreenSpaceReflectionsTerrain",
+      "target": "3DGameEngineScreenSpaceReflectionsTests",
+      "cmake_line": 414
+    },
+    {
+      "name": "Graphics.ScreenSpaceReflectionVisibility",
+      "target": "3DGameEngineScreenSpaceReflectionVisibilityTests",
+      "cmake_line": 415
+    },
+    {
+      "name": "Graphics.AntiAliasing",
+      "target": "3DGameEngineAntiAliasingTests",
+      "cmake_line": 430
+    },
+    {
+      "name": "Graphics.AntiAliasingScene",
+      "target": "3DGameEngineAntiAliasingSceneTests",
+      "cmake_line": 431
+    },
+    {
+      "name": "Graphics.AntiAliasingTerrain",
+      "target": "3DGameEngineAntiAliasingSceneTests",
+      "cmake_line": 432
+    },
+    {
+      "name": "Graphics.DirectionalShadow",
+      "target": "3DGameEngineDirectionalShadowTests",
+      "cmake_line": 441
+    },
+    {
+      "name": "Graphics.CascadedShadowSampling",
+      "target": "3DGameEngineCascadedShadowSamplingTests",
+      "cmake_line": 452
+    },
+    {
+      "name": "Graphics.CascadedShadowRoom",
+      "target": "3DGameEngineCascadedShadowSceneTests",
+      "cmake_line": 453
+    },
+    {
+      "name": "Graphics.CascadedShadowTerrain",
+      "target": "3DGameEngineCascadedShadowSceneTests",
+      "cmake_line": 454
+    }
+  ]
+}

@@ -1,7 +1,7 @@
 """Compile soft-shadow passes and execute temporal-history GPU regressions.
 
 Run in an x64 MSVC developer shell with VULKAN_SDK set:
-    python UtilitiesTools/TestShadowHistory.py
+    python "AI Builder/Tests/TestShadowHistory.py"
 
 Uses the engine's actual temporal GLSL, with synthetic texture access. Covers
 swept caster footprints, off-screen motion, light extent and stale histories.
@@ -12,7 +12,7 @@ import subprocess
 import os
 import re
 
-repo = Path(__file__).resolve().parent.parent
+repo = Path(__file__).resolve().parents[2]
 out = repo/'out/shadow-tests'
 out.mkdir(parents=True, exist_ok=True)
 validator = Path(os.environ['VULKAN_SDK'])/'Bin/glslangValidator.exe'
@@ -92,7 +92,7 @@ p.write_text(prefix+fragment+suffix,encoding='utf-8')
 run([validator,'-V','--target-env','vulkan1.2','-S','comp','-o',out/'shadow_history.spv',p])
 run([spirv,'--target-env','vulkan1.2',out/'shadow_history.spv'])
 
-harness=(repo/'UtilitiesTools/RadianceCascadeLodTest.cpp').read_text(encoding='utf-8')
+harness=(repo/'AI Builder/Tests/RadianceCascadeLodTest.cpp').read_text(encoding='utf-8')
 harness=harness.replace('constexpr int cases=15;', 'constexpr int cases=20;')
 start=harness.index('    const char* names[]=')
 end=harness.index('    vkDestroyCommandPool',start)

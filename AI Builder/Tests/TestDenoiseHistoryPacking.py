@@ -6,7 +6,7 @@ remain the engine's actual GLSL. Generated files stay in out/denoise-packing-tes
 """
 from pathlib import Path
 import os,re,subprocess
-repo=Path(__file__).resolve().parent.parent
+repo=Path(__file__).resolve().parents[2]
 out=repo/'out/denoise-packing-tests';out.mkdir(parents=True,exist_ok=True)
 sdk=Path(os.environ['VULKAN_SDK'])
 source=(repo/'Assets/Shaders/RayTracing/Denoise/RayDenoise.glsl').read_text(encoding='utf-8')
@@ -60,7 +60,7 @@ for signals in [2,3]:
     if signals==2:args+=['-DNO_TRANSMISSION=1']
     run(args+['-o',path.with_suffix('.spv'),path])
     run([sdk/'Bin/spirv-val.exe','--target-env','vulkan1.2',path.with_suffix('.spv')])
-cpp=(repo/'UtilitiesTools/RadianceCascadeLodTest.cpp').read_text(encoding='utf-8')
+cpp=(repo/'AI Builder/Tests/RadianceCascadeLodTest.cpp').read_text(encoding='utf-8')
 cpp=cpp.replace('require(argc==2,"shader path required");','require(argc==3,"shader path and signal count required");\n    int signals=std::stoi(argv[2]);')
 cpp=cpp.replace('constexpr int cases=15','constexpr int cases=1')
 a=cpp.index('    const char* names[]=');b=cpp.index('    vkDestroyCommandPool',a)

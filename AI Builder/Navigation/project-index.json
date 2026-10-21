@@ -1,0 +1,636 @@
+{
+  "schema_version": 1,
+  "path_base": "repository root",
+  "maintenance": "Edit feature records when behavior, ownership, paths or tests change; refresh generated inventory only after reviewing changes.",
+  "features": [
+    {
+      "id": "host-reload",
+      "title": "启动、后台构建与热重载",
+      "keywords": [
+        "窗口重启",
+        "启动器",
+        "热更新",
+        "DLL",
+        "宿主",
+        "后台编译"
+      ],
+      "entry": [
+        "src/Core/EngineHost.cpp"
+      ],
+      "related": [
+        "src/Core/main.cpp",
+        "src/Core/EngineHostBridge.h",
+        "src/Core/EditorCodeModule.h",
+        "src/Core/EditorCodeApi.h",
+        "src/Core/ErrorText.h"
+      ],
+      "test_files": [
+        "AI Builder/Tests/HostUpdateTest.cpp",
+        "AI Builder/Tests/HostInputTest.cpp",
+        "AI Builder/Tests/EditorCodeReloadTest.cpp",
+        "AI Builder/Tests/EditorCodeVariant.cpp",
+        "AI Builder/Tests/ErrorTextTest.cpp"
+      ],
+      "ctest": [
+        "Editor.HostUpdate",
+        "Editor.HostInput",
+        "Editor.CodeReload",
+        "Editor.ErrorText"
+      ],
+      "cmake_options": [
+        "ENGINE_BUILD_HOST_INPUT_TESTS"
+      ],
+      "notes": "UI DLL、引擎 DLL、宿主 EXE 是不同边界；普通更新不得关闭用户窗口。详见 Workflows/Build-and-Reload.md。"
+    },
+    {
+      "id": "settings-ui",
+      "title": "渲染配置与编辑器面板",
+      "keywords": [
+        "ImGui",
+        "面板",
+        "参数",
+        "渲染标签",
+        "光照标签",
+        "图形标签"
+      ],
+      "entry": [
+        "src/Imgui/RenderConfig.h",
+        "src/Rendering/Graphics/RenderSettings.h"
+      ],
+      "related": [
+        "src/Imgui/SettingsPanel.h",
+        "src/Imgui/RenderConfigBridge.h",
+        "src/Core/EditorRenderPanelApi.h",
+        "src/EditorCode/RenderPanel.cpp",
+        "src/EditorCode/Panels.cpp",
+        "src/EditorCode/Parameters.cpp",
+        "src/EditorCode/Presentation.cpp",
+        "src/EditorCode/Presentation"
+      ],
+      "test_files": [
+        "AI Builder/Tests/EditorCodeReloadTest.cpp"
+      ],
+      "ctest": [
+        "Editor.CodeReload"
+      ],
+      "cmake_options": [
+        "ENGINE_BUILD_HOST_INPUT_TESTS"
+      ],
+      "notes": "统一渲染配置含渲染、光照、图形三个标签；RenderConfig 绘制在 EditorCode.dll，设置数据结构变化仍需要引擎更新；展示规则查找键保持稳定。"
+    },
+    {
+      "id": "raster",
+      "title": "普通渲染、材质与资源",
+      "keywords": [
+        "PBR",
+        "材质",
+        "贴图",
+        "曝光",
+        "光照",
+        "着色器",
+        "shader"
+      ],
+      "entry": [
+        "src/Rendering/SceneRenderer.h"
+      ],
+      "related": [
+        "src/Rendering/Graphics/Graphics.h",
+        "src/Rendering/Material.h",
+        "src/Rendering/MaterialLibrary.h",
+        "src/Rendering/Texture.h",
+        "src/Rendering/Shader.h",
+        "src/Rendering/ShaderAssets.h",
+        "src/Rendering/SceneRenderResources.h",
+        "Assets/Shaders/Raster/StandardLighting.glsl"
+      ],
+      "test_files": [
+        "AI Builder/Tests/ResourceReloadTest.cpp"
+      ],
+      "ctest": [
+        "Graphics.ResourceReload"
+      ],
+      "cmake_options": [
+        "ENGINE_BUILD_RELOAD_RESOURCE_TESTS"
+      ],
+      "notes": "SceneRenderer 是渲染调度入口；资源更新失败回退行为须用测试核验。"
+    },
+    {
+      "id": "shadows",
+      "title": "太阳级联阴影与局部光阴影",
+      "keywords": [
+        "CSM",
+        "阴影",
+        "模糊",
+        "覆盖",
+        "远处阴影",
+        "近层",
+        "shadow"
+      ],
+      "entry": [
+        "src/Rendering/DirectionalShadowView.h",
+        "src/Rendering/ShadowMap.h"
+      ],
+      "related": [
+        "src/Rendering/SceneRenderer.h",
+        "src/Rendering/PunctualShadowMap.h",
+        "Assets/Shaders/Raster/StandardLighting.glsl",
+        "Assets/Shaders/Environment/VolumetricFog.comp"
+      ],
+      "test_files": [
+        "AI Builder/Tests/DirectionalShadowViewTest.cpp",
+        "AI Builder/Tests/CascadedShadowSamplingTests.cpp",
+        "AI Builder/Tests/CascadedShadowSceneTests.cpp"
+      ],
+      "ctest": [
+        "Graphics.DirectionalShadow",
+        "Graphics.CascadedShadowSampling",
+        "Graphics.CascadedShadowRoom",
+        "Graphics.CascadedShadowTerrain"
+      ],
+      "cmake_options": [
+        "ENGINE_BUILD_CSM_TESTS"
+      ],
+      "notes": "自动级联；近层使用旧 36×36 米覆盖及高分辨率区域。检查矩阵、实际覆盖选择、层间混合、偏移与 PCF；不要只增加总阴影距离。"
+    },
+    {
+      "id": "ao",
+      "title": "屏幕空间环境光遮蔽",
+      "keywords": [
+        "AO",
+        "SSAO",
+        "遮蔽",
+        "接触暗部"
+      ],
+      "entry": [
+        "src/Rendering/Effects/AmbientOcclusion.h"
+      ],
+      "related": [
+        "Assets/Shaders/PostProcess/AmbientOcclusion.glsl",
+        "src/Rendering/SceneRenderer.h",
+        "src/Rendering/Graphics/RenderSettings.h"
+      ],
+      "test_files": [
+        "AI Builder/Tests/AmbientOcclusionTests.cpp",
+        "AI Builder/Tests/ScreenSpaceResolutionTests.cpp"
+      ],
+      "ctest": [
+        "Graphics.AmbientOcclusion",
+        "Graphics.AmbientOcclusionTerrain",
+        "Graphics.ScreenSpaceResolution"
+      ],
+      "cmake_options": [
+        "ENGINE_BUILD_AO_TESTS",
+        "ENGINE_BUILD_GI_TESTS"
+      ],
+      "notes": "固定半宽半高；质量影响采样。核对实际光追分支是否跳过屏幕空间光照，避免叠加。"
+    },
+    {
+      "id": "ssgi",
+      "title": "局部间接光",
+      "keywords": [
+        "SSGI",
+        "反弹",
+        "花斑",
+        "摩尔纹",
+        "颜色渗透",
+        "间接光"
+      ],
+      "entry": [
+        "src/Rendering/Effects/ScreenSpaceGI.h"
+      ],
+      "related": [
+        "Assets/Shaders/PostProcess/ScreenSpaceGI.glsl",
+        "src/Rendering/SceneRenderer.h",
+        "src/Rendering/Graphics/RenderSettings.h"
+      ],
+      "test_files": [
+        "AI Builder/Tests/ScreenSpaceGITests.cpp",
+        "AI Builder/Tests/ScreenSpaceGIVisibilityTests.cpp",
+        "AI Builder/Tests/ScreenSpaceResolutionTests.cpp"
+      ],
+      "ctest": [
+        "Graphics.ScreenSpaceGI",
+        "Graphics.ScreenSpaceGITerrain",
+        "Graphics.ScreenSpaceGIVisibility",
+        "Graphics.ScreenSpaceResolution"
+      ],
+      "cmake_options": [
+        "ENGINE_BUILD_GI_TESTS"
+      ],
+      "notes": "屏幕空间单次反弹，固定半宽半高，默认开启；光追生效时跳过。屏幕外信息缺失是限制，花斑还需检查命中、采样和滤波。"
+    },
+    {
+      "id": "ssr",
+      "title": "局部反射",
+      "keywords": [
+        "SSR",
+        "地板反射",
+        "深度反射",
+        "反射断裂",
+        "视角反射"
+      ],
+      "entry": [
+        "src/Rendering/Effects/ScreenSpaceReflections.h"
+      ],
+      "related": [
+        "Assets/Shaders/PostProcess/ScreenSpaceReflections.glsl",
+        "src/Rendering/SceneRenderer.h",
+        "src/Rendering/Graphics/RenderSettings.h"
+      ],
+      "test_files": [
+        "AI Builder/Tests/ScreenSpaceReflectionsTests.cpp",
+        "AI Builder/Tests/ScreenSpaceReflectionVisibilityTests.cpp",
+        "AI Builder/Tests/ScreenSpaceResolutionTests.cpp"
+      ],
+      "ctest": [
+        "Graphics.ScreenSpaceReflections",
+        "Graphics.ScreenSpaceReflectionsTerrain",
+        "Graphics.ScreenSpaceReflectionVisibility",
+        "Graphics.ScreenSpaceResolution"
+      ],
+      "cmake_options": [
+        "ENGINE_BUILD_SSR_TESTS",
+        "ENGINE_BUILD_GI_TESTS"
+      ],
+      "notes": "固定半宽半高，默认开启；光追生效时跳过。检查深度交叉、厚度、有效命中、边缘淡出与环境反射回退，区分屏幕空间限制和代码错误。"
+    },
+    {
+      "id": "aa",
+      "title": "抗锯齿",
+      "keywords": [
+        "FXAA",
+        "SMAA",
+        "TAA",
+        "锯齿",
+        "抖动",
+        "拖影"
+      ],
+      "entry": [
+        "src/Rendering/Effects/AntiAliasingEffect.h"
+      ],
+      "related": [
+        "Assets/Shaders/PostProcess/AntiAliasing.glsl",
+        "Assets/Shaders/PostProcess/SMAA.glsl",
+        "Assets/Shaders/PostProcess/SMAA",
+        "src/Rendering/SceneRenderer.h",
+        "src/Rendering/Graphics/RenderSettings.h"
+      ],
+      "test_files": [
+        "AI Builder/Tests/AntiAliasingTests.cpp",
+        "AI Builder/Tests/AntiAliasingSceneTests.cpp"
+      ],
+      "ctest": [
+        "Graphics.AntiAliasing",
+        "Graphics.AntiAliasingScene",
+        "Graphics.AntiAliasingTerrain"
+      ],
+      "cmake_options": [
+        "ENGINE_BUILD_AA_TESTS"
+      ],
+      "notes": "模式 Off/FXAA/SMAA/TAA；处理场景图像后绘制 UI。阴影边缘可被平滑，但不能补回阴影贴图细节；TAA 检查历史失效和相机矩阵。"
+    },
+    {
+      "id": "environment",
+      "title": "天空、泛光与体积效果",
+      "keywords": [
+        "天空盒",
+        "Bloom",
+        "镜头耀斑",
+        "体积光",
+        "雾",
+        "环境贴图"
+      ],
+      "entry": [
+        "src/Rendering/EnvironmentLighting.h",
+        "src/Rendering/Effects/VolumetricFog.h"
+      ],
+      "related": [
+        "src/Rendering/Effects/BloomEffect.h",
+        "src/Rendering/SkyboxRenderer.h",
+        "Assets/Shaders/Environment",
+        "Assets/Shaders/PostProcess/Bloom.glsl",
+        "Assets/Shaders/PostProcess/LensFlare.glsl",
+        "UtilitiesTools/PrefilterEnvironment.py",
+        "UtilitiesTools/PrefilterSheen.py"
+      ],
+      "test_files": [],
+      "ctest": [],
+      "cmake_options": [],
+      "notes": "GPU 效果修改须确认真实着色器编译和缓存更新路径；资源生成脚本需要 NumPy。"
+    },
+    {
+      "id": "raytracing",
+      "title": "硬件光追、去噪与探针",
+      "keywords": [
+        "光线追踪",
+        "RT",
+        "Vulkan",
+        "NRD",
+        "DDGI",
+        "RC",
+        "卡顿",
+        "反射",
+        "GI"
+      ],
+      "entry": [
+        "src/Rendering/RayTracing/RayReflections.h",
+        "src/Rendering/RayTracing/HardwareRayTracing.h"
+      ],
+      "related": [
+        "src/Rendering/RayTracing/RayTerrainGeometry.inl",
+        "src/Rendering/RayTracing/RayGeometrySlots.h",
+        "src/Rendering/RayTracing/RayNrdDenoiser.h",
+        "src/Rendering/RayTracing/RayMotionHistory.h",
+        "src/Rendering/RayTracing/RayProbeUpdates.h",
+        "src/Rendering/RayTracing/RayPipelineCache.h",
+        "src/Diagnostics/RayTracingDiagnostics.h",
+        "Assets/Shaders/RayTracing",
+        "cmake/RayTracing.cmake",
+        "cmake/Nrd.cmake"
+      ],
+      "test_files": [
+        "AI Builder/Tests/RayGeometrySlotsTest.cpp",
+        "AI Builder/Tests/RayNrdDenoiserTest.cpp",
+        "AI Builder/Tests/TestNrdDiffuse.py",
+        "AI Builder/Tests/TestShadowHistory.py",
+        "AI Builder/Tests/TestWorldProbeGI.py",
+        "AI Builder/Tests/TestProbeDependencies.py",
+        "AI Builder/Tests/TestDenoiseHistoryPacking.py",
+        "AI Builder/Tests/TestStbnSampling.py",
+        "AI Builder/Tests/TestRadianceCascadeLod.py",
+        "AI Builder/Tests/TestRadianceCascadeStorage.py"
+      ],
+      "ctest": [
+        "Rendering.RayGeometrySlots"
+      ],
+      "cmake_options": [
+        "ENGINE_BUILD_RAY_GEOMETRY_TESTS"
+      ],
+      "notes": "Python GPU 脚本需单独执行，非全部接入 CTest；Vulkan SDK、MSVC 和 GPU 依赖见脚本。性能定位分开看 CPU、GPU 和 Present 等待，不能用单帧 FPS 推断。"
+    },
+    {
+      "id": "terrain",
+      "title": "超大地形、LOD、流式加载与编辑",
+      "keywords": [
+        "地形",
+        "TerrainDemo",
+        "LOD",
+        "高速移动",
+        "刷地形",
+        "地形碰撞"
+      ],
+      "entry": [
+        "src/Scene/TerrainData.h",
+        "src/Rendering/TerrainWorldLod.h"
+      ],
+      "related": [
+        "src/Scene/TerrainDefinition.h",
+        "src/Scene/TerrainStreaming.h",
+        "src/Scene/TerrainGenerator.h",
+        "src/Rendering/TerrainLod.h",
+        "src/Rendering/TerrainMesh.h",
+        "src/Rendering/TerrainBatchRenderer.h",
+        "src/Rendering/TerrainRaycast.h",
+        "src/Editor/TerrainInteraction.h",
+        "Assets/Scripts/Scene/TerrainDemo.lua"
+      ],
+      "test_files": [
+        "AI Builder/Tests/TerrainTests.cpp",
+        "AI Builder/Tests/TerrainMaterialTest.cpp"
+      ],
+      "ctest": [
+        "Editor.Terrain",
+        "Editor.TerrainProgressiveLOD",
+        "Editor.TerrainMaterial"
+      ],
+      "cmake_options": [
+        "ENGINE_BUILD_TERRAIN_TESTS"
+      ],
+      "notes": "区分网格生成、流式上传、物理高度场、阴影重复提交和光追几何构建造成的尖峰。"
+    },
+    {
+      "id": "scene-lua",
+      "title": "场景、对象与 Lua",
+      "keywords": [
+        "场景重置",
+        "Lua",
+        "场景加载",
+        "对象",
+        "相机"
+      ],
+      "entry": [
+        "src/Scene/StandardScene.h",
+        "src/Scene/Scene.h"
+      ],
+      "related": [
+        "src/Scene/Object.h",
+        "src/Scene/Components.h",
+        "src/Core/Application.h",
+        "src/Scripting/SceneBindings.h",
+        "src/Scripting/LuaScript.h",
+        "src/Scripting/LuaGameConfig.h",
+        "src/Tools/Camera.h",
+        "Assets/Scripts/Scene"
+      ],
+      "test_files": [
+        "AI Builder/Tests/LuaReloadTest.cpp",
+        "AI Builder/Tests/TestSceneSwitchPhysics.py"
+      ],
+      "ctest": [
+        "Editor.LuaReload"
+      ],
+      "cmake_options": [
+        "ENGINE_BUILD_SOFTBODY_TESTS"
+      ],
+      "notes": "场景 Lua 重载会重新初始化场景；不同于 UI DLL 热替换。"
+    },
+    {
+      "id": "editor-prefab",
+      "title": "选择、撤销、预置件及预览",
+      "keywords": [
+        "编辑器",
+        "选择",
+        "撤销",
+        "预置件",
+        "prefab",
+        "预览",
+        "gizmo"
+      ],
+      "entry": [
+        "src/Editor/SceneInteraction.h",
+        "src/Scene/Prefab.h"
+      ],
+      "related": [
+        "src/Scene/PrefabAssembly.h",
+        "src/Scene/PrefabParameters.h",
+        "src/Editor/PrefabPlacement.h",
+        "src/Editor/EditorHistory.h",
+        "src/Editor/EditorState.h",
+        "src/Rendering/Preview/PrefabPreviewRenderer.h",
+        "src/Rendering/Preview/PrefabCollisionPreview.h",
+        "src/Imgui"
+      ],
+      "test_files": [
+        "AI Builder/Tests/PrefabLivePreviewTest.cpp",
+        "AI Builder/Tests/PhysicsTypeSwitchTest.cpp"
+      ],
+      "ctest": [
+        "Editor.PrefabLivePreview",
+        "Editor.PhysicsTypeSwitch"
+      ],
+      "cmake_options": [
+        "ENGINE_BUILD_SOFTBODY_TESTS"
+      ],
+      "notes": "数据修改与面板展示属于不同边界；更新源网格可能重建实例，不能承诺保留软体变形。"
+    },
+    {
+      "id": "physics",
+      "title": "物理、刚体、软体与铰链",
+      "keywords": [
+        "PhysX",
+        "碰撞",
+        "刚体",
+        "软体",
+        "穿透",
+        "铰链",
+        "CPU/GPU"
+      ],
+      "entry": [
+        "src/Physics/PhysicsWorld/PhysicsWorld.h"
+      ],
+      "related": [
+        "src/Scene/ObjectPhysics.inl",
+        "src/Physics/RigidBody/RigidBody.h",
+        "src/Physics/RigidBody/HeightFieldCollision.h",
+        "src/Physics/SoftBody/SoftBody.h",
+        "src/Physics/SoftBody/ImportedSoftMesh.h",
+        "src/Physics/SoftBody/SoftTransform.cpp",
+        "src/Physics/Joints/HingeJoint.h",
+        "cmake/PhysX.cmake",
+        "cmake/ConvexDecomposition.cmake"
+      ],
+      "test_files": [
+        "AI Builder/Tests/SoftBodyPortTest.cpp",
+        "AI Builder/Tests/SoftBodyBatchCacheTest.cpp",
+        "AI Builder/Tests/ImportedSoftBodyTest.cpp",
+        "AI Builder/Tests/ImportedSoftHingeTest.cpp",
+        "AI Builder/Tests/SoftAssemblyCollisionTest.cpp",
+        "AI Builder/Tests/SoftRigidAssemblyCollisionTest.cpp",
+        "AI Builder/Tests/SoftAssemblyDynamicDragTest.cpp",
+        "AI Builder/Tests/StaticImportedSoftImpactTest.cpp",
+        "AI Builder/Tests/BenchmarkSoftBodies.cpp"
+      ],
+      "ctest": [
+        "Physics.SoftBody",
+        "Physics.SoftBodyBatchCache",
+        "Physics.ImportedSoftBody",
+        "Physics.ImportedSoftHinge",
+        "Physics.SoftAssemblyCollision",
+        "Physics.SoftRigidAssemblyCollision",
+        "Physics.SoftAssemblyDynamicDrag",
+        "Physics.StaticImportedSoftImpact"
+      ],
+      "cmake_options": [
+        "ENGINE_BUILD_SOFTBODY_TESTS"
+      ],
+      "notes": "软体测试可能依赖 CUDA/PhysX GPU；切换物理 CPU/GPU 模式会重建物理场景。"
+    },
+    {
+      "id": "diagnostics",
+      "title": "帧时间、资源占用与性能基准",
+      "keywords": [
+        "帧率",
+        "掉帧",
+        "尖峰",
+        "性能",
+        "GPU",
+        "CPU",
+        "DrawCall",
+        "显存"
+      ],
+      "entry": [
+        "src/Diagnostics/Profiler.h",
+        "src/Diagnostics/DrawCalls.h"
+      ],
+      "related": [
+        "src/Diagnostics/Debuger.h",
+        "src/Diagnostics/SystemResourceMonitor.h",
+        "src/Diagnostics/RayTracingDiagnostics.h"
+      ],
+      "test_files": [
+        "AI Builder/Tests/BenchmarkRayTextureSampling.ps1",
+        "AI Builder/Tests/BenchmarkSoftBodies.cpp"
+      ],
+      "ctest": [],
+      "cmake_options": [],
+      "notes": "先记录场景、视角、尺寸、画质和其他 GPU 程序；分别比较 CPU/GPU 时间与 P95/MAX。基准程序放在 Tests，不是生产构建工具。"
+    },
+    {
+      "id": "build",
+      "title": "构建配置与依赖",
+      "keywords": [
+        "CMake",
+        "Ninja",
+        "编译",
+        "链接",
+        "依赖",
+        "测试开关"
+      ],
+      "entry": [
+        "CMakeLists.txt",
+        "CMakePresets.json"
+      ],
+      "related": [
+        "vcpkg.json",
+        "cmake",
+        "UtilitiesTools"
+      ],
+      "test_files": [],
+      "ctest": [],
+      "cmake_options": [],
+      "notes": "C++20，MSVC + Ninja + vcpkg；大部分实现在头文件。测试路径含空格必须加引号。ENGINE_BUILD_GRAPHICS_TESTS 的旧 GraphicsTests.cpp 在当前仓库缺失，见 Workflows/Build-and-Reload.md，不把该遗留开关当作通用测试入口。"
+    },
+    {
+      "id": "ai-navigation",
+      "title": "AI 导航、功能索引与维护工具",
+      "keywords": [
+        "AI Builder",
+        "索引",
+        "导航",
+        "定位",
+        "测试目录",
+        "按改动测试",
+        "环境检查",
+        "复测计划"
+      ],
+      "entry": [
+        "AGENTS.md",
+        "AI Builder/README.md",
+        "UtilitiesTools/UpdateAIIndex.py",
+        "UtilitiesTools/AIBuilder.py"
+      ],
+      "related": [
+        "AI Builder/Navigation/project-index.json",
+        "AI Builder/Workflows/Build-and-Reload.md",
+        "CMakeLists.txt"
+      ],
+      "test_files": [
+        "AI Builder/Tests/TestAIIndex.py",
+        "AI Builder/Tests/TestAIBuilder.py"
+      ],
+      "ctest": [],
+      "cmake_options": [],
+      "notes": "AIBuilder.py 的 plan 依据 Git 改动、指定路径或功能选择测试；doctor 检查环境；run 显式构建和执行已选测试并保存结果。定位基于人工关联，不保证穷尽 C++ 传递依赖。未注册 GPU 脚本不自动运行；构建进程检测为全机保守检查。UpdateAIIndex.py 检查与刷新清单，不自动维护功能语义。",
+      "script_tests": [
+        {
+          "path": "AI Builder/Tests/TestAIIndex.py",
+          "kind": "python-stdlib"
+        },
+        {
+          "path": "AI Builder/Tests/TestAIBuilder.py",
+          "kind": "python-stdlib"
+        }
+      ]
+    }
+  ]
+}

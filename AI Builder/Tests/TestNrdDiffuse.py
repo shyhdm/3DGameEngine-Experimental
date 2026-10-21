@@ -9,7 +9,7 @@ import os
 import subprocess
 import tempfile
 
-repo = Path(__file__).resolve().parent.parent
+repo = Path(__file__).resolve().parents[2]
 parser = argparse.ArgumentParser()
 parser.add_argument('--build-dir', type=Path, default=repo/'out/build/windows-release')
 args = parser.parse_args()
@@ -26,7 +26,7 @@ with tempfile.TemporaryDirectory(prefix='engine-nrd-') as directory:
     subprocess.run(['cl', '/nologo', '/EHsc', '/std:c++20', '/MT', '/O2', '/utf-8',
                     '/I'+str(repo/'src'), '/I'+str(sdk/'Include'),
                     '/I'+str(build/'vcpkg_installed/x64-windows-static/include'),
-                    str(repo/'UtilitiesTools/RayNrdDenoiserTest.cpp'), '/Fe:'+str(exe),
+                    str(repo/'AI Builder/Tests/RayNrdDenoiserTest.cpp'), '/Fe:'+str(exe),
                     '/Fo:'+str(out/'test.obj'), '/Fd:'+str(out/'test.pdb'), '/link',
                     *map(str, libraries)], check=True, cwd=out)
     for extra in ([], ["specular"], ["transmission"], ["rc-fallback"]):

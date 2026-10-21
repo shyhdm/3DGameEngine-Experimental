@@ -8,7 +8,7 @@ import os
 import subprocess
 import tempfile
 
-repo=Path(__file__).resolve().parent.parent
+repo=Path(__file__).resolve().parents[2]
 sdk=Path(os.environ['VULKAN_SDK'])
 source=(repo/'Assets/Shaders/RayTracing/GI/RayDDGI.glsl').read_text(encoding='utf-8')
 helpers=source[:source.index('#if defined(PASS_DDGIUPDATE)')]
@@ -40,7 +40,7 @@ void main(){
     results[test]=vec4(value,support);
 }
 '''
-cpp=(repo/'UtilitiesTools/RadianceCascadeLodTest.cpp').read_text(encoding='utf-8')
+cpp=(repo/'AI Builder/Tests/RadianceCascadeLodTest.cpp').read_text(encoding='utf-8')
 cpp=cpp.replace('constexpr int cases=15;', 'constexpr int cases=7;')
 cpp=cpp.replace('auto stats=allocate(cases*80*sizeof(uint32_t));','auto stats=allocate(cases*8*74*2*2*4*sizeof(float));')
 start=cpp.index('    const char* names[]');end=cpp.index('    vkDestroyCommandPool',start)

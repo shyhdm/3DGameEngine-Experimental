@@ -1,0 +1,73 @@
+# 构建、测试与热重载
+
+构建真相来源：`CMakeLists.txt`、`CMakePresets.json`、`src/Core/EngineHost.cpp`。本说明变化时同步更新索引。
+
+## Windows 构建
+
+使用 x64 Visual Studio C++ 开发环境；CMake 3.24+、C++20、Ninja，vcpkg 清单依赖见 `vcpkg.json`。PhysX、Vulkan/NRD 等额外路径见 `cmake`，不要硬编码当前电脑 SDK 路径到新增工具。
+
+在项目根目录运行：
+
+```powershell
+cmake --preset windows-release
+cmake --build out/build/windows-release --target 3DGameEngineDemo -j 2
+```
+
+`EngineEditorCode` 生成 `bin/EditorCode.dll`；`3DGameEngineDemo` 生成 `bin/EngineRuntime.dll`；`EngineHost` 生成 `bin/3DGameEngine.exe`；`EngineHostUpdate` 将新宿主暂存到 `bin/host-update/`。不要随意构建并覆盖正在运行的宿主。
+
+宿主会后台启动构建。手动构建前先确认该构建目录没有自动 Ninja/MSVC 构建，避免两个写入者。头文件改动可能重编多个大型消费者；这与窗口是否重启是不同问题。
+
+## 热重载边界
+
+| 修改位置 | 构建/生效方式 | 用户窗口与场景 |
+| --- | --- | --- |
+| `src/EditorCode/**`、`src/Imgui/RenderConfig.h` | `EngineEditorCode`，帧边界替换 | 保留窗口与现有场景；共享数据接口不能随意改布局 |
+| 其他引擎源码、普通 CMake 配置 | `3DGameEngineDemo`，重新加载 EngineRuntime | 保留外层窗口；场景可重新初始化，不能保证相机/对象/物理状态保留 |
+| `src/Core/EngineHost.cpp`、`EngineHostBridge.h`、`EditorCodeApi.h`、`EditorCodeModule.h`、`ErrorText.h` | `EngineHostUpdate` 暂存宿主 | 不主动关闭窗口；用户正常退出后安装，下次手动启动生效 |
+| GLSL/贴图/材质等资源 | 资源各自的文件监听与重编/重载 | 按资源实现处理；并非所有 GPU 缓存都能仅靠保存即时刷新 |
+| 场景 Lua | 场景重初始化 | 不等同于保留场景的 UI 替换 |
+| 本导航/索引/测试文件 | 不属于当前宿主源码扫描目录 | 测试须手动构建运行；仅文档变化无需更新引擎 |
+
+`RenderSettings.h` 和 `EditorRenderPanelApi.h` 是共享接口，修改需要引擎更新；不要仅当作标签文字修改。`EngineHostBridge.h` ABI 改动可能阻止旧宿主继续热切换，应明确告知需用户下次启动才能全部生效，不能擅自重启。
+
+当前宿主扫描 src、cmake、Assets/Shaders 中选定源码扩展和根 CMakeLists.txt。改根 CMake 仍可能触发一次引擎模块重载；测试路径迁移不需要改宿主规则。
+
+## 测试
+
+按功能索引开启相关选项，例如 `cmake --preset windows-release -DENGINE_BUILD_CSM_TESTS=ON`。先构建对应目标，再运行 CTest；CTest 不负责重新编译。
+
+```powershell
+ctest --test-dir out/build/windows-release -N
+ctest --test-dir out/build/windows-release -R '^Graphics\.DirectionalShadow$' --output-on-failure
+python "AI Builder/Tests/TestShadowHistory.py"
+```
+
+`Navigation/test-catalog.json` 列出源码和声明，实际可执行列表以当前构建目录的 `ctest -N` 为准。Python GPU 脚本不是全部注册为 CTest，需阅读各自 SDK、GPU 与编译依赖。部分历史脚本仍有本机路径，应先核对，不能盲目批量运行。显卡测试通常创建独立隐藏窗口，不能关闭用户正在使用的主引擎窗口。
+
+测试产物放 `out` 或任务输出目录，不写回 Tests。生产资源生成脚本仍在 UtilitiesTools。
+
+## 失败定位
+
+先检查构建目录 `hot-reload-build.log`；宿主退出后安装失败检查 `hot-reload-host-install-error.log`。构建失败不应结束旧程序。测试中的隔离启动器进程不能与用户主窗口混淆。
+
+## 编辑器面板约束
+
+- `src/EditorCode/Parameters.cpp` 管通用属性标签、范围和步长；`Panels.cpp` 管已接入分组的顺序；`Presentation/*.inl` 管展示规则。统一渲染配置绘制在 `src/Imgui/RenderConfig.h`，经 RenderConfigBridge 借用设置与 ImGui 上下文。
+- 展示规则第一列是稳定查找键，不随显示文字改名；原控件 ID 应保留。文字跨 DLL 复制最多 255 字节；数值范围不得突破对象校验，动态上限继续由引擎提供。调整编辑范围不会自动改写已有对象的值。
+- 借用指针只在同步调用期间有效；编辑器模块不能保留这些指针、注册指向自身代码的持久回调或改变场景所有权。
+- 尚未独立的 ImGui 面板新增控件、对象写入、撤销或枚举语义变化仍可能需要引擎重载。不能声称任意面板 C++ 修改都保留场景。
+- 模型源网格变化可能重建实例，不能保证保留软体形变；贴图和 GLSL 更新失败应保留上一个有效资源，修复后重试。
+
+## 已知构建缺口
+
+`ENGINE_BUILD_GRAPHICS_TESTS` 的旧分支引用当前仓库不存在的 `tests/GraphicsTests.cpp`。不要将该遗留开关当作通用测试入口；独立 AO、GI、SSR、AA、CSM 和资源测试使用各自的开关。修复该分支前先确认原测试预期覆盖范围。
+
+## AI Builder 执行前检查
+
+`python UtilitiesTools/AIBuilder.py doctor --feature shadows` 检查所选测试需要的构建缓存、缓存项目路径、CMake/CTest/Ninja、MSVC 的 cl/INCLUDE/LIB、PhysX 头文件和运行库、测试启用情况以及已存在的构建进程。Vulkan 编译工具给出检查结果；GPU、驱动、CUDA 是否真正兼容仍须实际运行验证。Python 标准库测试不要求完整引擎编译环境。
+
+运行 C++ 测试需从 Visual Studio x64 开发环境启动工具。doctor 不会自动安装 SDK、修改 CMake 缓存或关闭程序。缺少测试时，先按计划的 suggested_cmake_options 核对相关开关，再手动配置；不要无差别打开所有选项。
+
+run 使用独占文件锁防止本工具重复执行，并在执行前检查全机 Ninja/cl/CMake/MSBuild 进程；检查不到进程状态或检测到构建时拒绝执行，不结束其他程序。这是保守检查，可能阻止与本项目无关的构建；外部宿主不共享该锁，因此不能声称与后来启动的外部构建具有原子互斥。不要在测试期间继续改宿主监听的源码来触发另一个构建。
+
+普通 CTest 不会自动执行未登记的独立 Vulkan/NRD 脚本或性能基准。这些条目会列入 manual_scripts / not_executed；报告 passed 仅代表本次选定并执行的测试通过，不表示整个引擎或 GPU 脚本全部通过。

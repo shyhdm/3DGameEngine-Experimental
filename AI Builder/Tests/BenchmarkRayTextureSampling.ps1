@@ -1,6 +1,6 @@
 param([switch]$OriginalOnly,[switch]$FullResolution)
 $ErrorActionPreference='Stop'
-$repo=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
+$repo=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $scratch=Join-Path $repo $(if($OriginalOnly){'out/texture-original'}elseif($FullResolution){'out/texture-ab-full'}else{'out/texture-ab'})
 New-Item -ItemType Directory -Force -Path "$scratch\Rendering\RayTracing","$scratch\Rendering","$scratch\Scene" | Out-Null
 $utf8=[Text.UTF8Encoding]::new($false)
