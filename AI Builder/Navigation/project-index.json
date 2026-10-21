@@ -631,6 +631,60 @@
           "kind": "python-stdlib"
         }
       ]
+    },
+    {
+      "id": "runtime-probe",
+      "title": "通用现场检查、参数实验与可见 AI 托管",
+      "keywords": [
+        "自动复测",
+        "固定视角",
+        "SSR对比",
+        "实时诊断",
+        "live",
+        "复现条件",
+        "AI托管中",
+        "蓝色渐变边框",
+        "现场快照",
+        "相机路线",
+        "材质对照",
+        "当前窗口",
+        "不另开后台窗口",
+        "优先现场复测"
+      ],
+      "entry": [
+        "UtilitiesTools/LiveProbe.py",
+        "src/Core/RuntimeProbe.h"
+      ],
+      "related": [
+        "src/Core/RuntimeProbeProtocol.h",
+        "src/Core/Application.h",
+        "src/Core/main.cpp",
+        "UtilitiesTools/AIBuilder.py",
+        "AI Builder/Profiles",
+        "src/Imgui/AITakeoverOverlay.h"
+      ],
+      "test_files": [
+        "AI Builder/Tests/TestLiveProbe.py",
+        "AI Builder/Tests/RuntimeProbeProtocolTests.cpp",
+        "AI Builder/Tests/TestLiveTakeover.py"
+      ],
+      "ctest": [
+        "Tools.RuntimeProbeProtocol"
+      ],
+      "cmake_options": [
+        "ENGINE_BUILD_RUNTIME_PROBE_TESTS"
+      ],
+      "script_tests": [
+        {
+          "path": "AI Builder/Tests/TestLiveProbe.py",
+          "kind": "python-stdlib"
+        },
+        {
+          "path": "AI Builder/Tests/TestLiveTakeover.py",
+          "kind": "manual"
+        }
+      ],
+      "notes": "排查与复测默认复用用户当前窗口，先live-status/live-inspect再live；普通实验不另开后台或隐藏引擎。仅窗口生命周期/故障隔离等确需独立进程的测试例外，并说明原因；仅排查不写回原始项目文件。接口未覆盖须如实说明，不等于任意函数或面板均可调用。协议2：inspect只读现场，run按配置修改渲染参数/命名对象材质/相机路线。AI接管时顶部与蓝色渐变边框可见，可结束托管；成功、取消、失败均解除，干净截图排除提示层。SSR、AO及相机路线共用机制。无comparison仅captured，不等于正确；配置断言通过也不自动证明根因。场景切换可能重建对象，不能恢复完整物理状态。"
     }
   ]
 }

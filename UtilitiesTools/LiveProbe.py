@@ -1,0 +1,284 @@
+"""Replay declarative profiles through the current engine's local mailbox."""
+from pathlib import Path
+import json
+import math
+import os
+import shutil
+import struct
+import time
+import uuid
+import zlib
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def read_json(path):
+    for attempt in range(8):
+        try:
+            return json.loads(path.read_text(encoding='utf-8'))
+        except OSError:
+            if attempt==7:raise
+            time.sleep(.01)
+
+
+
+def atomic_json(path, value):
+    temporary = path.with_name(path.name + '.' + uuid.uuid4().hex + '.tmp')
+    try:
+        temporary.write_text(json.dumps(value, ensure_ascii=False), encoding='utf-8')
+        for attempt in range(8):
+            try:
+                os.replace(temporary, path)
+                break
+            except PermissionError:
+                if attempt==7:raise
+                time.sleep(.01)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def discover(base=None, now=None):
+    base = base or ROOT/'out/runtime-probe'
+    now = time.time()*1000 if now is None else now
+    results = []
+    for file in base.glob('*/status.json'):
+        try:
+            status = read_json(file)
+            if status.get('protocol') == 2 and 0 <= now-status['heartbeat_ms'] < 4000:
+                results.append(dict(status, pid=int(file.parent.name), endpoint=str(file.parent)))
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return results
+
+
+BOOL_SETTINGS={'ao','ssr','ssgi','bloom','fog','lens_flare','skybox','ray_tracing','depth_test','depth_write','cull_back_faces'}
+NUMERIC_SETTINGS={'exposure':(-10,10),'ambient':(0,10),'shadow_distance':(1,70000),'ssr_distance':(.1,10000),'ao_radius':(.01,1000),'ssgi_radius':(.01,1000),'ao_strength':(0,10),'ssr_strength':(0,10),'ssgi_strength':(0,10)}
+
+def bounded(value, low, high):
+    if isinstance(value,bool) or not isinstance(value,(int,float)) or not math.isfinite(value) or not low<=value<=high:
+        raise ValueError('Invalid bounded number')
+
+def validate_camera(camera):
+    if not isinstance(camera,dict) or not isinstance(camera.get('position'),list) or len(camera['position'])!=3:
+        raise ValueError('Expected camera and three coordinates')
+    for value in camera['position']:bounded(value,-1e6,1e6)
+    for key,low,high in [('yaw',-360,360),('pitch',-89,89),('fov',1,120)]:bounded(camera[key],low,high)
+
+def validate_settings(settings):
+    if not isinstance(settings,dict):raise ValueError('Expected settings object')
+    for key,value in settings.items():
+        if key in BOOL_SETTINGS:
+            if type(value) is not bool:raise ValueError('Setting must be boolean')
+        elif key in NUMERIC_SETTINGS:bounded(value,*NUMERIC_SETTINGS[key])
+        elif key in {'ao_quality','ssr_quality','ssgi_quality'}:
+            if type(value) is not int:raise ValueError('Quality must be integer')
+            bounded(value,0,2)
+        elif key=='aa':
+            if value not in {'off','fxaa','smaa','taa'}:raise ValueError('Invalid AA')
+        else:raise ValueError('Unsupported render setting: '+key)
+
+def validate_objects(objects):
+    if not isinstance(objects,list) or len(objects)>128:raise ValueError('Invalid object edits')
+    names=set()
+    for obj in objects:
+        if obj.keys()-{'name','material'}:raise ValueError('Unsupported object edit')
+        name=obj['name']
+        if not isinstance(name,str) or not 0<len(name)<256 or name in names:raise ValueError('Invalid object selector')
+        names.add(name)
+        if not isinstance(obj['material'],dict):raise ValueError('Invalid material')
+        for key,value in obj['material'].items():
+            if key=='color':
+                if not isinstance(value,list) or len(value)!=3:raise ValueError('Invalid color')
+                for part in value:bounded(part,0,100)
+            elif key in {'roughness','metallic','opacity'}:bounded(value,0,1)
+            else:raise ValueError('Unsupported material field')
+
+def validate_profile(profile):
+    if not isinstance(profile,dict):raise ValueError('Profile must be object')
+    fields={'scene','camera','settings','settings_base','objects','sample_frames','warmup_frames','warmup_seconds','timeout_seconds','variants','comparison','fixed_time','pause_simulation','require_stable_image'}
+    if profile.keys()-fields:raise ValueError('Unsupported profile field')
+    if not isinstance(profile['scene'],str) or not 0<len(profile['scene'])<128:raise ValueError('Invalid scene')
+    if 'camera' in profile:validate_camera(profile['camera'])
+    for key,low,high in [('sample_frames',16,3000),('warmup_frames',8,3000)]:
+        if type(profile[key]) is not int:raise ValueError(key+' must be integer')
+        bounded(profile[key],low,high)
+    bounded(profile['warmup_seconds'],.1,10);bounded(profile['timeout_seconds'],2,180)
+    if profile.get('settings_base','current') not in {'current','defaults'}:raise ValueError('Invalid settings_base')
+    for key in ['pause_simulation','require_stable_image']:
+        if key in profile and type(profile[key]) is not bool:raise ValueError('Invalid boolean option')
+    if profile.get('fixed_time') is not None:bounded(profile['fixed_time'],0,1e6)
+    validate_settings(profile.get('settings',{}));validate_objects(profile.get('objects',[]))
+    variants=profile['variants']
+    if not isinstance(variants,list) or not 1<=len(variants)<=8:raise ValueError('Expected 1 to 8 variants')
+    names=set()
+    for variant in variants:
+        if variant.keys()-{'name','settings','camera','camera_path','objects','expected_passes'}:raise ValueError('Unsupported variant field')
+        name=variant['name']
+        if not isinstance(name,str) or not 0<len(name)<40 or any(c not in 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-' for c in name) or name in names:raise ValueError('Invalid variant name')
+        names.add(name);validate_settings(variant.get('settings',{}));validate_objects(variant.get('objects',[]))
+        if 'camera' in variant:validate_camera(variant['camera'])
+        expected=variant.get('expected_passes',{})
+        if not isinstance(expected,dict) or any(len(k)>=128 or type(v) is not bool for k,v in expected.items()):raise ValueError('Invalid pass assertions')
+        if 'camera_path' in variant:
+            points=variant['camera_path']
+            if not isinstance(points,list) or not 2<=len(points)<=64:raise ValueError('Invalid camera path')
+            previous=-1
+            for point in points:
+                validate_camera(point);bounded(point['t'],0,1)
+                if point['t']<=previous:raise ValueError('Camera path times must increase')
+                previous=point['t']
+            if points[0]['t']!=0 or points[-1]['t']!=1:raise ValueError('Path must span 0 to 1')
+    comparison=profile.get('comparison')
+    if comparison:
+        for key in ['reference','candidate','repeat']:
+            value=comparison.get(key,0 if key=='reference' else 1 if key=='candidate' else None)
+            if value is not None and (type(value) is not int or not 0<=value<len(variants)):raise ValueError('Comparison index out of range')
+        for key in ['min_effect_mae','max_effect_mae','max_control_mae']:
+            if key in comparison:bounded(comparison[key],0,255)
+        if 'expect_change' in comparison and type(comparison['expect_change']) is not bool:raise ValueError('Invalid comparison assertion')
+
+
+def read_ppm(path):
+    data = path.read_bytes()
+    header, width_height, maximum, pixels = data.split(b'\n', 3)
+    if header != b'P6' or maximum != b'255':
+        raise ValueError('Unexpected PPM format')
+    width, height = map(int, width_height.split())
+    if width <= 0 or height <= 0 or len(pixels) != width*height*3:
+        raise ValueError('Incomplete PPM image')
+    return width, height, pixels
+
+
+def png(path, width, height, pixels):
+    def chunk(name, data):
+        return struct.pack('>I', len(data))+name+data+struct.pack('>I', zlib.crc32(name+data) & 0xffffffff)
+    rows = b''.join(b'\0'+pixels[y*width*3:(y+1)*width*3] for y in range(height))
+    path.write_bytes(b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, 2, 0, 0, 0))+
+                     chunk(b'IDAT', zlib.compress(rows))+chunk(b'IEND', b''))
+
+
+def compare(result, report_dir):
+    variants=result['variants'];profile=result['profile']
+    if len(variants)!=len(profile['variants']):raise ValueError('Missing variant results')
+    images=[]
+    for i,variant in enumerate(variants):
+        expected=profile['variants'][i]
+        if variant.get('name')!=expected['name'] or variant.get('settings',{})!=expected.get('settings',{}) or variant['samples']!=profile['sample_frames']:raise ValueError('Variant did not match profile')
+        for name,present in expected.get('expected_passes',{}).items():
+            if (name in variant.get('observed_passes',[]))!=present:raise ValueError('Render pass assertion did not match')
+        image=read_ppm(report_dir/(str(i)+'.ppm'))
+        if images and image[:2]!=images[0][:2]:raise ValueError('Resolution changed')
+        images.append(image);png(report_dir/(str(i)+'.png'),*image)
+    limits=profile.get('comparison')
+    if not limits:return dict(status='captured',scope='Observation only; no correctness assertions configured')
+    reference=limits.get('reference',0);candidate=limits.get('candidate',1);repeat=limits.get('repeat')
+    def mae(a,b):return sum(abs(x-y) for x,y in zip(images[a][2],images[b][2]))/len(images[a][2])
+    effect=mae(reference,candidate);control=mae(reference,repeat) if repeat is not None else None
+    signal=effect>=limits.get('min_effect_mae',.02) if limits.get('expect_change',True) else effect<=limits.get('max_effect_mae',.1)
+    stable=control<=limits.get('max_control_mae',.1) if control is not None else None
+    width,height,_=images[0]
+    combined=b''.join(images[reference][2][y*width*3:(y+1)*width*3]+images[candidate][2][y*width*3:(y+1)*width*3] for y in range(height))
+    png(report_dir/'comparison.png',width*2,height,combined)
+    performance=dict(status='unavailable',reason='Need repeated reference and sufficient GPU samples',gpu_delta_ms=None)
+    gpu=[v.get('timings',{}).get('scene_gpu') for v in variants]
+    if repeat is not None and all(gpu[i] and gpu[i].get('count',0)>=profile['sample_frames']*.5 for i in [reference,candidate,repeat]):
+        first,last=gpu[reference]['mean_ms'],gpu[repeat]['mean_ms'];drift=abs(first-last)/max(first,last,.1)
+        acceptable=drift<=.2
+        performance=dict(status='measured' if acceptable else 'inconclusive',reason='Repeated GPU references agree within 20%' if acceptable else 'GPU references drifted by more than 20%',control_drift_fraction=drift,gpu_delta_ms=gpu[candidate]['mean_ms']-(first+last)*.5 if acceptable else None,shared_gpu_load_isolated=False)
+    return dict(status='passed' if signal and stable is not False else 'inconclusive',effect_mae_8bit=effect,repeat_reference_mae_8bit=control,effect_detected=signal,repeated_control_stable=stable,scope='Configured image assertions only; performance is separate',performance=performance,interpretation='Evidence for this experiment, not automatic proof of root cause or visual correctness')
+
+def select_endpoint(pid=None):
+    candidates=[s for s in discover() if pid is None or s['pid']==pid]
+    if len(candidates)!=1:raise ValueError('Expected one live engine endpoint; use --pid. Found: '+str([s['pid'] for s in candidates]))
+    return candidates[0]
+
+def inspect_scene(pid=None):
+    status=select_endpoint(pid);endpoint=Path(status['endpoint']);lock=endpoint/'client.lock'
+    try:descriptor=os.open(lock,os.O_CREAT|os.O_EXCL|os.O_WRONLY)
+    except FileExistsError:raise ValueError('Runtime endpoint is owned by another client')
+    try:
+        os.close(descriptor);request=dict(id=uuid.uuid4().hex,session=status['session'],command='inspect');atomic_json(endpoint/'request.json',request)
+        deadline=time.monotonic()+10
+        while time.monotonic()<deadline:
+            file=endpoint/'response.json'
+            if file.exists():
+                response=read_json(file)
+                if response.get('id')==request['id']:
+                    if response.get('status')!='inspected':raise RuntimeError(response.get('error','Inspection failed'))
+                    return response
+            if read_json(endpoint/'status.json')['session']!=status['session']:raise RuntimeError('Runtime session changed')
+            time.sleep(.05)
+        raise TimeoutError('Scene inspection timed out')
+    finally:lock.unlink(missing_ok=True)
+
+
+def run_profile(profile_path, report_dir, pid=None):
+    profile = read_json(profile_path)
+    validate_profile(profile)
+    status = select_endpoint(pid)
+    if profile['scene']=='@current':profile['scene']=status.get('scene','')
+    if 'camera' not in profile:profile['camera']=status.get('camera')
+    validate_profile(profile)
+    if status['busy']:
+        raise ValueError('Engine is already running a probe')
+    endpoint = Path(status['endpoint'])
+    lock = endpoint/'client.lock'
+    try:
+        descriptor = os.open(lock, os.O_CREAT|os.O_EXCL|os.O_WRONLY)
+    except FileExistsError:
+        raise ValueError('Another client owns the runtime endpoint; inspect stale lock before removing it')
+    request = dict(id=uuid.uuid4().hex, session=status['session'], command='run', profile=profile)
+    report_dir = report_dir.resolve()
+    report_created = False
+    request_sent = False
+    try:
+        with os.fdopen(descriptor, 'w') as file:
+            file.write(str(os.getpid()))
+        report_dir.mkdir(parents=True, exist_ok=False)
+        report_created = True
+        atomic_json(report_dir/'request.json', request)
+        atomic_json(report_dir/'connection.json', status)
+        atomic_json(endpoint/'request.json', request)
+        request_sent = True
+        deadline = time.monotonic()+profile['timeout_seconds']+10
+        result = None
+        while time.monotonic() < deadline:
+            current = read_json(endpoint/'status.json')
+            if current['session'] != request['session']:
+                raise RuntimeError('Engine module reloaded during probe; results are invalid')
+            response = endpoint/'response.json'
+            if response.exists():
+                candidate = read_json(response)
+                if candidate.get('id') == request['id']:
+                    result = candidate
+                    break
+            time.sleep(.05)
+        if result is None:
+            raise TimeoutError('Runtime probe timed out; engine may be minimized, stalled or unavailable')
+        if result.get('status') != 'completed':
+            raise RuntimeError(result.get('error', 'Runtime test failed'))
+        source = endpoint/'runs'/request['id']
+        for i in range(len(profile['variants'])):
+            for extension in ('ppm', 'csv'):
+                shutil.copyfile(source/(str(i)+'.'+extension), report_dir/(str(i)+'.'+extension))
+        if result.get('takeover_image')=='takeover.ppm':
+            shutil.copyfile(source/'takeover.ppm',report_dir/'takeover.ppm')
+            png(report_dir/'takeover.png',*read_ppm(report_dir/'takeover.ppm'))
+        comparison = compare(result, report_dir)
+        result['comparison'] = comparison
+        result['connection'] = status
+        atomic_json(report_dir/'result.json', result)
+        print(json.dumps(comparison, ensure_ascii=False, indent=2))
+        print('Report: ' + str(report_dir/'result.json'))
+        return 0 if comparison['status'] in {'passed','captured'} else 1
+    except BaseException as error:
+        if report_created:
+            atomic_json(report_dir/'failure.json', dict(status='failed', error=str(error), request_id=request['id']))
+        try:
+            if request_sent:
+                atomic_json(endpoint/'request.json', dict(id=request['id'], session=request['session'], command='cancel'))
+        except OSError:
+            pass
+        raise
+    finally:
+        lock.unlink(missing_ok=True)

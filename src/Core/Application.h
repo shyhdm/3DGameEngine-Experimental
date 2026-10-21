@@ -16,6 +16,8 @@
 #include "Core/LiveFiles.h"
 #include "Core/EngineHostBridge.h"
 #include "Core/EditorCode.h"
+#include "Core/RuntimeProbe.h"
+#include "Imgui/AITakeoverOverlay.h"
 #ifdef _WIN32
 #include "Core/ErrorText.h"
 #endif
@@ -41,6 +43,7 @@ public:
 
     void setHost(const EngineHostBridge* host){host_=host;EditorCode::owner=host?host->user:nullptr;EditorCode::configure=host?host->configureEditorField:nullptr;EditorCode::draw=host?host->drawEditorPanel:nullptr;}
     void requestModuleReload(){reloadRequested_=true;}
+    void enableAutomation(const std::filesystem::path& directory){probe_=std::make_unique<RuntimeProbe>(directory);}
     using FrameCallback = std::function<void(float, int, int)>;
     int run(const FrameCallback& render = {}) {
         window_.makeCurrent();
@@ -53,6 +56,7 @@ public:
         double previousTime=glfwGetTime();
         while (!window_.shouldClose()) {
             if(reloadRequested_){if(host_)host_->beginReload(host_->user);return 1;}
+            if(probe_)try{probe_->poll(scenes_,debugPanel_.renderSettings(),frameError_.empty()?LiveFiles::error():frameError_);}catch(const std::exception& e){probe_->fail(scenes_,e.what());}
             const auto frameBegin=std::chrono::steady_clock::now();
             // The host also dispatches native input. Clear transient state before either event pump.
             input_.beginFrame();
@@ -93,33 +97,36 @@ public:
                 std::string error=hostError_;if(error.empty())error=LiveFiles::error();if(error.empty())error=frameError_;
                 if(error.empty()&&scenes_.current())error=scenes_.current()->scriptError();
                 if(error.empty()) {
-                if(ImGui::IsKeyPressed(ImGuiKey_F1,false)) showDebug_=!showDebug_;
-                if(showDebug_) {
+                if(!(probe_&&probe_->active())&&ImGui::IsKeyPressed(ImGuiKey_F1,false)) showDebug_=!showDebug_;
+                if(showDebug_&&!(probe_&&probe_->active())) {
                     debugPanel_.draw(debuger_.fps(),debuger_.GetText(),imgui_,scenes_.current(),scenes_.currentName(),scenes_.activationRevision());
                     scenePanel_.draw(scenes_);
                     if(debugPanel_.showDebugInfo())debugPanel_.drawCombinedDebug(scenes_.current(),debuger_,width,height);
                 }
-                if(showDebug_ && profilerOpen_) profilerPanel_.draw(profilerOpen_,profiler_,debuger_.fps());
-                if(showDebug_&&drawCallsOpen_)drawCallsPanel_.draw(drawCallsOpen_,drawCalls_);
+                if(showDebug_ && profilerOpen_&&!(probe_&&probe_->active())) profilerPanel_.draw(profilerOpen_,profiler_,debuger_.fps());
+                if(showDebug_&&drawCallsOpen_&&!(probe_&&probe_->active()))drawCallsPanel_.draw(drawCallsOpen_,drawCalls_);
                 ObjectPanels::endSoftScaleFrame(input_.focused()?scenes_.current():nullptr);
                 sceneBegin=std::chrono::steady_clock::now();
                 if (!showDebug_ && scenes_.current()) scenes_.current()->cancelPrefabPreview();
                 if (!scenes_.current()) releaseActiveCamera();
-                scenes_.frame(deltaTime,static_cast<float>(now),width,height,
+                scenes_.frame(probe_?probe_->frameDelta(deltaTime):deltaTime,probe_?probe_->renderTime(static_cast<float>(now)):static_cast<float>(now),width,height,
                     [this](Scene& scene,float dt) {
-                        scene.setMouseTool(debugPanel_.mouseTool(),showDebug_);
+                        if(probe_)try{probe_->beforeScene(scene,scenes_);}catch(const std::exception& e){probe_->fail(scenes_,e.what());}
+                        const bool testing=probe_&&probe_->active();
+                        scene.setMouseTool(debugPanel_.mouseTool(),showDebug_&&!testing);
                         scene.setMouseOptions(debugPanel_.mouseOptions());
-                        scene.setDebugOptions(debugPanel_.wireframe(),debugPanel_.paused());
-                        scene.setShowIcons(debugPanel_.showIcons());
-                        scene.setRenderSettings(debugPanel_.renderSettings());
-                        scene.setRayTracingDiagnostics(showDebug_&&debugPanel_.showDebugInfo()&&debugPanel_.renderSettings().rayTracing);
+                        scene.setDebugOptions(testing?false:debugPanel_.wireframe(),testing?probe_->paused():debugPanel_.paused());
+                        scene.setShowIcons(!testing&&debugPanel_.showIcons());
+                        scene.setRenderSettings(testing?probe_->settings():debugPanel_.renderSettings());
+                        scene.setRayTracingDiagnostics(!testing&&showDebug_&&debugPanel_.showDebugInfo()&&debugPanel_.renderSettings().rayTracing);
                         scene.configurePhysics(debugPanel_.physicsSettings());
-                        updateSceneCamera(scene,dt);
-                        scene.handleInput(input_,imgui_.capturesMouse());
+                        if(!testing){updateSceneCamera(scene,dt);scene.handleInput(input_,imgui_.capturesMouse());}
+                        else{activeCamera_=scene.camera();input_.releaseCursor();}
                     });
                 sceneEnd=std::chrono::steady_clock::now();
+                if(probe_)try{probe_->afterScene(scenes_,width,height);}catch(const std::exception& e){probe_->fail(scenes_,e.what());}
                 if (render) {DrawCalls::Scope callbackScope(DrawCalls::Stage::Other,"Callback","FrameCallback");render(static_cast<float>(now), width, height);}
-                if(auto* scene=scenes_.current();showDebug_ && scene && scene->camera()) {
+                if(auto* scene=scenes_.current();showDebug_ && !(probe_&&probe_->active()) && scene && scene->camera()) {
                     const auto* viewport=ImGui::GetMainViewport();
                     const ImVec2 center{viewport->Pos.x+viewport->Size.x*.5f,viewport->Pos.y+viewport->Size.y*.5f};
                     const float dpi=ImGui::GetStyle().FontScaleDpi;
@@ -143,8 +150,10 @@ public:
                     ImGui::TextUnformatted(error.c_str());
                     ImGui::PopTextWrapPos();ImGui::End();ImGui::PopStyleColor();
                 }
+                if(probe_&&probe_->active()&&drawAITakeoverOverlay())probe_->fail(scenes_,"Cancelled by user");
                 imgui_.render();
-            } catch (const std::exception& error) { ObjectPanels::releaseSoftScaleEdits();drawCalls_.cancelFrame();imgui_.cancelFrame();releaseActiveCamera();frameError_=error.what();continue; }
+                if(probe_)try{probe_->afterOverlay(width,height);}catch(const std::exception& e){probe_->fail(scenes_,e.what());}
+            } catch (const std::exception& error) { ObjectPanels::releaseSoftScaleEdits();drawCalls_.cancelFrame();imgui_.cancelFrame();releaseActiveCamera();frameError_=error.what();if(probe_)probe_->fail(scenes_,frameError_);continue; }
             drawCalls_.endFrame();
             const auto presentBegin=std::chrono::steady_clock::now();
             window_.swapBuffers();
@@ -171,7 +180,7 @@ public:
             sample.softBodies=soft.bodies;sample.softTetrahedra=soft.tetrahedra;
             debuger_.Record(scenes_.currentName(),physics.rigid,width,height,sample,scenes_.currentIndex(),scenes_.renderGpuMilliseconds(),
                 physics.worlds>0 && physics.gpuWorlds==physics.worlds);
-            if(showDebug_ && profilerOpen_) {
+            if(showDebug_ && profilerOpen_&&!(probe_&&probe_->active())) {
                 const double update=scenes_.updateMilliseconds()/1000.0;
                 const double draw=scenes_.drawMilliseconds()/1000.0;
                 const auto seconds=[](auto duration) { return std::chrono::duration<double>(duration).count(); };
@@ -179,6 +188,7 @@ public:
                     std::max(0.0,seconds(sceneEnd-sceneBegin)-update-draw),seconds(presentBegin-sceneEnd),
                     seconds(frameEnd-presentBegin)},scenes_.freshRenderGpuMilliseconds()/1000.0,frameMs/1000.0);
             }
+            if(probe_)try{probe_->afterFrame(scenes_,drawCalls_,frameMs,milliseconds(presentBegin-frameBegin),scenes_.updateMilliseconds(),scenes_.drawMilliseconds(),milliseconds(frameEnd-presentBegin),scenes_.freshRenderGpuMilliseconds());}catch(const std::exception& e){probe_->fail(scenes_,e.what());}
             previousRecordMs_=milliseconds(std::chrono::steady_clock::now()-recordBegin);
 
         }
@@ -192,6 +202,7 @@ public:
     [[nodiscard]] Input& input() noexcept { return input_; }
 
 private:
+    std::unique_ptr<RuntimeProbe> probe_;
     bool reloadRequested_=false;
     const EngineHostBridge* host_=nullptr;std::string hostError_,frameError_;
     Window window_;

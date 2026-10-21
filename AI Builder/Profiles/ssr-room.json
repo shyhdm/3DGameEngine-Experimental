@@ -1,0 +1,73 @@
+{
+  "scene": "GITestRoom",
+  "camera": {
+    "position": [
+      0.5,
+      2.2,
+      16.5
+    ],
+    "yaw": -89,
+    "pitch": -16,
+    "fov": 72
+  },
+  "settings": {
+    "ao": true,
+    "ssgi": false,
+    "bloom": false,
+    "fog": false,
+    "lens_flare": false,
+    "aa": "off",
+    "ray_tracing": false
+  },
+  "warmup_frames": 24,
+  "warmup_seconds": 0.25,
+  "sample_frames": 120,
+  "timeout_seconds": 60,
+  "variants": [
+    {
+      "name": "ssr_off_before",
+      "settings": {
+        "ssr": false
+      },
+      "expected_passes": {
+        "SSR trace": false
+      }
+    },
+    {
+      "name": "ssr_on",
+      "settings": {
+        "ssr": true
+      },
+      "expected_passes": {
+        "SSR trace": true
+      }
+    },
+    {
+      "name": "ssr_off_after",
+      "settings": {
+        "ssr": false
+      },
+      "expected_passes": {
+        "SSR trace": false
+      }
+    }
+  ],
+  "comparison": {
+    "max_control_mae": 0.1,
+    "min_effect_mae": 0.02,
+    "reference": 0,
+    "candidate": 1,
+    "repeat": 2,
+    "expect_change": true
+  },
+  "objects": [
+    {
+      "name": "大厅·地板",
+      "material": {
+        "roughness": 0.12,
+        "metallic": 0.75
+      }
+    }
+  ],
+  "settings_base": "defaults"
+}

@@ -17,9 +17,9 @@ if hasattr(sys.stdout, 'reconfigure'):
 ROOT = Path(__file__).resolve().parents[1]
 NAV = ROOT / 'AI Builder/Navigation'
 EXTENSIONS = {'.h', '.hpp', '.inl', '.cpp', '.cmake', '.glsl', '.hlsl',
-              '.comp', '.vert', '.frag', '.geom', '.lua', '.py', '.ps1'}
+              '.comp', '.vert', '.frag', '.geom', '.lua', '.py', '.ps1', '.json'}
 SCAN_DIRS = ('src', 'cmake', 'Assets/Shaders', 'Assets/Scripts',
-             'UtilitiesTools', 'AI Builder/Tests')
+             'UtilitiesTools', 'AI Builder/Tests', 'AI Builder/Profiles')
 ROOT_FILES = ('CMakeLists.txt', 'CMakePresets.json', 'vcpkg.json', 'AGENTS.md')
 
 

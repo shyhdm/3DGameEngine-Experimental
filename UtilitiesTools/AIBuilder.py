@@ -295,7 +295,7 @@ def execute_plan(plan, build, report_dir, jobs=2):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=['plan', 'doctor', 'run'])
+    parser.add_argument('action', choices=['plan', 'doctor', 'run', 'live', 'live-status', 'live-inspect'])
     parser.add_argument('--path', action='append', default=[])
     parser.add_argument('--feature', action='append', default=[])
     parser.add_argument('--query')
@@ -303,9 +303,36 @@ def main():
     parser.add_argument('--build-dir', type=Path, default=ROOT/'out/build/windows-release')
     parser.add_argument('--report-dir', type=Path, help='New directory for execution logs and result.json.')
     parser.add_argument('--jobs', type=int, default=2)
+    parser.add_argument('--profile', type=Path, default=ROOT/'AI Builder/Profiles/ssr-room.json')
+    parser.add_argument('--pid', type=int)
     args = parser.parse_args()
     if args.jobs < 1:
         parser.error('--jobs must be positive')
+    if args.action in {'live', 'live-status', 'live-inspect'}:
+        import LiveProbe
+        if args.action == 'live-status':
+            print(json.dumps(LiveProbe.discover(), ensure_ascii=False, indent=2))
+            return 0
+        if args.action == 'live-inspect':
+            print(json.dumps(LiveProbe.inspect_scene(args.pid),ensure_ascii=False,indent=2))
+            return 0
+        stamp = datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f')
+        lock = ROOT/'out/ai-builder-run.lock'
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            descriptor = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            raise ValueError('Another test runner owns ' + str(lock))
+        try:
+            with os.fdopen(descriptor, 'w') as owner:
+                owner.write(str(os.getpid()))
+            busy = running_builds()
+            if busy:
+                raise ValueError('Wait for active builds before live capture: ' + ', '.join(busy))
+            return LiveProbe.run_profile(args.profile, args.report_dir or ROOT/'out/ai-builder-live'/stamp, args.pid)
+        finally:
+            lock.unlink()
+
     paths = [normalized_path(p) for p in args.path]
     if not (args.path or args.feature or args.query):
         paths = git_changes(args.base)
@@ -337,6 +364,6 @@ if __name__ == '__main__':
         sys.stdout.reconfigure(encoding='utf-8')
     try:
         sys.exit(main())
-    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+    except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
         print('AI Builder error: ' + str(error), file=sys.stderr)
         sys.exit(2)

@@ -58,6 +58,7 @@ int main() {
         if(host->initialScene)for(const auto& entry:game.scenes)if(entry.name==host->initialScene)startup=entry.name;
 #endif
         app.scenes().requestSwitch(startup);
+        if(std::filesystem::is_directory(ENGINE_ASSET_DIR))app.enableAutomation(std::filesystem::path(ENGINE_ASSET_DIR).parent_path()/"out/runtime-probe");
 
 
         return app.run();

@@ -42,7 +42,7 @@ ctest --test-dir out/build/windows-release -R '^Graphics\.DirectionalShadow$' --
 python "AI Builder/Tests/TestShadowHistory.py"
 ```
 
-`Navigation/test-catalog.json` 列出源码和声明，实际可执行列表以当前构建目录的 `ctest -N` 为准。Python GPU 脚本不是全部注册为 CTest，需阅读各自 SDK、GPU 与编译依赖。部分历史脚本仍有本机路径，应先核对，不能盲目批量运行。显卡测试通常创建独立隐藏窗口，不能关闭用户正在使用的主引擎窗口。
+`Navigation/test-catalog.json` 列出源码和声明，实际可执行列表以当前构建目录的 `ctest -N` 为准。Python GPU 脚本不是全部注册为 CTest，需阅读各自 SDK、GPU 与编译依赖。部分历史脚本仍有本机路径，应先核对，不能盲目批量运行。部分现有显卡测试会创建独立隐藏窗口，但这不是现场排查与复测的默认路径。普通画面和性能对照先按 AI Builder/README.md 使用 live-status / live-inspect / live 托管用户现有窗口，不因脚本沿用隐藏窗口而直接另开引擎。确需验证窗口生命周期或隔离故障时才运行独立测试进程并说明原因；无窗口测试正常执行。不得关闭或重启用户正在使用的主引擎窗口。
 
 测试产物放 `out` 或任务输出目录，不写回 Tests。生产资源生成脚本仍在 UtilitiesTools。
 

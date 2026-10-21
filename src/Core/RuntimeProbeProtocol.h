@@ -1,0 +1,55 @@
+#pragma once
+#include <nlohmann/json.hpp>
+#include <algorithm>
+#include <cmath>
+#include <set>
+#include <stdexcept>
+#include <string>
+namespace engine::probe {
+using Json=nlohmann::json;
+inline void require(bool ok,const char* message){if(!ok)throw std::invalid_argument(message);}
+inline bool validId(const std::string& id){return id.size()==32&&std::all_of(id.begin(),id.end(),[](char c){return(c>='0'&&c<='9')||(c>='a'&&c<='f');});}
+inline void number(const Json& v,double low,double high){require(v.is_number(),"Expected number");const double n=v.get<double>();require(std::isfinite(n)&&n>=low&&n<=high,"Number outside allowed range");}
+inline void vector3(const Json& v){require(v.is_array()&&v.size()==3,"Expected three coordinates");for(const auto& x:v)number(x,-1e6,1e6);}
+inline void camera(const Json& c){require(c.is_object(),"Camera must be object");vector3(c.at("position"));number(c.at("yaw"),-360,360);number(c.at("pitch"),-89,89);number(c.at("fov"),1,120);}
+inline void settings(const Json& s){
+ require(s.is_object(),"Settings must be object");
+ const std::set<std::string> booleans={"ao","ssr","ssgi","bloom","fog","lens_flare","skybox","ray_tracing","depth_test","depth_write","cull_back_faces"};
+ for(auto i=s.begin();i!=s.end();++i){const auto& key=i.key();if(booleans.contains(key)){require(i.value().is_boolean(),"Setting must be boolean");continue;}
+  if(key=="aa"){require(i.value().is_string(),"AA must be string");const auto a=i.value().get<std::string>();require(a=="off"||a=="fxaa"||a=="smaa"||a=="taa","Unsupported AA");}
+  else if(key=="ao_quality"||key=="ssr_quality"||key=="ssgi_quality"){require(i.value().is_number_integer(),"Quality must be integer");number(i.value(),0,2);}
+  else if(key=="exposure")number(i.value(),-10,10);
+  else if(key=="shadow_distance")number(i.value(),1,70000);
+  else if(key=="ssr_distance")number(i.value(),.1,10000);
+  else if(key=="ao_radius"||key=="ssgi_radius")number(i.value(),.01,1000);
+  else if(key=="ao_strength"||key=="ssgi_strength"||key=="ssr_strength"||key=="ambient")number(i.value(),0,10);
+  else require(false,"Unsupported render setting");
+ }
+}
+inline void materials(const Json& objects){
+ require(objects.is_array()&&objects.size()<=128,"Expected object edits array (max 128)");std::set<std::string> names;
+ for(const auto& o:objects){for(auto i=o.begin();i!=o.end();++i)require(i.key()=="name"||i.key()=="material","Unsupported object edit");const auto name=o.at("name").get<std::string>();require(!name.empty()&&name.size()<256&&names.insert(name).second,"Invalid or duplicate object selector");const auto& m=o.at("material");require(m.is_object(),"Expected material edits");for(auto i=m.begin();i!=m.end();++i){if(i.key()=="color"){vector3(i.value());for(const auto& v:i.value())number(v,0,100);}else{require(i.key()=="roughness"||i.key()=="metallic"||i.key()=="opacity","Unsupported material field");number(i.value(),0,1);}}}
+}
+inline Json pathCamera(const Json& points,double time){
+ const double t=std::clamp(time,0.,1.);std::size_t right=1;while(right+1<points.size()&&points[right].at("t").get<double>()<t)++right;
+ const auto& a=points[right-1];const auto& b=points[right];const double k=(t-a.at("t").get<double>())/(b.at("t").get<double>()-a.at("t").get<double>());
+ Json result={{"position",Json::array()}};for(int i=0;i<3;++i)result["position"].push_back(a.at("position")[i].get<double>()*(1-k)+b.at("position")[i].get<double>()*k);
+ for(const auto* field:{"pitch","fov"})result[field]=a.at(field).get<double>()*(1-k)+b.at(field).get<double>()*k;
+ const double yaw=a.at("yaw").get<double>();result["yaw"]=std::remainder(yaw+std::remainder(b.at("yaw").get<double>()-yaw,360.)*k,360.);return result;
+}
+inline void validate(const Json& r){
+ require(r.is_object(),"Request must be object");require(validId(r.at("id").get<std::string>()),"Invalid request id");require(r.at("session").is_string(),"Missing session");
+ const auto command=r.at("command").get<std::string>();require(command=="run"||command=="cancel"||command=="inspect","Unsupported command");if(command!="run")return;
+ const auto& p=r.at("profile");const std::set<std::string> fields={"scene","camera","settings","settings_base","objects","sample_frames","warmup_frames","warmup_seconds","timeout_seconds","variants","comparison","fixed_time","pause_simulation","require_stable_image"};for(auto i=p.begin();i!=p.end();++i)require(fields.contains(i.key()),"Unsupported profile field");const auto scene=p.at("scene").get<std::string>();require(!scene.empty()&&scene.size()<128,"Invalid scene");camera(p.at("camera"));
+ require(p.at("sample_frames").is_number_integer(),"sample_frames must be integer");number(p.at("sample_frames"),16,3000);require(p.at("warmup_frames").is_number_integer(),"warmup_frames must be integer");number(p.at("warmup_frames"),8,3000);number(p.at("warmup_seconds"),.1,10);number(p.at("timeout_seconds"),2,180);
+ if(p.contains("settings"))settings(p.at("settings"));if(p.contains("objects"))materials(p.at("objects"));
+ if(p.contains("settings_base"))require(p.at("settings_base")=="current"||p.at("settings_base")=="defaults","Invalid settings_base");
+ if(p.contains("pause_simulation"))require(p.at("pause_simulation").is_boolean(),"pause_simulation must be boolean");if(p.contains("require_stable_image"))require(p.at("require_stable_image").is_boolean(),"require_stable_image must be boolean");if(p.contains("fixed_time")&&!p.at("fixed_time").is_null())number(p.at("fixed_time"),0,1e6);
+ const auto& variants=p.at("variants");require(variants.is_array()&&!variants.empty()&&variants.size()<=8,"Expected 1 to 8 variants");std::set<std::string> names;
+ for(const auto& v:variants){for(auto i=v.begin();i!=v.end();++i)require(i.key()=="name"||i.key()=="settings"||i.key()=="camera"||i.key()=="camera_path"||i.key()=="objects"||i.key()=="expected_passes","Unsupported variant field");const auto name=v.at("name").get<std::string>();require(!name.empty()&&name.size()<40&&name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")==std::string::npos&&names.insert(name).second,"Invalid variant name");
+  if(v.contains("settings"))settings(v.at("settings"));if(v.contains("camera"))camera(v.at("camera"));if(v.contains("objects"))materials(v.at("objects"));
+  if(v.contains("expected_passes")){require(v.at("expected_passes").is_object(),"expected_passes must be object");for(auto i=v.at("expected_passes").begin();i!=v.at("expected_passes").end();++i)require(i.key().size()<128&&i.value().is_boolean(),"Invalid pass assertion");}
+  if(v.contains("camera_path")){const auto& path=v.at("camera_path");require(path.is_array()&&path.size()>=2&&path.size()<=64,"Expected 2 to 64 camera points");double previous=-1;for(const auto& point:path){camera(point);number(point.at("t"),0,1);const double t=point.at("t").get<double>();require(t>previous,"Path times must increase");previous=t;}require(path.front().at("t")==0&&path.back().at("t")==1,"Path must span 0 to 1");}
+ }
+}
+}

@@ -26,6 +26,7 @@
     "AI Builder/Tests/RayMotionGpuTest.h",
     "AI Builder/Tests/RayNrdDenoiserTest.cpp",
     "AI Builder/Tests/ResourceReloadTest.cpp",
+    "AI Builder/Tests/RuntimeProbeProtocolTests.cpp",
     "AI Builder/Tests/ScreenSpaceGITests.cpp",
     "AI Builder/Tests/ScreenSpaceGIVisibilityTests.cpp",
     "AI Builder/Tests/ScreenSpaceReflectionVisibilityTests.cpp",
@@ -43,6 +44,8 @@
     "AI Builder/Tests/TestAIBuilder.py",
     "AI Builder/Tests/TestAIIndex.py",
     "AI Builder/Tests/TestDenoiseHistoryPacking.py",
+    "AI Builder/Tests/TestLiveProbe.py",
+    "AI Builder/Tests/TestLiveTakeover.py",
     "AI Builder/Tests/TestNrdDiffuse.py",
     "AI Builder/Tests/TestProbeDependencies.py",
     "AI Builder/Tests/TestRadianceCascadeLod.py",
@@ -116,6 +119,10 @@
     {
       "target": "3DGameEngineResourceReloadTests",
       "path": "AI Builder/Tests/ResourceReloadTest.cpp"
+    },
+    {
+      "target": "3DGameEngineRuntimeProbeProtocolTests",
+      "path": "AI Builder/Tests/RuntimeProbeProtocolTests.cpp"
     },
     {
       "target": "3DGameEngineScreenSpaceGITests",
@@ -377,6 +384,11 @@
       "name": "Graphics.CascadedShadowTerrain",
       "target": "3DGameEngineCascadedShadowSceneTests",
       "cmake_line": 454
+    },
+    {
+      "name": "Tools.RuntimeProbeProtocol",
+      "target": "3DGameEngineRuntimeProbeProtocolTests",
+      "cmake_line": 468
     }
   ]
 }

@@ -1,0 +1,60 @@
+{
+  "scene": "GITestRoom",
+  "camera": {
+    "position": [
+      0.5,
+      2.2,
+      16.5
+    ],
+    "yaw": -89,
+    "pitch": -16,
+    "fov": 72
+  },
+  "settings": {
+    "ao": true,
+    "ssgi": false,
+    "bloom": false,
+    "fog": false,
+    "lens_flare": false,
+    "aa": "off",
+    "ray_tracing": false,
+    "ssr": false
+  },
+  "warmup_frames": 24,
+  "warmup_seconds": 0.25,
+  "sample_frames": 120,
+  "timeout_seconds": 60,
+  "variants": [
+    {
+      "name": "camera_route",
+      "settings": {
+        "ao": true
+      },
+      "camera_path": [
+        {
+          "position": [
+            0.5,
+            2.2,
+            16.5
+          ],
+          "yaw": -89,
+          "pitch": -16,
+          "fov": 72,
+          "t": 0
+        },
+        {
+          "position": [
+            2.5,
+            2.2,
+            12.5
+          ],
+          "yaw": -105,
+          "pitch": -18,
+          "fov": 72,
+          "t": 1
+        }
+      ]
+    }
+  ],
+  "settings_base": "defaults"
+}

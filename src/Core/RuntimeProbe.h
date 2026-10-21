@@ -1,0 +1,172 @@
+#pragma once
+#include "Core/RuntimeProbeProtocol.h"
+#include "Scene/SceneManager.h"
+#include "Rendering/Graphics/RenderSettings.h"
+#include "Diagnostics/DrawCalls.h"
+#include "Tools/Camera.h"
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <memory>
+#include <vector>
+#ifdef _WIN32
+#include <windows.h>
+#endif
+namespace engine {
+// Local development mailbox, polled exclusively on the rendering thread.
+// No network, commands, Lua evaluation or arbitrary output paths are accepted.
+class RuntimeProbe final {
+ using Json=probe::Json;using Clock=std::chrono::steady_clock;using fs=std::filesystem::path;
+ struct Sample{double frame,cpu,update,draw,present,gpu;glm::vec3 position;float yaw,pitch;};
+ fs directory_,run_;std::string session_,id_,originalScene_,error_;
+ Json profile_,results_=Json::array();RenderSettings settings_,baseSettings_;
+ Camera originalCamera_;bool haveCamera_=false,restoreCamera_=false,active_=false,prepared_=false,captured_=false,ready_=false,skipSample_=false,overlayCaptured_=false;
+ bool switchPending_=false,announced_=false;
+ int runWidth_=0,runHeight_=0;
+ int appliedVariant_=-1;
+ int variant_=0,warmFrames_=0,stableFrames_=0,width_=0,height_=0;std::uint64_t activation_=0;
+ Clock::time_point started_{},phaseStart_{},nextPoll_{},nextStatus_{};
+ std::vector<unsigned char> thumbnail_;std::vector<Sample> samples_;
+ struct MaterialBackup{std::uint64_t id;MaterialSettings material;glm::vec3 color;std::vector<MaterialSlot> slots;};std::vector<MaterialBackup> materials_;
+ static long long epoch(){return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();}
+ static void write(const fs& file,const Json& value){
+  const fs temp=file.string()+".tmp";{std::ofstream out(temp,std::ios::binary);out<<value.dump(2);if(!out)throw std::runtime_error("Cannot write runtime probe JSON");}
+#ifdef _WIN32
+  bool published=false;for(int attempt=0;attempt<8&&!published;++attempt){published=MoveFileExW(temp.c_str(),file.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)!=0;if(!published)Sleep(1);}
+  if(!published)throw std::runtime_error("Cannot publish runtime probe JSON");
+#else
+  std::filesystem::rename(temp,file);
+#endif
+ }
+ static Json camera(const Camera& c){return{{"position",{c.position.x,c.position.y,c.position.z}},{"yaw",c.yaw},{"pitch",c.pitch},{"fov",c.fieldOfView}};}
+ void restore(SceneManager& scenes){
+  if(scenes.currentName()==profile_.value("scene",std::string{})&&scenes.current())for(const auto& saved:materials_)for(const auto& o:scenes.current()->objects())if(o->id()==saved.id&&o->meshRenderer){o->meshRenderer->material=saved.material;o->meshRenderer->color=saved.color;o->meshRenderer->materialSlots=saved.slots;}
+  materials_.clear();
+  if(scenes.currentName()==originalScene_){if(haveCamera_&&scenes.current()&&scenes.current()->camera())static_cast<Camera&>(*scenes.current()->camera())=originalCamera_;}
+  else if(!originalScene_.empty()){scenes.requestSwitch(originalScene_);restoreCamera_=haveCamera_;}
+ }
+ void finish(SceneManager& scenes,const std::string& failure={}){
+  if(!active_)return;
+  Json response={{"protocol",2},{"session",session_},{"id",id_},{"status",failure.empty()?"completed":"failed"},{"error",failure},{"run_directory",run_.generic_string()},{"variants",results_},{"profile",profile_},{"takeover_image","takeover.ppm"},{"restoration",{{"original_scene",originalScene_},{"scene_switch_may_rebuild_objects",originalScene_!=profile_.at("scene").get<std::string>()},{"render_settings","original settings were never overwritten"}}}};
+  restore(scenes);active_=false;prepared_=false;error_=failure;write(run_/"result.json",response);write(directory_/"response.json",response);
+ }
+ std::vector<unsigned char> pixels(int width,int height){
+  GLint framebuffer=0,buffer=0,alignment=0,readBuffer=0;glGetIntegerv(0x8CAA,&framebuffer);glGetIntegerv(0x88ED,&buffer);glGetIntegerv(GL_PACK_ALIGNMENT,&alignment);glGetIntegerv(0x0C02,&readBuffer);
+  gl::BindFramebuffer(0x8CA8,0);glReadBuffer(GL_BACK);gl::BindBuffer(0x88EB,0);glPixelStorei(GL_PACK_ALIGNMENT,1);
+  std::vector<unsigned char> data(std::size_t(width)*height*3);glReadPixels(0,0,width,height,GL_RGB,GL_UNSIGNED_BYTE,data.data());
+  glPixelStorei(GL_PACK_ALIGNMENT,alignment);gl::BindBuffer(0x88EB,buffer);gl::BindFramebuffer(0x8CA8,framebuffer);glReadBuffer(readBuffer);return data;
+ }
+ void resetPhase(){warmFrames_=stableFrames_=0;thumbnail_.clear();samples_.clear();captured_=ready_=false;skipSample_=true;phaseStart_=Clock::now();}
+ static Json stats(const std::vector<double>& data){if(data.empty())return nullptr;auto sorted=data;std::sort(sorted.begin(),sorted.end());double sum=0;for(double v:sorted)sum+=v;return{{"count",sorted.size()},{"mean_ms",sum/sorted.size()},{"p95_ms",sorted[std::size_t(std::ceil(sorted.size()*.95))-1]},{"max_ms",sorted.back()}};}
+ static void patchSettings(RenderSettings& out,const Json& values){
+  for(auto i=values.begin();i!=values.end();++i){const auto& k=i.key();const auto& v=i.value();
+   if(k=="ao")out.ambientOcclusion.enabled=v.get<bool>();else if(k=="ssr")out.screenSpaceReflections.enabled=v.get<bool>();else if(k=="ssgi")out.screenSpaceGI.enabled=v.get<bool>();else if(k=="bloom")out.bloom.enabled=v.get<bool>();else if(k=="fog")out.volumetricFog.enabled=v.get<bool>();else if(k=="lens_flare")out.lensFlare.enabled=v.get<bool>();else if(k=="skybox")out.skybox=v.get<bool>();else if(k=="ray_tracing")out.rayTracing=v.get<bool>();
+   else if(k=="depth_test")out.depthTest=v.get<bool>();else if(k=="depth_write")out.depthWrite=v.get<bool>();else if(k=="cull_back_faces")out.cullBackFaces=v.get<bool>();
+   else if(k=="aa"){const auto a=v.get<std::string>();out.antiAliasing.mode=a=="off"?AntiAliasingMode::Off:a=="fxaa"?AntiAliasingMode::FXAA:a=="smaa"?AntiAliasingMode::SMAA:AntiAliasingMode::TAA;}
+   else if(k=="exposure")out.lighting().exposureEV=v.get<float>();else if(k=="ambient")out.lighting().environmentStrength=v.get<float>();else if(k=="shadow_distance")out.directionalShadows.distance=v.get<float>();
+   else if(k=="ao_quality")out.ambientOcclusion.quality=v.get<int>();else if(k=="ssr_quality")out.screenSpaceReflections.quality=v.get<int>();else if(k=="ssgi_quality")out.screenSpaceGI.quality=v.get<int>();
+   else if(k=="ao_radius")out.ambientOcclusion.radius=v.get<float>();else if(k=="ssgi_radius")out.screenSpaceGI.radius=v.get<float>();else if(k=="ssr_distance")out.screenSpaceReflections.distance=v.get<float>();
+   else if(k=="ao_strength")out.ambientOcclusion.strength=v.get<float>();else if(k=="ssr_strength")out.screenSpaceReflections.strength=v.get<float>();else if(k=="ssgi_strength")out.screenSpaceGI.strength=v.get<float>();
+  }
+ }
+ void patchObjects(Scene& scene,const Json& edits){
+  for(const auto& edit:edits){Object* object=nullptr;for(const auto& o:scene.objects())if(o->name==edit.at("name").get<std::string>()){probe::require(object==nullptr,"Object selector is ambiguous");object=o.get();}probe::require(object&&object->meshRenderer,"Material target not found");
+   if(std::none_of(materials_.begin(),materials_.end(),[&](const auto& b){return b.id==object->id();}))materials_.push_back({object->id(),object->meshRenderer->material,object->meshRenderer->color,object->meshRenderer->materialSlots});
+   const auto& values=edit.at("material");auto patch=[&](MaterialSettings& m,glm::vec3& color){for(auto i=values.begin();i!=values.end();++i){if(i.key()=="roughness")m.roughness=i.value().get<float>();else if(i.key()=="metallic")m.metallic=i.value().get<float>();else if(i.key()=="opacity")m.opacity=i.value().get<float>();else if(i.key()=="color")color={i.value()[0].get<float>(),i.value()[1].get<float>(),i.value()[2].get<float>()};}};
+   patch(object->meshRenderer->material,object->meshRenderer->color);for(auto& slot:object->meshRenderer->materialSlots)patch(slot.material,slot.color);
+  }
+ }
+ static Json snapshot(SceneManager& scenes,const RenderSettings& settings){
+  Json value={{"scene",scenes.currentName()},{"activation",scenes.activationRevision()},{"objects",Json::array()},{"settings",{{"ao",settings.ambientOcclusion.enabled},{"ssr",settings.screenSpaceReflections.enabled},{"ssgi",settings.screenSpaceGI.enabled},{"ray_tracing",settings.rayTracing},{"shadow_distance",settings.directionalShadows.distance}}}};
+  if(auto* scene=scenes.current()){if(scene->camera())value["camera"]=camera(*scene->camera());value["script_error"]=scene->scriptError();value["ray_status"]=scene->rayTracingDebugText();
+   for(const auto& o:scene->objects()){if(value["objects"].size()>=4096){value["objects_truncated"]=true;break;}const auto t=o->transform();Json item={{"id",o->id()},{"name",o->name},{"position",{t.position.x,t.position.y,t.position.z}},{"rigid_body",bool(o->body)},{"soft_body",bool(o->softBody)}};if(o->meshRenderer){const auto& m=*o->meshRenderer;item["material"]={{"roughness",m.material.roughness},{"metallic",m.material.metallic},{"color",{m.color.x,m.color.y,m.color.z}},{"slots",m.materialSlots.size()}};}value["objects"].push_back(item);}
+  }return value;
+ }
+ void saveImage(const fs& path,int width,int height){const auto data=pixels(width,height);std::ofstream out(path,std::ios::binary);out<<"P6\n"<<width<<' '<<height<<"\n255\n";for(int y=height-1;y>=0;--y)out.write(reinterpret_cast<const char*>(data.data()+std::size_t(y)*width*3),width*3);if(!out)throw std::runtime_error("Cannot save probe image");}
+public:
+ float frameDelta(float value)const{return active_&&profile_.value("pause_simulation",true)?0.f:value;}
+ float renderTime(float value)const{return active_&&!profile_.value("fixed_time",Json(0)).is_null()?profile_.value("fixed_time",Json(0)).get<float>():value;}
+ bool paused()const{return active_&&profile_.value("pause_simulation",true);}
+ void afterOverlay(int width,int height){if(active_)announced_=true;if(active_&&prepared_&&!overlayCaptured_&&!ready_){saveImage(run_/"takeover.ppm",width,height);overlayCaptured_=true;}}
+ explicit RuntimeProbe(const fs& base){
+#ifdef _WIN32
+  const auto pid=GetCurrentProcessId();
+#else
+  const auto pid=0;
+#endif
+  directory_=base/std::to_string(pid);std::filesystem::create_directories(directory_);session_=std::to_string(epoch())+"-"+std::to_string(Clock::now().time_since_epoch().count());
+ }
+ ~RuntimeProbe(){std::error_code ec;std::filesystem::remove(directory_/"status.json",ec);}
+ bool active()const noexcept{return active_;}
+ const RenderSettings& settings()const{return settings_;}
+ void poll(SceneManager& scenes,const RenderSettings& defaults,const std::string& engineError){
+  const auto now=Clock::now();
+  if(active_&&switchPending_&&announced_){scenes.requestSwitch(profile_.at("scene").get<std::string>());switchPending_=false;}
+  if(active_&&(!engineError.empty()||std::chrono::duration<double>(now-started_).count()>profile_.at("timeout_seconds").get<double>()))finish(scenes,engineError.empty()?"Runtime test timed out (scene not ready, minimized window or unstable picture)":engineError);
+  if(now>=nextPoll_){nextPoll_=now+std::chrono::milliseconds(100);const auto request=directory_/"request.json";
+   if(std::filesystem::exists(request)){
+    Json command;try{
+     probe::require(std::filesystem::file_size(request)<65536,"Request is too large");std::ifstream in(request);in>>command;in.close();std::filesystem::remove(request);probe::validate(command);probe::require(command.at("session")==session_,"Runtime session changed; reconnect");
+     if(command.at("command")=="inspect"){write(directory_/"response.json",{{"protocol",2},{"session",session_},{"id",command.at("id")},{"status","inspected"},{"snapshot",snapshot(scenes,defaults)}});}
+     else if(command.at("command")=="cancel"){if(active_&&command.at("id")==id_)finish(scenes,"Cancelled by client");}
+     else{
+      probe::require(!active_,"Runtime probe is busy");id_=command.at("id");profile_=command.at("profile");run_=directory_/"runs"/id_;probe::require(!std::filesystem::exists(run_),"Request id was already used");
+      originalScene_=scenes.currentName();haveCamera_=scenes.current()&&scenes.current()->camera();if(haveCamera_)originalCamera_=*scenes.current()->camera();
+      switchPending_=true;announced_=false;std::filesystem::create_directories(run_);baseSettings_=profile_.value("settings_base",std::string("current"))=="defaults"?RenderSettings{}:defaults;
+      settings_=baseSettings_;appliedVariant_=-1;overlayCaptured_=false;
+      variant_=0;results_=Json::array();materials_.clear();active_=true;prepared_=false;error_.clear();started_=now;activation_=0;runWidth_=runHeight_=0;resetPhase();
+     }
+    }catch(const std::exception& e){std::error_code ec;std::filesystem::remove(request,ec);const auto badId=command.is_object()&&command.contains("id")&&command["id"].is_string()?command["id"].get<std::string>():std::string{};write(directory_/"response.json",{{"session",session_},{"id",badId},{"status","failed"},{"error",e.what()}});}
+   }
+  }
+  if(now>=nextStatus_){nextStatus_=now+std::chrono::milliseconds(500);Json status={{"protocol",2},{"session",session_},{"heartbeat_ms",epoch()},{"busy",active_},{"takeover",active_},{"scene",scenes.currentName()},{"width",width_},{"height",height_},{"phase",active_?(ready_?"sampling":"warming"):"idle"},{"error",engineError.empty()?error_:engineError},{"id",id_},{"gpu",reinterpret_cast<const char*>(glGetString(GL_RENDERER))}};if(scenes.current()&&scenes.current()->camera())status["camera"]=camera(*scenes.current()->camera());write(directory_/"status.json",status);}
+ }
+ void beforeScene(Scene& scene,SceneManager& scenes){
+  if(!active_){if(restoreCamera_&&scenes.currentName()==originalScene_&&scene.camera()){static_cast<Camera&>(*scene.camera())=originalCamera_;scene.camera()->reset();restoreCamera_=false;}return;}if(switchPending_)return;probe::require(scenes.currentName()==profile_.at("scene").get<std::string>(),"Scene changed during capture");
+  if(!prepared_){activation_=scenes.activationRevision();prepared_=true;resetPhase();}
+  probe::require(activation_==scenes.activationRevision(),"Scene was reloaded during capture");
+  const auto& variant=profile_["variants"][variant_];
+  if(appliedVariant_!=variant_){
+   settings_=baseSettings_;patchSettings(settings_,profile_.value("settings",Json::object()));patchSettings(settings_,variant.value("settings",Json::object()));
+   for(const auto& saved:materials_)for(const auto& o:scene.objects())if(o->id()==saved.id&&o->meshRenderer){o->meshRenderer->material=saved.material;o->meshRenderer->color=saved.color;o->meshRenderer->materialSlots=saved.slots;}
+   patchObjects(scene,profile_.value("objects",Json::array()));patchObjects(scene,variant.value("objects",Json::array()));appliedVariant_=variant_;
+  }
+  auto* c=scene.camera();probe::require(c!=nullptr,"Scene has no camera");
+  Json config=variant.value("camera",profile_.at("camera"));
+  if(variant.contains("camera_path")){const double t=ready_?std::min(1.,double(samples_.size())/std::max(1,profile_.at("sample_frames").get<int>()-1)):0.;config=probe::pathCamera(variant.at("camera_path"),t);}
+  c->position={config["position"][0].get<float>(),config["position"][1].get<float>(),config["position"][2].get<float>()};c->yaw=config["yaw"].get<float>();c->pitch=config["pitch"].get<float>();c->fieldOfView=config["fov"].get<float>();c->reset();
+ }
+ void afterScene(SceneManager& scenes,int width,int height){
+  width_=width;height_=height;if(!active_||!prepared_)return;
+  probe::require(scenes.current()&&scenes.current()->camera(),"Scene camera disappeared during probe");
+  if(!runWidth_){runWidth_=width;runHeight_=height;}probe::require(width==runWidth_&&height==runHeight_,"Framebuffer resized during capture");
+  probe::require(scenes.current()->scriptError().empty(),"Scene Lua error during capture");
+  const auto streaming=scenes.current()->terrainStreamingStatistics();probe::require(streaming.error.empty(),"Terrain streaming failed");if(streaming.pending){stableFrames_=0;return;}
+  if(!ready_){
+   const auto image=pixels(width,height);std::vector<unsigned char> thumb;thumb.reserve(32*24*3);for(int y=0;y<24;++y)for(int x=0;x<32;++x){const auto offset=(std::size_t(y*height/24)*width+x*width/32)*3;thumb.insert(thumb.end(),image.begin()+offset,image.begin()+offset+3);}
+   double change=0;if(thumb.size()==thumbnail_.size()){for(std::size_t i=0;i<thumb.size();++i)change+=std::abs(int(thumb[i])-int(thumbnail_[i]));change/=thumb.size();}else change=255;thumbnail_=std::move(thumb);++warmFrames_;stableFrames_=change<=.1?stableFrames_+1:0;
+   ready_=warmFrames_>=profile_.at("warmup_frames").get<int>()&&(!profile_.value("require_stable_image",true)||stableFrames_>=8)&&std::chrono::duration<double>(Clock::now()-phaseStart_).count()>=profile_.at("warmup_seconds").get<double>();return;
+  }
+  if(samples_.size()>=profile_.at("sample_frames").get<std::size_t>()){
+   saveImage(run_/(std::to_string(variant_)+".ppm"),width,height);captured_=true;
+  }
+ }
+ void afterFrame(SceneManager& scenes,const DrawCalls& calls,double frame,double cpu,double update,double draw,double present,double gpu){
+  if(!active_||!prepared_)return;
+  probe::require(scenes.current()&&scenes.current()->camera(),"Scene camera disappeared during probe");
+  std::set<std::string> passes;for(const auto& event:calls.frame().events)passes.insert(event.pass);
+  const auto expected=profile_["variants"][variant_].value("expected_passes",Json::object());
+  for(auto it=expected.begin();it!=expected.end();++it)if(passes.contains(it.key())!=it.value().get<bool>()){
+   if(!samples_.empty())throw std::runtime_error("Render pass assertion changed during measurement: "+it.key());ready_=false;stableFrames_=0;return;
+  }
+  if(!ready_)return;if(skipSample_){skipSample_=false;return;}
+  if(!captured_){const auto* c=scenes.current()->camera();samples_.push_back({frame,cpu,update,draw,present,gpu,c->position,c->yaw,c->pitch});return;}
+  Json timing;const char* names[]={"frame","cpu_before_present","scene_update","render_submit","present","scene_gpu"};for(int column=0;column<6;++column){std::vector<double> values;for(const auto& s:samples_){const double v=column==0?s.frame:column==1?s.cpu:column==2?s.update:column==3?s.draw:column==4?s.present:s.gpu;if(v>=0&&std::isfinite(v))values.push_back(v);}timing[names[column]]=stats(values);}
+  std::ofstream csv(run_/(std::to_string(variant_)+".csv"));csv<<"frame_ms,cpu_before_present_ms,scene_update_ms,render_submit_ms,present_ms,scene_gpu_ms,x,y,z,yaw,pitch\n";for(const auto& s:samples_)csv<<s.frame<<','<<s.cpu<<','<<s.update<<','<<s.draw<<','<<s.present<<','<<s.gpu<<','<<s.position.x<<','<<s.position.y<<','<<s.position.z<<','<<s.yaw<<','<<s.pitch<<'\n';
+  csv.flush();if(!csv)throw std::runtime_error("Cannot save probe frame times");csv.close();
+  results_.push_back({{"name",profile_["variants"][variant_]["name"]},{"settings",profile_["variants"][variant_].value("settings",Json::object())},{"observed_passes",passes},{"width",width_},{"height",height_},{"warmup_frames",warmFrames_},{"stable_frames",stableFrames_},{"samples",samples_.size()},{"camera_end",camera(*scenes.current()->camera())},{"timings",timing},{"image",std::to_string(variant_)+".ppm"},{"csv",std::to_string(variant_)+".csv"}});
+  if(++variant_>=profile_["variants"].size())finish(scenes);else resetPhase();
+ }
+ void fail(SceneManager& scenes,const std::string& message)noexcept{try{finish(scenes,message);}catch(...){active_=false;}}
+};
+}
