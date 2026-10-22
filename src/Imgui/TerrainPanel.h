@@ -2,6 +2,7 @@
 #include "Core/EditorPresentation.h"
 #include "Scene/Scene.h"
 #include "Editor/EditorHistory.h"
+#include "Editor/TerrainSurfaceHistory.h"
 #include "Imgui/CheckboxFlow.h"
 #include "Rendering/TerrainSurfaceLibrary.h"
 #include <imgui.h>
@@ -89,12 +90,14 @@ public:
                     auto& surface=library.surfaces[editor.brush.texture];
                     library.request(editor.brush.texture);
                     if(ImGui::TreeNodeEx("纹理材质参数",ImGuiTreeNodeFlags_DefaultOpen)){
+                        const auto before=TerrainSurfaceHistory::capture(surface);
                         ImGui::DragFloat("纹理尺寸（米）",&surface.tileMeters,.02f,.1f,1000.f,"%.2f",ImGuiSliderFlags_AlwaysClamp);
                         ImGui::DragFloat("粗糙度倍率",&surface.roughnessScale,.01f,0.f,2.f,"%.2f",ImGuiSliderFlags_AlwaysClamp);
                         ImGui::DragFloat("粗糙度偏移",&surface.roughnessOffset,.01f,-1.f,1.f,"%.2f",ImGuiSliderFlags_AlwaysClamp);
                         ImGui::DragFloat("法线强度",&surface.normalStrength,.01f,0.f,4.f,"%.2f",ImGuiSliderFlags_AlwaysClamp);
                         ImGui::Checkbox("视差遮挡 (POM)",&surface.pom);
                         if(surface.pom)ImGui::DragFloat("凹凸幅度（米）",&surface.heightMeters,.001f,0.f,2.f,"%.3f",ImGuiSliderFlags_AlwaysClamp);
+                        TerrainSurfaceHistory::record(surface,before);
                         ImGui::TreePop();
                     }
                     if(!surface.error.empty())ImGui::TextWrapped("%s",surface.error.c_str());
