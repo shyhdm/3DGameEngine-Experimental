@@ -38,19 +38,18 @@ void main(){float s=testCascade<0?DirectionalShadowAt(vec3(testX,0,-testDepth),v
  require(sample(25,.9f)>.99f&&sample(25,1.01f)<.01f&&sample(25,.965f)>.05f&&sample(25,.965f)<.95f,"Near footprint transition is not spatially blended");
  for(float x:{-.999f,.999f}){shader.setInt("testCascade",0);require(sample(10,x)>.99f,"Near PCF leaks across an atlas tile");shader.setInt("testCascade",1);require(sample(60,x)<.01f,"Far PCF leaks across an atlas tile");}shader.setInt("testCascade",-1);
  matrix[3][1]=-.5f;shader.setInt("shadowCascadeCount",1);shader.setMatrix4("lightSpaceMatrix",matrix);require(sample(10,-.5f)>.99f&&sample(10,.5f)<.01f,"Single map / prefab compatibility fails");
- // At 1.28 near texels from a hard edge, the near cascade must preserve
- // full shadow contrast rather than spreading the old six-tap kernel.
+ // A compact 4x4 tent smooths the first texels but retains nearby contrast.
  shader.setInt("shadowCascadeCount",4);
  for(int y=0;y<32;++y)for(int x=0;x<32;++x)depths[y*64+x]=x<16?.1f:.9f;
  glTexImage2D(GL_TEXTURE_2D,0,gl::DepthComponent24,64,32,0,GL_DEPTH_COMPONENT,GL_FLOAT,depths.data());
- require(sample(10,-.08f)>.99f&&sample(10,.08f)<.01f,"Near shadow edge is unnecessarily blurred");
+ require(sample(10,-.08f)>.9f&&sample(10,-.08f)<.99f&&sample(10,.08f)<.1f&&sample(10,.08f)>.01f,"Near shadow edge must use compact tent filtering");
  {
   ShadowMap atlas(8192,4096),copy(8192,4096);
   for(int c=0;c<4;++c){auto scope=atlas.bindTile(c);GLint viewport[4];glGetIntegerv(GL_VIEWPORT,viewport);require(viewport[2]==(c==0?4096:2048)&&viewport[3]==viewport[2],"Actual cascade render resolution is wrong");glDepthRange(c*.1,c*.1+.2);glDrawArrays(GL_TRIANGLES,0,3);}
   glDepthRange(0,1);
   for(int c=0;c<4;++c){auto scope=copy.bindTile(c);copy.copyDepthFrom(atlas,c,2);const int x=c==0?8:4096+((c-1)%2)*2048+8,y=c==0?8:((c-1)/2)*2048+8;float depth=0;glReadPixels(x,y,1,1,GL_DEPTH_COMPONENT,GL_FLOAT,&depth);require(std::abs(depth-(c*.1f+.1f))<.0001f,"Atlas clear/copy damaged another cascade");}
  }
- glDeleteTextures(1,&texture);gl::DeleteVertexArrays(1,&vao);std::cout<<"PASS actual raster GLSL cascade selection, overlap blending, distance fade, mixed-resolution atlas edge isolation, sharp near filtering, full near viewport, tile copies and legacy lookup\n";return 0;
+ glDeleteTextures(1,&texture);gl::DeleteVertexArrays(1,&vao);std::cout<<"PASS actual raster GLSL cascade selection, overlap blending, distance fade, mixed-resolution atlas edge isolation, compact near filtering, full near viewport, tile copies and legacy lookup\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 
 

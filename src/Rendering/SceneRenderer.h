@@ -457,10 +457,10 @@ public:
             std::vector<SoftBody*> bodies;for(const auto& object:scene_.objects())object->forEachSoftBody([&](SoftBody& body){bodies.push_back(&body);});
             SoftBody::SyncBatch(bodies);for(auto* body:bodies)physicsDebug_.DrawSoft(body->GetMesh(),viewProjection,body->IsStatic());
         }
-        drawSelectionOutline(width,height,preview);staticBatches_.endFrame();
+        drawSelectionOutline(width,height,preview,antialiased&&antiAliasingSettings.mode==AntiAliasingMode::TAA,&cubeStyle);staticBatches_.endFrame();
     }
 private:
-    void drawSelectionOutline(int width,int height,const Object* preview) {
+    void drawSelectionOutline(int width,int height,const Object* preview,bool stableDepth=false,const DrawStyle* style=nullptr) {
         if(!preview&&scene_.selectedIds().empty())return;
         std::vector<std::pair<const Mesh*,glm::mat4>> meshes;
         for(const auto& owned:scene_.objects()) {
@@ -477,7 +477,16 @@ private:
         if(preview&&preview->meshRenderer)visitMeshes(*preview,[&](const Mesh& mesh,const glm::mat4& matrix,const ImportedPart*){meshes.emplace_back(&mesh,matrix);},true,false);
         if(meshes.empty())return;
         DrawCalls::Scope scope(DrawCalls::Stage::Outline,preview?"Placement":"Selection","Selected objects","",0);
-        outline_.DrawGroup(meshes,*scene_.camera(),width,height,&terrainBatches_);
+        std::function<void(const glm::mat4&)> depth;
+        if(stableDepth&&style)depth=[&](const glm::mat4& vp){
+            DrawCalls::Scope scope(DrawCalls::Stage::Outline,"Selection stable depth");
+            const auto& settings=scene_.renderSettings();
+            if(settings.cullBackFaces)glEnable(GL_CULL_FACE);else glDisable(GL_CULL_FACE);
+            material_.set("terrainViewProjection",vp);
+            material_.set("aoViewMatrix",scene_.camera()->view());
+            drawBodies(vp,"AODepth",*style,preview);
+        };
+        outline_.DrawGroup(meshes,*scene_.camera(),width,height,&terrainBatches_,depth);
     }
     static std::shared_ptr<Shader> acquireLighting(const std::shared_ptr<SceneRenderResources>& resources,const std::filesystem::path& path) {
         if(resources&&resources->lighting&&resources->lightingPath==path)return resources->lighting;

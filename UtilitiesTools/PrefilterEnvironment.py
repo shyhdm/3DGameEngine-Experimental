@@ -34,7 +34,42 @@ def sample(hdr,d):
  h,w=hdr.shape[:2];u=(np.arctan2(d[...,2],d[...,0])/(2*np.pi)+.5)*w-.5;v=np.arccos(np.clip(d[...,1],-1,1))/np.pi*h-.5
  x=np.floor(u).astype(int);y=np.floor(v).astype(int);a=(u-x)[...,None];b=(v-y)[...,None];x0=x%w;x1=(x+1)%w;y0=np.clip(y,0,h-1);y1=np.clip(y+1,0,h-1)
  return (hdr[y0,x0]*(1-a)+hdr[y0,x1]*a)*(1-b)+(hdr[y1,x0]*(1-a)+hdr[y1,x1]*a)*b
+def diffuse_convolution(hdr,normals):
+ # Aggregate every HDR pixel by solid angle before fixed world-space integration.
+ # Unlike a rotating hemisphere sample set this cannot miss a bright texel's energy.
+ height,width=hdr.shape[:2]
+ ys=np.arange(0,height,max(1,math.ceil(height/64)));xs=np.arange(0,width,max(1,math.ceil(width/128)))
+ ye=np.r_[ys[1:],height];xe=np.r_[xs[1:],width]
+ theta0=ys*np.pi/height;theta1=ye*np.pi/height
+ phi=((xs+xe)*.5/width-.5)*2*np.pi
+ cy=(np.cos(theta0)+np.cos(theta1))*.5;sy=np.sqrt(np.maximum(1-cy*cy,0))
+ vectors=np.stack(np.broadcast_arrays(sy[:,None]*np.cos(phi),cy[:,None],sy[:,None]*np.sin(phi)),-1).reshape(-1,3)
+ pixel_weights=(np.cos(np.arange(height)*np.pi/height)-np.cos(np.arange(1,height+1)*np.pi/height))*(2*np.pi/width)
+ energy=np.add.reduceat(np.add.reduceat(hdr*pixel_weights[:,None,None],ys,axis=0),xs,axis=1).reshape(-1,3)
+ solid=((np.cos(theta0)-np.cos(theta1))[:,None]*(xe-xs)[None,:]*(2*np.pi/width)).reshape(-1)
+ result=[]
+ for begin in range(0,len(normals),128):
+  kernel=np.maximum(normals[begin:begin+128]@vectors.T,0)
+  result.append((kernel@energy)/np.maximum((kernel@solid)[:,None],1e-12))
+ return np.concatenate(result).astype('<f4')
+
+def replace_diffuse(hdr,path):
+ # Keep authored specular mips and BRDF LUT byte-for-byte; publish atomically.
+ import os,tempfile
+ path=Path(path);data=path.read_bytes();header=struct.pack('<4s5I',b'EIBL',1,128,8,32,128)
+ expected=24+6*32*32*3*4+sum(6*(128>>i)**2*3*4 for i in range(8))+128*128*2*4
+ if len(data)!=expected or data[:24]!=header:raise ValueError('Invalid existing IBL payload')
+ diffuse=b''.join(convolve(hdr,face,32).tobytes() for face in range(6))
+ temporary=None
+ try:
+  with tempfile.NamedTemporaryFile(dir=path.parent,suffix='.tmp',delete=False) as f:
+   temporary=Path(f.name);f.write(header);f.write(diffuse);f.write(data[24+len(diffuse):])
+  os.replace(temporary,path);temporary=None
+ finally:
+  if temporary is not None:temporary.unlink(missing_ok=True)
+
 def convolve(hdr,face,size,rough=None):
+ if rough is None:return diffuse_convolution(hdr,directions(face,size)).reshape(size,size,3)
  ns=directions(face,size);xi=sequence(512);phi=2*np.pi*xi[:,0]
  if rough is None:
   cos=np.sqrt(1-xi[:,1]);sin=np.sqrt(xi[:,1])
@@ -60,8 +95,10 @@ def lut(size=128):
  return result.astype('<f4')
 if __name__=='__main__':
  import argparse
- parser=argparse.ArgumentParser();parser.add_argument('source');parser.add_argument('output');args=parser.parse_args()
+ parser=argparse.ArgumentParser();parser.add_argument('source');parser.add_argument('output');parser.add_argument('--diffuse-only',action='store_true',help='Replace only diffuse data in an existing IBL');args=parser.parse_args()
  hdr=read_hdr(args.source);print('HDR',hdr.shape,'max',hdr.max(),'mean',hdr.mean(),flush=True)
+ if args.diffuse_only:
+  replace_diffuse(hdr,args.output);print('Replaced diffuse; specular and BRDF bytes preserved',flush=True);raise SystemExit(0)
  with open(args.output,'wb') as f:
   f.write(struct.pack('<4s5I',b'EIBL',1,128,8,32,128))
   for face in range(6):f.write(convolve(hdr,face,32).tobytes())

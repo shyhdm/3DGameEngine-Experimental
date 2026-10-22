@@ -46,6 +46,8 @@ private:
             shader_->setInt("face",face);
             DrawCalls::Scope scope(DrawCalls::Stage::Scene,"SkyBake","Skybox","CubemapFace");glDrawArrays(GL_TRIANGLES,0,3);
         }
+        // Preintegrate source footprints for deterministic diffuse convolution.
+        gl::ActiveTexture(gl::Texture0);glBindTexture(0x8513,texture_);gl::GenerateMipmap(0x8513);glTexParameteri(0x8513,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR);
         sun_=sun;ready_=true;++revision_;
     }
     struct State {

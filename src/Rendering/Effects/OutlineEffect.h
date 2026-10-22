@@ -31,7 +31,7 @@ public:
         const std::array<std::pair<const Mesh*,glm::mat4>,1> meshes{{{&mesh,model}}};
         DrawGroup(meshes,camera,width,height);
     }
-    void DrawGroup(std::span<const std::pair<const Mesh*,glm::mat4>> meshes,const Camera& camera,int width,int height,TerrainBatchRenderer* terrain=nullptr) {
+    void DrawGroup(std::span<const std::pair<const Mesh*,glm::mat4>> meshes,const Camera& camera,int width,int height,TerrainBatchRenderer* terrain=nullptr,const std::function<void(const glm::mat4&)>& stableSceneDepth={}) {
         if (width <= 0 || height <= 0) return;
         State saved; // 即使发生异常，也恢复当前场景的渲染状态。
         glPolygonMode(GL_FRONT_AND_BACK,GL_FILL);
@@ -49,9 +49,12 @@ public:
             Allocate(textures[2], 0x8CAC, GL_DEPTH_COMPONENT, GL_FLOAT, width, height);
             storedWidth = width; storedHeight = height;
         }
-        gl::BindFramebuffer(0x8CA8, static_cast<GLuint>(saved.draw));
-        glBindTexture(GL_TEXTURE_2D, textures[2]);
-        glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, width, height);
+        const auto vp=camera.projection(float(width)/height)*camera.view();
+        if(!stableSceneDepth) {
+            gl::BindFramebuffer(0x8CA8, static_cast<GLuint>(saved.draw));
+            glBindTexture(GL_TEXTURE_2D, textures[2]);
+            glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, width, height);
+        }
 
         gl::BindFramebuffer(0x8D40, framebuffer);
         gl::FramebufferTexture2D(0x8D40, 0x8CE0, GL_TEXTURE_2D, textures[0], 0);
@@ -62,6 +65,19 @@ public:
             throw std::runtime_error("Outline framebuffer is incomplete.");
 
         glViewport(0, 0, width, height);
+        if(stableSceneDepth) {
+            // TAA's copied depth uses a different subpixel projection each frame.
+            // Match the unjittered selection mask with its own scene-depth pass;
+            // neither this depth nor the outline ever enters temporal history.
+            gl::FramebufferTexture2D(0x8D40, 0x8D00, GL_TEXTURE_2D, textures[2], 0);
+            glDepthMask(GL_TRUE);glClearDepth(1.0);glClear(GL_DEPTH_BUFFER_BIT);
+            glEnable(GL_DEPTH_TEST);glDepthFunc(GL_LESS);
+            glColorMask(GL_FALSE,GL_FALSE,GL_FALSE,GL_FALSE);
+            stableSceneDepth(vp);
+            glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);
+            glDisable(GL_CULL_FACE);
+            gl::FramebufferTexture2D(0x8D40, 0x8D00, GL_TEXTURE_2D, textures[1], 0);
+        }
         glDepthMask(GL_TRUE);
         glClearDepth(1.0);
         glClearColor(0, 0, 0, 0);
@@ -70,7 +86,6 @@ public:
         glDepthFunc(GL_LESS);
         DrawCalls::Scope maskScope(std::nullopt,"Mask");
         shader.usePass("selection");
-        const auto vp=camera.projection(float(width)/height)*camera.view();
         const bool batched=maskBatch.prepare(meshes,vp);
         terrainDraws.clear();
         shader.setBool("indexedTransforms",false);

@@ -896,7 +896,7 @@ vec4 DirectionalTile(int cascade){
     if(cascade==0)return vec4(0,0,.5,1);
     return vec4(.5+float((cascade-1)%2)*.25,float((cascade-1)/2)*.5,.25,.5);
 }
-float DirectionalCascadeSample(int cascade,vec3 world,vec3 worldDx,vec3 worldDy,float normalDotLight,int radius){
+float DirectionalCascadeSample(int cascade,vec3 world,vec3 worldDx,vec3 worldDy,float normalDotLight,int radius,bool curved){
     mat4 matrix=shadowCascadeCount>1?shadowCascadeMatrices[cascade]:lightSpaceMatrix;
     vec4 clip=matrix*vec4(world,1);vec3 projected=clip.xyz/clip.w*.5+.5;
     vec3 dx=(matrix*vec4(worldDx,0)).xyz*.5,dy=(matrix*vec4(worldDy,0)).xyz*.5;
@@ -907,40 +907,51 @@ float DirectionalCascadeSample(int cascade,vec3 world,vec3 worldDx,vec3 worldDy,
     float bias=max(max(shadowBias,0.0)*(1.0-normalDotLight),max(shadowBias,.00005)*.5)*scale;
     vec4 tile=DirectionalTile(cascade);
     vec2 tileSize=vec2(textureSize(shadowMap,0))*tile.zw,texel=1.0/tileSize;
-    // A compact bilinear kernel at full-resolution near shadows; retain
-    // modest spatial filtering for the lower-resolution distant layers.
-    if(shadowCascadeCount>1)radius=cascade==0?0:min(radius,1);
+    // A compact 4x4 tent also filters the near cascade instead of a single bilinear cell.
+    if(shadowCascadeCount>1)radius=min(radius,1);
     vec2 texelPosition=projected.xy*tileSize-.5,base=floor(texelPosition),fraction=fract(texelPosition);
     float support=float(radius+1),shadow=0,total=0;
     for(int x=-radius;x<=radius+1;++x)for(int y=-radius;y<=radius+1;++y){
         vec2 weightXY=max(vec2(support)-abs(vec2(x,y)-fraction),vec2(0));float weight=weightXY.x*weightXY.y;
         vec2 local=clamp((base+vec2(x,y)+.5)*texel,texel*.5,vec2(1)-texel*.5);
         float depth=texture(shadowMap,tile.xy+local*tile.zw).r;
-        shadow+=float(projected.z+dot(gradient,local-projected.xy)-bias>depth)*weight;total+=weight;
+        float correction=dot(gradient,local-projected.xy);
+        // A tangent plane extrapolated across curved silhouettes can cross unrelated facets.
+        if(curved)correction=clamp(correction,-bias,bias);
+        shadow+=float(projected.z+correction-bias>depth)*weight;total+=weight;
     }
     return shadow/max(total,1e-8);
 }
-float DirectionalShadowAt(vec3 world,vec3 worldDx,vec3 worldDy,float normalDotLight,int radius){
+// Keep planar/synthetic callers on exact receiver-plane correction.
+float DirectionalCascadeSample(int cascade,vec3 world,vec3 worldDx,vec3 worldDy,float normalDotLight,int radius){
+    return DirectionalCascadeSample(cascade,world,worldDx,worldDy,normalDotLight,radius,false);
+}
+float DirectionalShadowAt(vec3 world,vec3 worldDx,vec3 worldDy,float normalDotLight,int radius,bool curved){
     if(!hasShadowMap)return 0.0;
-    if(shadowCascadeCount<=1)return DirectionalCascadeSample(0,world,worldDx,worldDy,normalDotLight,radius)*clamp(shadowStrength,0.0,1.0);
+    if(shadowCascadeCount<=1)return DirectionalCascadeSample(0,world,worldDx,worldDy,normalDotLight,radius,curved)*clamp(shadowStrength,0.0,1.0);
     float depth=-(shadowCameraView*vec4(world,1)).z,nearWeight=NearShadowWeight(world),shadow=0.0;
     if(nearWeight<1.0){
         int cascade=DirectionalCascade(depth);
-        shadow=DirectionalCascadeSample(cascade,world,worldDx,worldDy,normalDotLight,radius);
+        shadow=DirectionalCascadeSample(cascade,world,worldDx,worldDy,normalDotLight,radius,curved);
         if(cascade<3){
             float begin=cascade==1?0.0:shadowCascadeSplits[cascade-1],end=shadowCascadeSplits[cascade];
             float blend=smoothstep(end-(end-begin)*.1,end,depth);
-            if(blend>0.0)shadow=mix(shadow,DirectionalCascadeSample(cascade+1,world,worldDx,worldDy,normalDotLight,radius),blend);
+            if(blend>0.0)shadow=mix(shadow,DirectionalCascadeSample(cascade+1,world,worldDx,worldDy,normalDotLight,radius,curved),blend);
         }
     }
-    if(nearWeight>0.0)shadow=mix(shadow,DirectionalCascadeSample(0,world,worldDx,worldDy,normalDotLight,radius),nearWeight);
+    if(nearWeight>0.0)shadow=mix(shadow,DirectionalCascadeSample(0,world,worldDx,worldDy,normalDotLight,radius,curved),nearWeight);
     float end=shadowCascadeSplits.w,fade=smoothstep(end-(end-shadowCascadeSplits.z)*.1,end,depth);
     return shadow*(1.0-fade)*clamp(shadowStrength,0.0,1.0);
 }
+float DirectionalShadowAt(vec3 world,vec3 worldDx,vec3 worldDy,float normalDotLight,int radius){
+    return DirectionalShadowAt(world,worldDx,worldDy,normalDotLight,radius,false);
+}
 float CalculateShadow(vec3 N,vec3 L){
     vec3 dx=dFdx(i.worldPosition),dy=dFdy(i.worldPosition);
+    vec3 nx=dFdx(N),ny=dFdy(N);
+    bool curved=dot(nx,nx)+dot(ny,ny)>1e-12;
     if(RaySurfaceValid())return 1.0-(hasRaySoftShadows?SoftShadowVisibility(0):float(uint(RayLighting().a)>>16)/255.0);
-    return DirectionalShadowAt(shadingWorldPosition,dx,dy,max(dot(N,L),0.0),clamp(shadowFilterRadius,0,3));
+    return DirectionalShadowAt(shadingWorldPosition,dx,dy,max(dot(N,L),0.0),clamp(shadowFilterRadius,0,3),curved);
 }
 // Thin-film interference adapted from Khronos glTF-Sample-Renderer (Apache-2.0).
 // Adapted from Khronos glTF-Sample-Renderer; see Licenses/glTF-Sample-Renderer.txt.
@@ -1238,16 +1249,21 @@ void main()
 #endif
     TerrainSurfaceResult terrainSurface=EvaluateTerrainSurface(geometric,(i.uv-vec2(.5))*200.0,i.worldPosition,i.terrainSurfaceUV,normalize(cameraPosition-i.worldPosition),false);
     vec3 surfacePosition=i.worldPosition;
-#if !defined(PASS_RAYINPUTS) || defined(PASS_AAINPUTS)
-    if(!hasRayReflections&&terrainSurface.rayDepth>0.0){
+    // Every raster pass uses PDO visibility, including ray-lighting preparation.
+    // RayInputs retains geometric positions below so ray origins still match BVH hits.
+    if(terrainSurface.rayDepth>0.0){
         vec3 candidate=i.worldPosition-normalize(cameraPosition-i.worldPosition)*terrainSurface.rayDepth;
         vec4 clip=terrainViewProjection*vec4(candidate,1);
         if(clip.w>0.0){
             float depth=clip.z/clip.w*.5+.5;
-            if(depth>=gl_FragCoord.z&&depth<=1.0){gl_FragDepth=depth;surfacePosition=candidate;}
+            if(depth>=gl_FragCoord.z&&depth<=1.0){
+                gl_FragDepth=depth;
+#if !defined(PASS_RAYINPUTS) || defined(PASS_AAINPUTS)
+                surfacePosition=candidate;
+#endif
+            }
         }
     }
-#endif
     shadingWorldPosition=surfacePosition;
 #if defined(PASS_AODEPTH)
     outputColor=vec4(max(-(aoViewMatrix*vec4(surfacePosition,1)).z,0.0));return;
