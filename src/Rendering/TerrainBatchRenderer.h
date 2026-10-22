@@ -1,6 +1,7 @@
 #pragma once
 #include "Rendering/SceneInstanceBatches.h"
 #include "Rendering/TerrainSurfaceGpu.h"
+#include "Rendering/TerrainPomField.h"
 
 namespace engine {
 class TerrainBatchRenderer final : private detail::DrawSupport {
@@ -36,11 +37,11 @@ public:
             ++statistics_.planBuilds;plan.entries.clear();plan.groups.clear();plan.viewValid=false;
             for(std::size_t index=0;index<draws.size();++index){const auto& draw=draws[index];
             const auto& data=*draw.mesh->terrainDraw();auto location=publish(data,upload);auto* page=location.page;
-            Key key{data.topology.get(),draw.settings,page,draw.color.x,draw.color.y,draw.color.z,draw.style.textureTiling.x,draw.style.textureTiling.y,draw.style.specularStrength,draw.style.shininess,glm::determinant(glm::mat3(draw.matrix))<0,pass,0};
+            Key key{data.topology.get(),draw.settings,page,draw.color.x,draw.color.y,draw.color.z,draw.style.textureTiling.x,draw.style.textureTiling.y,draw.style.specularStrength,draw.style.shininess,glm::determinant(glm::mat3(draw.matrix))<0,pass,0,data.pomField.get()};
             while(groups_.contains(key)&&groups_.at(key)->submission==submission_&&groups_.at(key)->records.size()+18>std::size_t(maxRecords_))++std::get<12>(key);
             auto& stored=groups_[key];if(!stored)stored=std::make_unique<Group>();auto& group=*stored;
             if(group.submission!=submission_){group.submission=submission_;group.last=age_;group.first=&draw;group.topology=data.topology;group.page=page;group.records.clear();group.dirty=true;group.mask=0;plan.groups.push_back(&group);}
-            Entry entry;entry.mesh=draw.mesh;entry.data=&data;entry.resource=data.resource;entry.topology=data.topology.get();entry.settings=draw.settings;entry.color=draw.color;entry.tiling=draw.style.textureTiling;entry.specular=draw.style.specularStrength;entry.shininess=draw.style.shininess;entry.mirrored=std::get<10>(key);entry.location=location;entry.group=&group;entry.offset=group.records.size();
+            Entry entry;entry.mesh=draw.mesh;entry.data=&data;entry.resource=data.resource;entry.topology=data.topology.get();entry.settings=draw.settings;entry.color=draw.color;entry.tiling=draw.style.textureTiling;entry.specular=draw.style.specularStrength;entry.shininess=draw.style.shininess;entry.mirrored=std::get<10>(key);entry.location=location;entry.pomField=data.pomField.get();entry.group=&group;entry.offset=group.records.size();
             group.records.resize(group.records.size()+18);plan.entries.push_back(entry);
             }
         }else ++statistics_.planReuses;
@@ -62,7 +63,7 @@ public:
         plan.vp=vp;plan.viewValid=true;
         for(auto* group:plan.groups) {
             const auto& first=*group->first;apply(first);
-            material.use(pass);auto& shader=material.shader();setDrawUniforms(shader,false,glm::mat4(1),vp,first.style);
+            material.use(pass);auto& shader=material.shader();setDrawUniforms(shader,false,glm::mat4(1),vp,first.style);const auto& field=first.mesh->terrainDraw()->pomField;if(field)field->bind(shader);
             if(group->dirty){group->buffer.Upload(group->records.data(),group->records.size()*sizeof(glm::vec4));group->dirty=false;++statistics_.parameterUploads;}
             if(!group->texture)glGenTextures(1,&group->texture);
             gl::ActiveTexture(gl::Texture0+37);glBindTexture(0x8C2A,group->texture);gl::TexBuffer(0x8C2A,0x8814,group->buffer.id());gl::BindSampler(37,0);
@@ -84,19 +85,19 @@ private:
         ~Page(){if(heights)glDeleteTextures(1,&heights);if(colors)glDeleteTextures(1,&colors);if(surfaces)glDeleteTextures(1,&surfaces);}
     };
     struct Location {Page* page=nullptr;int layer=0;};
-    using Key=std::tuple<const Mesh*,const MaterialSettings*,Page*,float,float,float,float,float,std::optional<float>,std::optional<float>,bool,std::string,int>;
+    using Key=std::tuple<const Mesh*,const MaterialSettings*,Page*,float,float,float,float,float,std::optional<float>,std::optional<float>,bool,std::string,int,const TerrainPomField*>;
     struct Group {
         GpuBuffer buffer;GLuint texture=0;std::shared_ptr<const Mesh> topology;Page* page=nullptr;const SceneMeshDraw* first=nullptr;
         std::uint64_t submission=0,last=0;std::vector<glm::vec4> records;bool dirty=false;std::uint16_t mask=0;
         ~Group(){if(texture)glDeleteTextures(1,&texture);}
     };
     struct Entry {
-        const Mesh* mesh=nullptr;const TerrainDrawData* data=nullptr;std::uint64_t resource=0,parameters=0;const Mesh* topology=nullptr;
+        const Mesh* mesh=nullptr;const TerrainDrawData* data=nullptr;const TerrainPomField* pomField=nullptr;std::uint64_t resource=0,parameters=0;const Mesh* topology=nullptr;
         const MaterialSettings* settings=nullptr;glm::vec3 color{1};glm::vec2 tiling{1};std::optional<float> specular,shininess;bool mirrored=false,valid=false;
         Location location;Group* group=nullptr;std::size_t offset=0;glm::mat4 matrix{0};
     };
     struct Plan {std::vector<Entry> entries;std::vector<Group*> groups;glm::mat4 vp{0};bool viewValid=false;std::uint64_t last=0;};
-    static bool matches(const Entry& entry,const SceneMeshDraw& draw){const auto* data=draw.mesh->terrainDraw();return entry.mesh==draw.mesh&&entry.data==data&&entry.resource==data->resource&&entry.topology==data->topology.get()&&entry.settings==draw.settings&&entry.color==draw.color&&entry.tiling==draw.style.textureTiling&&entry.specular==draw.style.specularStrength&&entry.shininess==draw.style.shininess&&(entry.matrix==draw.matrix||entry.mirrored==(glm::determinant(glm::mat3(draw.matrix))<0));}
+    static bool matches(const Entry& entry,const SceneMeshDraw& draw){const auto* data=draw.mesh->terrainDraw();return entry.mesh==draw.mesh&&entry.data==data&&entry.pomField==data->pomField.get()&&entry.resource==data->resource&&entry.topology==data->topology.get()&&entry.settings==draw.settings&&entry.color==draw.color&&entry.tiling==draw.style.textureTiling&&entry.specular==draw.style.specularStrength&&entry.shininess==draw.style.shininess&&(entry.matrix==draw.matrix||entry.mirrored==(glm::determinant(glm::mat3(draw.matrix))<0));}
     struct UploadState {
         GLint active=0,unpack=0,buffer=0;std::array<GLint,6> values{};
         static constexpr std::array<GLenum,6> fields{GL_UNPACK_ALIGNMENT,0x0CF2,0x0CF3,0x0CF4,0x806E,0x806D};

@@ -671,7 +671,7 @@ private:
         } else visitMeshes(object,[&](const Mesh& mesh,const glm::mat4& matrix,const ImportedPart* part){visitor(mesh,matrix,part,false);},geometryOnly,preserveCull,rayRadius);
     }
     struct ShadowItem {
-        const Mesh* mesh=nullptr;std::uint64_t geometry=0,pose=0,terrainWeights=0;glm::mat4 matrix{1};bool doubleSided=false;int alpha=0,terrainFadeMode=-1;
+        const Mesh* mesh=nullptr;std::uint64_t geometry=0,pose=0,terrainWeights=0,terrainPomRevision=0;const TerrainPomField* terrainPomField=nullptr;glm::mat4 matrix{1};bool doubleSided=false;int alpha=0,terrainFadeMode=-1;
         float opacity=1,cutoff=.5f;glm::vec2 tiling{1};MaterialMapping mapping;
         std::filesystem::path texture;const void* image=nullptr;
         bool operator==(const ShadowItem&)const=default;
@@ -689,7 +689,7 @@ private:
             const auto& draw=prepared.draw;const auto& mesh=*draw.mesh;const auto& matrix=draw.matrix;const auto& settings=*draw.settings;
             if(prepared.transparent||(!allCasters&&!mesh.visible(lightSpace_,matrix)))continue;
             auto& state=prepared.moving?dynamic:fixed;
-            ShadowItem item;item.mesh=&mesh;item.geometry=mesh.geometryRevision();item.pose=mesh.poseRevision();item.matrix=matrix;item.doubleSided=settings.doubleSided;item.alpha=settings.alphaMode;if(const auto* terrain=mesh.terrainDraw())item.terrainWeights=terrain->data->surfaces.revision();
+            ShadowItem item;item.mesh=&mesh;item.geometry=mesh.geometryRevision();item.pose=mesh.poseRevision();item.matrix=matrix;item.doubleSided=settings.doubleSided;item.alpha=settings.alphaMode;if(const auto* terrain=mesh.terrainDraw()){item.terrainWeights=terrain->data->surfaces.revision();item.terrainPomField=terrain->pomField.get();item.terrainPomRevision=terrain->pomField?terrain->pomField->data.revision:0;}
             if(settings.alphaMode==1){item.opacity=settings.opacity;item.cutoff=settings.alphaCutoff;item.tiling=settings.tiling;item.mapping=settings.mappings[0];item.texture=settings.texture;item.image=settings.images[0].get();state.animated|=bool(item.mapping.animation);}
             const auto* terrain=mesh.terrainDraw();
             const auto* data=terrain?terrain->data.get():(draw.object->meshRenderer->terrainEnabled?draw.object->meshRenderer->terrain.get():nullptr);

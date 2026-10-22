@@ -121,6 +121,10 @@ public:
                 for(int edge=0;edge<4;++edge)if(neighbor(*node,edge,node->span*2))node->edges[edge]=2;
             }
         }
+        std::vector<TerrainPomFieldData::Leaf> pomLeaves;pomLeaves.reserve(selected_.size());
+        for(const auto* node:selected_)pomLeaves.push_back({node->x,node->z,node->span,node->data,node->edges});
+        const glm::vec2 fieldCenter{(bounds_.x+bounds_.z)*.5f,(bounds_.y+bounds_.w)*.5f};
+        pomField_->data.update(pomLeaves,glm::vec2(minX_*tileSize_,minZ_*tileSize_)-fieldCenter,rootTiles_*tileCells_,spacing_,glm::vec4(glm::vec2(bounds_)-fieldCenter,glm::vec2(bounds_.z,bounds_.w)-fieldCenter));
         planes_.clear();for(const auto& view:views_){const auto clip=view*transform_;std::array<glm::vec4,6> planes;for(int axis=0;axis<3;++axis)for(int side=0;side<2;++side)for(int column=0;column<4;++column)planes[axis*2+side][column]=clip[column][3]+(side?1.f:-1.f)*clip[column][axis];planes_.push_back(planes);}
         for(auto* node:selected_) {
             node->age=age_;
@@ -136,7 +140,7 @@ public:
             if(!visible(*node)){++statistics_.culledNodes;continue;}
             if(node->data->visibleBounds!=node->clip||node->data->lodEdgeScale!=node->edges){auto next=std::make_shared<TerrainData>(*node->data);next->visibleBounds=node->clip;next->lodEdgeScale=node->edges;node->data=std::move(next);}
             if(!node->lod)node->lod=std::make_unique<TerrainLodMesh>();
-            ++statistics_.preparedNodes;node->lod->prepare(node->data,node->drawMatrix,camera,true,views,&node->textureMatrix,strength_,true);
+            ++statistics_.preparedNodes;node->lod->prepare(node->data,node->drawMatrix,camera,true,views,&node->textureMatrix,strength_,true,pomField_);
             const glm::vec2 origin{minX_*tileSize_+node->x*spacing_,minZ_*tileSize_+node->z*spacing_};const auto point=glm::max(origin,glm::vec2(bounds_));
             const int sourceIndex=sourceAt(int(std::floor(point.x/tileSize_))-minX_,int(std::floor(point.y/tileSize_))-minZ_);
             if(sourceIndex<0)throw std::logic_error("Missing terrain draw source.");const auto& source=sources_[sourceIndex];
@@ -173,6 +177,7 @@ private:
     struct Key {int x,z,span;bool operator==(const Key&)const=default;};
     struct KeyHash {std::size_t operator()(const Key& key)const noexcept{auto h=std::hash<std::uint64_t>{}((std::uint64_t(std::uint32_t(key.x))<<32)|std::uint32_t(key.z));return h^(std::hash<int>{}(key.span)+0x9e3779b9+(h<<6)+(h>>2));}};
     std::unordered_map<Key,Node*,KeyHash> selectedIndex_;
+    std::shared_ptr<TerrainPomField> pomField_=std::make_shared<TerrainPomField>();
     Statistics statistics_;std::uint64_t descriptorRevision_=1,patchRevision_=0;
     std::vector<std::array<glm::vec4,6>> planes_;
     float tileSize_,range_,spacing_=1,strength_=1;int minX_=0,minZ_=0,rootTiles_=1,tileCells_=1024;

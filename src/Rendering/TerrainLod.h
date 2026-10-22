@@ -1,6 +1,7 @@
 #pragma once
 #include "Rendering/TerrainMesh.h"
 #include "Rendering/TerrainSurfaceGpu.h"
+#include "Rendering/TerrainPomField.h"
 #include <array>
 #include <map>
 
@@ -53,10 +54,10 @@ public:
         std::shared_ptr<Mesh> mesh;
     };
     struct Statistics {std::size_t visited=0,selected=0,created=0,textureSamples=0;};
-    void prepare(const std::shared_ptr<const TerrainData>& data,const glm::mat4& matrix,glm::vec3 camera,bool enabled,std::span<const glm::mat4> views={},const glm::mat4* textureTransform=nullptr,float strength=1,bool deferTextures=false) {
+    void prepare(const std::shared_ptr<const TerrainData>& data,const glm::mat4& matrix,glm::vec3 camera,bool enabled,std::span<const glm::mat4> views={},const glm::mat4* textureTransform=nullptr,float strength=1,bool deferTextures=false,const std::shared_ptr<TerrainPomField>& pomField={}) {
         strength=std::isfinite(strength)?std::clamp(strength,.25f,8.f):1.f;
         const auto textureMatrix=textureTransform?*textureTransform:terrainTextureScale(matrix);
-        if(resource_&&resource_->data==data&&matrix==matrix_&&textureMatrix==textureMatrix_&&camera==camera_&&enabled==enabled_&&strength==strength_&&std::equal(views.begin(),views.end(),views_.begin(),views_.end())){stats_={};stats_.selected=patches_.size();return;}
+        if(resource_&&resource_->data==data&&matrix==matrix_&&textureMatrix==textureMatrix_&&camera==camera_&&enabled==enabled_&&strength==strength_&&pomField==pomField_&&std::equal(views.begin(),views.end(),views_.begin(),views_.end())){stats_={};stats_.selected=patches_.size();return;}
         const bool updateRange=!resource_||resource_->data!=data||matrix!=matrix_||strength!=strength_;
         stats_={};++age_;
         if(!resource_||resource_->data->resolution!=data->resolution) {
@@ -70,7 +71,7 @@ public:
             if(dirty.x<=dirty.z)for(auto& node:nodes_)if(node.x<=dirty.z+1&&node.z<=dirty.w+1&&node.x+node.span>=dirty.x-1&&node.z+node.span>=dirty.y-1)for(auto& [mask,cached]:node.meshes)cached.dirty=true;
             if(!sameHeights)bounds(0,*data,dirty);
         }
-        matrix_=matrix;textureMatrix_=textureMatrix;camera_=camera;enabled_=enabled;strength_=strength;views_.assign(views.begin(),views.end());patches_.clear();
+        pomField_=pomField;matrix_=matrix;textureMatrix_=textureMatrix;camera_=camera;enabled_=enabled;strength_=strength;views_.assign(views.begin(),views.end());patches_.clear();
         const float cells=float(data->resolution-1);
         if(updateRange) {
             baseRange_=std::max(glm::length(glm::vec3(matrix[0])),glm::length(glm::vec3(matrix[2])))*patchCells/cells*(data->lodRangeScale>0?data->lodRangeScale:4.f);
@@ -127,7 +128,7 @@ private:
         std::shared_ptr<Mesh> mesh;
         std::shared_ptr<CameraState> pose;
         std::shared_ptr<TerrainDrawData> draw;
-        bool dirty=false;
+        bool dirty=false;std::shared_ptr<TerrainPomField> pomField;
         glm::mat4 matrix{0},textureMatrix{0};glm::vec3 camera{0};bool enabled=false;float range=0,morphStart=0;glm::vec4 edges{0},clip{0};
     };
     struct Node {
@@ -140,7 +141,7 @@ private:
     std::map<std::tuple<int,int,int,int>,std::shared_ptr<Mesh>> grids_;
     inline static std::map<std::tuple<std::uintptr_t,int,int,int,int>,std::weak_ptr<Mesh>> sharedGrids_;
     std::shared_ptr<Resource> resource_;
-    glm::mat4 matrix_{0},textureMatrix_{0};glm::vec3 camera_{0};bool enabled_=true;
+    glm::mat4 matrix_{0},textureMatrix_{0};glm::vec3 camera_{0};bool enabled_=true;std::shared_ptr<TerrainPomField> pomField_;
     std::vector<glm::mat4> views_;Statistics stats_;float baseRange_=1,strength_=1;std::uint64_t age_=0;
     int build(int x,int z,int span,int cells) {
         if(x>=cells||z>=cells)return -1;
@@ -219,7 +220,7 @@ private:
         const int width=(std::min(node.span,cells-node.x)+stride-1)/stride,height=(std::min(node.span,cells-node.z)+stride-1)/stride;
         bool bindingChanged=fresh;
         if(fresh||cached.dirty){auto [low,high]=localBounds(node);const auto topology=grid(gridCells,mask,width,height);if(fresh){cached.mesh=std::make_shared<Mesh>();++stats_.created;}bindingChanged=fresh||cached.draw->topology!=topology;if(bindingChanged)cached.mesh->setSharedGeometry(topology,low,high);else cached.mesh->updateProceduralBounds(low,high);if(cached.pose)cached.pose->ready=false;cached.dirty=false;}
-        if(bindingChanged||cached.clip!=resource_->data->visibleBounds||cached.matrix!=matrix_||cached.textureMatrix!=textureMatrix_||cached.enabled!=enabled_||cached.range!=baseRange_||cached.edges!=resource_->data->lodEdgeScale||cached.morphStart!=resource_->data->lodMorphStart) {
+        if(bindingChanged||cached.pomField!=pomField_||cached.clip!=resource_->data->visibleBounds||cached.matrix!=matrix_||cached.textureMatrix!=textureMatrix_||cached.enabled!=enabled_||cached.range!=baseRange_||cached.edges!=resource_->data->lodEdgeScale||cached.morphStart!=resource_->data->lodMorphStart) {
             const glm::vec4 rect{float(node.x),float(node.z),float(stride),float(cells)};
             const glm::vec2 limit{float(std::min(node.x+node.span,cells)),float(std::min(node.z+node.span,cells))};
             const glm::vec2 morph=enabled_?glm::vec2(range(node.level)*resource_->data->lodMorphStart,range(node.level)):glm::vec2(1e30f,2e30f);
@@ -228,8 +229,9 @@ private:
             cached.pose=std::make_shared<CameraState>();const auto pose=cached.pose;pose->camera=camera_;
             if(!cached.draw)cached.draw=std::make_shared<TerrainDrawData>();
             const auto parametersRevision=cached.draw->parametersRevision+1;
-            *cached.draw={resource->data,topology,resource->id,matrix,textureMatrix,rect,edges,resource->data->visibleBounds,limit,morph,camera_};cached.draw->parametersRevision=parametersRevision;mesh->setTerrainDraw(cached.draw);
-            mesh->setProceduralDraw([resource,rect,limit,morph,matrix,textureMatrix,pose,edges](Shader& shader){
+            *cached.draw={resource->data,topology,resource->id,matrix,textureMatrix,rect,edges,resource->data->visibleBounds,limit,morph,camera_};cached.draw->parametersRevision=parametersRevision;cached.draw->pomField=pomField_;mesh->setTerrainDraw(cached.draw);
+            mesh->setProceduralDraw([resource,rect,limit,morph,matrix,textureMatrix,pose,edges,pomField=pomField_](Shader& shader){
+                if(pomField)pomField->bind(shader);else shader.setBool("terrainPomFieldEnabled",false);
                 resource->synchronizeTextures();resource->surfaceCache->bind(shader,resource->data->surfaceMask);resource->surfaceWeights.bind(shader,resource->data);
                 shader.setMatrix4("terrainTextureMatrix",textureMatrix);shader.setVector4("terrainBounds",resource->data->visibleBounds);
                 GLint active=0;glGetIntegerv(0x84E0,&active);
@@ -251,7 +253,7 @@ private:
                 }
                 mesh->setProceduralVertices(vertices);pose->ready=true;
             });
-            cached.matrix=matrix_;cached.textureMatrix=textureMatrix_;cached.camera=camera_;cached.enabled=enabled_;cached.range=baseRange_;cached.edges=edges;cached.clip=resource_->data->visibleBounds;cached.morphStart=resource_->data->lodMorphStart;
+            cached.pomField=pomField_;cached.matrix=matrix_;cached.textureMatrix=textureMatrix_;cached.camera=camera_;cached.enabled=enabled_;cached.range=baseRange_;cached.edges=edges;cached.clip=resource_->data->visibleBounds;cached.morphStart=resource_->data->lodMorphStart;
             cached.dirty=false;
         } else if(cached.camera!=camera_) {
             const int before=morphRegion(node,cached.camera),after=morphRegion(node,camera_);

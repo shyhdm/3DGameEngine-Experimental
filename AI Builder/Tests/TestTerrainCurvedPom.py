@@ -12,7 +12,7 @@ def main():
     if out.is_relative_to(ROOT):raise ValueError('Use an output directory outside the project')
     sdk=Path(os.environ['VULKAN_SDK']);source=(ROOT/'Assets/Shaders/Raster/StandardLighting.glsl').read_text(encoding='utf-8')
     geometry=source[source.index('uniform bool terrainBatch;',source.index('uniform sampler2DArray terrainSurfaceColor')):source.index('struct TerrainSurfaceResult')]
-    geometry=geometry.replace('uniform bool terrainBatch;','bool terrainBatch;').replace('uniform sampler2D terrainHeights;','int terrainHeights=0;').replace('uniform sampler2DArray terrainBatchHeights;','int terrainBatchHeights=1;')
+    geometry=geometry.replace('uniform bool terrainBatch;','bool terrainBatch;').replace('uniform sampler2D terrainHeights;','int terrainHeights=0;').replace('uniform sampler2DArray terrainBatchHeights;','int terrainBatchHeights=1;').replace('uniform samplerBuffer terrainPomField;','int terrainPomField=2;').replace('uniform int terrainPomHeightOffset;','int terrainPomHeightOffset=18;')
     dual=source[source.index('mat3 TerrainUvDualFrame('):source.index('TerrainSurfaceResult EvaluateTerrainSurface')]
     production=source[source.index('float TerrainPatternHash('):source.index('// Bounds refer to')]
     production=re.sub(r'\bTerrain[A-Za-z0-9_]*',lambda m:'Prod'+m.group(0),production).replace('sampler2DArray image','int image').replace('SrgbToLinear','ProdSrgbToLinear')
@@ -25,8 +25,29 @@ layout(local_size_x=1) in;
 layout(std430,binding=0) buffer Results {vec4 results[];};
 layout(std430,binding=1) buffer Counters {uint counters[];};
 struct Geometry {vec4 info;mat4 localFromWorld;vec4 textureU,textureV,bounds;};Geometry terrainGeometry;
+bool terrainPomFieldEnabled=false;vec4 terrainPomFieldBounds=vec4(-1,-1,1,1);
 int scenario(){return int(gl_GlobalInvocationID.z);}
+vec4 fieldRegion(int node){
+ bool multi=scenario()>=84;
+ if(node==0)return vec4(-1,-1,2,-1);
+ if(node>=5){int q=node-5;return vec4(-1.+float(q%2)*.5,-1.+float(q/2)*.5,.5,float(q*1089));}
+ int q=node-1;float offset=float((multi?q+3:q)*1089);
+ return vec4(-1.+float(q%2),-1.+float(q/2),1.,multi&&node==1?-1.:offset);
+}
+vec4 texelFetch(int image,int index){
+ bool multi=scenario()>=84;
+ if(index<18){int node=index/2;if(index%2==0)return fieldRegion(node);
+  if(node==0)return vec4(1,2,3,(scenario()==88||scenario()==89||scenario()>=100)?-1:4);
+  return multi&&node==1?vec4(5,6,7,8):vec4(-1);
+ }
+ counters[scenario()*80]++;vec4 values=vec4(0);
+ for(int c=0;c<4;++c){int sampleIndex=(index-18)*4+c,slot=sampleIndex/1089,p=sampleIndex%1089;
+  vec4 region=multi?(slot<4?fieldRegion(slot+5):fieldRegion(slot-2)):fieldRegion(slot+1);
+  vec2 point=region.xy+vec2(p%33,p/33)*(region.z/32.);values[c]=.1*point.x+.15*point.y;}
+ return values;
+}
 float heightAt(ivec2 p){
+ if(scenario()>=102&&scenario()<104)return .001*float(p.x*p.x+3*p.y);
  if(scenario()>=74)return 0.;
  if(scenario()>=50)return .001*float(p.x*p.x+3*p.y);
  if(scenario()>=24)return 0.;
@@ -42,6 +63,44 @@ vec4 texelFetch(int image,ivec3 p,int level){counters[scenario()*80]++;return ve
     suffix='''
 void main(){
  int s=scenario();
+ if(s>=102){
+  terrainPomFieldEnabled=s>=104;terrainBatch=s%2==1;terrainGeometry.info=vec4(8,0,1,1);terrainGeometry.bounds=vec4(-1,-1,1,1);
+  terrainGeometry.textureU=vec4(1,0,0,0);terrainGeometry.textureV=vec4(0,0,-1,0);
+  vec2 point=s==105?vec2(-.001,-.4):s==104?vec2(-.046875):vec2(.06,.04);
+  float e=.1/terrainGeometry.info.x;vec2 lo=max(point-vec2(e),terrainGeometry.bounds.xy),hi=min(point+vec2(e),terrainGeometry.bounds.zw);
+  counters[s*80]=0;
+  vec2 reference=vec2((TerrainBaseHeight(vec2(hi.x,point.y))-TerrainBaseHeight(vec2(lo.x,point.y)))/(hi.x-lo.x),
+                      (TerrainBaseHeight(vec2(point.x,hi.y))-TerrainBaseHeight(vec2(point.x,lo.y)))/(hi.y-lo.y));
+  uint coldReads=counters[s*80];TerrainBaseCell cache;cache.valid=false;TerrainBaseHeightCached(point,cache);counters[s*80]=0;
+  vec2 actual=TerrainBaseGradientCached(point,cache);float error=length(actual-reference);
+  if(s<105&&counters[s*80]>=coldReads)error+=1.;
+  results[s]=vec4(error,0,0,1);return;
+ }
+ if(s>=76){
+  terrainPomFieldEnabled=true;terrainGeometry.info=vec4(32,0,1,1);terrainGeometry.bounds=vec4(-1,-1,1,1);terrainBatch=false;
+  terrainGeometry.localFromWorld=mat4(1);terrainGeometry.textureU=vec4(1,0,0,0);terrainGeometry.textureV=vec4(0,0,-1,0);
+  if(s<88){
+   TerrainBaseCell cache;cache.valid=false;float error=0.;
+   for(int i=0;i<40;++i){vec2 point=vec2(-.9+float(i)*1.8/39.,((s%2)==0?-.4:.4));
+    vec2 lookup=point;
+    if(s%4>=2){point=point.yx;terrainGeometry.textureU=vec4(2,0,.3,.2);terrainGeometry.textureV=vec4(-.4,0,-1.5,.1);lookup=inverse(mat2(2,.4,.3,1.5))*(point-vec2(.2,-.1));}
+    float height=TerrainBaseHeightCached(lookup,cache);error=max(error,abs(height-(.1*point.x+.15*point.y)));}
+   results[s]=vec4(error,0,0,1);return;
+  }
+  if(s<90){TerrainBaseCell cache;cache.valid=false;TerrainBaseHeightCached(vec2(.4,.4),cache);results[s]=vec4(cache.valid?1.:0.,0,0,1);return;}
+  for(int id=0;id<16;++id){terrainSurfaceInfo[id]=vec4(-1,1,0,0);terrainSurfaceMaterial[id]=vec4(1,0,1,0);}
+  terrainSurfaceInfo[0]=vec4(0,1,.5,1);int k=(s-90)/2;vec2 start;vec3 V;float expectedVisibility=1.,expectedDepth=0.;
+  if(s>=100){start=vec2(-.2,.8);V=normalize(vec3(-1,.5,0));expectedVisibility=0.;}
+  else if(s>=98){start=vec2(-.95,0);V=normalize(vec3(1,.05,0));expectedVisibility=0.;}
+  else{
+   start=k==0?vec2(.1,0):k==1?vec2(-.1,0):k==2?vec2(0,.1):vec2(.8,.8);
+   V=normalize(k==0?vec3(.8,.3,0):k==1?vec3(-.8,.3,0):k==2?vec3(0,.4,.8):vec3(1,.5,1));
+   expectedDepth=.25/(V.y-.1*V.x-.15*V.z);
+  }
+  vec3 origin=vec3(start.x,.5+.1*start.x+.15*start.y,start.y);
+  TerrainSurfaceResult hit=EvaluateTerrainSurface(normalize(vec3(-.1,1,-.15)),vec2(start.x,-start.y),origin,vec3(0),V,s%2==1);
+  results[s]=vec4(max(abs(hit.visibility-expectedVisibility),abs(hit.rayDepth-expectedDepth)),0,0,1);return;
+ }
  if(s>=74){
   terrainGeometry.info=vec4(8,0,1,1);terrainGeometry.bounds=vec4(-1000,-1000,1000,1000);terrainBatch=false;
   terrainGeometry.localFromWorld=mat4(1);terrainGeometry.textureU=vec4(1,0,0,0);terrainGeometry.textureV=vec4(0,0,-1,0);
@@ -196,12 +255,12 @@ float TerrainHeightValue(vec2 uv,float layer,TerrainPatternData pattern,vec3 lod
     comp=out/'curved-pom.comp';spv=out/'curved-pom.spv';comp.write_text(prefix+geometry+dual+stubs+production+evaluate+constants+'const float expectedDistance[8]=float[8]('+','.join(format(x,'.9f') for x in distances)+');\n'+suffix,encoding='utf-8')
     subprocess.run([str(sdk/'Bin/glslangValidator.exe'),'-V','--target-env','vulkan1.2','-o',str(spv),str(comp)],check=True)
     subprocess.run([str(sdk/'Bin/spirv-val.exe'),'--target-env','vulkan1.2',str(spv)],check=True)
-    harness=(ROOT/'AI Builder/Tests/RadianceCascadeLodTest.cpp').read_text(encoding='utf-8').replace('constexpr int cases=15;','constexpr int cases=76;')
+    harness=(ROOT/'AI Builder/Tests/RadianceCascadeLodTest.cpp').read_text(encoding='utf-8').replace('constexpr int cases=15;','constexpr int cases=106;')
     a=harness.index('    const char* names[]=');b=harness.index('    vkDestroyCommandPool',a)
     checks='''    for(int test=0;test<cases;++test){float error=values[test*4];
         std::cout<<"curved terrain case "<<test<<": error "<<error<<"\\n";
         require(std::isfinite(error)&&std::abs(error)<(test<24?.0001f:.002f),"UV metric or nonlinear terrain depth mismatch");}
-    std::cout<<"PASS: 76 production GLSL terrain metric/depth/intersection/boundary/cache/parity/fixed-64-step cases, no window\\n";
+    std::cout<<"PASS: 106 production GLSL terrain metric/depth/intersection/boundary/cache/parity/fixed-64-step/cross-block/LOD/source-coverage cases, no window\\n";
 '''
     cpp=out/'curved-pom.cpp';exe=out/'curved-pom.exe';cpp.write_text(harness[:a]+checks+harness[b:],encoding='utf-8')
     try:

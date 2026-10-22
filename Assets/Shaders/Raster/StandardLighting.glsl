@@ -75,6 +75,8 @@ void main(){
 #define PASS_LIT
 #define BASIC_PBR
 #endif
+uniform bool terrainPomFieldEnabled=false;
+uniform vec4 terrainPomFieldBounds;
 // Geometry remains shared by the camera and light height-field traces.
 #if defined(VERTEX_SHADER)
 out TERRAIN_GEOMETRY {
@@ -159,6 +161,10 @@ void TerrainGeometrySetup(mat4 model){
     terrainGeometry.textureU=vec4(patchTexture[0].x,patchTexture[1].x,patchTexture[2].x,patchTexture[3].x);
     terrainGeometry.textureV=-vec4(patchTexture[0].z,patchTexture[1].z,patchTexture[2].z,patchTexture[3].z);
     terrainGeometry.info=vec4(patchRect.w,float(patchLayer),length(model[1].xyz),1);terrainGeometry.bounds=patchBounds;
+    if(terrainPomFieldEnabled){mat4 rootToLocal=inverse(patchTexture);
+        vec3 low=(rootToLocal*vec4(terrainPomFieldBounds.x,0,terrainPomFieldBounds.y,1)).xyz;
+        vec3 high=(rootToLocal*vec4(terrainPomFieldBounds.z,0,terrainPomFieldBounds.w,1)).xyz;
+        terrainGeometry.bounds=vec4(min(low.xz,high.xz),max(low.xz,high.xz));}
 }
 vec4 TerrainColor() {
     ivec2 p=min(ivec2(terrainCoordinate),ivec2(patchRect.w)-1);vec2 f=terrainCoordinate-vec2(p);
@@ -311,8 +317,40 @@ uniform vec4 terrainSurfaceInfo[16],terrainSurfaceMaterial[16];
 uniform bool terrainBatch;
 uniform sampler2D terrainHeights;
 uniform sampler2DArray terrainBatchHeights;
-struct TerrainBaseCell{ivec2 cell;vec4 corners;bool valid;};
+uniform samplerBuffer terrainPomField;
+uniform int terrainPomHeightOffset;
+float TerrainFieldHeightFetch(int index){return texelFetch(terrainPomField,terrainPomHeightOffset+index/4)[index%4];}
+struct TerrainBaseCell{ivec2 cell;vec4 corners;bool valid;int fieldNode;vec4 fieldRegion;};
+int TerrainFieldFind(vec2 point){
+    if(any(lessThan(point,terrainPomFieldBounds.xy))||any(greaterThan(point,terrainPomFieldBounds.zw)))return -1;
+    int node=0;
+    for(int depth=0;depth<24;++depth){
+        vec4 region=texelFetch(terrainPomField,node*2);if(region.w>=0.0)return node;
+        int quadrant=(point.x>=region.x+region.z*.5?1:0)+(point.y>=region.y+region.z*.5?2:0);
+        node=int(texelFetch(terrainPomField,node*2+1)[quadrant]);if(node<0)return -1;
+    }
+    return -1;
+}
+float TerrainFieldHeightCached(vec2 local,inout TerrainBaseCell cache){
+    vec2 point=vec2(dot(terrainGeometry.textureU.xz,local)+terrainGeometry.textureU.w,-dot(terrainGeometry.textureV.xz,local)-terrainGeometry.textureV.w);
+    bool inside=cache.valid&&all(greaterThanEqual(point,cache.fieldRegion.xy))&&all(lessThan(point,cache.fieldRegion.xy+cache.fieldRegion.zz));
+    if(!inside){
+        int node=TerrainFieldFind(point);cache.valid=false;
+        if(node<0)return 0.0;
+        cache.fieldNode=node;cache.fieldRegion=texelFetch(terrainPomField,node*2);
+    }
+    vec2 coordinate=clamp((point-cache.fieldRegion.xy)*32.0/cache.fieldRegion.z,vec2(0),vec2(32));
+    ivec2 cell=min(ivec2(coordinate),ivec2(31));vec2 f=coordinate-vec2(cell);
+    if(!cache.valid||any(notEqual(cell,cache.cell))){
+        int start=int(cache.fieldRegion.w)+cell.y*33+cell.x;
+        cache.corners=vec4(TerrainFieldHeightFetch(start),TerrainFieldHeightFetch(start+1),TerrainFieldHeightFetch(start+34),TerrainFieldHeightFetch(start+33));
+        cache.cell=cell;cache.valid=true;
+    }
+    vec4 h=cache.corners;
+    return f.x+f.y<=1.0?h.x+(h.y-h.x)*f.x+(h.w-h.x)*f.y:h.z+(h.w-h.z)*(1.0-f.x)+(h.y-h.z)*(1.0-f.y);
+}
 float TerrainBaseHeightCached(vec2 local,inout TerrainBaseCell cache){
+    if(terrainPomFieldEnabled)return TerrainFieldHeightCached(local,cache);
     float resolution=terrainGeometry.info.x;
     vec2 c=clamp((local+.5)*resolution,vec2(0),vec2(resolution));
     ivec2 p=min(ivec2(c),ivec2(resolution)-1);vec2 f=c-vec2(p);int layer=int(terrainGeometry.info.y);
@@ -334,12 +372,19 @@ float TerrainBaseHeight(vec2 local){
     TerrainBaseCell cache;cache.valid=false;
     return TerrainBaseHeightCached(local,cache);
 }
-vec2 TerrainBaseGradient(vec2 local){
+vec2 TerrainBaseGradientCached(vec2 local,TerrainBaseCell cache){
     float epsilon=.1/max(terrainGeometry.info.x,1.0);
     vec2 lo=clamp(local-vec2(epsilon),terrainGeometry.bounds.xy,terrainGeometry.bounds.zw);
     vec2 hi=clamp(local+vec2(epsilon),terrainGeometry.bounds.xy,terrainGeometry.bounds.zw);
-    return vec2((TerrainBaseHeight(vec2(hi.x,local.y))-TerrainBaseHeight(vec2(lo.x,local.y)))/max(hi.x-lo.x,1e-8),
-                (TerrainBaseHeight(vec2(local.x,hi.y))-TerrainBaseHeight(vec2(local.x,lo.y)))/max(hi.y-lo.y,1e-8));
+    float hx=TerrainBaseHeightCached(vec2(hi.x,local.y),cache);
+    float lx=TerrainBaseHeightCached(vec2(lo.x,local.y),cache);
+    float hy=TerrainBaseHeightCached(vec2(local.x,hi.y),cache);
+    float ly=TerrainBaseHeightCached(vec2(local.x,lo.y),cache);
+    return vec2((hx-lx)/max(hi.x-lo.x,1e-8),(hy-ly)/max(hi.y-lo.y,1e-8));
+}
+vec2 TerrainBaseGradient(vec2 local){
+    TerrainBaseCell cache;cache.valid=false;
+    return TerrainBaseGradientCached(local,cache);
 }
 float TerrainRayExit(vec3 origin,vec3 direction){
     float limit=1e20;
@@ -544,7 +589,7 @@ TerrainSurfaceResult EvaluateTerrainSurface(vec3 geometric,vec2 terrainMeters,ve
                 float depth=0.0,previousDepth=0.0;vec2 previous=uv;
                 float sampled=1.0-TerrainHeightValue(uv,meta.x,pattern,heightLods,heightMean);
                 if(curvedTerrain)sampled-=TerrainTraceDepthCached(localOrigin,localRay,0.0,meta.z*fade,baseCell);
-                float before=sampled;bool found=depth>=sampled;
+                float before=sampled;bool found=depth>=sampled&&(!terrainPomFieldEnabled||baseCell.valid);
                 // Continue a missed curved-surface interval; never invent an endpoint hit.
                 // Shared hard limit across all search segments, for camera and shadow rays.
                 int remainingSteps=64;
@@ -563,9 +608,10 @@ TerrainSurfaceResult EvaluateTerrainSurface(vec3 geometric,vec2 terrainMeters,ve
                         if(TerrainPatternUpdate(uv,patternKey,pattern))heightLods=TerrainHeightLods(dx,dy,pattern);
                         sampled=1.0-TerrainHeightValue(uv,meta.x,pattern,heightLods,heightMean);
                         if(curvedTerrain)sampled-=TerrainTraceDepthCached(localOrigin,localRay,depth*distanceScale,meta.z*fade,baseCell)-depth;
+                        if(curvedTerrain&&terrainPomFieldEnabled&&!baseCell.valid){found=false;break;}
                         found=depth>=sampled;
                     }
-                    if(found||end>=limit||remainingSteps<=0)break;
+                    if(found||end>=limit||remainingSteps<=0||(terrainPomFieldEnabled&&!baseCell.valid))break;
                     end=min(end*2.0,limit);
                 }
                 validHit=found;
@@ -577,11 +623,13 @@ TerrainSurfaceResult EvaluateTerrainSurface(vec3 geometric,vec2 terrainMeters,ve
                         if(TerrainPatternUpdate(midpoint,patternKey,pattern))heightLods=TerrainHeightLods(dx,dy,pattern);
                         float middleSample=1.0-TerrainHeightValue(midpoint,meta.x,pattern,heightLods,heightMean);
                         if(curvedTerrain)middleSample-=TerrainTraceDepthCached(localOrigin,localRay,middleDepth*distanceScale,meta.z*fade,baseCell)-middleDepth;
+                        if(curvedTerrain&&terrainPomFieldEnabled&&!baseCell.valid){found=false;break;}
                         if(middleSample>middleDepth){previous=midpoint;previousDepth=middleDepth;before=middleSample-middleDepth;}
                         else{uv=midpoint;depth=middleDepth;sampled=middleSample;}
                     }
-                    float after=sampled-depth;float alpha=depth>previousDepth?clamp(before/max(before-after,1e-6),0.0,1.0):1.0;
-                    hitDepth=mix(previousDepth,depth,alpha);uv=startUv-ray*hitDepth;rayDepth=hitDepth*distanceScale;
+                    if(found){float after=sampled-depth;float alpha=depth>previousDepth?clamp(before/max(before-after,1e-6),0.0,1.0):1.0;
+                        hitDepth=mix(previousDepth,depth,alpha);uv=startUv-ray*hitDepth;rayDepth=hitDepth*distanceScale;}
+                    else{validHit=false;uv=startUv;}
                 }else uv=startUv;
             }
             pattern=TerrainPattern(uv);
@@ -603,7 +651,7 @@ TerrainSurfaceResult EvaluateTerrainSurface(vec3 geometric,vec2 terrainMeters,ve
                 vec2 h=vec2(TerrainSample(terrainSurfaceAoHeight,ux,meta.x,dx,dy,TerrainPattern(ux),0).g,
                             TerrainSample(terrainSurfaceAoHeight,uy,meta.x,dx,dy,TerrainPattern(uy),0).g);
                 vec2 detailGradient=(h-vec2(ah.g))/epsilon;
-                vec2 macroGradient=TerrainBaseGradient((localOrigin-localRay*rayDepth).xz);
+                vec2 macroGradient=TerrainBaseGradientCached((localOrigin-localRay*rayDepth).xz,baseCell);
                 vec3 detailLocal=terrainGeometry.textureU.xyz*detailGradient.x+terrainGeometry.textureV.xyz*detailGradient.y;
                 detailLocal*=meta.z*fade/(meta.y*max(terrainGeometry.info.z,1e-6));
                 vec3 fieldLocal=vec3(-macroGradient.x-detailLocal.x,1.0,-macroGradient.y-detailLocal.z);
