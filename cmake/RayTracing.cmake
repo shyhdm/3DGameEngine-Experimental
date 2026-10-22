@@ -55,7 +55,7 @@ if(WIN32 AND Vulkan_FOUND AND TARGET Vulkan::glslangValidator)
             DEPENDS "${_rt_input}" ${_rt_dependency})
         list(APPEND _rt_shaders "${_rt_native_shader}")
     endforeach()
-    add_custom_target(EngineRayTracingShader DEPENDS ${_rt_shaders})
+    set(_rt_assets)
     foreach(_rt_shader IN LISTS _rt_shaders)
         get_filename_component(_rt_name "${_rt_shader}" NAME)
         if(_rt_name MATCHES "^Ray(Probe|DDGI)")
@@ -64,9 +64,14 @@ if(WIN32 AND Vulkan_FOUND AND TARGET Vulkan::glslangValidator)
             set(_rt_category Tracing)
         endif()
         set(_rt_destination "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/RayTracing/Compiled/${_rt_category}")
-        add_custom_command(TARGET EngineRayTracingShader POST_BUILD
+        set(_rt_asset "${_rt_destination}/${_rt_name}")
+        add_custom_command(OUTPUT "${_rt_asset}"
             COMMAND ${CMAKE_COMMAND} -E make_directory "${_rt_destination}"
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_rt_shader}" "${_rt_destination}")
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_rt_shader}" "${_rt_asset}"
+            DEPENDS "${_rt_shader}"
+            VERBATIM)
+        list(APPEND _rt_assets "${_rt_asset}")
     endforeach()
+    add_custom_target(EngineRayTracingShader DEPENDS ${_rt_assets})
     add_dependencies(3DGameEngineDemo EngineRayTracingShader)
 endif()

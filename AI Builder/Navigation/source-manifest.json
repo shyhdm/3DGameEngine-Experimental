@@ -66,6 +66,8 @@
     "AI Builder/Tests/TestAIBuilder.py": "55595fd5fd66e2cccb3e745304a16e46c47b20dd56b76290fb1d470f552a872c",
     "AI Builder/Tests/TestAIIndex.py": "8eafb119d988a8f0e38568e335fbf8d6699e4f73f57f09f4b379d5d09e0b3381",
     "AI Builder/Tests/TestDenoiseHistoryPacking.py": "2f0e04175ab37bdc92cf4e51fe8b1802861957244be490ee62cbe3cd4f1d0201",
+    "AI Builder/Tests/TestIncrementalAssets.py": "d0bc6eec14c0795ccba2d7343af1ba93f31e8f5f78d64e01c22b7e21f0e28309",
+    "AI Builder/Tests/TestIncrementalDependencies.py": "a51c1547b1f5694cd36566137c6a1b037df869ff86e3572fba4bb43ffe6fdee8",
     "AI Builder/Tests/TestLiveProbe.py": "daf78fcfb09d49ed372b6526ef1dc04d5aa31785ab70cf84609e851fe8225e96",
     "AI Builder/Tests/TestLiveTakeover.py": "06470ecaf9cb6a457ead5b2bddb4b5b3415950d2ae212beecf122d3112951ff4",
     "AI Builder/Tests/TestNrdDiffuse.py": "fccf5a33f16a0d846c7f39e0436b41963bd8f86708f2d8110278bf38160c8d05",
@@ -124,13 +126,15 @@
     "Assets/Shaders/RayTracing/Tracing/RayReflections.glsl": "9640c86f00ab136b2734487025b1662ca48674a2acc19dfcf40a8e7c55a536ad",
     "Assets/Shaders/RayTracing/Tracing/RaySkinning.glsl": "05a85dbb0535705346fd29f03f8f2e2ecee227db9a32a62fb26b029bde35f328",
     "cmake/ConvexDecomposition.cmake": "0a61c02e4d69d94eae8427f4433ebc1083e8fa0d09734fd1a3e5b3ef117cdd9a",
+    "cmake/MsvcDeps.cmake": "f778407f8d3dd348c328a2993fdf6af215b5793315033ed4942def8b99739d07",
     "cmake/Nrd.cmake": "82ee7d6eed392ce93706b47b57ce82f4a346babd34f6bf51793cb78bfdecfb5c",
     "cmake/PhysX.cmake": "4dec6c672de9b1f324d7cfa1c4be0626b41d728803861e1effbcf7624b479779",
-    "cmake/RayTracing.cmake": "08e5486d15c69e8610267e91d490a20b08042b79e27a2ab6bcf49a2a63743747",
+    "cmake/RayTracing.cmake": "0a69beeae3af3ea7332e71c57dceb959da719ba5143fff3f6bd516d8b6769ffd",
+    "cmake/RuntimeAssets.cmake": "baa71bf4a1df7677eb9f6b82f3d7cb096965415bcdb83e6416253c3b14ffdce1",
     "cmake/vcpkg-overlays/glfw3/glfw3Config.cmake": "229b319f1c77185a689fb6c86f5c30c1ea0194ef09fc8a38fd979d8bfd7e532d",
     "cmake/vcpkg-overlays/glfw3/portfile.cmake": "45a3df3c29b81ee3d34652e64f64ee576a012f948a5bb3ba99b5c794a793588b",
     "cmake/vcpkg-overlays/glfw3/vcpkg.json": "30b8ab12b6bd89416fea9516d0040ba84a0f4e4527af63106143a66fa24f0c72",
-    "CMakeLists.txt": "bef80121ee82b43eabce1346095fe3dd70235b219eb0a34db1d98492015795f9",
+    "CMakeLists.txt": "2097dbcd292669a4c0ecc1cf8ac0062fd2c91e17dad9bbc47232cf80cbb20998",
     "CMakePresets.json": "41271d61cb39900092a245efdb56c5630ba064a334d308e4b70b2276d8159485",
     "src/Animation/AnimationData.h": "5d6d4bfe4e7b95b9fe2eb90b1573204ba0d64e05187ac9d5ec6a551f6cdb8bf9",
     "src/Animation/SkeletalAnimation.h": "73906d14b10275f45c3f58cadde24183a9d6054836bc18861763d405a928787a",
@@ -348,9 +352,9 @@
     "vcpkg.json": "f2ea76fc9ffd973f58f7a73cdfc377602ff3e379bdc7db16b443c1f90d84ba7e"
   },
   "documents": {
-    "AI Builder/Navigation/project-index.json": "3a6000a428268c1a58fea5041eafe2614d7fc191f87c725dbd255416f9cda284",
+    "AI Builder/Navigation/project-index.json": "7f9972587bf60bcb8d9309396b0abbc20d30eab57afcc48ab69c92af2207375b",
     "AI Builder/README.md": "774720b5de992d6a95e0ca6b30f5bd444fade4afef86b538e92c8c74c8670fe6",
-    "AI Builder/Workflows/Build-and-Reload.md": "5d5e3486e58b9e1b5b214cf04b6c64f37a2a537f4a6ed69005312aa2c677cb8a"
+    "AI Builder/Workflows/Build-and-Reload.md": "febef8f2b8cdc684124b4054096459b6e168e0bc61b16cc4b3fb3512242bb83c"
   },
   "semantic_review": "Refresh certifies a snapshot, not semantic accuracy or test success."
 }

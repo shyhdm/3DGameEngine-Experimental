@@ -665,7 +665,10 @@
         "编译",
         "链接",
         "依赖",
-        "测试开关"
+        "测试开关",
+        "增量编译",
+        "资源复制",
+        "编译慢"
       ],
       "entry": [
         "CMakeLists.txt",
@@ -674,12 +677,28 @@
       "related": [
         "vcpkg.json",
         "cmake",
-        "UtilitiesTools"
+        "UtilitiesTools",
+        "cmake/RuntimeAssets.cmake",
+        "cmake/RayTracing.cmake",
+        "cmake/MsvcDeps.cmake"
       ],
-      "test_files": [],
+      "test_files": [
+        "AI Builder/Tests/TestIncrementalAssets.py",
+        "AI Builder/Tests/TestIncrementalDependencies.py"
+      ],
       "ctest": [],
       "cmake_options": [],
-      "notes": "C++20，MSVC + Ninja + vcpkg；大部分实现在头文件。测试路径含空格必须加引号。ENGINE_BUILD_GRAPHICS_TESTS 的旧 GraphicsTests.cpp 在当前仓库缺失，见 Workflows/Build-and-Reload.md，不把该遗留开关当作通用测试入口。"
+      "notes": "C++20，MSVC + Ninja + vcpkg；大部分实现在头文件。测试路径含空格必须加引号。ENGINE_BUILD_GRAPHICS_TESTS 的旧 GraphicsTests.cpp 在当前仓库缺失，见 Workflows/Build-and-Reload.md，不把该遗留开关当作通用测试入口。 MsvcDeps从MSVC /sourceDependencies UTF-8 JSON读取真实包含文件并输出ASCII前缀（VS2019 16.7+），不依赖英文语言包和控制台代码页；生产对象不再绑定全部引擎头文件。首次迁移会重编以建立记录。RuntimeAssets按文件同步资源/授权；光追SPIR-V发布同样增量，删除源资源不清理旧部署副本。两个增量回归需CMake/Ninja；依赖回归还需x64 MSVC开发环境，均无引擎窗口，可传--cmake/--ninja。后台编译、标题栏和主循环行为未改。",
+      "script_tests": [
+        {
+          "path": "AI Builder/Tests/TestIncrementalAssets.py",
+          "kind": "manual"
+        },
+        {
+          "path": "AI Builder/Tests/TestIncrementalDependencies.py",
+          "kind": "manual"
+        }
+      ]
     },
     {
       "id": "ai-navigation",

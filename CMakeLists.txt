@@ -8,12 +8,12 @@ project(3DGameEngine VERSION 0.1.0 LANGUAGES CXX)
 # Regression sources and fixtures live together; always quote this path.
 set(ENGINE_TEST_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/AI Builder/Tests")
 
-# Keep the Chinese compiler output and Ninja's byte-matched include prefix aligned.
-# Override the incorrectly encoded prefix retained by old compiler detection.
+# Normalize localized MSVC output to an ASCII include prefix. This also works
+# without an English language pack and in hidden hot-reload processes.
 if(MSVC AND CMAKE_GENERATOR MATCHES "Ninja")
-    list(PREPEND CMAKE_CXX_COMPILER_LAUNCHER "${CMAKE_COMMAND}" -E env "VSLANG=2052")
-    set(CMAKE_CL_SHOWINCLUDES_PREFIX "注意: 包含文件:")
-    set(CMAKE_CXX_CL_SHOWINCLUDES_PREFIX "注意: 包含文件:")
+    list(PREPEND CMAKE_CXX_COMPILER_LAUNCHER "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/MsvcDeps.cmake" --)
+    set(CMAKE_CL_SHOWINCLUDES_PREFIX "Note: including file:")
+    set(CMAKE_CXX_CL_SHOWINCLUDES_PREFIX "Note: including file:")
 endif()
 
 # Resolve packages from the active vcpkg installation, not an old cached directory.
@@ -45,9 +45,9 @@ target_link_libraries(3DGameEngine INTERFACE ${LUA_LIBRARIES} nlohmann_json::nlo
 target_link_libraries(3DGameEngine INTERFACE glfw OpenGL::GL glm::glm imgui::imgui Threads::Threads)
 target_link_libraries(3DGameEngine INTERFACE PhysX::PhysX PhysX::PhysXCommon PhysX::PhysXFoundation PhysX::PhysXCooking engine_physx_drag engine_convex_decomposition)
 
-# The engine is header-only. Track its headers explicitly as object inputs too:
-# localized MSVC /showIncludes may lose dependencies in the Visual Studio host.
-# Content edits rebuild consumers; adding/removing headers refreshes this list.
+# Keep the conservative header list for standalone tests below. Production
+# objects use Ninja's compiler-discovered dependencies instead of depending on
+# every engine header (which also rebuilt unrelated ImGui/PhysX/NRD objects).
 file(GLOB_RECURSE _engine_headers CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/src/*.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/*.hpp"
@@ -55,18 +55,9 @@ file(GLOB_RECURSE _engine_headers CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty/*.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty/*.hpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty/*.inl")
-file(GLOB_RECURSE _engine_sources CONFIGURE_DEPENDS
-    "${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty/ImGui/*.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/*.cpp")
-list(REMOVE_ITEM _engine_sources "${CMAKE_CURRENT_SOURCE_DIR}/src/Core/EngineHost.cpp")
 list(FILTER _engine_headers EXCLUDE REGEX "/src/EditorCode/")
-list(FILTER _engine_sources EXCLUDE REGEX "/src/EditorCode/")
 if(WIN32)
     list(REMOVE_ITEM _engine_headers "${CMAKE_CURRENT_SOURCE_DIR}/src/Imgui/RenderConfig.h")
-endif()
-if(_engine_sources)
-    set_property(SOURCE ${_engine_sources} APPEND PROPERTY OBJECT_DEPENDS "${_engine_headers}")
 endif()
 if(WIN32)
     target_link_libraries(3DGameEngine INTERFACE windowscodecs ole32 user32 imm32 pdh dxgi)
@@ -170,8 +161,6 @@ include(cmake/RayTracing.cmake)
 include(cmake/Nrd.cmake)
 engine_copy_physx_runtime(3DGameEngineDemo)
 target_compile_definitions(3DGameEngineDemo PRIVATE ENGINE_ASSET_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets")
-add_custom_command(TARGET 3DGameEngineDemo POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/assets" "$<TARGET_FILE_DIR:3DGameEngineDemo>/assets")
 set_target_properties(3DGameEngineDemo PROPERTIES
     OUTPUT_NAME $<IF:$<PLATFORM_ID:Windows>,EngineRuntime,3DGameEngine>
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
@@ -181,17 +170,17 @@ else()
     target_compile_options(3DGameEngineDemo PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
-# Synchronize the organized GLSL and SPIR-V tree even on shader-only builds.
-add_custom_target(EngineShaderAssets ALL
-    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders" "$<TARGET_FILE_DIR:3DGameEngineDemo>/Assets/Shaders")
+# Synchronize changed assets even without a C++ relink; unchanged multi-GB
+# textures/models and generated SPIR-V files are not recopied on each reload.
+include(cmake/RuntimeAssets.cmake)
+engine_sync_assets(EngineRuntimeAssets "${CMAKE_CURRENT_SOURCE_DIR}/Assets" "${CMAKE_BINARY_DIR}/bin/assets" ${_rt_assets} ${nrd_adapters})
 if(TARGET EngineRayTracingShader)
-    add_dependencies(EngineShaderAssets EngineRayTracingShader)
+    add_dependencies(EngineRuntimeAssets EngineRayTracingShader)
 endif()
-add_dependencies(3DGameEngineDemo EngineShaderAssets)
+add_dependencies(3DGameEngineDemo EngineRuntimeAssets)
 
 # Keep all asset attributions beside the executable, outside model assets.
-add_custom_target(EngineLicenseAssets ALL
-    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/Licenses" "$<TARGET_FILE_DIR:3DGameEngineDemo>/Licenses")
+engine_sync_assets(EngineLicenseAssets "${CMAKE_CURRENT_SOURCE_DIR}/Licenses" "${CMAKE_BINARY_DIR}/bin/Licenses")
 add_dependencies(3DGameEngineDemo EngineLicenseAssets)
 
 option(ENGINE_BUILD_RELOAD_RESOURCE_TESTS "Build standalone asset reload tests" OFF)
