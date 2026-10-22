@@ -1,5 +1,6 @@
 #pragma once
 #include "Rendering/TextureBundle.h"
+#include "Rendering/TerrainHeightBounds.h"
 #include "Scripting/LuaPaths.h"
 #include <glm/glm.hpp>
 #include <future>
@@ -16,11 +17,19 @@ struct TerrainSurfacePixels {
     int size=0;bool fromDiskCache=false;double loadMilliseconds=0;
     std::vector<unsigned char> color,normalRoughness;
     std::vector<std::uint16_t> aoHeight;
+    TerrainHeightBounds heightBounds;
 
 };
 class TerrainSurfaceLibrary {
 public:
-    struct Surface {std::string id,name;std::filesystem::path file;float tileMeters=2,heightMeters=.05f;bool pom=false;std::shared_ptr<TerrainSurfacePixels> pixels;std::future<std::shared_ptr<TerrainSurfacePixels>> pending;std::string error;std::uint64_t loadStarts=0,diskLoads=0,decodeLoads=0;};
+    struct Surface {std::string id,name;std::filesystem::path file;float tileMeters=2,heightMeters=.05f;
+        float roughnessScale=1,roughnessOffset=0,normalStrength=1,referenceTileMeters=2,referenceHeightMeters=.05f;
+        bool pom=false;
+        float effectiveNormalStrength()const {
+            float scale=normalStrength;
+            if(pom&&referenceHeightMeters>1e-6f)scale*=heightMeters/referenceHeightMeters*referenceTileMeters/tileMeters;
+            return std::clamp(scale,0.f,16.f);
+        }std::shared_ptr<TerrainSurfacePixels> pixels;std::future<std::shared_ptr<TerrainSurfacePixels>> pending;std::string error;std::uint64_t loadStarts=0,diskLoads=0,decodeLoads=0;};
     std::filesystem::path cacheDirectory;
     std::vector<Surface> surfaces;int resolution=4096;std::string error;
     static TerrainSurfaceLibrary& instance(){static TerrainSurfaceLibrary library;return library;}
@@ -37,6 +46,9 @@ public:
             resolution=int(num("gpu_resolution",4096));if(resolution<256||resolution>4096||(resolution&(resolution-1)))throw std::runtime_error("GPU resolution must be a power of two, 256..4096");
             lua_getfield(L,-1,"textures");if(!lua_istable(L,-1)||lua_rawlen(L,-1)>16)throw std::runtime_error("Terrain requires at most 16 textures");
             for(std::size_t i=1;i<=lua_rawlen(L,-1);++i){lua_rawgeti(L,-1,i);Surface s;s.id=str("id");s.name=str("name");auto relative=std::filesystem::path(str("file"));if(relative.is_absolute()||relative.has_root_name())throw std::runtime_error("Texture path must be relative to Assets");for(auto& part:relative)if(part=="..")throw std::runtime_error("Invalid texture path");s.file=assets/relative;s.tileMeters=num("tile_meters",2);s.heightMeters=num("height_meters",.05f);if(s.tileMeters<.1f||s.tileMeters>1000||s.heightMeters<0||s.heightMeters>2)throw std::runtime_error("Terrain texture scale out of range");
+                s.referenceTileMeters=s.tileMeters;s.referenceHeightMeters=s.heightMeters;
+                s.roughnessScale=num("roughness_scale",1);s.roughnessOffset=num("roughness_offset",0);s.normalStrength=num("normal_strength",1);
+                if(s.roughnessScale<0||s.roughnessScale>2||s.roughnessOffset<-1||s.roughnessOffset>1||s.normalStrength<0||s.normalStrength>4)throw std::runtime_error("Terrain material parameter out of range");
                 for(const auto& previous:surfaces)if(previous.id==s.id)throw std::runtime_error("Duplicate terrain texture ID");
                 lua_getfield(L,-1,"pom");s.pom=lua_toboolean(L,-1);lua_pop(L,1);surfaces.push_back(std::move(s));lua_pop(L,1);
             }
@@ -77,7 +89,7 @@ private:
         const auto start=std::chrono::steady_clock::now();const auto n=std::size_t(size)*size;
         std::filesystem::path cache;
         if(!directory.empty()){auto key=id+":"+std::filesystem::absolute(path).generic_string()+":"+std::to_string(std::filesystem::file_size(path))+":"+std::to_string(std::filesystem::last_write_time(path).time_since_epoch().count());cache=directory/("v2-"+std::to_string(std::hash<std::string>{}(key))+"-"+std::to_string(size)+".bin");}
-        const auto stamp=[&](const std::shared_ptr<TerrainSurfacePixels>& value){value->loadMilliseconds=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();return value;};
+        const auto stamp=[&](const std::shared_ptr<TerrainSurfacePixels>& value){value->heightBounds=TerrainHeightBounds::build(value->aoHeight,value->size);value->loadMilliseconds=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();return value;};
         if(!cache.empty())try{
             if(std::filesystem::file_size(cache)==16+n*12){std::ifstream in(cache,std::ios::binary);std::array<std::uint32_t,4> header{};in.read(reinterpret_cast<char*>(header.data()),16);
                 if(header==std::array<std::uint32_t,4>{0x58544554,2,std::uint32_t(size),12}){auto result=std::make_shared<TerrainSurfacePixels>();result->size=size;result->color.resize(n*4);result->normalRoughness.resize(n*4);result->aoHeight.resize(n*2);in.read(reinterpret_cast<char*>(result->color.data()),n*4);in.read(reinterpret_cast<char*>(result->normalRoughness.data()),n*4);in.read(reinterpret_cast<char*>(result->aoHeight.data()),n*4);if(in){result->fromDiskCache=true;return stamp(result);}}

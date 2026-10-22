@@ -123,7 +123,9 @@
         "src/Rendering/TextureFiltering.h",
         "src/Rendering/Graphics/RenderSettings.h",
         "AI Builder/Profiles/texture-filtering.json",
-        ".gitattributes"
+        ".gitattributes",
+        "AI Builder/Profiles/terrain-materials.json",
+        "src/Rendering/TerrainHeightBounds.h"
       ],
       "test_files": [
         "AI Builder/Tests/ResourceReloadTest.cpp",
@@ -136,7 +138,7 @@
       "cmake_options": [
         "ENGINE_BUILD_RELOAD_RESOURCE_TESTS"
       ],
-      "notes": "SceneRenderer 是渲染调度入口；资源更新失败回退行为须用测试核验。 地形纹理：Assets/Textures/terrain 每材质一个 .tex（无损ZIP64）；TextureBundle 按目录读取并校验CRC，TerrainSurfaceLibrary 按 Lua 配置后台解码，TerrainSurfaceGpu 按已绘制权重加载共享 GPU 缓存，保留16位高度。TerrainPanel 绘制纹理支持16层权重、Shift擦除、法线贴图与POM（不改地形几何或碰撞）。TerrainData权重采用写时复制，LOD/流式采样和尺寸调整保留纹理；配置列表顺序是稳定层ID，只追加不要重排。GPU默认保留4K，可在Lua设gpu_resolution；POM仅近处计算。 POM凹凸幅度在地形工具中用米调节（0..2），实时写入当前纹理的heightMeters，无需重载或重新上传贴图；默认值来自Lua的height_meters。面板已去除POM说明提示及只读幅度文本。 纹理解码：颜色/法线直接RGBA8，粗糙度Gray8，AO/高度Gray16；原尺寸绕过缩放器。out/texture-cache/terrain 存储按源路径/ID/尺寸/修改时间/分辨率失效的已解码派生缓存，原.tex不改；缓存损坏/缺失自动回退PNG，原子发布。已在内存的材质不重复请求，同一窗口GPU缓存由SceneRenderResources持有，切换场景继续复用。选中纹理即后台预取；等待加载时不再显示“地形纹理后台加载中，请稍候再绘制”状态提示，仍等待纹理就绪再绘制。凹凸方式下拉已改为视差遮挡 (POM) 勾选框。 地形纹理使用全局可调各向异性过滤，默认8倍（扩展不支持回退三线性）；世界坐标三角格网的随机UV：每个格点哈希生成偏移、90度旋转及0.85..1.15缩放，最多三邻域连续混合，八次幂权重减少重影；颜色/法线/粗糙度/AO/高度和POM共用变换，法线XY反向旋转，显式梯度同步变换。高度与绘制权重共同参与归一化混合，背景以中性高度参与，不改变原始权重或几何；极小权重邻域跳过，最多三组采样，GPU开销须实测。 全局各向异性过滤由图形标签控制：关闭(1)/2/4/8/16，默认8，恢复默认包含此项；TextureFiltering按当前GL上下文能力钳制。地形数组与普通Texture绑定时更新已有GPU参数，GLB材质采样器缓存键包含过滤级别，保留最近点及非mipmap过滤语义；不重解码、不重新上传贴图。此项控制OpenGL纹理采样，不修改Vulkan硬件光追的独立采样实现。 Assets/Textures/terrain/*.tex 使用Git LFS管理；仓库记录指针，本地仍为完整纹理。克隆后须安装Git LFS并拉取对象，不能将LFS指针当作纹理包读取。",
+      "notes": "SceneRenderer 是渲染调度入口；资源更新失败回退行为须用测试核验。 地形纹理：Assets/Textures/terrain 每材质一个 .tex（无损ZIP64）；TextureBundle 按目录读取并校验CRC，TerrainSurfaceLibrary 按 Lua 配置后台解码，TerrainSurfaceGpu 按已绘制权重加载共享 GPU 缓存，保留16位高度。TerrainPanel 绘制纹理支持16层权重、Shift擦除、法线贴图与POM（不改地形几何或碰撞）。TerrainData权重采用写时复制，LOD/流式采样和尺寸调整保留纹理；配置列表顺序是稳定层ID，只追加不要重排。GPU默认保留4K，可在Lua设gpu_resolution；POM仅近处计算。 POM凹凸幅度在地形工具中用米调节（0..2），实时写入当前纹理的heightMeters，无需重载或重新上传贴图；默认值来自Lua的height_meters。面板已去除POM说明提示及只读幅度文本。 纹理解码：颜色/法线直接RGBA8，粗糙度Gray8，AO/高度Gray16；原尺寸绕过缩放器。out/texture-cache/terrain 存储按源路径/ID/尺寸/修改时间/分辨率失效的已解码派生缓存，原.tex不改；缓存损坏/缺失自动回退PNG，原子发布。已在内存的材质不重复请求，同一窗口GPU缓存由SceneRenderResources持有，切换场景继续复用。选中纹理即后台预取；等待加载时不再显示“地形纹理后台加载中，请稍候再绘制”状态提示，仍等待纹理就绪再绘制。凹凸方式下拉已改为视差遮挡 (POM) 勾选框。 地形纹理使用全局可调各向异性过滤，默认8倍（扩展不支持回退三线性）；地形锚定米制坐标三角格网的随机UV保留原格网频率0.65、偏移种子、90度旋转和0.85..1.15缩放。针对六边形明暗块，8次方硬权重改为平方连续权重，混合围绕最粗mip均值并以1/sqrt(sum(w*w))补偿对比度；颜色各分支先转线性再混合，法线以表面梯度减均值、逆旋转并考虑缩放后混合重建。颜色/法线/粗糙度/AO/高度和POM共用变换与权重。该补偿为近似均值/方差处理，不是完整直方图保持；限幅、粗mip均值偏差和源样本相关性仍可能产生残余明暗/重影。RGBA8颜色mipmap仍为原生成方式。每类3次textureGrad加1次均值textureLod，不能承诺开销不变。原场景和多个纹理的视觉及POM需当前窗口复核，不能凭编译或画面差异断言宣布修复。高度与绘制权重共同参与归一化混合，背景以中性高度参与，不改变原始权重或几何；三邻域统一采样以维持归一化补偿，GPU开销须实测。 全局各向异性过滤由图形标签控制：关闭(1)/2/4/8/16，默认8，恢复默认包含此项；TextureFiltering按当前GL上下文能力钳制。地形数组与普通Texture绑定时更新已有GPU参数，GLB材质采样器缓存键包含过滤级别，保留最近点及非mipmap过滤语义；不重解码、不重新上传贴图。此项控制OpenGL纹理采样，不修改Vulkan硬件光追的独立采样实现。 Assets/Textures/terrain/*.tex 使用Git LFS管理；仓库记录指针，本地仍为完整纹理。克隆后须安装Git LFS并拉取对象，不能将LFS指针当作纹理包读取。 地形工具的绘制纹理分组在纹理下拉框下提供“纹理尺寸（米）”：每材质独立编辑tileMeters，范围0.1..1000米，值越大纹理细节越大；GPU逐帧上传尺寸元数据，同材质已绘制区域实时更新，颜色/法线/粗糙度/AO/高度采样同步，不重新解码或上传纹理。此控件是当前运行会话参数，不写回Lua；重启默认值仍来自TerrainTextures.lua。调整参数本身不重载场景，新增TerrainPanel控件源码仍属于引擎模块更新。 地形POM现在由交点深度生成沿视线向后的PDO，按同一高度混合权重与背景归一化；仅标准非硬件光追表面应用，保持原UV随机范围。主颜色、AODepth、GIInputs、ReflectionInputs、AAInputs共用交点位置，线性深度与深度缓冲一致；TAA前帧位置加入本帧表面偏移，视差变化仍可能需要更严格时序拒绝。AO改用普通材质和同一地形采样路径，不再借用Shadow材质；碰撞保持原几何。写gl_FragDepth可能影响早期深度剔除，需现场测量，不保证零开销。30..80米按距离平滑淡出；POM关闭/幅度0保持原深度。 用户提供的Rocky Sand (vd4pbdt)打包为rocky_sand.tex：原9张4K JPG及JSON逐字节保留，maps映射Diffuse/nor_gl/Rough/AO/Displacement及4种辅助图；法线与现有GL素材的高度梯度极性一致，未翻转。Lua末尾追加稳定层ID14“碎石沙地”，tile_meters=2，height_meters=0.077，POM默认关闭；JSON的displacementScale单位未确定，仅保留，不直接用于米值。该素材授权未在所给元数据中说明，不属于既有CC0素材声明。TextureBundle容器与WIC解码支持JPEG，不能将测试限定为PNG；JPEG高度仍为源8位精度。配置库当前只初始化一次，新增条目在下次正常启动加载，不主动重启用户窗口。  地形绘制纹理使用跟随地面的米制坐标：由已有TerrainUV反算terrainMeters=(uv-0.5)*200，禁止再用绝对i.worldPosition.xz采样。普通地形复用terrainTextureScale，平移不改相位；流式地形复用统一根地形textureMatrix，分块/LOD不分别归零。尺寸参数仍以米控制，随机偏移、颜色/法线/AO/粗糙度/高度/POM共用坐标；切线方向由这些UV和世界位置导数重建，随地形旋转而变化。不改原纹理资源，不把纹理锁在世界原点。 低角度POM不再在约8.6度到2.9度之间淡出或关闭；正面view.z>0保持追踪，UV与PDO统一用max(view.z,0.01)限制极端切向放大。普通角度保留原8..24步，view.z<0.15逐渐增加最多40步，基础上限64步，并对命中区间二分4次；长UV跨度受限追加预算见terrain条目；低角度有额外GPU成本，需现场测量。POM不产生真实几何轮廓，地形侧边仍为原几何。 POM阴影投射现在与相机共用EvaluateTerrainSurface的高度场和交点混合，方向光沿平行光线、点/聚光沿光源光线写入虚拟表面深度；接收端直接使用PDO交点，不再沿光线抬回原平面，避免凹凸幅度增大时原平面遮黑嵌入物体。随机格网在各射线采样位置及最终交点重新求值，保留原种子/频率/偏移范围。阴影追踪最多24步、低角度细分；光照方向高度遮挡为有限步近似，不产生真实几何轮廓，碰撞及硬件光追BVH不变。阴影缓存键包含地形尺寸/幅度/POM开关、权重修订及纹理就绪/GPU上传计数，参数修改重建、静止时复用；点光各面复制同一元数据状态。大面积POM的阴影重建有额外GPU开销，不能按缓存命中帧推断更新峰值。 每层地形材质可独立调roughness_scale(0..2)、roughness_offset(-1..1)、normal_strength(0..4)，默认1/0/1保留原贴图；着色器先按层执行clamp(roughness*scale+offset,0.04,1)再混合。POM开启后自动按幅度和尺寸联动法线，关闭POM仅保留手动强度。同比分别放大尺寸与高度保持坡度，关闭POM只用手动法线强度，有效强度钳制0..16。幅度联动是对原法线坡度的近似缩放，不是从混合高度场重算法线。地形工具纹理下拉下面提供粗糙度倍率/偏移/法线强度及POM自动法线联动；同纹理在全场景共享参数，不是每笔画或每对象独立。不改原.tex、不重解码、不重新上传纹理，仅逐帧传uniform；运行中编辑不保存Lua。SceneBindings.set_terrain支持这些字段。Profiles/terrain-materials.json在当前窗口对照贴图/光滑/偏移/平法线/增强/高度联动及重复基线；效果、邻层独立、结束回滚和GPU上传计数需实际检查。 POM过滤及主画面/阴影的30..80米共用淡出锚点、过渡区缓存规则，详见terrain条目、EvaluateTerrainSurface与SceneRenderer.shadowStates；点光阴影面只跟踪本面可见的过渡物体。",
       "script_tests": [
         {
           "path": "AI Builder/Tests/TestTextureFiltering.py",
@@ -180,7 +182,7 @@
       "cmake_options": [
         "ENGINE_BUILD_CSM_TESTS"
       ],
-      "notes": "自动级联；近层使用旧 36×36 米覆盖及高分辨率区域。检查矩阵、实际覆盖选择、层间混合、偏移与 PCF；不要只增加总阴影距离。"
+      "notes": "自动级联；近层使用旧 36×36 米覆盖及高分辨率区域。检查矩阵、实际覆盖选择、层间混合、偏移与 PCF；不要只增加总阴影距离。  POM阴影投射现在与相机共用EvaluateTerrainSurface的高度场和交点混合，方向光沿平行光线、点/聚光沿光源光线写入虚拟表面深度；接收端直接使用PDO交点，不再沿光线抬回原平面，避免凹凸幅度增大时原平面遮黑嵌入物体。随机格网在各射线采样位置及最终交点重新求值，保留原种子/频率/偏移范围。阴影追踪最多24步、低角度细分；光照方向高度遮挡为有限步近似，不产生真实几何轮廓，碰撞及硬件光追BVH不变。阴影缓存键包含地形尺寸/幅度/POM开关、权重修订及纹理就绪/GPU上传计数，参数修改重建、静止时复用；点光各面复制同一元数据状态。大面积POM的阴影重建有额外GPU开销，不能按缓存命中帧推断更新峰值。 POM过滤及主画面/阴影的30..80米共用淡出锚点、过渡区缓存规则，详见terrain条目、EvaluateTerrainSurface与SceneRenderer.shadowStates；点光阴影面只跟踪本面可见的过渡物体。"
     },
     {
       "id": "ao",
@@ -442,7 +444,13 @@
         "src/Rendering/TextureFiltering.h",
         "src/Rendering/Graphics/RenderSettings.h",
         "AI Builder/Profiles/terrain-randomization.json",
-        ".gitattributes"
+        ".gitattributes",
+        "Assets/Scripts/Scene/POMTest.lua",
+        "src/Scripting/SceneBindings.h",
+        "AI Builder/Profiles/pom-sphere.json",
+        "AI Builder/Profiles/terrain-materials.json",
+        "AI Builder/Profiles/terrain-pom-filtering.json",
+        "src/Rendering/TerrainHeightBounds.h"
       ],
       "test_files": [
         "AI Builder/Tests/TerrainTests.cpp",
@@ -450,7 +458,10 @@
         "AI Builder/Tests/TerrainTextureTests.cpp",
         "AI Builder/Tests/TestTerrainTextures.py",
         "AI Builder/Tests/TestTerrainSurfaceShaders.py",
-        "AI Builder/Tests/TestTerrainPattern.py"
+        "AI Builder/Tests/TestTerrainPattern.py",
+        "AI Builder/Tests/TestTerrainPixelDepth.py",
+        "AI Builder/Tests/TestTerrainPomFiltering.py",
+        "AI Builder/Tests/TestTerrainPomBounds.py"
       ],
       "ctest": [
         "Editor.Terrain",
@@ -460,7 +471,7 @@
       "cmake_options": [
         "ENGINE_BUILD_TERRAIN_TESTS"
       ],
-      "notes": "区分网格生成、流式上传、物理高度场、阴影重复提交和光追几何构建造成的尖峰。 地形纹理：Assets/Textures/terrain 每材质一个 .tex（无损ZIP64）；TextureBundle 按目录读取并校验CRC，TerrainSurfaceLibrary 按 Lua 配置后台解码，TerrainSurfaceGpu 按已绘制权重加载共享 GPU 缓存，保留16位高度。TerrainPanel 绘制纹理支持16层权重、Shift擦除、法线贴图与POM（不改地形几何或碰撞）。TerrainData权重采用写时复制，LOD/流式采样和尺寸调整保留纹理；配置列表顺序是稳定层ID，只追加不要重排。GPU默认保留4K，可在Lua设gpu_resolution；POM仅近处计算。 地形权重只上传笔刷修改矩形；TestTerrainTextures.py 在 VS x64 开发环境运行，不创建引擎窗口，临时测试EXE在项目外且退出清理。高度置换功能已移除，高度图仅用于POM。 现场绘制回归使用 Profiles/terrain-textures.json，须当前窗口已在 TerrainDemo；固定原点测试视角，覆盖混合/POM/恢复。缓存扩容先保持目标纹理单层完整，再复制旧层并生成mipmap，避免旧材质变黑。 POM凹凸幅度在地形工具中用米调节（0..2），实时写入当前纹理的heightMeters，无需重载或重新上传贴图；默认值来自Lua的height_meters。面板已去除POM说明提示及只读幅度文本。 Profiles/terrain-pom-amplitude.json 在当前TerrainDemo窗口对比0、0.04、0.16米及重复基线，临时绘制与幅度均恢复。 纹理解码：颜色/法线直接RGBA8，粗糙度Gray8，AO/高度Gray16；原尺寸绕过缩放器。out/texture-cache/terrain 存储按源路径/ID/尺寸/修改时间/分辨率失效的已解码派生缓存，原.tex不改；缓存损坏/缺失自动回退PNG，原子发布。已在内存的材质不重复请求，同一窗口GPU缓存由SceneRenderResources持有，切换场景继续复用。选中纹理即后台预取；等待加载时不再显示“地形纹理后台加载中，请稍候再绘制”状态提示，仍等待纹理就绪再绘制。凹凸方式下拉已改为视差遮挡 (POM) 勾选框。 地形纹理使用全局可调各向异性过滤，默认8倍（扩展不支持回退三线性）；世界坐标三角格网的随机UV：每个格点哈希生成偏移、90度旋转及0.85..1.15缩放，最多三邻域连续混合，八次幂权重减少重影；颜色/法线/粗糙度/AO/高度和POM共用变换，法线XY反向旋转，显式梯度同步变换。高度与绘制权重共同参与归一化混合，背景以中性高度参与，不改变原始权重或几何；极小权重邻域跳过，最多三组采样，GPU开销须实测。 全局各向异性过滤由图形标签控制：关闭(1)/2/4/8/16，默认8，恢复默认包含此项；TextureFiltering按当前GL上下文能力钳制。地形数组与普通Texture绑定时更新已有GPU参数，GLB材质采样器缓存键包含过滤级别，保留最近点及非mipmap过滤语义；不重解码、不重新上传贴图。此项控制OpenGL纹理采样，不修改Vulkan硬件光追的独立采样实现。 Assets/Textures/terrain/*.tex 使用Git LFS管理；仓库记录指针，本地仍为完整纹理。克隆后须安装Git LFS并拉取对象，不能将LFS指针当作纹理包读取。",
+      "notes": "区分网格生成、流式上传、物理高度场、阴影重复提交和光追几何构建造成的尖峰。 地形纹理：Assets/Textures/terrain 每材质一个 .tex（无损ZIP64）；TextureBundle 按目录读取并校验CRC，TerrainSurfaceLibrary 按 Lua 配置后台解码，TerrainSurfaceGpu 按已绘制权重加载共享 GPU 缓存，保留16位高度。TerrainPanel 绘制纹理支持16层权重、Shift擦除、法线贴图与POM（不改地形几何或碰撞）。TerrainData权重采用写时复制，LOD/流式采样和尺寸调整保留纹理；配置列表顺序是稳定层ID，只追加不要重排。GPU默认保留4K，可在Lua设gpu_resolution；POM仅近处计算。 地形权重只上传笔刷修改矩形；TestTerrainTextures.py 在 VS x64 开发环境运行，不创建引擎窗口，临时测试EXE在项目外且退出清理。高度置换功能已移除，高度图仅用于POM。 现场绘制回归使用 Profiles/terrain-textures.json，须当前窗口已在 TerrainDemo；固定原点测试视角，覆盖混合/POM/恢复。缓存扩容先保持目标纹理单层完整，再复制旧层并生成mipmap，避免旧材质变黑。 POM凹凸幅度在地形工具中用米调节（0..2），实时写入当前纹理的heightMeters，无需重载或重新上传贴图；默认值来自Lua的height_meters。面板已去除POM说明提示及只读幅度文本。 Profiles/terrain-pom-amplitude.json 在当前TerrainDemo窗口对比0、0.04、0.16米及重复基线，临时绘制与幅度均恢复。 纹理解码：颜色/法线直接RGBA8，粗糙度Gray8，AO/高度Gray16；原尺寸绕过缩放器。out/texture-cache/terrain 存储按源路径/ID/尺寸/修改时间/分辨率失效的已解码派生缓存，原.tex不改；缓存损坏/缺失自动回退PNG，原子发布。已在内存的材质不重复请求，同一窗口GPU缓存由SceneRenderResources持有，切换场景继续复用。选中纹理即后台预取；等待加载时不再显示“地形纹理后台加载中，请稍候再绘制”状态提示，仍等待纹理就绪再绘制。凹凸方式下拉已改为视差遮挡 (POM) 勾选框。 地形纹理使用全局可调各向异性过滤，默认8倍（扩展不支持回退三线性）；地形锚定米制坐标三角格网的随机UV保留原格网频率0.65、偏移种子、90度旋转和0.85..1.15缩放。针对六边形明暗块，8次方硬权重改为平方连续权重，混合围绕最粗mip均值并以1/sqrt(sum(w*w))补偿对比度；颜色各分支先转线性再混合，法线以表面梯度减均值、逆旋转并考虑缩放后混合重建。颜色/法线/粗糙度/AO/高度和POM共用变换与权重。该补偿为近似均值/方差处理，不是完整直方图保持；限幅、粗mip均值偏差和源样本相关性仍可能产生残余明暗/重影。RGBA8颜色mipmap仍为原生成方式。每类3次textureGrad加1次均值textureLod，不能承诺开销不变。原场景和多个纹理的视觉及POM需当前窗口复核，不能凭编译或画面差异断言宣布修复。高度与绘制权重共同参与归一化混合，背景以中性高度参与，不改变原始权重或几何；三邻域统一采样以维持归一化补偿，GPU开销须实测。 全局各向异性过滤由图形标签控制：关闭(1)/2/4/8/16，默认8，恢复默认包含此项；TextureFiltering按当前GL上下文能力钳制。地形数组与普通Texture绑定时更新已有GPU参数，GLB材质采样器缓存键包含过滤级别，保留最近点及非mipmap过滤语义；不重解码、不重新上传贴图。此项控制OpenGL纹理采样，不修改Vulkan硬件光追的独立采样实现。 Assets/Textures/terrain/*.tex 使用Git LFS管理；仓库记录指针，本地仍为完整纹理。克隆后须安装Git LFS并拉取对象，不能将LFS指针当作纹理包读取。 地形工具的绘制纹理分组在纹理下拉框下提供“纹理尺寸（米）”：每材质独立编辑tileMeters，范围0.1..1000米，值越大纹理细节越大；GPU逐帧上传尺寸元数据，同材质已绘制区域实时更新，颜色/法线/粗糙度/AO/高度采样同步，不重新解码或上传纹理。此控件是当前运行会话参数，不写回Lua；重启默认值仍来自TerrainTextures.lua。调整参数本身不重载场景，新增TerrainPanel控件源码仍属于引擎模块更新。 地形POM现在由交点深度生成沿视线向后的PDO，按同一高度混合权重与背景归一化；仅标准非硬件光追表面应用，保持原UV随机范围。主颜色、AODepth、GIInputs、ReflectionInputs、AAInputs共用交点位置，线性深度与深度缓冲一致；TAA前帧位置加入本帧表面偏移，视差变化仍可能需要更严格时序拒绝。AO改用普通材质和同一地形采样路径，不再借用Shadow材质；碰撞保持原几何。写gl_FragDepth可能影响早期深度剔除，需现场测量，不保证零开销。30..80米按距离平滑淡出；POM关闭/幅度0保持原深度。 用户提供的Rocky Sand (vd4pbdt)打包为rocky_sand.tex：原9张4K JPG及JSON逐字节保留，maps映射Diffuse/nor_gl/Rough/AO/Displacement及4种辅助图；法线与现有GL素材的高度梯度极性一致，未翻转。Lua末尾追加稳定层ID14“碎石沙地”，tile_meters=2，height_meters=0.077，POM默认关闭；JSON的displacementScale单位未确定，仅保留，不直接用于米值。该素材授权未在所给元数据中说明，不属于既有CC0素材声明。TextureBundle容器与WIC解码支持JPEG，不能将测试限定为PNG；JPEG高度仍为源8位精度。配置库当前只初始化一次，新增条目在下次正常启动加载，不主动重启用户窗口。 POMTest是8x8米碎石沙地与中央静止白球的测试场景，地形顶部位于y=0，球半径0.5m、中心y=0.25m，嵌入0.25m；纹理尺寸4m、POM幅度0.154m（按原2m/0.077m同比例放大），按用户要求直接使用默认内置Sphere预制件；不添加专用球体模型或预制件；Scene/POMTest.lua与Profiles/pom-sphere.json用于对照POM关闭、放大后0.154m、0.25m、无AO及掠射角。scene.set_terrain支持单地形texture字符串ID及tile_meters/height_meters/pom，均匀铺满权重；复用原纹理库，参数仍按材质全局共享，不写回Lua，不适用于流式世界。真实球体投影和POM高度自阴影须分别判断，阴影接收点是否随PDO修正须实际对照，不凭材质凹凸判通过。 PDO球体遮挡回归须保持POM/高度/相机/球体姿态不变，只关闭PDO分支作参考，可临时红色球体提取可见轮廓；普通POM开关对照不能单独证明PDO正确。  地形绘制纹理使用跟随地面的米制坐标：由已有TerrainUV反算terrainMeters=(uv-0.5)*200，禁止再用绝对i.worldPosition.xz采样。普通地形复用terrainTextureScale，平移不改相位；流式地形复用统一根地形textureMatrix，分块/LOD不分别归零。尺寸参数仍以米控制，随机偏移、颜色/法线/AO/粗糙度/高度/POM共用坐标；切线方向由这些UV和世界位置导数重建，随地形旋转而变化。不改原纹理资源，不把纹理锁在世界原点。 低角度POM不再在约8.6度到2.9度之间淡出或关闭；正面view.z>0保持追踪，UV与PDO统一用max(view.z,0.01)限制极端切向放大。普通角度保留原8..24步，view.z<0.15逐渐增加最多40步，基础上限64步，并对命中区间二分4次；长UV跨度受限追加预算见terrain条目；低角度有额外GPU成本，需现场测量。POM不产生真实几何轮廓，地形侧边仍为原几何。 POM阴影投射现在与相机共用EvaluateTerrainSurface的高度场和交点混合，方向光沿平行光线、点/聚光沿光源光线写入虚拟表面深度；接收端直接使用PDO交点，不再沿光线抬回原平面，避免凹凸幅度增大时原平面遮黑嵌入物体。随机格网在各射线采样位置及最终交点重新求值，保留原种子/频率/偏移范围。阴影追踪最多24步、低角度细分；光照方向高度遮挡为有限步近似，不产生真实几何轮廓，碰撞及硬件光追BVH不变。阴影缓存键包含地形尺寸/幅度/POM开关、权重修订及纹理就绪/GPU上传计数，参数修改重建、静止时复用；点光各面复制同一元数据状态。大面积POM的阴影重建有额外GPU开销，不能按缓存命中帧推断更新峰值。 每层地形材质可独立调roughness_scale(0..2)、roughness_offset(-1..1)、normal_strength(0..4)，默认1/0/1保留原贴图；着色器先按层执行clamp(roughness*scale+offset,0.04,1)再混合。POM开启后自动按幅度和尺寸联动法线，关闭POM仅保留手动强度。同比分别放大尺寸与高度保持坡度，关闭POM只用手动法线强度，有效强度钳制0..16。幅度联动是对原法线坡度的近似缩放，不是从混合高度场重算法线。地形工具纹理下拉下面提供粗糙度倍率/偏移/法线强度及POM自动法线联动；同纹理在全场景共享参数，不是每笔画或每对象独立。不改原.tex、不重解码、不重新上传纹理，仅逐帧传uniform；运行中编辑不保存Lua。SceneBindings.set_terrain支持这些字段。Profiles/terrain-materials.json在当前窗口对照贴图/光滑/偏移/平法线/增强/高度联动及重复基线；效果、邻层独立、结束回滚和GPU上传计数需实际检查。 POM过滤：在命中处用两次高度邻域采样估算归一化深度梯度，通过隐式交点微分估算颜色/法线/粗糙度的采样范围；原始UV梯度始终保留，高度追踪与高度权重仍使用原梯度。分母<=0.05、非有限值或退化结果回退，0.05..0.2平滑接入，单轴范围限制为原梯度0.25..8倍，避免直接对遮挡边界的偏移UV做屏幕差分。保持原随机格网和每层材质设置，新增每层命中后的两次高度采样；长UV跨度按每两倍原始采样足迹一个步长追加追踪预算，额外预算限制为基础步数约1.5倍，普通角度最多32步、低于约8.6度最多96步，阴影仍最多24步，有GPU开销，不能称为完整抗锯齿或保证极端幅度无拉丝。主画面与方向/点/聚光阴影共用30..80米距离曲线及按0.25米量化的terrainPomFadeOrigin；缓存记录每个POM投射物的全开/过渡/全关状态，只有覆盖过渡区时加入锚点，近远静止区复用且跨区瞬移也失效。有限追踪、光源/相机不同高度mip采样和原几何轮廓仍是近似边界。资料：developer.nvidia.com/gpugems/gpugems2/part-i-geometric-complexity/chapter-8-pixel-displacement-mapping-distance-functions 第8.5.3节说明偏移UV断点与原始梯度回退；当前有界隐式微分为本项目实现，不冒称原文算法。 原/修正梯度混合后若相互抵消导致足迹缩小至原来的0.25倍以下，也回退原始梯度，避免最低mip误采样。点光缓存每面只纳入本面可见的过渡物体，避免一个不可见物体使六面全部刷新。 POM高度范围：TerrainHeightBounds在后台加载/命中磁盘缓存后从原始16位高度构建最多256x256起始的min/max层级，每级向上取极值而非平均；TerrainSurfaceGpu独立RG16数组槽44，增长复制全部层级，每个材质约0.35MiB，不改变原.tex/磁盘缓存格式。TerrainIntervalMaximum查询周期矩形（最多四个粗单元，覆盖全纹理则用根），包含三分支变换、双/三线性支持及连续平方重心权重/方差系数区间界；跨格网三角形边界返回全高，不冒险跳过。默认仅近处淡出系数>0.9时最多3次跳过确认空的前缀，并把原有步数分配到剩余深度；完整细分实验耗时过高已撤回，不能把它描述成默认精确首次交点搜索。AO/高度通道采用显式各向同性三线性LOD，为范围界限定滤波支持；颜色及法线粗糙度继续全局各向异性过滤。按步距放大高度过滤的实验会改变凹凸细节且横纹收益不足，已撤回。低角度命中区间交替执行二分与受限割线插值（近处总8次、过渡段总4次，避免远处精修开销）（割线限制0.1..0.9），最终UV与PDO用同一参数；精细搜索仍有有限步数和源高度精度限制，不能保证掠射角大幅度无横纹。 当前地形工具将选中纹理的尺寸、粗糙度倍率/偏移、法线强度、POM及凹凸幅度集中在“纹理材质参数”折叠列表；法线跟随凹凸已并入POM，不再有独立开关或配置字段。POM开启时自动按(height/referenceHeight)*(referenceTile/tile)缩放原始法线坡度，并乘手动法线强度；关闭POM只用手动强度，参考高度为0时避免除0，有效强度仍钳制0..16。已同步移除Lua/运行时检查与实验协议中的旧联动字段；terrain-materials的原未联动阶段改为手动强度补偿阶段。每种纹理仍共享自身参数，不改其他纹理，也不自动写回Lua。 terrain-pom-filtering为隔离POM/PDO，在POM开启阶段按参考尺寸/高度反算手动法线强度，使实际强度维持1；不再依赖已删除的独立联动字段。",
       "script_tests": [
         {
           "path": "AI Builder/Tests/TestTerrainTextures.py",
@@ -472,6 +483,18 @@
         },
         {
           "path": "AI Builder/Tests/TestTerrainPattern.py",
+          "kind": "python-stdlib"
+        },
+        {
+          "path": "AI Builder/Tests/TestTerrainPixelDepth.py",
+          "kind": "python-stdlib"
+        },
+        {
+          "path": "AI Builder/Tests/TestTerrainPomFiltering.py",
+          "kind": "python-stdlib"
+        },
+        {
+          "path": "AI Builder/Tests/TestTerrainPomBounds.py",
           "kind": "python-stdlib"
         }
       ]
@@ -752,7 +775,7 @@
           "kind": "manual"
         }
       ],
-      "notes": "排查与复测默认复用用户当前窗口，先live-status/live-inspect再live；普通实验不另开后台或隐藏引擎。仅窗口生命周期/故障隔离等确需独立进程的测试例外，并说明原因；仅排查不写回原始项目文件。接口未覆盖须如实说明，不等于任意函数或面板均可调用。协议2：inspect只读现场，run按配置修改渲染参数/命名对象材质/相机路线。AI接管时顶部与蓝色渐变边框可见，可结束托管；成功、取消、失败均解除，干净截图排除提示层。SSR、AO及相机路线共用机制。无comparison仅captured，不等于正确；配置断言通过也不自动证明根因。场景切换可能重建对象，不能恢复完整物理状态。 现场 objects 支持临时 terrain 编辑：layer、position、radius、pom；按变体与结束时恢复原始地形数据及POM，不保存资源。 临时terrain编辑支持height_meters（0..2），结束与变体切换时恢复原幅度；inspect的terrain_textures可读取POM状态与幅度。 inspect提供纹理load_starts/decode_loads/disk_loads/last_load_ms和terrain_gpu_uploads，用于证明复用且未重复解码或上传。 现场settings支持anisotropic_filtering=1/2/4/8/16；每阶段返回requested/effective/terrain_actual和GPU上传计数，验证切换后真实采样参数且无重复上传。"
+      "notes": "排查与复测默认复用用户当前窗口，先live-status/live-inspect再live；普通实验不另开后台或隐藏引擎。仅窗口生命周期/故障隔离等确需独立进程的测试例外，并说明原因；仅排查不写回原始项目文件。接口未覆盖须如实说明，不等于任意函数或面板均可调用。协议2：inspect只读现场，run按配置修改渲染参数/命名对象材质/相机路线。AI接管时顶部与蓝色渐变边框可见，可结束托管；成功、取消、失败均解除，干净截图排除提示层。SSR、AO及相机路线共用机制。无comparison仅captured，不等于正确；配置断言通过也不自动证明根因。场景切换可能重建对象，不能恢复完整物理状态。 现场 objects 支持临时 terrain 编辑：layer、position、radius、pom；按变体与结束时恢复原始地形数据及POM，不保存资源。 临时terrain编辑支持height_meters（0..2），结束与变体切换时恢复原幅度；inspect的terrain_textures可读取POM状态与幅度。 inspect提供纹理load_starts/decode_loads/disk_loads/last_load_ms和terrain_gpu_uploads，用于证明复用且未重复解码或上传。 现场settings支持anisotropic_filtering=1/2/4/8/16；每阶段返回requested/effective/terrain_actual和GPU上传计数，验证切换后真实采样参数且无重复上传。 terrain临时编辑新增tile_meters、roughness_scale、roughness_offset、normal_strength，客户端和引擎同范围校验；备份并逐阶段/结束恢复全部参数，未指定POM保留原开关。inspect输出上述参数及effective_normal_strength，便于验证幅度联动和无重复GPU上传。 法线联动现为POM固有行为，实验协议不再接受独立联动开关；法线联动状态由pom与实际effective_normal_strength表达。"
     }
   ]
 }

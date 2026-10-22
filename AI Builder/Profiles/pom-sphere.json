@@ -1,0 +1,184 @@
+{
+  "scene": "POMTest",
+  "settings_base": "current",
+  "settings": {
+    "ray_tracing": false,
+    "ssr": false,
+    "ssgi": false,
+    "ao": true,
+    "fog": false,
+    "bloom": false,
+    "lens_flare": false,
+    "aa": "fxaa",
+    "ambient": 0.15
+  },
+  "camera": {
+    "position": [
+      1.1,
+      1.05,
+      1.4
+    ],
+    "yaw": -128.1572,
+    "pitch": -26.812,
+    "fov": 55
+  },
+  "sample_frames": 120,
+  "warmup_frames": 60,
+  "warmup_seconds": 1,
+  "timeout_seconds": 120,
+  "fixed_time": 0,
+  "pause_simulation": true,
+  "require_stable_image": true,
+  "variants": [
+    {
+      "name": "flat",
+      "settings": {
+        "ao": true
+      },
+      "objects": [
+        {
+          "name": "POM Ground",
+          "terrain": {
+            "layer": 14,
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "radius": 20,
+            "pom": false,
+            "height_meters": 0.077
+          }
+        }
+      ]
+    },
+    {
+      "name": "pom_pdo",
+      "settings": {
+        "ao": true
+      },
+      "objects": [
+        {
+          "name": "POM Ground",
+          "terrain": {
+            "layer": 14,
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "radius": 20,
+            "pom": true,
+            "height_meters": 0.154
+          }
+        }
+      ]
+    },
+    {
+      "name": "strong",
+      "settings": {
+        "ao": true
+      },
+      "objects": [
+        {
+          "name": "POM Ground",
+          "terrain": {
+            "layer": 14,
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "radius": 20,
+            "pom": true,
+            "height_meters": 0.25
+          }
+        }
+      ]
+    },
+    {
+      "name": "pom_pdo_no_ao",
+      "settings": {
+        "ao": false
+      },
+      "objects": [
+        {
+          "name": "POM Ground",
+          "terrain": {
+            "layer": 14,
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "radius": 20,
+            "pom": true,
+            "height_meters": 0.154
+          }
+        }
+      ]
+    },
+    {
+      "name": "grazing",
+      "settings": {
+        "ao": true
+      },
+      "objects": [
+        {
+          "name": "POM Ground",
+          "terrain": {
+            "layer": 14,
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "radius": 20,
+            "pom": true,
+            "height_meters": 0.154
+          }
+        }
+      ],
+      "camera": {
+        "position": [
+          0.9,
+          0.44,
+          1.4
+        ],
+        "yaw": -122.735,
+        "pitch": -8,
+        "fov": 55
+      }
+    },
+    {
+      "name": "repeat",
+      "settings": {
+        "ao": true
+      },
+      "objects": [
+        {
+          "name": "POM Ground",
+          "terrain": {
+            "layer": 14,
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "radius": 20,
+            "pom": false,
+            "height_meters": 0.077
+          }
+        }
+      ]
+    }
+  ],
+  "comparison": {
+    "reference": 0,
+    "candidate": 1,
+    "repeat": 5,
+    "expect_change": true,
+    "min_effect_mae": 0.1,
+    "max_control_mae": 0.2
+  }
+}

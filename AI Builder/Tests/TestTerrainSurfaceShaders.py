@@ -19,4 +19,5 @@ with tempfile.TemporaryDirectory(prefix='terrain-shaders-') as directory:
             path = Path(directory) / (name + '.' + stage)
             path.write_text('#version 330 core\n#define ' + define + '\n#define PASS_' + name.upper() + '\n' + source, encoding='utf-8')
             subprocess.run([validator, '-S', stage, str(path)], check=True)
-print('PASS: 15 lighting passes, vertex and fragment stages; no engine window created')
+        subprocess.run([validator, "-l", str(Path(directory)/(name+".vert")), str(Path(directory)/(name+".frag"))], check=True, stdout=subprocess.DEVNULL)
+print('PASS: 15 lighting passes, vertex and fragment stages plus interface linking; no engine window created')

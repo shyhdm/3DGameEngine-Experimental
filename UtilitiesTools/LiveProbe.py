@@ -89,10 +89,14 @@ def validate_objects(objects):
         names.add(name)
         if 'terrain' in obj:
             t=obj['terrain']
-            if not isinstance(t,dict) or t.keys()-{'layer','position','radius','pom','height_meters'}:raise ValueError('Invalid terrain edit')
+            if not isinstance(t,dict) or t.keys()-{'layer','position','radius','pom','height_meters','tile_meters','roughness_scale','roughness_offset','normal_strength'}:raise ValueError('Invalid terrain edit')
             if type(t['layer']) is not int:raise ValueError('Invalid terrain layer')
             bounded(t['layer'],0,15);bounded(t['radius'],.1,64)
             if 'height_meters' in t:bounded(t['height_meters'],0,2)
+            if 'tile_meters' in t:bounded(t['tile_meters'],0.1,1000)
+            if 'roughness_scale' in t:bounded(t['roughness_scale'],0,2)
+            if 'roughness_offset' in t:bounded(t['roughness_offset'],-1,1)
+            if 'normal_strength' in t:bounded(t['normal_strength'],0,4)
             if not isinstance(t['position'],list) or len(t['position'])!=3:raise ValueError('Invalid terrain point')
             for part in t['position']:bounded(part,-1e6,1e6)
             for key in ('pom',):

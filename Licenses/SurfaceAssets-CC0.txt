@@ -4,3 +4,5 @@ ambientCG: https://docs.ambientcg.com/license/
 CC0: https://creativecommons.org/publicdomain/zero/1.0/
 Asset-level sources, authors, file hashes and map semantics: manifest.json inside each Assets/Textures/terrain/*.tex bundle
 Powered by Poly Haven. These are downloaded, locally hosted assets.
+
+User-supplied Rocky Sand (vd4pbdt), Assets/Textures/terrain/rocky_sand.tex, is not covered by the CC0 statement above. Original supplied metadata is preserved inside that bundle; it does not specify a license.

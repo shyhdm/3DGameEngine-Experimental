@@ -2,7 +2,7 @@
 #define PASS_RAYINPUTS
 #endif
 #if defined(PASS_AODEPTH)
-#define PASS_SHADOW
+#define PASS_LIT
 #endif
 #if defined(PASS_PROBEDEBUG)
 #if defined(VERTEX_SHADER)
@@ -200,7 +200,8 @@ uniform mat4 mvp;
 void main() {vec3 local=GetPosition();gl_Position=terrainBatch?TerrainMatrix(14)*vec4(local,1.0):(indexedTransforms?GetIndexedModel():mvp)*SkinMatrix()*vec4(local,1.0);}
 #elif defined(PASS_SHADOW)
 out vec2 shadowUV0,shadowUV1,shadowUV2;out float shadowAlpha;out vec3 shadowWorldPosition;
-void main() {vec3 local=GetPosition();vec4 world=GetObjectModel()*SkinMatrix()*vec4(local,1.0);shadowUV0=terrainGpu?TerrainUV(local):pbrUV0;shadowUV1=terrainGpu?shadowUV0:pbrUV1;shadowUV2=terrainGpu?shadowUV0:pbrUV2;shadowAlpha=pbrColor.a;shadowWorldPosition=world.xyz;gl_Position=lightSpaceMatrix*world; }
+layout(location=1) in vec3 normal;out vec3 shadowWorldNormal,shadowSurfaceUV;
+void main() {vec3 local=GetPosition();vec4 world=GetObjectModel()*SkinMatrix()*vec4(local,1.0);shadowUV0=terrainGpu?TerrainUV(local):pbrUV0;shadowUV1=terrainGpu?shadowUV0:pbrUV1;shadowUV2=terrainGpu?shadowUV0:pbrUV2;shadowAlpha=pbrColor.a;shadowWorldPosition=world.xyz;shadowWorldNormal=transpose(inverse(mat3(GetObjectModel())))*(terrainGpu?TerrainNormal():normal);shadowSurfaceUV=terrainGpu?vec3((terrainCoordinate+.5)/(patchRect.w+1.0),float(patchLayer*4)):vec3(0);gl_Position=lightSpaceMatrix*world; }
 #else
 layout(location = 1) in vec3 normal;
 uniform bool softGpu;
@@ -277,6 +278,187 @@ void main()
 
 // =================== Fragment ===================
 #if defined(FRAGMENT_SHADER)
+#if !defined(PASS_COLLISION) && !defined(PASS_WIREFRAME) && !defined(PASS_SELECTION) && !defined(PASS_OUTLINE)
+uniform vec3 cameraPosition,terrainPomFadeOrigin;
+uniform vec2 terrainPomFadeRange=vec2(30,80);
+uniform bool terrainSurfaceEnabled;
+uniform sampler2DArray terrainSurfaceColor,terrainSurfaceNormalRoughness,terrainSurfaceAoHeight,terrainSurfaceWeights,terrainHeightBounds;
+uniform vec4 terrainSurfaceInfo[16],terrainSurfaceMaterial[16];
+struct TerrainSurfaceResult{vec3 color,normal;float roughness,ao,coverage,rayDepth;};
+uniform mat4 terrainViewProjection;
+vec3 SrgbToLinear(vec3 c)
+{
+    return mix(c/12.92,pow((c+0.055)/1.055,vec3(2.4)),step(vec3(0.04045),c));
+}
+float TerrainPatternHash(vec2 p){
+    vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);
+}
+struct TerrainPatternData {vec3 weights;vec4 a,b,c;};
+vec4 TerrainPatternTransform(vec2 cell){
+    float seed=TerrainPatternHash(cell+vec2(37,19));
+    float angle=floor(seed*4.0)*1.57079632679,scale=mix(.85,1.15,TerrainPatternHash(cell+vec2(71,113)));
+    return vec4(TerrainPatternHash(cell+vec2(17,53)),TerrainPatternHash(cell+vec2(97,29)),cos(angle)*scale,sin(angle)*scale);
+}
+TerrainPatternData TerrainPattern(vec2 uv){
+    vec2 grid=mat2(1,0,-.57735026919,1.15470053838)*uv*.65,cell=floor(grid),f=fract(grid);vec2 a,b,c;vec3 weights;
+    if(f.x+f.y<1.0){a=cell;b=cell+vec2(1,0);c=cell+vec2(0,1);weights=vec3(1.0-f.x-f.y,f.x,f.y);}
+    else{a=cell+vec2(1);b=cell+vec2(0,1);c=cell+vec2(1,0);weights=vec3(f.x+f.y-1.0,1.0-f.x,1.0-f.y);}
+    weights=pow(max(weights,vec3(0)),vec3(2));weights/=max(dot(weights,vec3(1)),1e-8);
+    TerrainPatternData result;result.weights=weights;result.a=TerrainPatternTransform(a);result.b=TerrainPatternTransform(b);result.c=TerrainPatternTransform(c);return result;
+}
+vec2 TerrainNormalGradient(vec3 encoded){
+    vec3 n=encoded*2.0-1.0;return -n.xy/max(abs(n.z),max(max(abs(n.x),abs(n.y))/128.0,1e-4));
+}
+vec4 TerrainSample(sampler2DArray image,vec2 uv,float layer,vec2 dx,vec2 dy,TerrainPatternData pattern,int kind){
+    vec4 mean=textureLod(image,vec3(.5,.5,layer),16.0),mixed=vec4(0);
+    if(kind==2)mean.rgb=SrgbToLinear(mean.rgb);
+    vec2 meanGradient=vec2(0);if(kind==1)meanGradient=TerrainNormalGradient(mean.xyz);
+    float contrast=inversesqrt(dot(pattern.weights,pattern.weights));
+    for(int patch=0;patch<3;++patch){
+        vec4 transform=patch==0?pattern.a:(patch==1?pattern.b:pattern.c);
+        mat2 rotation=mat2(transform.z,transform.w,-transform.w,transform.z);
+        vec2 patchDx=rotation*dx,patchDy=rotation*dy;
+        float heightLod=max(0.0,log2(max(length(patchDx),length(patchDy))*float(textureSize(image,0).x)));
+        vec4 v=kind==0?textureLod(image,vec3(rotation*uv+transform.xy,layer),heightLod):textureGrad(image,vec3(rotation*uv+transform.xy,layer),patchDx,patchDy);
+        if(kind==2)v.rgb=SrgbToLinear(v.rgb);
+        if(kind==1){vec2 g=transpose(rotation)*(TerrainNormalGradient(v.xyz)-meanGradient);mixed.xy+=g*pattern.weights[patch];mixed.w+=(v.w-mean.w)*pattern.weights[patch];}
+        else mixed+=(v-mean)*pattern.weights[patch];
+    }
+    if(kind==1){vec2 g=mixed.xy*contrast;return vec4(normalize(vec3(-g,1.0))*.5+.5,clamp(mean.w+mixed.w*contrast,0.0,1.0));}
+    return clamp(mean+mixed*contrast,0.0,1.0);
+}
+// Bounds refer to the same explicitly filtered height field as TerrainSample.
+vec3 TerrainBarycentric(vec2 uv){
+    vec2 f=fract(mat2(1,0,-.57735026919,1.15470053838)*uv*.65);
+    return f.x+f.y<1.0?vec3(1.0-f.x-f.y,f.x,f.y):vec3(f.x+f.y-1.0,1.0-f.x,1.0-f.y);
+}
+float TerrainPatchMaximum(vec2 a,vec2 b,vec2 dx,vec2 dy,vec4 transform,float layer){
+    mat2 rotation=mat2(transform.z,transform.w,-transform.w,transform.z);
+    a=rotation*a+transform.xy;b=rotation*b+transform.xy;
+    float sourceSize=float(textureSize(terrainSurfaceAoHeight,0).x);
+    float lod=max(0.0,log2(max(max(length(rotation*dx),length(rotation*dy))*sourceSize,1.0)));
+    float support=2.0*exp2(ceil(lod))/sourceSize;
+    float n=float(textureSize(terrainHeightBounds,0).x);
+    vec2 lo=(min(a,b)-support)*n,hi=(max(a,b)+support)*n;
+    if(max(hi.x-lo.x,hi.y-lo.y)>=n)return texelFetch(terrainHeightBounds,ivec3(0,0,int(layer)),int(log2(n))).g;
+    int level=int(clamp(ceil(log2(max(max(hi.x-lo.x,hi.y-lo.y),1.0))),0.0,log2(n)));
+    ivec2 size=textureSize(terrainHeightBounds,level).xy;
+    ivec2 low=ivec2(floor(lo/exp2(float(level)))),high=ivec2(floor(hi/exp2(float(level))));
+    float bound=0.0;
+    for(int y=0;y<2;++y)for(int x=0;x<2;++x){ivec2 q=ivec2(x==0?low.x:high.x,y==0?low.y:high.y);q=(q%size+size)%size;bound=max(bound,texelFetch(terrainHeightBounds,ivec3(q,int(layer)),level).g);}
+    return bound;
+}
+float TerrainIntervalMaximum(vec2 a,vec2 b,float layer,vec2 dx,vec2 dy){
+    vec2 ga=mat2(1,0,-.57735026919,1.15470053838)*a*.65,gb=mat2(1,0,-.57735026919,1.15470053838)*b*.65;
+    if(any(notEqual(floor(ga),floor(gb)))||((fract(ga).x+fract(ga).y<1.0)!=(fract(gb).x+fract(gb).y<1.0)))return 1.0;
+    vec3 ba=TerrainBarycentric(a),bb=TerrainBarycentric(b),lo=max(min(ba,bb)-vec3(1e-5),vec3(0)),hi=min(max(ba,bb)+vec3(1e-5),vec3(1));
+    vec3 lo4=pow(lo,vec3(4)),hi4=pow(hi,vec3(4));
+    vec3 maximumCoefficient=hi*hi/sqrt(max(hi4+vec3(dot(lo4,vec3(1)))-lo4,vec3(1e-12)));
+    vec3 minimumCoefficient=lo*lo/sqrt(max(lo4+vec3(dot(hi4,vec3(1)))-hi4,vec3(1e-12)));
+    TerrainPatternData pattern=TerrainPattern(a);float mean=textureLod(terrainSurfaceAoHeight,vec3(.5,.5,layer),16.0).g;
+    float upper=mean;
+    for(int patch=0;patch<3;++patch){vec4 transform=patch==0?pattern.a:(patch==1?pattern.b:pattern.c);float delta=TerrainPatchMaximum(a,b,dx,dy,transform,layer)-mean;upper+=delta*(delta>=0.0?maximumCoefficient[patch]:minimumCoefficient[patch]);}
+    return clamp(upper+.001,0.0,1.0);
+}
+vec2 TerrainPomGradient(vec2 base,vec2 ray,vec2 rayDerivative,float depth,vec2 heightGradient){
+    float denominator=1.0+dot(heightGradient,ray);
+    if(denominator<=.05||any(isnan(heightGradient))||any(isinf(heightGradient)))return base;
+    vec2 corrected=base-depth*rayDerivative;
+    corrected-=ray*(dot(heightGradient,corrected)/denominator);
+    if(any(isnan(corrected))||any(isinf(corrected)))return base;
+    float originalLength=length(base),correctedLength=length(corrected);
+    if(originalLength<=1e-10||correctedLength<=1e-10)return base;
+    corrected*=clamp(correctedLength,originalLength*.25,originalLength*8.0)/correctedLength;
+    vec2 filtered=mix(base,corrected,smoothstep(.05,.2,denominator));
+    return length(filtered)<originalLength*.25?base:filtered;
+}
+TerrainSurfaceResult EvaluateTerrainSurface(vec3 geometric,vec2 terrainMeters,vec3 surfaceWorld,vec3 surfaceUV,vec3 V,bool castingShadow){
+    TerrainSurfaceResult result;result.color=vec3(0);result.normal=vec3(0);result.roughness=0.0;result.ao=0.0;result.coverage=0.0;result.rayDepth=0.0;
+    if(!terrainSurfaceEnabled)return result;
+    vec2 worldDx=dFdx(terrainMeters),worldDy=dFdy(terrainMeters);
+    vec3 positionDx=dFdx(surfaceWorld),positionDy=dFdy(surfaceWorld);
+    float determinant=worldDx.x*worldDy.y-worldDy.x*worldDx.y;
+    vec3 T=abs(determinant)>1e-12?(positionDx*worldDy.y-positionDy*worldDx.y)/determinant:vec3(1,0,0);
+    T-=geometric*dot(T,geometric);
+    if(dot(T,T)<1e-12)T=abs(geometric.x)<.95?vec3(1,0,0)-geometric*geometric.x:vec3(0,0,-1)-geometric*(-geometric.z);
+    T=normalize(T);vec3 B=normalize(cross(geometric,T));
+    vec3 view=vec3(dot(V,T),dot(V,B),dot(V,geometric));
+    vec2 raySlope=view.xy/max(view.z,.01),raySlopeDx=dFdx(raySlope),raySlopeDy=dFdy(raySlope);
+    float distanceFade=1.0-smoothstep(terrainPomFadeRange.x,terrainPomFadeRange.y,length(terrainPomFadeOrigin-surfaceWorld));
+    vec2 fadeDerivative=vec2(dFdx(distanceFade),dFdy(distanceFade));
+    vec4 colorsHeight[16],normalsRoughness[16];vec2 weightsAo[16];float rayDepths[16];int count=0;float coverage=0.0,maxScore=-1.0;
+    for(int plane=0;plane<4;++plane){vec4 weights=texture(terrainSurfaceWeights,vec3(surfaceUV.xy,surfaceUV.z+float(plane)));
+        for(int channel=0;channel<4;++channel){int id=plane*4+channel;float weight=weights[channel];vec4 meta=terrainSurfaceInfo[id];if(weight<.001||meta.x<0.0)continue;
+            vec2 uv=terrainMeters/meta.y;vec2 dx=worldDx/meta.y,dy=worldDy/meta.y;TerrainPatternData pattern=TerrainPattern(uv);
+            float rayDepth=0.0,hitDepth=0.0;float fade=distanceFade;
+            if(meta.w>.5&&meta.z>0.0&&fade>0.0&&view.z>0.0){
+                float rayCosine=max(view.z,.01);
+                int steps=int(mix(24.0,8.0,clamp(view.z,0.0,1.0))+40.0*(1.0-smoothstep(0.0,.15,view.z)));
+                if(castingShadow)steps=min(steps,24);
+                else{
+                    float footprint=max(max(length(dx),length(dy)),1.0/float(textureSize(terrainSurfaceAoHeight,0).x));
+                    float requested=length(raySlope)*(meta.z/meta.y)*fade/(2.0*footprint);
+                    float budget=min(view.z<.15?96.0:32.0,ceil(float(steps)*1.5));
+                    steps=max(steps,int(clamp(ceil(requested),8.0,budget)));
+                }
+                vec2 startUv=uv,ray=view.xy/rayCosine*(meta.z/meta.y)*fade;
+                float stepDepth=1.0/float(steps);vec2 delta=ray*stepDepth;
+                float depth=0.0;vec2 previous=uv;float before=0.0;float sampled=1.0-TerrainSample(terrainSurfaceAoHeight,uv,meta.x,dx,dy,TerrainPattern(uv),0).g;
+                // Search only the initial empty interval: a bounded acceleration, never an unproved jump.
+                if(fade>.9)for(int advance=0;advance<3;++advance){
+                    float end=min(depth+.125,1.0);
+                    float upper=TerrainIntervalMaximum(startUv-ray*depth,startUv-ray*end,meta.x,dx,dy);
+                    if(end>=1.0-upper)break;
+                    depth=end;
+                }
+                stepDepth=(1.0-depth)/float(steps);delta=ray*stepDepth;
+                uv=startUv-ray*depth;sampled=1.0-TerrainSample(terrainSurfaceAoHeight,uv,meta.x,dx,dy,TerrainPattern(uv),0).g;
+                for(int step=0;step<96;++step){if(step>=steps||depth>=sampled||depth>=1.0)break;previous=uv;before=sampled-depth;float next=min(depth+stepDepth,1.0);uv=startUv-ray*next;depth=next;sampled=1.0-TerrainSample(terrainSurfaceAoHeight,uv,meta.x,dx,dy,TerrainPattern(uv),0).g;}
+                float previousDepth=max(depth-stepDepth,0.0);
+                if(view.z<.15&&depth>0.0){
+                    for(int refine=0;refine<8;++refine){
+                        if(refine>=(fade>.9?8:4))break;
+                        float fraction=(refine%2==0)?.5:clamp(before/max(before-(sampled-depth),1e-6),.1,.9);
+                        vec2 midpoint=mix(previous,uv,fraction);float middleDepth=mix(previousDepth,depth,fraction);
+                        float middleSample=1.0-TerrainSample(terrainSurfaceAoHeight,midpoint,meta.x,dx,dy,TerrainPattern(midpoint),0).g;
+                        if(middleSample>middleDepth){previous=midpoint;previousDepth=middleDepth;before=middleSample-middleDepth;}
+                        else{uv=midpoint;depth=middleDepth;sampled=middleSample;}
+                    }
+                }
+                float after=sampled-depth;float alpha=clamp(before/max(before-after,1e-6),0.0,1.0);uv=mix(previous,uv,alpha);
+                hitDepth=clamp(mix(previousDepth,depth,alpha),0.0,1.0);rayDepth=hitDepth*(meta.z*fade)/rayCosine;
+            }
+            pattern=TerrainPattern(uv);
+            vec2 ah=TerrainSample(terrainSurfaceAoHeight,uv,meta.x,dx,dy,pattern,0).rg;
+            vec2 sampleDx=dx,sampleDy=dy;
+            if(!castingShadow&&hitDepth>0.0){
+                vec2 texel=1.0/vec2(textureSize(terrainSurfaceAoHeight,0).xy);
+                vec2 epsilon=max(texel,(abs(dx)+abs(dy))*.5);
+                vec2 uvX=uv+vec2(epsilon.x,0),uvY=uv+vec2(0,epsilon.y);
+                vec2 neighbors=vec2(TerrainSample(terrainSurfaceAoHeight,uvX,meta.x,dx,dy,TerrainPattern(uvX),0).g,TerrainSample(terrainSurfaceAoHeight,uvY,meta.x,dx,dy,TerrainPattern(uvY),0).g);
+                vec2 depthGradient=(vec2(ah.g)-neighbors)/epsilon;
+                vec2 ray=raySlope*(meta.z/meta.y)*fade;
+                sampleDx=TerrainPomGradient(dx,ray,(raySlopeDx*fade+raySlope*fadeDerivative.x)*(meta.z/meta.y),hitDepth,depthGradient);
+                sampleDy=TerrainPomGradient(dy,ray,(raySlopeDy*fade+raySlope*fadeDerivative.y)*(meta.z/meta.y),hitDepth,depthGradient);
+            }
+            vec3 c=castingShadow?vec3(0):TerrainSample(terrainSurfaceColor,uv,meta.x,sampleDx,sampleDy,pattern,2).rgb;
+            vec4 nr=castingShadow?vec4(.5,.5,1,1):TerrainSample(terrainSurfaceNormalRoughness,uv,meta.x,sampleDx,sampleDy,pattern,1);vec3 n=nr.xyz*2.0-1.0;
+            if(!castingShadow){vec4 parameters=terrainSurfaceMaterial[id];n=normalize(vec3(n.xy*parameters.z,max(n.z,1e-4)));nr.w=clamp(nr.w*parameters.x+parameters.y,.04,1.0);}
+            colorsHeight[count]=vec4(c,ah.g);normalsRoughness[count]=vec4(T*n.x+B*n.y+geometric*n.z,nr.w);weightsAo[count]=vec2(weight,ah.r);rayDepths[count]=rayDepth;++count;
+            coverage+=weight;maxScore=max(maxScore,weight+ah.g*.35);
+        }
+    }
+    float baseWeight=max(1.0-coverage,0.0),baseScore=baseWeight+.175;
+    if(baseWeight>0.0)maxScore=max(maxScore,baseScore);
+    float threshold=maxScore-.25,total=baseWeight*max(baseScore-threshold,0.0),surfaceTotal=0.0;
+    for(int layer=0;layer<16;++layer){if(layer>=count)break;
+        float weight=weightsAo[layer].x*max(weightsAo[layer].x+colorsHeight[layer].a*.35-threshold,0.0);
+        result.rayDepth+=rayDepths[layer]*weight;result.color+=colorsHeight[layer].rgb*weight;result.normal+=normalsRoughness[layer].xyz*weight;result.roughness+=normalsRoughness[layer].w*weight;result.ao+=weightsAo[layer].y*weight;surfaceTotal+=weight;
+    }
+    total+=surfaceTotal;result.rayDepth/=max(total,1e-6);
+    if(surfaceTotal>0.0){result.color/=surfaceTotal;result.normal=normalize(result.normal);result.roughness/=surfaceTotal;result.ao/=surfaceTotal;result.coverage=surfaceTotal/max(total,1e-6);}return result;
+}
+#endif
 #if defined(PASS_COLLISION)
 in vec3 collisionColor;
 out vec4 outputColor;
@@ -318,6 +500,7 @@ void main()
 }
 #elif defined(PASS_SHADOW)
 in vec2 shadowUV0,shadowUV1,shadowUV2;in float shadowAlpha;in vec3 shadowWorldPosition;
+in vec3 shadowWorldNormal,shadowSurfaceUV;uniform mat4 lightSpaceMatrix;
 uniform bool radialShadow;uniform vec3 shadowLightPosition;uniform float shadowFarPlane;
 #if defined(PASS_AODEPTH)
 layout(location=0) out float aoLinearDepth;uniform mat4 aoViewMatrix;
@@ -330,7 +513,16 @@ void main() {
 #if defined(PASS_AODEPTH)
     aoLinearDepth=-(aoViewMatrix*vec4(shadowWorldPosition,1)).z;
 #else
-    gl_FragDepth=radialShadow?length(shadowWorldPosition-shadowLightPosition)/shadowFarPlane:gl_FragCoord.z;
+    vec3 position=shadowWorldPosition;
+    if(terrainSurfaceEnabled){
+        bool perspectiveShadow=length(vec3(lightSpaceMatrix[0].w,lightSpaceMatrix[1].w,lightSpaceMatrix[2].w))>1e-6;
+        vec3 L=(radialShadow||perspectiveShadow)?normalize(shadowLightPosition-position):-normalize(inverse(lightSpaceMatrix)[2].xyz);
+        vec3 N=normalize(shadowWorldNormal);
+        TerrainSurfaceResult surface=EvaluateTerrainSurface(N,(shadowUV0-vec2(.5))*200.0,position,shadowSurfaceUV,L,true);
+        position-=L*surface.rayDepth;
+    }
+    vec4 clip=lightSpaceMatrix*vec4(position,1);
+    gl_FragDepth=radialShadow?length(position-shadowLightPosition)/shadowFarPlane:clamp(clip.z/clip.w*.5+.5,gl_FragCoord.z,1.0);
 #endif
 }
 #else
@@ -350,10 +542,11 @@ in VS_OUT
 uniform sampler2D baseTexture;
 uniform bool hasBaseTexture;
 uniform sampler2D normalTexture,metallicTexture,roughnessTexture,aoTexture,emissiveTexture;
-uniform bool terrainSurfaceEnabled;
-uniform sampler2DArray terrainSurfaceColor,terrainSurfaceNormalRoughness,terrainSurfaceAoHeight,terrainSurfaceWeights;
-uniform vec4 terrainSurfaceInfo[16];
-struct TerrainSurfaceResult{vec3 color,normal;float roughness,ao,coverage;};
+
+#if defined(PASS_AODEPTH)
+uniform mat4 aoViewMatrix;
+#endif
+
 
 
 uniform bool hasNormalTexture,hasMetallicTexture,hasRoughnessTexture,hasAoTexture,hasEmissiveTexture;
@@ -420,7 +613,8 @@ uniform float shadowStrength;
 uniform float shadowBias;
 uniform int shadowFilterRadius;
 uniform vec3 materialColor;
-uniform vec3 cameraPosition;
+
+vec3 shadingWorldPosition;
 #if defined(PASS_AAINPUTS)
 uniform mat4 aaPreviousViewProjection,aaPreviousView;
 uniform bool aaReactive;
@@ -527,7 +721,9 @@ vec3 PointShadowDirection(vec3 address){
 }
 float RasterPunctualVisibility(int index){
     if(!hasPunctualShadowMap)return 1.0;
-    vec4 info=punctualShadowInfo[index];vec3 delta=i.worldPosition-punctualPositionRange[index].xyz;
+    vec3 lightPosition=punctualPositionRange[index].xyz;vec3 N=normalize(i.worldNormal);if(!gl_FrontFacing)N=-N;
+    vec3 receiver=shadingWorldPosition;
+    vec4 info=punctualShadowInfo[index];vec3 delta=receiver-lightPosition;
     float distanceToLight=length(delta);if(distanceToLight>=info.w||distanceToLight<=info.z)return 1.0;
     float total=0.0,blocked=0.0;float texel=1.0/float(textureSize(punctualShadowMap,0).x);
     if(info.y>1.5){
@@ -548,7 +744,7 @@ float RasterPunctualVisibility(int index){
             float weight=(x==0?2.0:1.0)*(y==0?2.0:1.0);blocked+=float(receiver>texture(punctualShadowMap,address).r)*weight;total+=weight;
         }
     }else{
-        vec4 projected=punctualShadowMatrix[index]*vec4(i.worldPosition,1);if(projected.w<=0.0)return 1.0;
+        vec4 projected=punctualShadowMatrix[index]*vec4(receiver,1);if(projected.w<=0.0)return 1.0;
         vec3 p=projected.xyz/projected.w*.5+.5;if(any(lessThan(p,vec3(0)))||any(greaterThan(p,vec3(1))))return 1.0;
         float slope=1.0-max(dot(normalize(i.worldNormal),normalize(-delta)),0.0);float bias=max(shadowBias,.00005)*(1.0+slope);
         for(int y=-1;y<=1;++y)for(int x=-1;x<=1;++x){vec2 uv=p.xy+vec2(x,y)*texel;float weight=(x==0?2.0:1.0)*(y==0?2.0:1.0);
@@ -581,10 +777,7 @@ vec3 SafeNormalize(vec3 value)
     return value * inversesqrt(max(dot(value, value), 0.00000001));
 }
 
-vec3 SrgbToLinear(vec3 c)
-{
-    return mix(c/12.92,pow((c+0.055)/1.055,vec3(2.4)),step(vec3(0.04045),c));
-}
+
 vec3 LinearToSrgb(vec3 c)
 {
     return mix(12.92*c,1.055*pow(c,vec3(1.0/2.4))-0.055,step(vec3(0.0031308),c));
@@ -747,7 +940,7 @@ float DirectionalShadowAt(vec3 world,vec3 worldDx,vec3 worldDy,float normalDotLi
 float CalculateShadow(vec3 N,vec3 L){
     vec3 dx=dFdx(i.worldPosition),dy=dFdy(i.worldPosition);
     if(RaySurfaceValid())return 1.0-(hasRaySoftShadows?SoftShadowVisibility(0):float(uint(RayLighting().a)>>16)/255.0);
-    return DirectionalShadowAt(i.worldPosition,dx,dy,max(dot(N,L),0.0),clamp(shadowFilterRadius,0,3));
+    return DirectionalShadowAt(shadingWorldPosition,dx,dy,max(dot(N,L),0.0),clamp(shadowFilterRadius,0,3));
 }
 // Thin-film interference adapted from Khronos glTF-Sample-Renderer (Apache-2.0).
 // Adapted from Khronos glTF-Sample-Renderer; see Licenses/glTF-Sample-Renderer.txt.
@@ -1021,76 +1214,15 @@ vec3 EnvironmentSurface(Surface s,vec3 V,float ao)
 }
 #if defined(PASS_REFLECTIONINPUTS)
 vec2 ReflectionNormal(vec3 n){n/=abs(n.x)+abs(n.y)+abs(n.z);return n.z>=0.0?n.xy:(1.0-abs(n.yx))*mix(vec2(-1),vec2(1),greaterThanEqual(n.xy,vec2(0)));}
-void StoreReflectionGeometry(vec3 n){
+void StoreReflectionGeometry(vec3 n,vec3 position){
     float r=unlit?-1.0:clamp(roughness*(hasRoughnessTexture?texture(roughnessTexture,MapUV(3))[clamp(roughnessChannel,0,3)]:1.0),.04,1.0);
-    reflectionGeometry=vec4(ReflectionNormal(SafeNormalize(mat3(reflectionViewMatrix)*n)),r,max(-(reflectionViewMatrix*vec4(i.worldPosition,1)).z,0.0));
+    reflectionGeometry=vec4(ReflectionNormal(SafeNormalize(mat3(reflectionViewMatrix)*n)),r,max(-(reflectionViewMatrix*vec4(position,1)).z,0.0));
 }
 #endif
-float TerrainPatternHash(vec2 p){
-    vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);
-}
-struct TerrainPatternData {vec3 weights;vec4 a,b,c;};
-vec4 TerrainPatternTransform(vec2 cell){
-    float seed=TerrainPatternHash(cell+vec2(37,19));
-    float angle=floor(seed*4.0)*1.57079632679,scale=mix(.85,1.15,TerrainPatternHash(cell+vec2(71,113)));
-    return vec4(TerrainPatternHash(cell+vec2(17,53)),TerrainPatternHash(cell+vec2(97,29)),cos(angle)*scale,sin(angle)*scale);
-}
-TerrainPatternData TerrainPattern(vec2 uv){
-    vec2 grid=mat2(1,0,-.57735026919,1.15470053838)*uv*.65,cell=floor(grid),f=fract(grid);vec2 a,b,c;vec3 weights;
-    if(f.x+f.y<1.0){a=cell;b=cell+vec2(1,0);c=cell+vec2(0,1);weights=vec3(1.0-f.x-f.y,f.x,f.y);}
-    else{a=cell+vec2(1);b=cell+vec2(0,1);c=cell+vec2(1,0);weights=vec3(f.x+f.y-1.0,1.0-f.x,1.0-f.y);}
-    weights=pow(max(weights,vec3(0)),vec3(8));weights/=max(dot(weights,vec3(1)),1e-8);
-    TerrainPatternData result;result.weights=weights;result.a=TerrainPatternTransform(a);result.b=TerrainPatternTransform(b);result.c=TerrainPatternTransform(c);return result;
-}
-vec4 TerrainSamplePatch(sampler2DArray image,vec2 uv,float layer,vec2 dx,vec2 dy,vec4 patch,bool normalMap){
-    mat2 rotation=mat2(patch.z,patch.w,-patch.w,patch.z);
-    vec4 value=textureGrad(image,vec3(rotation*uv+patch.xy,layer),rotation*dx,rotation*dy);
-    if(normalMap){vec2 normal=(value.xy*2.0-1.0);normal=transpose(rotation)*normal/max(length(patch.zw),1e-6);value.xy=normal*.5+.5;}
-    return value;
-}
-vec4 TerrainSample(sampler2DArray image,vec2 uv,float layer,vec2 dx,vec2 dy,TerrainPatternData pattern,bool normalMap){
-    vec4 result=vec4(0);float total=0.0;
-    if(pattern.weights.x>.001){result+=TerrainSamplePatch(image,uv,layer,dx,dy,pattern.a,normalMap)*pattern.weights.x;total+=pattern.weights.x;}
-    if(pattern.weights.y>.001){result+=TerrainSamplePatch(image,uv,layer,dx,dy,pattern.b,normalMap)*pattern.weights.y;total+=pattern.weights.y;}
-    if(pattern.weights.z>.001){result+=TerrainSamplePatch(image,uv,layer,dx,dy,pattern.c,normalMap)*pattern.weights.z;total+=pattern.weights.z;}
-    return result/max(total,1e-6);
-}
-TerrainSurfaceResult TerrainSurface(vec3 geometric){
-    TerrainSurfaceResult result;result.color=vec3(0);result.normal=vec3(0);result.roughness=0.0;result.ao=0.0;result.coverage=0.0;
-    if(!terrainSurfaceEnabled)return result;
-    vec3 T=normalize(abs(geometric.x)<.95?vec3(1,0,0)-geometric*geometric.x:vec3(0,0,-1)-geometric*(-geometric.z));vec3 B=normalize(cross(geometric,T));
-    vec3 V=normalize(cameraPosition-i.worldPosition);vec3 view=vec3(dot(V,T),dot(V,B),dot(V,geometric));
-    vec2 worldDx=dFdx(i.worldPosition.xz)*vec2(1,-1),worldDy=dFdy(i.worldPosition.xz)*vec2(1,-1);
-    vec4 colorsHeight[16],normalsRoughness[16];vec2 weightsAo[16];int count=0;float coverage=0.0,maxScore=-1.0;
-    for(int plane=0;plane<4;++plane){vec4 weights=texture(terrainSurfaceWeights,vec3(i.terrainSurfaceUV.xy,i.terrainSurfaceUV.z+float(plane)));
-        for(int channel=0;channel<4;++channel){int id=plane*4+channel;float weight=weights[channel];vec4 meta=terrainSurfaceInfo[id];if(weight<.001||meta.x<0.0)continue;
-            vec2 uv=i.worldPosition.xz*vec2(1,-1)/meta.y;vec2 dx=worldDx/meta.y,dy=worldDy/meta.y;TerrainPatternData pattern=TerrainPattern(uv);
-            float fade=1.0-smoothstep(30.0,80.0,length(cameraPosition-i.worldPosition));
-            if(meta.w>.5&&fade>0.0&&view.z>.05){
-                int steps=int(mix(24.0,8.0,clamp(view.z,0.0,1.0)));float stepDepth=1.0/float(steps);vec2 delta=view.xy/max(view.z,.15)*(meta.z/meta.y)*fade*stepDepth;
-                float depth=0.0;vec2 previous=uv;float before=0.0;float sampled=1.0-TerrainSample(terrainSurfaceAoHeight,uv,meta.x,dx,dy,pattern,false).g;
-                for(int step=0;step<24;++step){if(step>=steps||depth>=sampled)break;previous=uv;before=sampled-depth;uv-=delta;depth+=stepDepth;sampled=1.0-TerrainSample(terrainSurfaceAoHeight,uv,meta.x,dx,dy,pattern,false).g;}
-                float after=sampled-depth;float alpha=clamp(before/max(before-after,1e-6),0.0,1.0);uv=mix(previous,uv,alpha);
-            }
-            vec3 c=TerrainSample(terrainSurfaceColor,uv,meta.x,dx,dy,pattern,false).rgb;c=mix(c/12.92,pow((c+.055)/1.055,vec3(2.4)),step(vec3(.04045),c));
-            vec4 nr=TerrainSample(terrainSurfaceNormalRoughness,uv,meta.x,dx,dy,pattern,true);vec3 n=nr.xyz*2.0-1.0;
-            vec2 ah=TerrainSample(terrainSurfaceAoHeight,uv,meta.x,dx,dy,pattern,false).rg;
-            colorsHeight[count]=vec4(c,ah.g);normalsRoughness[count]=vec4(T*n.x+B*n.y+geometric*n.z,nr.w);weightsAo[count]=vec2(weight,ah.r);++count;
-            coverage+=weight;maxScore=max(maxScore,weight+ah.g*.35);
-        }
-    }
-    float baseWeight=max(1.0-coverage,0.0),baseScore=baseWeight+.175;
-    if(baseWeight>0.0)maxScore=max(maxScore,baseScore);
-    float threshold=maxScore-.25,total=baseWeight*max(baseScore-threshold,0.0),surfaceTotal=0.0;
-    for(int layer=0;layer<16;++layer){if(layer>=count)break;
-        float weight=weightsAo[layer].x*max(weightsAo[layer].x+colorsHeight[layer].a*.35-threshold,0.0);
-        result.color+=colorsHeight[layer].rgb*weight;result.normal+=normalsRoughness[layer].xyz*weight;result.roughness+=normalsRoughness[layer].w*weight;result.ao+=weightsAo[layer].y*weight;surfaceTotal+=weight;
-    }
-    total+=surfaceTotal;
-    if(surfaceTotal>0.0){result.color/=surfaceTotal;result.normal=SafeNormalize(result.normal);result.roughness/=surfaceTotal;result.ao/=surfaceTotal;result.coverage=surfaceTotal/max(total,1e-6);}return result;
-}
+
 void main()
 {
+    gl_FragDepth=gl_FragCoord.z;
 #if defined(PASS_RAYINPUTS)
     #if !defined(PASS_AAINPUTS)
     if(raySceneRadius>0.0&&distance(i.worldPosition,cameraPosition)>raySceneRadius)discard;
@@ -1104,21 +1236,38 @@ void main()
 #if defined(PASS_SCATTERDEPTH)
     outputColor=vec4(0);return;
 #endif
+    TerrainSurfaceResult terrainSurface=EvaluateTerrainSurface(geometric,(i.uv-vec2(.5))*200.0,i.worldPosition,i.terrainSurfaceUV,normalize(cameraPosition-i.worldPosition),false);
+    vec3 surfacePosition=i.worldPosition;
+#if !defined(PASS_RAYINPUTS) || defined(PASS_AAINPUTS)
+    if(!hasRayReflections&&terrainSurface.rayDepth>0.0){
+        vec3 candidate=i.worldPosition-normalize(cameraPosition-i.worldPosition)*terrainSurface.rayDepth;
+        vec4 clip=terrainViewProjection*vec4(candidate,1);
+        if(clip.w>0.0){
+            float depth=clip.z/clip.w*.5+.5;
+            if(depth>=gl_FragCoord.z&&depth<=1.0){gl_FragDepth=depth;surfacePosition=candidate;}
+        }
+    }
+#endif
+    shadingWorldPosition=surfacePosition;
+#if defined(PASS_AODEPTH)
+    outputColor=vec4(max(-(aoViewMatrix*vec4(surfacePosition,1)).z,0.0));return;
+#endif
 #if !defined(PASS_RAYINPUTS) && !defined(PASS_SCATTER) && !defined(PASS_SCATTERDEPTH) && !defined(PASS_GIINPUTS) && !defined(PASS_REFLECTIONINPUTS)
     if(hasRayReflections&&showProbeLodPatches){flareEmission=vec4(0);outputColor=vec4(ProbeLodPatchColor(i.worldPosition),1);return;}
 #endif
 #if defined(PASS_REFLECTIONINPUTS)
     if(alphaMode==2||(!unlit&&transmission>0.0))discard;
-    StoreReflectionGeometry(geometric);
+    StoreReflectionGeometry(geometric,surfacePosition);
 #endif
 #if defined(PASS_AAINPUTS)
     if(alpha<=.001)discard;
-    vec4 previousClip=aaPreviousViewProjection*vec4(rayPreviousPosition.xyz,1);
+    vec3 previousPosition=rayPreviousPosition.xyz+(surfacePosition-i.worldPosition);
+    vec4 previousClip=aaPreviousViewProjection*vec4(previousPosition,1);
     bool valid=rayPreviousPosition.w>.5&&previousClip.w>0.0&&alphaMode!=2&&transmission<=0.0&&!aaReactive;
-    outputColor=vec4(previousClip.xy/max(previousClip.w,1e-6)*.5+.5,-(aaPreviousView*vec4(rayPreviousPosition.xyz,1)).z,valid?1.0:0.0);return;
+    outputColor=vec4(previousClip.xy/max(previousClip.w,1e-6)*.5+.5,-(aaPreviousView*vec4(previousPosition,1)).z,valid?1.0:0.0);return;
 #endif
     vec3 albedo=SrgbToLinear(clamp(materialColor*i.tint,0.0,1.0))*SrgbToLinear(baseSample.rgb)*i.vertexColor.rgb;
-    TerrainSurfaceResult terrainSurface=TerrainSurface(geometric);if(terrainSurface.coverage>0.0)albedo=mix(albedo,terrainSurface.color*SrgbToLinear(clamp(materialColor*i.tint,0.0,1.0))*i.vertexColor.rgb,terrainSurface.coverage);
+    if(terrainSurface.coverage>0.0)albedo=mix(albedo,terrainSurface.color*SrgbToLinear(clamp(materialColor*i.tint,0.0,1.0))*i.vertexColor.rgb,terrainSurface.coverage);
     if(hasCaustics&&!unlit&&transmission<=.001){float metal=clamp(metallic*(hasMetallicTexture?texture(metallicTexture,MapUV(2))[clamp(metallicChannel,0,3)]:1.0),0.0,1.0);causticResponse=albedo*(1.0-metal)/3.141592654;}
     vec3 emission=SrgbToLinear(clamp(emissiveColor,0.0,1.0))*max(emissiveStrength,0.0);if(hasEmissiveTexture)emission*=SrgbToLinear(texture(emissiveTexture,MapUV(5)).rgb);
 #if !defined(PASS_RAYINPUTS)
@@ -1132,7 +1281,7 @@ void main()
     vec3 N=hasNormalTexture?MapNormal(geometric,normalTexture,1,normalScale):geometric;
     if(terrainSurface.coverage>0.0)N=normalize(mix(N,terrainSurface.normal,terrainSurface.coverage));
 #if defined(PASS_REFLECTIONINPUTS)
-    StoreReflectionGeometry(N);reflectionGeometry.z=clamp(mix(reflectionGeometry.z,terrainSurface.roughness,terrainSurface.coverage),.04,1.0);
+    StoreReflectionGeometry(N,surfacePosition);reflectionGeometry.z=clamp(mix(reflectionGeometry.z,terrainSurface.roughness,terrainSurface.coverage),.04,1.0);
 #endif
 #if defined(PASS_RAYINPUTS)
     rayNormal=vec4(N,clamp(mix(roughness*(hasRoughnessTexture?texture(roughnessTexture,MapUV(3))[clamp(roughnessChannel,0,3)]:1.0),terrainSurface.roughness,terrainSurface.coverage),0.04,1.0));
@@ -1149,7 +1298,7 @@ void main()
     vec3 L=SafeNormalize(-lightDirection),V=SafeNormalize(cameraPosition-i.worldPosition);float shadow=CalculateShadow(geometric,L);
 #if defined(PASS_GIINPUTS)
     if(alphaMode==2||transmission>0.0)discard;
-    giGeometry=vec4(SafeNormalize(mat3(giViewMatrix)*N),max(-(giViewMatrix*vec4(i.worldPosition,1)).z,0.0));
+    giGeometry=vec4(SafeNormalize(mat3(giViewMatrix)*N),max(-(giViewMatrix*vec4(surfacePosition,1)).z,0.0));
     vec3 source=emission;
     if(!unlit){
         float metal=clamp(metallic*(hasMetallicTexture?texture(metallicTexture,MapUV(2))[clamp(metallicChannel,0,3)]:1.0),0.0,1.0);

@@ -10,9 +10,38 @@ static void check(bool value,const char* message){if(!value)throw std::runtime_e
 int main(int argc,char** argv)try{
     check(argc==3,"Usage: tests <assets> <configuration assets>");
     const std::filesystem::path assets=argv[1];auto& library=TerrainSurfaceLibrary::instance();library.initialize(argv[2]);
-    check(library.error.empty()&&library.surfaces.size()==14,"All 14 Lua material entries must load");
-    for(auto& s:library.surfaces){s.file=assets/"Textures/terrain"/(s.id+".tex");TextureBundle bundle(s.file);auto m=bundle.manifest();check(m.at("assets")[0].at("id")==s.id,"Bundle ID must match Lua");for(const auto& [role,file]:m.at("assets")[0].at("maps").items()){auto bytes=bundle.bytes(m.at("assets")[0].at("path").get<std::string>()+"/"+file.get<std::string>());check(bytes.size()>8&&bytes[0]==137&&bytes[1]==80,"All required maps must be intact PNGs");}}
-    std::cout<<"PASS: 14 bundles, 70 maps, CRC and Lua references\n";
+    check(library.error.empty()&&library.surfaces.size()==15,"All 15 Lua material entries must load");
+    {
+        auto& selected=library.surfaces[14];const auto& neighbor=library.surfaces[13];
+        check(selected.roughnessScale==1&&selected.roughnessOffset==0&&selected.normalStrength==1,"Lua material defaults preserve authored maps");
+        selected.pom=true;selected.heightMeters*=2;check(std::abs(selected.effectiveNormalStrength()-2)<1e-5f,"Height doubles normal slopes");
+        selected.tileMeters*=2;check(std::abs(selected.effectiveNormalStrength()-1)<1e-5f,"Proportional height and tiling preserve slopes");
+        selected.normalStrength=.5f;check(std::abs(selected.effectiveNormalStrength()-.5f)<1e-5f,"Manual normal factor multiplies physical slopes");
+        selected.pom=false;selected.heightMeters=2;check(selected.effectiveNormalStrength()==.5f,"POM off keeps manual normal strength");
+        selected.pom=true;selected.tileMeters=.1f;selected.normalStrength=4;check(selected.effectiveNormalStrength()==16,"Extreme slope remains finite and bounded");
+        selected.normalStrength=0;check(selected.effectiveNormalStrength()==0,"Manual zero remains flat while POM is enabled");selected.normalStrength=1;
+        TerrainSurfaceLibrary::Surface noHeight;noHeight.pom=true;noHeight.referenceHeightMeters=0;check(noHeight.effectiveNormalStrength()==1,"Zero reference height remains finite");
+        check(neighbor.normalStrength==1&&neighbor.roughnessScale==1&&neighbor.roughnessOffset==0,"Editing one layer preserves neighboring materials");
+        selected.tileMeters=selected.referenceTileMeters;selected.heightMeters=selected.referenceHeightMeters;selected.pom=false;selected.normalStrength=1;
+        auto valid=nlohmann::json::array({{{"name","Ground"},{"terrain",{{"layer",14},{"position",{0,0,0}},{"radius",2},{"roughness_scale",.2},{"roughness_offset",-.1},{"normal_strength",2},{"tile_meters",4}}}}});probe::materials(valid);
+        auto invalid=valid;invalid[0]["terrain"]["normal_strength"]=5;bool rejected=false;try{probe::materials(invalid);}catch(const std::invalid_argument&){rejected=true;}check(rejected,"Probe rejects material values beyond UI bounds");
+        std::cout<<"PASS: independent terrain materials, height/tiling slope coupling, bounded normals and probe validation\n";
+    }
+    {
+        for(int size:{1,2,16,512}){
+            std::vector<std::uint16_t> source(std::size_t(size)*size*2);
+            for(std::size_t i=0;i<source.size()/2;++i){source[i*2]=std::uint16_t(i);source[i*2+1]=std::uint16_t((i*17497+7123)%65536);}
+            const auto bounds=TerrainHeightBounds::build(source,size);
+            for(const auto& level:bounds.levels){int block=size/level.size;
+                for(int y=0;y<level.size;++y)for(int x=0;x<level.size;++x){std::uint16_t lo=65535,hi=0;
+                    for(int j=0;j<block;++j)for(int i=0;i<block;++i){auto h=source[(std::size_t(y*block+j)*size+x*block+i)*2+1];lo=std::min(lo,h);hi=std::max(hi,h);}
+                    auto q=(std::size_t(y)*level.size+x)*2;check(level.pixels[q]==lo&&level.pixels[q+1]==hi,"Every bounds cell must enclose exactly its original height footprint, excluding AO");}}
+        }
+        bool invalid=false;try{TerrainHeightBounds::build({},3);}catch(const std::invalid_argument&){invalid=true;}check(invalid,"Invalid height hierarchy input must fail");
+        std::cout<<"PASS: conservative height min/max pyramid at every mip, 256-cell reduction, AO exclusion and invalid input\n";
+    }
+    for(auto& s:library.surfaces){s.file=assets/"Textures/terrain"/(s.id+".tex");TextureBundle bundle(s.file);auto m=bundle.manifest();check(m.at("assets")[0].at("id")==s.id,"Bundle ID must match Lua");for(const auto& [role,file]:m.at("assets")[0].at("maps").items()){auto bytes=bundle.bytes(m.at("assets")[0].at("path").get<std::string>()+"/"+file.get<std::string>());check(bytes.size()>8&&((bytes[0]==137&&bytes[1]==80)||(bytes[0]==255&&bytes[1]==216)),"All map entries must contain PNG or JPEG image data");}}
+    std::cout<<"PASS: 15 bundles, 79 maps (PNG/JPEG), CRC and Lua references\n";
     auto edit=nlohmann::json::array({{{"name","Ground"},{"terrain",{{"layer",13},{"position",{0,0,0}},{"radius",12},{"pom",true}}}}});probe::materials(edit);edit[0]["terrain"]["layer"]=16;bool rejected=false;try{probe::materials(edit);}catch(const std::invalid_argument&){rejected=true;}check(rejected,"Probe must reject invalid texture layers");
     TerrainData data(33);data.markGenerated();auto original=data;TerrainBrush brush;brush.tool=TerrainTool::Texture;brush.texture=13;brush.radius=4;brush.strength=4;
     check(data.brush({0,.5f,0},{32,1,32},brush,.5f),"Texture brush must modify weights");auto center=data.index(16,16);
@@ -31,10 +60,14 @@ int main(int argc,char** argv)try{
     const auto& grass=library.surfaces[13];check(grass.error.empty()&&bool(grass.pixels),"Background WIC decode must succeed");check(grass.pixels->color.size()==256*256*4&&grass.pixels->aoHeight.size()==256*256*2,"Packed map sizes");
     const auto initial=grass.pixels;const auto starts=grass.loadStarts;library.request(13);check(grass.loadStarts==starts&&!grass.pending.valid(),"Resident material must not reload");
     library.surfaces[13].pixels.reset();library.request(13);for(int i=0;i<600&&!library.surfaces[13].pixels&&library.surfaces[13].error.empty();++i){std::this_thread::sleep_for(std::chrono::milliseconds(10));library.poll();}
-    const auto warm=grass.pixels;check(warm&&warm->fromDiskCache&&grass.diskLoads==1,"Repeated load must use persistent decoded cache");check(initial->color==warm->color&&initial->normalRoughness==warm->normalRoughness&&initial->aoHeight==warm->aoHeight,"Disk cache must preserve all channels exactly");
+    const auto warm=grass.pixels;check(warm&&warm->fromDiskCache&&grass.diskLoads==1,"Repeated load must use persistent decoded cache");check(initial->heightBounds.levels.back().pixels==warm->heightBounds.levels.back().pixels&&!warm->heightBounds.levels.empty(),"Cached decode rebuilds identical conservative bounds");check(initial->color==warm->color&&initial->normalRoughness==warm->normalRoughness&&initial->aoHeight==warm->aoHeight,"Disk cache must preserve all channels exactly");
     for(const auto& entry:std::filesystem::directory_iterator(library.cacheDirectory))if(entry.path().extension()==".bin"){std::ofstream broken(entry.path(),std::ios::binary|std::ios::trunc);broken<<"bad";}
     library.surfaces[13].pixels.reset();library.request(13);for(int i=0;i<600&&!library.surfaces[13].pixels&&library.surfaces[13].error.empty();++i){std::this_thread::sleep_for(std::chrono::milliseconds(10));library.poll();}
     check(grass.pixels&&!grass.pixels->fromDiskCache&&grass.decodeLoads==2,"Truncated cache must regenerate from source");
     std::cout<<"PASS: memory reuse, exact disk-cache roundtrip and damaged-cache fallback\n";
+    auto& rocky=library.surfaces[14];check(rocky.id=="rocky_sand"&&rocky.tileMeters==2.f&&std::abs(rocky.heightMeters-.077f)<1e-6f,"Rocky Sand physical scale and stable layer ID");
+    library.request(14);for(int i=0;i<600&&!rocky.pixels&&rocky.error.empty();++i){std::this_thread::sleep_for(std::chrono::milliseconds(10));library.poll();}
+    check(rocky.error.empty()&&rocky.pixels&&rocky.pixels->color.size()==256*256*4&&rocky.pixels->normalRoughness.size()==256*256*4&&rocky.pixels->aoHeight.size()==256*256*2,"WIC must decode all five JPEG roles");
+    std::cout<<"PASS: Rocky Sand JPEG color/normal/roughness/AO/height decode and 2m/0.077m metadata\n";
     std::cout<<"PASS: asynchronous 16-bit height decode for POM\n";return 0;
 }catch(const std::exception& e){std::cerr<<"FAIL: "<<e.what()<<'\n';return 1;}

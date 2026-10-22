@@ -2,6 +2,7 @@
 #include "Scene/Scene.h"
 #include "Scene/Prefab.h"
 #include "Scripting/LuaPaths.h"
+#include "Rendering/TerrainSurfaceLibrary.h"
 #include <nlohmann/json.hpp>
 #include <fstream>
 #include "Tools/Input.h"
@@ -161,7 +162,23 @@ private:
                 data=std::move(next);
             }
             lua_pop(L,1);
-
+            lua_getfield(L,table,"texture");
+            if(!lua_isnil(L,-1)) {
+                if(lua_type(L,-1)!=LUA_TSTRING||managed)throw std::invalid_argument("Texture ID requires a single terrain, not a streamed world.");
+                const std::string texture=lua_tostring(L,-1);
+                auto& library=TerrainSurfaceLibrary::instance();const auto* bindings=static_cast<SceneBindings*>(lua_touserdata(L,lua_upvalueindex(1)));
+                library.initialize(bindings->assets_);if(!library.error.empty())throw std::runtime_error(library.error);
+                const auto found=std::find_if(library.surfaces.begin(),library.surfaces.end(),[&](const auto& surface){return surface.id==texture;});
+                if(found==library.surfaces.end())throw std::invalid_argument("Unknown terrain texture ID.");
+                const int layer=int(found-library.surfaces.begin());
+                const auto tile=numberField(L,"tile_meters",found->tileMeters,.1f,1000.f,table),height=numberField(L,"height_meters",found->heightMeters,0.f,2.f,table);
+                const auto roughnessScale=numberField(L,"roughness_scale",found->roughnessScale,0.f,2.f,table),roughnessOffset=numberField(L,"roughness_offset",found->roughnessOffset,-1.f,1.f,table),normalStrength=numberField(L,"normal_strength",found->normalStrength,0.f,4.f,table);
+                bool pom=found->pom;lua_getfield(L,table,"pom");if(!lua_isnil(L,-1)){if(!lua_isboolean(L,-1))throw std::invalid_argument("pom must be boolean.");pom=lua_toboolean(L,-1)!=0;}lua_pop(L,1);
+                auto next=std::make_shared<TerrainData>(*data);TerrainData::SurfaceWeights weights{};weights[layer]=1;
+                std::fill(next->surfaces.begin(),next->surfaces.end(),weights);next->surfaceMask=std::uint16_t(1u<<layer);data=std::move(next);samples=true;
+                found->tileMeters=tile;found->heightMeters=height;found->pom=pom;found->roughnessScale=roughnessScale;found->roughnessOffset=roughnessOffset;found->normalStrength=normalStrength;library.request(layer);
+            }
+            lua_pop(L,1);
         }
 
         if(managed&&!samples&&!setHeight)scene(L).configureTerrain(item,mesh.terrain,enabled);

@@ -34,9 +34,9 @@ class LiveTests(unittest.TestCase):
                 with self.assertRaises(ValueError):live.validate_profile(bad)
 
     def test_terrain_brush_validation(self):
-        edit={'name':'Ground','terrain':{'layer':13,'position':[0,0,0],'radius':12,'pom':True,'height_meters':.12}}
+        edit={'name':'Ground','terrain':{'layer':13,'position':[0,0,0],'radius':12,'pom':True,'height_meters':.12,'tile_meters':4,'roughness_scale':.2,'roughness_offset':-.1,'normal_strength':2}}
         live.validate_objects([edit])
-        for key,value in [('layer',16),('layer',True),('radius',1000),('pom','yes'),('position',[0,0]),('displacement',True),('height_meters',-1),('height_meters',3),('height_meters','bad')]:
+        for key,value in [('layer',16),('layer',True),('radius',1000),('pom','yes'),('position',[0,0]),('displacement',True),('height_meters',-1),('height_meters',3),('height_meters','bad'),('tile_meters',0),('roughness_scale',3),('roughness_offset',-2),('normal_strength',5),('normal_strength',True),('normal_follow_height','yes'),('normal_follow_height',True)]:
             with self.subTest(key=key,value=value):
                 invalid=json.loads(json.dumps(edit));invalid['terrain'][key]=value
                 with self.assertRaises((ValueError,TypeError)):live.validate_objects([invalid])
