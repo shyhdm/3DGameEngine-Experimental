@@ -63,6 +63,7 @@
     "AI Builder/Tests/TestShadowHistory.py",
     "AI Builder/Tests/TestStbnSampling.py",
     "AI Builder/Tests/TestTerrainBoundsCache.py",
+    "AI Builder/Tests/TestTerrainCurvedPom.py",
     "AI Builder/Tests/TestTerrainPattern.py",
     "AI Builder/Tests/TestTerrainPixelDepth.py",
     "AI Builder/Tests/TestTerrainPomBounds.py",

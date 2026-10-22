@@ -1,0 +1,126 @@
+{
+  "scene": "@current",
+  "settings_base": "current",
+  "settings": {},
+  "warmup_frames": 24,
+  "warmup_seconds": 1,
+  "sample_frames": 32,
+  "timeout_seconds": 180,
+  "fixed_time": 0,
+  "pause_simulation": true,
+  "require_stable_image": true,
+  "variants": [
+    {
+      "name": "overview",
+      "settings": {},
+      "camera": {
+        "position": [
+          7,
+          9,
+          7
+        ],
+        "yaw": -135.0,
+        "pitch": -39.63580507205632,
+        "fov": 55
+      }
+    },
+    {
+      "name": "east",
+      "settings": {},
+      "camera": {
+        "position": [
+          7,
+          2.2,
+          0
+        ],
+        "yaw": 180.0,
+        "pitch": -11.309932474020215,
+        "fov": 55
+      }
+    },
+    {
+      "name": "west",
+      "settings": {},
+      "camera": {
+        "position": [
+          -7,
+          2.2,
+          0
+        ],
+        "yaw": 0.0,
+        "pitch": -11.309932474020215,
+        "fov": 55
+      }
+    },
+    {
+      "name": "north",
+      "settings": {},
+      "camera": {
+        "position": [
+          0,
+          2.2,
+          7
+        ],
+        "yaw": -90.0,
+        "pitch": -11.309932474020215,
+        "fov": 55
+      }
+    },
+    {
+      "name": "south",
+      "settings": {},
+      "camera": {
+        "position": [
+          0,
+          2.2,
+          -7
+        ],
+        "yaw": 90.0,
+        "pitch": -11.309932474020215,
+        "fov": 55
+      }
+    },
+    {
+      "name": "diagonal",
+      "settings": {},
+      "camera": {
+        "position": [
+          5,
+          3,
+          -5
+        ],
+        "yaw": 135.0,
+        "pitch": -17.282327545515724,
+        "fov": 55
+      }
+    },
+    {
+      "name": "grazing",
+      "settings": {},
+      "camera": {
+        "position": [
+          -5,
+          1,
+          5
+        ],
+        "yaw": -45.0,
+        "pitch": -1.620137424565455,
+        "fov": 55
+      }
+    },
+    {
+      "name": "overview_repeat",
+      "settings": {},
+      "camera": {
+        "position": [
+          7,
+          9,
+          7
+        ],
+        "yaw": -135.0,
+        "pitch": -39.63580507205632,
+        "fov": 55
+      }
+    }
+  ]
+}

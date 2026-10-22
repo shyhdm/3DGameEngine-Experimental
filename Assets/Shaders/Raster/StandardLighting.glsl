@@ -75,6 +75,20 @@ void main(){
 #define PASS_LIT
 #define BASIC_PBR
 #endif
+// Geometry remains shared by the camera and light height-field traces.
+#if defined(VERTEX_SHADER)
+out TERRAIN_GEOMETRY {
+    flat mat4 localFromWorld;
+    flat vec4 textureU,textureV;
+    flat vec4 info;
+} terrainGeometry;
+#else
+in TERRAIN_GEOMETRY {
+    flat mat4 localFromWorld;
+    flat vec4 textureU,textureV;
+    flat vec4 info;
+} terrainGeometry;
+#endif
 // =================== Vertex ===================
 #if defined(VERTEX_SHADER)
 layout(location = 0) in vec3 position;
@@ -136,6 +150,15 @@ vec3 TerrainNormal() {
     vec2 l=max(terrainCoordinate-vec2(1,0),vec2(0)),r=min(terrainCoordinate+vec2(1,0),vec2(patchRect.w));
     vec2 b=max(terrainCoordinate-vec2(0,1),vec2(0)),t=min(terrainCoordinate+vec2(0,1),vec2(patchRect.w));
     return normalize(cross(vec3(0,TerrainHeight(t)-TerrainHeight(b),(t.y-b.y)/patchRect.w),vec3((r.x-l.x)/patchRect.w,TerrainHeight(r)-TerrainHeight(l),0)));
+}
+void TerrainGeometrySetup(mat4 model){
+    terrainGeometry.localFromWorld=mat4(1);terrainGeometry.textureU=vec4(0);terrainGeometry.textureV=vec4(0);
+    terrainGeometry.info=vec4(0);
+    if(!terrainGpu)return;
+    terrainGeometry.localFromWorld=inverse(model);
+    terrainGeometry.textureU=vec4(patchTexture[0].x,patchTexture[1].x,patchTexture[2].x,patchTexture[3].x);
+    terrainGeometry.textureV=-vec4(patchTexture[0].z,patchTexture[1].z,patchTexture[2].z,patchTexture[3].z);
+    terrainGeometry.info=vec4(patchRect.w,float(patchLayer),length(model[1].xyz),1);
 }
 vec4 TerrainColor() {
     ivec2 p=min(ivec2(terrainCoordinate),ivec2(patchRect.w)-1);vec2 f=terrainCoordinate-vec2(p);
@@ -201,7 +224,7 @@ void main() {vec3 local=GetPosition();gl_Position=terrainBatch?TerrainMatrix(14)
 #elif defined(PASS_SHADOW)
 out vec2 shadowUV0,shadowUV1,shadowUV2;out float shadowAlpha;out vec3 shadowWorldPosition;
 layout(location=1) in vec3 normal;out vec3 shadowWorldNormal,shadowSurfaceUV;
-void main() {vec3 local=GetPosition();vec4 world=GetObjectModel()*SkinMatrix()*vec4(local,1.0);shadowUV0=terrainGpu?TerrainUV(local):pbrUV0;shadowUV1=terrainGpu?shadowUV0:pbrUV1;shadowUV2=terrainGpu?shadowUV0:pbrUV2;shadowAlpha=pbrColor.a;shadowWorldPosition=world.xyz;shadowWorldNormal=transpose(inverse(mat3(GetObjectModel())))*(terrainGpu?TerrainNormal():normal);shadowSurfaceUV=terrainGpu?vec3((terrainCoordinate+.5)/(patchRect.w+1.0),float(patchLayer*4)):vec3(0);gl_Position=lightSpaceMatrix*world; }
+void main() {vec3 local=GetPosition();vec4 world=GetObjectModel()*SkinMatrix()*vec4(local,1.0);TerrainGeometrySetup(GetObjectModel());shadowUV0=terrainGpu?TerrainUV(local):pbrUV0;shadowUV1=terrainGpu?shadowUV0:pbrUV1;shadowUV2=terrainGpu?shadowUV0:pbrUV2;shadowAlpha=pbrColor.a;shadowWorldPosition=world.xyz;shadowWorldNormal=transpose(inverse(mat3(GetObjectModel())))*(terrainGpu?TerrainNormal():normal);shadowSurfaceUV=terrainGpu?vec3((terrainCoordinate+.5)/(patchRect.w+1.0),float(patchLayer*4)):vec3(0);gl_Position=lightSpaceMatrix*world; }
 #else
 layout(location = 1) in vec3 normal;
 uniform bool softGpu;
@@ -252,6 +275,7 @@ void main()
     mat4 skin=SkinMatrix();vec3 posedPosition=vec3(skin*vec4(GetPosition(),1));
     vec3 posedNormal=GetNormal();if(skinned)posedNormal=transpose(inverse(mat3(skin)))*posedNormal;
     vec4 worldPosition = objectModel * vec4(posedPosition,1.0);
+    TerrainGeometrySetup(objectModel);
 #if defined(PASS_RAYINPUTS)
     int record=int(raySurfaceToken+.5)*5;vec4 previousInfo=texelFetch(rayMotionLookup,record+4);
     vec4 previousPosition=worldPosition;
@@ -284,6 +308,27 @@ uniform vec2 terrainPomFadeRange=vec2(30,80);
 uniform bool terrainSurfaceEnabled;
 uniform sampler2DArray terrainSurfaceColor,terrainSurfaceNormalRoughness,terrainSurfaceAoHeight,terrainSurfaceWeights,terrainHeightBounds;
 uniform vec4 terrainSurfaceInfo[16],terrainSurfaceMaterial[16];
+uniform bool terrainBatch;
+uniform sampler2D terrainHeights;
+uniform sampler2DArray terrainBatchHeights;
+float TerrainBaseHeight(vec2 local){
+    float resolution=terrainGeometry.info.x;
+    vec2 c=clamp((local+.5)*resolution,vec2(0),vec2(resolution));
+    ivec2 p=min(ivec2(c),ivec2(resolution)-1);vec2 f=c-vec2(p);int layer=int(terrainGeometry.info.y);
+    float a,b,d,e;
+    if(terrainBatch){
+        a=texelFetch(terrainBatchHeights,ivec3(p,layer),0).r;b=texelFetch(terrainBatchHeights,ivec3(p+ivec2(1,0),layer),0).r;
+        d=texelFetch(terrainBatchHeights,ivec3(p+ivec2(1,1),layer),0).r;e=texelFetch(terrainBatchHeights,ivec3(p+ivec2(0,1),layer),0).r;
+    }else{
+        a=texelFetch(terrainHeights,p,0).r;b=texelFetch(terrainHeights,p+ivec2(1,0),0).r;
+        d=texelFetch(terrainHeights,p+ivec2(1,1),0).r;e=texelFetch(terrainHeights,p+ivec2(0,1),0).r;
+    }
+    return f.x+f.y<=1.0?a+(b-a)*f.x+(e-a)*f.y:d+(e-d)*(1.0-f.x)+(b-d)*(1.0-f.y);
+}
+float TerrainTraceDepth(vec3 localOrigin,vec3 localRay,float distance,float amplitude){
+    vec3 p=localOrigin-localRay*distance;
+    return (TerrainBaseHeight(p.xz)-p.y+.5)*terrainGeometry.info.z/max(amplitude,1e-6);
+}
 struct TerrainSurfaceResult{vec3 color,normal;float roughness,ao,coverage,rayDepth;};
 uniform mat4 terrainViewProjection;
 vec3 SrgbToLinear(vec3 c)
@@ -372,18 +417,40 @@ vec2 TerrainPomGradient(vec2 base,vec2 ray,vec2 rayDerivative,float depth,vec2 h
     vec2 filtered=mix(base,corrected,smoothstep(.05,.2,denominator));
     return length(filtered)<originalLength*.25?base:filtered;
 }
+mat3 TerrainUvDualFrame(vec3 Pu,vec3 Pv,vec3 geometric){
+    float volume=dot(Pu,cross(Pv,geometric));
+    vec3 dualU=vec3(1,0,0),dualV=vec3(0,0,-1),dualN=geometric;
+    if(abs(volume)>1e-8){dualU=cross(Pv,geometric)/volume;dualV=cross(geometric,Pu)/volume;dualN=cross(Pu,Pv)/volume;}
+    else {
+        vec3 T=Pu-geometric*dot(Pu,geometric);
+        if(dot(T,T)<1e-12)T=abs(geometric.x)<.95?vec3(1,0,0)-geometric*geometric.x:vec3(0,0,-1)+geometric*geometric.z;
+        dualU=normalize(T);dualV=normalize(cross(geometric,dualU));dualN=geometric;
+    }
+    return mat3(dualU,dualV,dualN);
+}
 TerrainSurfaceResult EvaluateTerrainSurface(vec3 geometric,vec2 terrainMeters,vec3 surfaceWorld,vec3 surfaceUV,vec3 V,bool castingShadow){
     TerrainSurfaceResult result;result.color=vec3(0);result.normal=vec3(0);result.roughness=0.0;result.ao=0.0;result.coverage=0.0;result.rayDepth=0.0;
     if(!terrainSurfaceEnabled)return result;
     vec2 worldDx=dFdx(terrainMeters),worldDy=dFdy(terrainMeters);
     vec3 positionDx=dFdx(surfaceWorld),positionDy=dFdy(surfaceWorld);
     float determinant=worldDx.x*worldDy.y-worldDy.x*worldDx.y;
-    vec3 T=abs(determinant)>1e-12?(positionDx*worldDy.y-positionDy*worldDx.y)/determinant:vec3(1,0,0);
-    T-=geometric*dot(T,geometric);
-    if(dot(T,T)<1e-12)T=abs(geometric.x)<.95?vec3(1,0,0)-geometric*geometric.x:vec3(0,0,-1)-geometric*(-geometric.z);
-    T=normalize(T);vec3 B=normalize(cross(geometric,T));
-    vec3 view=vec3(dot(V,T),dot(V,B),dot(V,geometric));
+    vec3 Pu=abs(determinant)>1e-12?(positionDx*worldDy.y-positionDy*worldDx.y)/determinant:vec3(1,0,0);
+    vec3 Pv=abs(determinant)>1e-12?(positionDy*worldDx.x-positionDx*worldDy.x)/determinant:vec3(0,0,-1);
+    // Invert the UV/world Jacobian, including scale and shear on a slope.
+    // An orthonormal TBN discards this metric and traces a different height field.
+    mat3 dualFrame=TerrainUvDualFrame(Pu,Pv,geometric);
+    vec3 dualU=dualFrame[0],dualV=dualFrame[1],dualN=dualFrame[2];
+    vec3 view=vec3(dot(V,dualU),dot(V,dualV),dot(V,dualN));
     vec2 raySlope=view.xy/max(view.z,.01),raySlopeDx=dFdx(raySlope),raySlopeDy=dFdy(raySlope);
+    bool curvedTerrain=terrainGeometry.info.w>.5;
+    vec3 localOrigin=(terrainGeometry.localFromWorld*vec4(surfaceWorld,1)).xyz;
+    vec3 localRay=mat3(terrainGeometry.localFromWorld)*V;
+    vec2 textureVelocity=vec2(dot(terrainGeometry.textureU.xyz,localRay),dot(terrainGeometry.textureV.xyz,localRay));
+    // Vertical depth is measured in physical metres, not in normalized UV units.
+    vec3 vertical=normalize(inverse(mat3(terrainGeometry.localFromWorld))*vec3(0,1,0));
+    float depthRate=curvedTerrain?dot(V,geometric)/max(dot(vertical,geometric),.05):view.z;
+    if(curvedTerrain)raySlope=textureVelocity/max(depthRate,.01);
+    raySlopeDx=dFdx(raySlope);raySlopeDy=dFdy(raySlope);
     float distanceFade=1.0-smoothstep(terrainPomFadeRange.x,terrainPomFadeRange.y,length(terrainPomFadeOrigin-surfaceWorld));
     vec2 fadeDerivative=vec2(dFdx(distanceFade),dFdy(distanceFade));
     vec4 colorsHeight[16],normalsRoughness[16];vec2 weightsAo[16];float rayDepths[16];int count=0;float coverage=0.0,maxScore=-1.0;
@@ -392,35 +459,31 @@ TerrainSurfaceResult EvaluateTerrainSurface(vec3 geometric,vec2 terrainMeters,ve
             vec2 uv=terrainMeters/meta.y;vec2 dx=worldDx/meta.y,dy=worldDy/meta.y;TerrainPatternData pattern=TerrainPattern(uv);
             float rayDepth=0.0,hitDepth=0.0;float fade=distanceFade;
             if(meta.w>.5&&meta.z>0.0&&fade>0.0&&view.z>0.0){
-                float rayCosine=max(view.z,.01);
-                int steps=int(mix(24.0,8.0,clamp(view.z,0.0,1.0))+40.0*(1.0-smoothstep(0.0,.15,view.z)));
-                if(castingShadow)steps=min(steps,24);
-                else{
-                    float footprint=max(max(length(dx),length(dy)),1.0/float(textureSize(terrainSurfaceAoHeight,0).x));
-                    float requested=length(raySlope)*(meta.z/meta.y)*fade/(2.0*footprint);
-                    float budget=min(view.z<.15?96.0:32.0,ceil(float(steps)*1.5));
-                    steps=max(steps,int(clamp(ceil(requested),8.0,budget)));
-                }
-                vec2 startUv=uv,ray=view.xy/rayCosine*(meta.z/meta.y)*fade;
-                float stepDepth=1.0/float(steps);vec2 delta=ray*stepDepth;
-                float depth=0.0;vec2 previous=uv;float before=0.0;float sampled=1.0-TerrainSample(terrainSurfaceAoHeight,uv,meta.x,dx,dy,TerrainPattern(uv),0).g;
+                float rayCosine=max(depthRate,.01);
+                vec2 startUv=uv,ray=raySlope*(meta.z/meta.y)*fade;
+                float footprint=max(max(length(dx),length(dy)),1.0/float(textureSize(terrainSurfaceAoHeight,0).x));
+                int steps=int(mix(40.0,16.0,clamp(view.z,0.0,1.0))+56.0*(1.0-smoothstep(0.0,.3,view.z)));
+                // Both light and camera need enough samples across long UV spans.
+                steps=max(steps,int(clamp(ceil(length(ray)/max(footprint,1e-6)),16.0,128.0)));
+                float stepDepth=1.0/float(steps);
+                float depth=0.0;vec2 previous=uv;float before=0.0;float sampled=1.0-TerrainSample(terrainSurfaceAoHeight,uv,meta.x,dx,dy,TerrainPattern(uv),0).g-(curvedTerrain?TerrainTraceDepth(localOrigin,localRay,depth*(meta.z*fade)/rayCosine,meta.z*fade)-depth:0.0);
                 // Search only the initial empty interval: a bounded acceleration, never an unproved jump.
-                if(fade>.9)for(int advance=0;advance<3;++advance){
+                if(!curvedTerrain&&fade>.9)for(int advance=0;advance<3;++advance){
                     float end=min(depth+.125,1.0);
                     float upper=TerrainIntervalMaximum(startUv-ray*depth,startUv-ray*end,meta.x,dx,dy);
                     if(end>=1.0-upper)break;
                     depth=end;
                 }
-                stepDepth=(1.0-depth)/float(steps);delta=ray*stepDepth;
-                uv=startUv-ray*depth;sampled=1.0-TerrainSample(terrainSurfaceAoHeight,uv,meta.x,dx,dy,TerrainPattern(uv),0).g;
-                for(int step=0;step<96;++step){if(step>=steps||depth>=sampled||depth>=1.0)break;previous=uv;before=sampled-depth;float next=min(depth+stepDepth,1.0);uv=startUv-ray*next;depth=next;sampled=1.0-TerrainSample(terrainSurfaceAoHeight,uv,meta.x,dx,dy,TerrainPattern(uv),0).g;}
+                stepDepth=(1.0-depth)/float(steps);
+                uv=startUv-ray*depth;sampled=1.0-TerrainSample(terrainSurfaceAoHeight,uv,meta.x,dx,dy,TerrainPattern(uv),0).g-(curvedTerrain?TerrainTraceDepth(localOrigin,localRay,depth*(meta.z*fade)/rayCosine,meta.z*fade)-depth:0.0);
+                for(int step=0;step<128;++step){if(step>=steps||depth>=sampled||depth>=1.0)break;previous=uv;before=sampled-depth;float next=min(depth+stepDepth,1.0);uv=startUv-ray*next;depth=next;sampled=1.0-TerrainSample(terrainSurfaceAoHeight,uv,meta.x,dx,dy,TerrainPattern(uv),0).g-(curvedTerrain?TerrainTraceDepth(localOrigin,localRay,depth*(meta.z*fade)/rayCosine,meta.z*fade)-depth:0.0);}
                 float previousDepth=max(depth-stepDepth,0.0);
-                if(view.z<.15&&depth>0.0){
+                if(depth>0.0){
                     for(int refine=0;refine<8;++refine){
-                        if(refine>=(fade>.9?8:4))break;
+                        if(refine>=(view.z<.3?8:4))break;
                         float fraction=(refine%2==0)?.5:clamp(before/max(before-(sampled-depth),1e-6),.1,.9);
                         vec2 midpoint=mix(previous,uv,fraction);float middleDepth=mix(previousDepth,depth,fraction);
-                        float middleSample=1.0-TerrainSample(terrainSurfaceAoHeight,midpoint,meta.x,dx,dy,TerrainPattern(midpoint),0).g;
+                        float middleSample=1.0-TerrainSample(terrainSurfaceAoHeight,midpoint,meta.x,dx,dy,TerrainPattern(midpoint),0).g-(curvedTerrain?TerrainTraceDepth(localOrigin,localRay,middleDepth*(meta.z*fade)/rayCosine,meta.z*fade)-middleDepth:0.0);
                         if(middleSample>middleDepth){previous=midpoint;previousDepth=middleDepth;before=middleSample-middleDepth;}
                         else{uv=midpoint;depth=middleDepth;sampled=middleSample;}
                     }
@@ -431,7 +494,7 @@ TerrainSurfaceResult EvaluateTerrainSurface(vec3 geometric,vec2 terrainMeters,ve
             pattern=TerrainPattern(uv);
             vec2 ah=TerrainSample(terrainSurfaceAoHeight,uv,meta.x,dx,dy,pattern,0).rg;
             vec2 sampleDx=dx,sampleDy=dy;
-            if(!castingShadow&&hitDepth>0.0){
+            if(!castingShadow&&!curvedTerrain&&hitDepth>0.0){
                 vec2 texel=1.0/vec2(textureSize(terrainSurfaceAoHeight,0).xy);
                 vec2 epsilon=max(texel,(abs(dx)+abs(dy))*.5);
                 vec2 uvX=uv+vec2(epsilon.x,0),uvY=uv+vec2(0,epsilon.y);
@@ -444,7 +507,13 @@ TerrainSurfaceResult EvaluateTerrainSurface(vec3 geometric,vec2 terrainMeters,ve
             vec3 c=castingShadow?vec3(0):TerrainSample(terrainSurfaceColor,uv,meta.x,sampleDx,sampleDy,pattern,2).rgb;
             vec4 nr=castingShadow?vec4(.5,.5,1,1):TerrainSample(terrainSurfaceNormalRoughness,uv,meta.x,sampleDx,sampleDy,pattern,1);vec3 n=nr.xyz*2.0-1.0;
             if(!castingShadow){vec4 parameters=terrainSurfaceMaterial[id];n=normalize(vec3(n.xy*parameters.z,max(n.z,1e-4)));nr.w=clamp(nr.w*parameters.x+parameters.y,.04,1.0);}
-            colorsHeight[count]=vec4(c,ah.g);normalsRoughness[count]=vec4(T*n.x+B*n.y+geometric*n.z,nr.w);weightsAo[count]=vec2(weight,ah.r);rayDepths[count]=rayDepth;++count;
+            vec3 mappedNormal=dualU*n.x+dualV*n.y+geometric*n.z;
+            if(curvedTerrain){
+                vec3 textureGradientU=transpose(mat3(terrainGeometry.localFromWorld))*terrainGeometry.textureU.xyz;
+                vec3 textureGradientV=transpose(mat3(terrainGeometry.localFromWorld))*terrainGeometry.textureV.xyz;
+                mappedNormal=geometric*n.z+max(dot(vertical,geometric),.05)*(textureGradientU*n.x+textureGradientV*n.y);
+            }
+            colorsHeight[count]=vec4(c,ah.g);normalsRoughness[count]=vec4(mappedNormal,nr.w);weightsAo[count]=vec2(weight,ah.r);rayDepths[count]=rayDepth;++count;
             coverage+=weight;maxScore=max(maxScore,weight+ah.g*.35);
         }
     }

@@ -7,17 +7,18 @@ function on_start()
     }))
     assert(scene.set_terrain(ground, {
         enabled = true, resolution = 129, height = 0, lod = false,
-        texture = "rocky_sand", tile_meters = 4, height_meters = 0.154, pom = true,
+        texture = "rocky_sand", tile_meters = 9.80, height_meters = 0.586, pom = true,
+        roughness_scale = 1.31, roughness_offset = -0.39, normal_strength = 1.13,
     }))
 
-    local sphere = assert(scene.spawn("Sphere", 0, 0.25, 0, 1, true))
+    local sphere = assert(scene.spawn("Sphere", 0.017, 0.008, -0.654, 1, true))
     assert(scene.set_name(sphere, "POM Sphere"))
     assert(scene.set_static(sphere, true))
     assert(scene.set_material(sphere, "material.standard", {
         color = {0.92, 0.92, 0.92}, metallic = 0, roughness = 0.95, specular = 0.04, ambient = 1,
     }))
     assert(scene.set_camera(scene.camera(), {
-        position = {1.1, 1.05, 1.4}, target = {0, 0.15, 0},
+        position = {5.652, 2.720, 0.571}, yaw = -161.757, pitch = -23.216,
         fov = 55, near = 0.02, far = 100, move_speed = 2,
     }))
     assert(scene.set_light(scene.light(), {

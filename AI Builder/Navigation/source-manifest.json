@@ -18,6 +18,7 @@
     "AI Builder/Profiles/ssr-room.json": "f8895642ed85e6477ca4654443d8e209ae07263b7d1533ec2d3cc689b69eba3d",
     "AI Builder/Profiles/terrain-materials.json": "4a1afea266af55dd06f0c38398827ea80605ad862293224eea255fcb55450c6c",
     "AI Builder/Profiles/terrain-pom-amplitude.json": "d5e9874840e704ca7373ab6ff8faae2628b63d37a0459a7b328ad67014380d16",
+    "AI Builder/Profiles/terrain-pom-curved.json": "d7eb00013cbd7f9af33bf7ef81b334d39b238e90a8e41ce52ce9220a9a375ec1",
     "AI Builder/Profiles/terrain-pom-filtering.json": "027bbce16716560b5c7d904e70e89fabcfee3716ff5adf02f99ba8d47bd3bb27",
     "AI Builder/Profiles/terrain-randomization.json": "16648cc4d5d449babb7bbd006c95b80d5eab2ab28bf3aa0e9ce8d523ddd5541f",
     "AI Builder/Profiles/terrain-sampling.json": "13f09987f8193a5c23c43afd81c0ef34f7dbee6486d2f899a988a3db4d226344",
@@ -84,6 +85,7 @@
     "AI Builder/Tests/TestShadowHistory.py": "b98b60b2c8b387cb6bb58fe495ddf400ce644d3de74f7e86ae882e2220062b86",
     "AI Builder/Tests/TestStbnSampling.py": "1cc79a6e21578c82359a9dc51b19c688aebeba4b72a10ba7eabc8afda030e971",
     "AI Builder/Tests/TestTerrainBoundsCache.py": "d39aabe642b0eee4e1d6e24606f1c00b39ca0c4c811b75771ae04bf03429f957",
+    "AI Builder/Tests/TestTerrainCurvedPom.py": "c8ad0e3f2895a7d79cad2a6921521eb6f6f0e9aa5a956e80935075fd29ee2b75",
     "AI Builder/Tests/TestTerrainPattern.py": "46c411b24b2242df962b97267173a82dd89eda23a911ef496f7be1410f2ca892",
     "AI Builder/Tests/TestTerrainPixelDepth.py": "7c9c2ebdcef48536c007396b5dd63297c24d123bf06d8da018b56ea812fd8f1b",
     "AI Builder/Tests/TestTerrainPomBounds.py": "3ad3c5be0fcd6f010771e0febd56e59de395195246e8ebce9616c0b85f2ef741",
@@ -103,7 +105,7 @@
     "Assets/Scripts/Scene/GIWallRoom.lua": "8d98594162eb7959e078b2680324a84226c4c0806e3415acfb2bc531dabda2d6",
     "Assets/Scripts/Scene/GlassTest.lua": "8452bd0c04139bce8045b6d0376a1ef42c740bc72665748f9762aad5e7368f8a",
     "Assets/Scripts/Scene/GlobalIllumination.lua": "13292fd012146e185420da377a7909ab766e739b20d5713166abb0938c37acd6",
-    "Assets/Scripts/Scene/POMTest.lua": "c3e6e6bedb5eeecbe58c7645ed61c79c29cd5bf5b962b9935d20ee0fe01dc757",
+    "Assets/Scripts/Scene/POMTest.lua": "c0670ae6038bfae5db63f35aefc340cfd4052b6755752cb18377cc0f84d62b18",
     "Assets/Scripts/Scene/RayTracing.lua": "cc09f9dc186ec292a5eccd9fe7fb3eae3042b63d7a43f9542263c54823454413",
     "Assets/Scripts/Scene/SoftPenetrationTest.lua": "a0fd759fa34c7ce3aa4db3098341b949415e3d444f58af3404c292b940e2b7da",
     "Assets/Scripts/Scene/TerrainDemo.lua": "87435eb8e027b98b39a7ef3b2d9470cbd024c5c02bd26e305aa02023d19c0bc4",
@@ -118,7 +120,7 @@
     "Assets/Shaders/PostProcess/ScreenSpaceReflections.glsl": "d8c24d202886800a6db00cbfc1298b3d180dd98171a48e22de0b04e7b4916b5c",
     "Assets/Shaders/PostProcess/SMAA.glsl": "998ec75c25d5bb4cacda17537554cc75259029f9ab2b2f70d75d060f2bb5e37f",
     "Assets/Shaders/PostProcess/Subsurface.glsl": "d4ebe9a62de3652168efb2e4b967615d609e3e91d7bb3a2c09a0636b23e2e2ce",
-    "Assets/Shaders/Raster/StandardLighting.glsl": "99256d519e857d6991d5a7a36a80211794107c9b78d9511374d5fdbb3fa23c24",
+    "Assets/Shaders/Raster/StandardLighting.glsl": "a17ae24e5273caa17b804f2a35672f500c19808034fdc599fc4f307511ae96ad",
     "Assets/Shaders/RayTracing/Caustics/PhotonSplat.glsl": "5e538347fcc514b0132fe3a6dcc2130e0cfa57056e49509925a8d6afcbeedaa1",
     "Assets/Shaders/RayTracing/Caustics/PhotonTrace.glsl": "09c932b3d2fa793245b2e2276d1eb40c8de2df7cbc795ff7d060876b004e798d",
     "Assets/Shaders/RayTracing/Denoise/RayDenoise.glsl": "c81710691a43ebd2d238828953d3a70994111ec2b067d85fd932ad9df1a95c4f",
@@ -359,7 +361,7 @@
     "vcpkg.json": "f2ea76fc9ffd973f58f7a73cdfc377602ff3e379bdc7db16b443c1f90d84ba7e"
   },
   "documents": {
-    "AI Builder/Navigation/project-index.json": "bbc72e90c90195435e38b77d9220a77b9037191415a9c7bca856a5bfe4b6e6cd",
+    "AI Builder/Navigation/project-index.json": "7fb484c22b1c4eec3402a3d45f38d97ec1b50c3f7939ab73349a78bf3b2c77c8",
     "AI Builder/README.md": "774720b5de992d6a95e0ca6b30f5bd444fade4afef86b538e92c8c74c8670fe6",
     "AI Builder/Workflows/Build-and-Reload.md": "febef8f2b8cdc684124b4054096459b6e168e0bc61b16cc4b3fb3512242bb83c"
   },
