@@ -184,9 +184,9 @@ static void localHeightfieldTests() {
     ground->setTerrain(flat,true);ground->body->GetActor()->getShapes(&shape,1);field=static_cast<const PxHeightFieldGeometry&>(shape->getGeometry()).heightField;
     auto clipped=std::make_shared<TerrainData>(*flat);clipped->visibleBounds={-.4f,-.5f,.37f,.5f};ground->setTerrain(clipped,true);
     PxShape* resized=nullptr;ground->body->GetActor()->getShapes(&resized,1);
-    check(resized==shape&&static_cast<const PxHeightFieldGeometry&>(resized->getGeometry()).heightField==field,"Fractional bounds changes reuse native heightfield and shape");
+    check(resized->getGeometry().getType()==PxGeometryType::eTRIANGLEMESH,"Fractional boundaries retain the original render grid using triangle collision");
     auto smaller=std::make_shared<TerrainData>(*clipped);smaller->visibleBounds.z=.31f;ground->setTerrain(smaller,true);ground->body->GetActor()->getShapes(&resized,1);
-    check(resized==shape,"Repeated boundary dragging preserves collision resources");
+    check(resized->getGeometry().getType()==PxGeometryType::eTRIANGLEMESH,"Committed boundary edits use the cropped base mesh");
     PxRaycastBuffer edge;check(scene.physics.GetScene().raycast({6.19f,10,0},{0,-1,0},20,edge)&&edge.hasBlock,"Reused heightfield reaches precise boundary");
     edge=PxRaycastBuffer{};check(!scene.physics.GetScene().raycast({6.21f,10,0},{0,-1,0},20,edge),"Reused heightfield removes collision outside boundary");
     auto relief=std::make_shared<TerrainData>(65);
@@ -204,14 +204,16 @@ static void localHeightfieldTests() {
             check(sample.height==PxI16(std::round((next->sample(p.x,p.y)-offset)/step))&&sample.materialIndex0==0&&sample.materialIndex1==0,"Prepared boundary samples match reference interpolation and signed rounding");
         }
         ground->setTerrain(next,true,prepared);PxShape* current=nullptr;ground->body->GetActor()->getShapes(&current,1);
-        check(current==shape&&static_cast<const PxHeightFieldGeometry&>(current->getGeometry()).heightField==field,"Prepared updates retain native heightfield resources");
-        for(int x=0;x<65;++x)for(int z=0;z<65;++z)check(field->getSample(x,z).height==prepared[std::size_t(x)*65+z].height,"Prepared collision samples are committed in the same frame");
+        check(current->getGeometry().getType()==PxGeometryType::eTRIANGLEMESH,"Clipped terrain ignores obsolete stretched heightfield samples");
+        const auto* triangles=static_cast<const PxTriangleMeshGeometry&>(current->getGeometry()).triangleMesh;
+        check(triangles->getNbTriangles()==next->baseGrid().indices.size()/3,"Committed boundary collision uses the rendered grid triangle count");
     }
     const auto cropped=ground->meshRenderer->terrain;auto sculpted=std::make_shared<TerrainData>(*cropped);sculpted->heights[sculpted->index(32,32)]+=.02f;
     std::vector<PxHeightFieldSample> reference;check(HeightFieldCollision::resample(*sculpted,step,offset,reference),"Clipped brush reference samples fit native quantization");
-    const auto oldTimestamp=field->getTimestamp();ground->setTerrain(sculpted,true);
-    check(field->getTimestamp()==oldTimestamp+1,"Clipped brush updates native collision immediately");
-    for(int x=0;x<65;++x)for(int z=0;z<65;++z)check(field->getSample(x,z).height==reference[std::size_t(x)*65+z].height,"Partial clipped collision update matches full reference resampling");
+    ground->setTerrain(sculpted,true);PxShape* sculptedShape=nullptr;ground->body->GetActor()->getShapes(&sculptedShape,1);
+    check(sculptedShape->getGeometry().getType()==PxGeometryType::eTRIANGLEMESH,"Clipped brush updates the base triangle collision immediately");
+    const auto point=glm::vec3(ground->terrainMatrix()*glm::vec4(0,.5f+sculpted->sample(0,0),0,1));
+    PxRaycastBuffer sculptHit;check(scene.physics.GetScene().raycast({point.x,point.y+10,point.z},{0,-1,0},20,sculptHit)&&approx(sculptHit.block.position.y,point.y,.001f),"Sculpted clipped collision matches the render sample height");
 }
 
 static void terrainDemoTests() {
@@ -1298,6 +1300,7 @@ int main(int argc,char** argv) {
     try{if(argc<2||argc>3)throw std::runtime_error("Expected test output directory and optional --gpu");terrainTestsGpu=argc==3&&std::string_view(argv[2])=="--gpu";const std::filesystem::path directory=argv[1];std::filesystem::create_directories(directory);
         if(argc==3&&std::string_view(argv[2])=="--progressive-lod"){terrainProgressiveLodTests();return 0;}
         if(argc==3&&std::string_view(argv[2])=="--prepared-collision"){terrainPreparedCollisionTests();return 0;}
+        if(argc==3&&std::string_view(argv[2])=="--local-heightfield"){heightfieldTests();localHeightfieldTests();return 0;}
         if(argc==3&&std::string_view(argv[2])=="--camera-history"){cameraHistoryTests();return 0;}
         if(argc==3&&std::string_view(argv[2])=="--imported-terrain"){importedTerrainTests(directory);return 0;}
         if(argc==3&&std::string_view(argv[2])=="--world-lod-preview"){worldLodPreview(directory);return 0;}

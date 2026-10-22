@@ -9,6 +9,26 @@
 namespace engine {
 class TerrainPanel final {
 public:
+    static void resolutionControl(Scene& scene,Object& object) {
+        auto& mesh=*object.meshRenderer;
+        const bool managed=mesh.terrainOwner==object.id();
+        const int current=managed?scene.terrainWorldResolution(object.id()):mesh.terrain->resolution;
+        auto* storage=ImGui::GetStateStorage();
+        const auto pendingId=ImGui::GetID("ResolutionPending"),activeId=ImGui::GetID("ResolutionActive"),frameId=ImGui::GetID("ResolutionFrame"),ownerId=ImGui::GetID("ResolutionOwner");
+        const bool continuing=storage->GetBool(activeId)&&storage->GetInt(frameId,-2)==ImGui::GetFrameCount()-1&&storage->GetVoidPtr(ownerId)==&object;
+        int value=continuing?storage->GetInt(pendingId,current):current;
+        const bool changed=ImGui::SliderInt(EditorPresentation::label("presentation/TerrainPanel/text/分辨率","分辨率").c_str(),&value,EditorPresentation::number("presentation/TerrainPanel/SliderInt/分辨率/minimum/1",17),EditorPresentation::number("presentation/TerrainPanel/SliderInt/分辨率/maximum/1",1025),"%d",ImGuiSliderFlags_AlwaysClamp);
+        const bool active=ImGui::IsItemActive();
+        const bool commit=ImGui::IsItemDeactivatedAfterEdit()||(changed&&!active);
+        storage->SetInt(pendingId,value);storage->SetBool(activeId,active);storage->SetInt(frameId,ImGui::GetFrameCount());storage->SetVoidPtr(ownerId,&object);
+        // A drag only previews the number. Rebuild render data and collision once
+        // on release (or when a keyboard/text edit is committed).
+        if(commit&&value!=current)try {
+            if(managed)scene.setTerrainResolution(object.id(),value,[](Object& item){EditorHistory::touch(&item);});
+            else {EditorHistory::touch(&object);scene.configureTerrain(object,std::make_shared<TerrainData>(mesh.terrain->resampled(value)),true);}
+            scene.terrainEditor().status.clear();
+        }catch(const std::exception& e){scene.terrainEditor().status=e.what();}
+    }
     static void dimensions(Scene& scene,Object& object) {
         const auto worldSize=scene.terrainWorldSize(object.id());const bool world=worldSize.x>0;
         auto size=world?worldSize:object.terrainSize();auto& editor=scene.terrainEditor();
@@ -53,11 +73,7 @@ public:
             if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",EditorPresentation::text("presentation/TerrainPanel/text/Shift + 左键：反向抬高/降低，擦除颜色\\nCtrl + 左键：取样压平高度","Shift + 左键：反向抬高/降低，擦除颜色\nCtrl + 左键：取样压平高度").c_str());
             if(active)ImGui::PopStyleColor();
             const bool managed=mesh.terrainOwner==object.id();
-            int resolution=managed?scene.terrainWorldResolution(object.id()):mesh.terrain->resolution;
-            if(ImGui::SliderInt(EditorPresentation::label("presentation/TerrainPanel/text/分辨率","分辨率").c_str(),&resolution,EditorPresentation::number("presentation/TerrainPanel/SliderInt/分辨率/minimum/1",17),EditorPresentation::number("presentation/TerrainPanel/SliderInt/分辨率/maximum/1",1025),"%d",ImGuiSliderFlags_AlwaysClamp))try {
-                if(managed)scene.setTerrainResolution(object.id(),resolution,[](Object& item){EditorHistory::touch(&item);});
-                else {EditorHistory::touch(&object);scene.configureTerrain(object,std::make_shared<TerrainData>(mesh.terrain->resampled(resolution)),true);}editor.status.clear();
-            }catch(const std::exception& e){editor.status=e.what();}
+            resolutionControl(scene,object);
             int tool=static_cast<int>(editor.brush.tool);
             if(ImGui::Combo(EditorPresentation::label("presentation/TerrainPanel/text/笔刷工具","笔刷工具").c_str(),&tool,"抬高\0降低\0平滑\0压平\0绘制颜色\0绘制纹理\0"))editor.brush.tool=static_cast<TerrainTool>(tool);
             ImGui::DragFloat(EditorPresentation::label("presentation/TerrainPanel/text/笔刷半径（米）","笔刷半径（米）").c_str(),&editor.brush.radius,EditorPresentation::number<float>("presentation/TerrainPanel/DragFloat/笔刷半径（米）/speed/1",.05f),EditorPresentation::number<float>("presentation/TerrainPanel/DragFloat/笔刷半径（米）/minimum/1",.01f),EditorPresentation::number<float>("presentation/TerrainPanel/DragFloat/笔刷半径（米）/maximum/1",10000),"%.2f",ImGuiSliderFlags_AlwaysClamp);

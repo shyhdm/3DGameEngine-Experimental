@@ -238,6 +238,9 @@ public:
     void SetTerrainGeometry(std::shared_ptr<const TerrainData> terrain,glm::vec3 dimensions=glm::vec3(0),std::span<const physx::PxHeightFieldSample> prepared={},std::shared_ptr<const HeightFieldCollision::Prepared> cooked={}) {
         if(!GetProperties().isStatic)throw std::logic_error("Terrain requires a static body.");
         const bool resize=dimensions!=glm::vec3(0)&&dimensions!=size_;
+        if(terrain&&!resize&&sourceDesc_.terrain&&terrain->resolution==sourceDesc_.terrain->resolution&&terrain->visibleBounds==sourceDesc_.terrain->visibleBounds&&terrain->heights.sharesStorage(sourceDesc_.terrain->heights)) {
+            sourceDesc_.terrain=std::move(terrain);collisionError_.clear();return;
+        }
         if(terrain&&!resize&&sourceDesc_.terrain&&actor_->getNbShapes()>1&&HeightFieldCollision::updateTiled(*actor_,*terrain,*sourceDesc_.terrain,size_,sourceDesc_.collisionOffset)) {sourceDesc_.terrain=std::move(terrain);collisionError_.clear();++poseRevision_;return;}
         if(terrain&&!resize&&sourceDesc_.terrain&&actor_->getNbShapes()==1) {
             physx::PxShape* shape=nullptr;actor_->getShapes(&shape,1);

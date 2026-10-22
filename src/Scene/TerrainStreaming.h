@@ -61,7 +61,13 @@ public:
         if(value<17||value>1025)throw std::invalid_argument("Invalid terrain resolution.");if(value==resolution())return;
         auto definition=std::make_shared<TerrainDefinition>(*definition_);definition->resolution=value;
         std::vector<std::pair<Object*,std::shared_ptr<TerrainData>>> edits;
-        for(const auto& tile:tiles_)if(auto* object=scene_.findObject(tile.id)){const auto& before=object->meshRenderer->terrain;const bool generated=before->isGenerated()&&(definition->generator||definition->seed);edits.emplace_back(object,generated?definition->generate(tile.x,tile.z,std::min(value,before->resolution)):std::make_shared<TerrainData>(before->resampled(value)));}
+        for(const auto& tile:tiles_)if(auto* object=scene_.findObject(tile.id)){
+            const auto& before=object->meshRenderer->terrain;const bool generated=before->isGenerated()&&(definition->generator||definition->seed);
+            // Keep distant previews cheap, but apply the requested resolution to
+            // a small one-tile terrain and to every already detailed tile now.
+            const int samples=generated&&tiles_.size()>1&&before==tile.preview?std::min(value,before->resolution):value;
+            edits.emplace_back(object,generated?definition->generate(tile.x,tile.z,samples):std::make_shared<TerrainData>(before->resampled(value)));
+        }
         for(auto& [object,data]:edits){if(capture)capture(*object);data->visibleBounds=object->meshRenderer->terrain->visibleBounds;object->setTerrain(std::move(data),true);}
         auto* root=scene_.findObject(rootId_);if(capture)capture(*root);root->meshRenderer->terrainDefinition=definition;synchronize();
     }
@@ -235,7 +241,7 @@ public:
             }
             clipIndices.emplace(tile.id,clips.size());clips.push_back(std::move(update));
         }
-        const auto prepare=[](ClipUpdate& update){if(update.step>0&&!HeightFieldCollision::resample(*update.data,update.step,update.offset,update.samples))update.samples.clear();};
+        const auto prepare=[](ClipUpdate& update){if(update.data->visibleBounds==glm::vec4(-.5f,-.5f,.5f,.5f)&&update.step>0&&!HeightFieldCollision::resample(*update.data,update.step,update.offset,update.samples))update.samples.clear();};
         if(!resizeDeferred_){if(clips.size()>=8)std::for_each(std::execution::par,clips.begin(),clips.end(),prepare);else std::for_each(clips.begin(),clips.end(),prepare);}
         std::vector<TerrainWorldLod::Source> sources;bool compatible=true;
         region_={1025,1025,-1025,-1025};
@@ -339,7 +345,8 @@ public:
                 auto data=(definition->generator||definition->seed)?definition->generate(x,z,definition->resolution):read(path);
                 if(data->resolution!=definition->resolution)data=std::make_shared<TerrainData>(data->resampled(definition->resolution));
                 data->lodRangeScale=scale;data->visibleBounds=bounds;
-                auto collision=HeightFieldCollision::prepare(*data,verticalScale,tiled);
+                std::shared_ptr<const HeightFieldCollision::Prepared> collision;
+                if(data->visibleBounds==glm::vec4(-.5f,-.5f,.5f,.5f))collision=HeightFieldCollision::prepare(*data,verticalScale,tiled);
                 return PendingTerrain{std::move(data),std::move(collision)};
             });
         }

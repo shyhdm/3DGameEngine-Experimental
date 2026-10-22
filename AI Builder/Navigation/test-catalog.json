@@ -40,6 +40,7 @@
     "AI Builder/Tests/StaticImportedSoftImpactTest.cpp",
     "AI Builder/Tests/StbnGpuTest.cpp",
     "AI Builder/Tests/TerrainMaterialTest.cpp",
+    "AI Builder/Tests/TerrainResolutionTest.cpp",
     "AI Builder/Tests/TerrainTests.cpp",
     "AI Builder/Tests/TerrainTextureTests.cpp",
     "AI Builder/Tests/TestAIBuilder.py",
@@ -56,6 +57,7 @@
     "AI Builder/Tests/TestSceneSwitchPhysics.py",
     "AI Builder/Tests/TestShadowHistory.py",
     "AI Builder/Tests/TestStbnSampling.py",
+    "AI Builder/Tests/TestTerrainBoundsCache.py",
     "AI Builder/Tests/TestTerrainPattern.py",
     "AI Builder/Tests/TestTerrainPixelDepth.py",
     "AI Builder/Tests/TestTerrainPomBounds.py",
@@ -188,6 +190,10 @@
       "path": "AI Builder/Tests/TerrainMaterialTest.cpp"
     },
     {
+      "target": "3DGameEngineTerrainResolutionTests",
+      "path": "AI Builder/Tests/TerrainResolutionTest.cpp"
+    },
+    {
       "target": "3DGameEngineTerrainTests",
       "path": "AI Builder/Tests/TerrainTests.cpp"
     },
@@ -297,109 +303,114 @@
       "cmake_line": 305
     },
     {
+      "name": "Editor.TerrainResolution",
+      "target": "3DGameEngineTerrainResolutionTests",
+      "cmake_line": 319
+    },
+    {
       "name": "Editor.Terrain",
       "target": "3DGameEngineTerrainTests",
-      "cmake_line": 320
+      "cmake_line": 327
     },
     {
       "name": "Editor.TerrainProgressiveLOD",
       "target": "3DGameEngineTerrainTests",
-      "cmake_line": 321
+      "cmake_line": 328
     },
     {
       "name": "Editor.TerrainMaterial",
       "target": "3DGameEngineTerrainMaterialTests",
-      "cmake_line": 328
+      "cmake_line": 335
     },
     {
       "name": "Rendering.RayGeometrySlots",
       "target": "EngineRayGeometrySlotsTests",
-      "cmake_line": 338
+      "cmake_line": 345
     },
     {
       "name": "Graphics.AmbientOcclusion",
       "target": "3DGameEngineAmbientOcclusionTests",
-      "cmake_line": 351
+      "cmake_line": 358
     },
     {
       "name": "Graphics.AmbientOcclusionTerrain",
       "target": "3DGameEngineAmbientOcclusionTests",
-      "cmake_line": 352
+      "cmake_line": 359
     },
     {
       "name": "Graphics.ScreenSpaceGI",
       "target": "3DGameEngineScreenSpaceGITests",
-      "cmake_line": 364
+      "cmake_line": 371
     },
     {
       "name": "Graphics.ScreenSpaceGITerrain",
       "target": "3DGameEngineScreenSpaceGITests",
-      "cmake_line": 365
+      "cmake_line": 372
     },
     {
       "name": "Graphics.ScreenSpaceGIVisibility",
       "target": "3DGameEngineScreenSpaceGIVisibilityTests",
-      "cmake_line": 376
+      "cmake_line": 383
     },
     {
       "name": "Graphics.ScreenSpaceResolution",
       "target": "3DGameEngineScreenSpaceResolutionTests",
-      "cmake_line": 387
+      "cmake_line": 394
     },
     {
       "name": "Graphics.ScreenSpaceReflections",
       "target": "3DGameEngineScreenSpaceReflectionsTests",
-      "cmake_line": 402
+      "cmake_line": 409
     },
     {
       "name": "Graphics.ScreenSpaceReflectionsTerrain",
       "target": "3DGameEngineScreenSpaceReflectionsTests",
-      "cmake_line": 403
+      "cmake_line": 410
     },
     {
       "name": "Graphics.ScreenSpaceReflectionVisibility",
       "target": "3DGameEngineScreenSpaceReflectionVisibilityTests",
-      "cmake_line": 404
+      "cmake_line": 411
     },
     {
       "name": "Graphics.AntiAliasing",
       "target": "3DGameEngineAntiAliasingTests",
-      "cmake_line": 419
+      "cmake_line": 426
     },
     {
       "name": "Graphics.AntiAliasingScene",
       "target": "3DGameEngineAntiAliasingSceneTests",
-      "cmake_line": 420
+      "cmake_line": 427
     },
     {
       "name": "Graphics.AntiAliasingTerrain",
       "target": "3DGameEngineAntiAliasingSceneTests",
-      "cmake_line": 421
+      "cmake_line": 428
     },
     {
       "name": "Graphics.DirectionalShadow",
       "target": "3DGameEngineDirectionalShadowTests",
-      "cmake_line": 430
+      "cmake_line": 437
     },
     {
       "name": "Graphics.CascadedShadowSampling",
       "target": "3DGameEngineCascadedShadowSamplingTests",
-      "cmake_line": 441
+      "cmake_line": 448
     },
     {
       "name": "Graphics.CascadedShadowRoom",
       "target": "3DGameEngineCascadedShadowSceneTests",
-      "cmake_line": 442
+      "cmake_line": 449
     },
     {
       "name": "Graphics.CascadedShadowTerrain",
       "target": "3DGameEngineCascadedShadowSceneTests",
-      "cmake_line": 443
+      "cmake_line": 450
     },
     {
       "name": "Tools.RuntimeProbeProtocol",
       "target": "3DGameEngineRuntimeProbeProtocolTests",
-      "cmake_line": 457
+      "cmake_line": 464
     }
   ]
 }

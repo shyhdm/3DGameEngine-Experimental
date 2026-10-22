@@ -20,12 +20,46 @@ class TerrainSurfaceGpu {
         for(int c=0;c<3;++c){glBindTexture(0x8C1A,next[c]);configure();gl::TexImage3D(0x8C1A,0,c==2?0x822C:0x8058,n,n,size,0,c==2?0x8227:GL_RGBA,c==2?GL_UNSIGNED_SHORT:GL_UNSIGNED_BYTE,nullptr);if(capacity_)copy(old[c],0x8C1A,0,0,0,0,next[c],0x8C1A,0,0,0,0,n,n,capacity_);}
         GLuint nextBounds=0;glGenTextures(1,&nextBounds);glBindTexture(0x8C1A,nextBounds);
         glTexParameteri(0x8C1A,GL_TEXTURE_MIN_FILTER,GL_NEAREST_MIPMAP_NEAREST);glTexParameteri(0x8C1A,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
-        int level=0;for(int width=std::min(n,256);width;width/=2,++level){gl::TexImage3D(0x8C1A,level,0x822C,width,width,size,0,0x8227,GL_UNSIGNED_SHORT,nullptr);if(capacity_)copy(bounds_,0x8C1A,level,0,0,0,nextBounds,0x8C1A,level,0,0,0,width,width,capacity_);}
-        glTexParameteri(0x8C1A,0x813D,level-1);if(bounds_)glDeleteTextures(1,&bounds_);bounds_=nextBounds;
+        // CopyImageSubData requires a complete destination texture, including every mip.
+        int level=0;for(int width=std::min(n,256);width;width/=2,++level)
+            gl::TexImage3D(0x8C1A,level,0x822C,width,width,size,0,0x8227,GL_UNSIGNED_SHORT,nullptr);
+        glTexParameteri(0x8C1A,0x813D,level-1);
+        if(capacity_)for(int mip=0,width=std::min(n,256);width;width/=2,++mip)
+            copy(bounds_,0x8C1A,mip,0,0,0,nextBounds,0x8C1A,mip,0,0,0,width,width,capacity_);
+        if(bounds_)glDeleteTextures(1,&bounds_);bounds_=nextBounds;
         glDeleteTextures(3,old.data());color_=next[0];normal_=next[1];height_=next[2];capacity_=size;
     }
 public:
     std::uint64_t uploads()const{return uploads_;}
+    struct BoundsAudit {int layers=0,levels=0,mismatchedLevels=0;};
+    // Explicit diagnostics only: read back all resident levels without changing GL pack state.
+    BoundsAudit auditHeightBounds()const {
+        BoundsAudit result;if(!bounds_)return result;
+        const std::array<GLenum,7> names{GL_PACK_ALIGNMENT,0x0D02,0x806C,0x0D04,0x0D03,0x806B,0x0D00};
+        struct Restore {
+            GLint texture=0,pbo=0;std::array<GLint,7> pack{};
+            const std::array<GLenum,7>& names;
+            explicit Restore(const std::array<GLenum,7>& n):names(n){glGetIntegerv(0x8C1D,&texture);glGetIntegerv(0x88ED,&pbo);for(int i=0;i<7;++i)glGetIntegerv(names[i],&pack[i]);}
+            ~Restore(){for(int i=0;i<7;++i)glPixelStorei(names[i],pack[i]);gl::BindBuffer(0x88EB,pbo);glBindTexture(0x8C1A,texture);}
+        } restore(names);
+        gl::BindBuffer(0x88EB,0);for(int i=0;i<7;++i)glPixelStorei(names[i],i==0?1:0);
+        glBindTexture(0x8C1A,bounds_);
+        const auto& surfaces=TerrainSurfaceLibrary::instance().surfaces;
+        for(int id=0;id<int(surfaces.size());++id)if(slots_[id]>=0)++result.layers;
+        int mip=0;for(int width=std::min(TerrainSurfaceLibrary::instance().resolution,256);width;width/=2,++mip){
+            const auto count=std::size_t(width)*width*2;
+            std::vector<std::uint16_t> pixels(count*capacity_);
+            glGetTexImage(0x8C1A,mip,0x8227,GL_UNSIGNED_SHORT,pixels.data());
+            for(int id=0;id<int(surfaces.size());++id)if(slots_[id]>=0){
+                ++result.levels;const auto& source=surfaces[id].pixels;
+                if(!source||mip>=int(source->heightBounds.levels.size())){++result.mismatchedLevels;continue;}
+                const auto& expected=source->heightBounds.levels[mip].pixels;
+                if(expected.size()!=count||!std::equal(expected.begin(),expected.end(),pixels.begin()+count*slots_[id]))++result.mismatchedLevels;
+            }
+        }
+        return result;
+    }
+
     TerrainSurfaceGpu(){slots_.fill(-1);}
     float appliedFiltering()const{if(!color_||TextureFiltering::maximum()<=1)return 1;GLint binding=0;glGetIntegerv(0x8C1D,&binding);glBindTexture(0x8C1A,color_);GLfloat level=1;glGetTexParameterfv(0x8C1A,0x84FE,&level);glBindTexture(0x8C1A,GLuint(binding));return level;}
     ~TerrainSurfaceGpu(){std::array<GLuint,3> ids{color_,normal_,height_};glDeleteTextures(3,ids.data());if(bounds_)glDeleteTextures(1,&bounds_);}

@@ -91,6 +91,16 @@ public:
     void AttachHeightField(physx::PxRigidActor& actor,glm::vec3 scale,physx::PxMaterial& material,const TerrainData& terrain,bool tiled=false,const HeightFieldCollision::Prepared* prepared=nullptr) {
         using namespace physx;
         if(!actor.is<PxRigidStatic>())throw std::invalid_argument("Terrain heightfield requires a static actor.");
+        if(terrain.visibleBounds!=glm::vec4(-.5f,-.5f,.5f,.5f)) {
+            // Cropped edge cells are not uniformly spaced. A heightfield would
+            // squeeze the entire tile resolution into the cropped area.
+            HeightFieldCollision::quantization(terrain,scale.y); // retain input validation
+            const auto grid=terrain.baseGrid();
+            AttachTriangles(actor,scale,material,grid.vertices,grid.indices,tiled);
+            PxShape* shape=nullptr;actor.getShapes(&shape,1,actor.getNbShapes()-1);
+            shape->setSimulationFilterData(PxFilterData(0,0,0,HeightFieldCollision::filterTag));
+            return;
+        }
         const float cells=static_cast<float>(terrain.resolution-1);
         const auto bounds=terrain.visibleBounds;
         const int patch=tiled?128:terrain.resolution-1;

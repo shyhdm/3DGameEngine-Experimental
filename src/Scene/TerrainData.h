@@ -62,6 +62,25 @@ struct TerrainData {
         colors.forEachDifference(previous.colors,[&](std::size_t i){const int x=int(i%n),z=int(i/n);bounds.x=std::min(bounds.x,x);bounds.y=std::min(bounds.y,z);bounds.z=std::max(bounds.z,x);bounds.w=std::max(bounds.w,z);});return bounds;
     }
     glm::vec3 position(int x,int z)const{if(visibleBounds==glm::vec4(-.5f,-.5f,.5f,.5f))return {float(x)/(resolution-1)-.5f,.5f+heights[index(x,z)],float(z)/(resolution-1)-.5f};const auto p=glm::clamp(glm::vec2(float(x),float(z))/float(resolution-1)-.5f,glm::vec2(visibleBounds),glm::vec2(visibleBounds.z,visibleBounds.w));return {p.x,.5f+sample(p.x,p.y),p.y};}
+    struct BaseGrid {std::vector<glm::vec3> vertices;std::vector<std::uint32_t> indices;};
+    // The finest unmorphed render grid, with collapsed outside rows removed.
+    // Boundary vertices use the same clamped coordinates as the terrain shader.
+    // Keep this independent of camera distance and visual LOD selection.
+    glm::ivec4 baseGridRegion()const {
+        const float cells=float(resolution-1);
+        const auto low=glm::clamp(glm::vec2(visibleBounds),glm::vec2(-.5f),glm::vec2(.5f));
+        const auto high=glm::clamp(glm::vec2(visibleBounds.z,visibleBounds.w),glm::vec2(-.5f),glm::vec2(.5f));
+        if(!std::isfinite(low.x)||!std::isfinite(low.y)||!std::isfinite(high.x)||!std::isfinite(high.y)||glm::any(glm::lessThanEqual(high,low)))throw std::invalid_argument("Invalid terrain grid bounds.");
+        return {glm::ivec2(glm::floor((low+.5f)*cells)),glm::ivec2(glm::ceil((high+.5f)*cells))};
+    }
+    BaseGrid baseGrid()const {
+        const auto region=baseGridRegion();const glm::ivec2 first{region.x,region.y},last{region.z,region.w};
+        const int width=last.x-first.x+1,depth=last.y-first.y+1;
+        BaseGrid grid;grid.vertices.reserve(std::size_t(width)*depth);grid.indices.reserve(std::size_t(width-1)*(depth-1)*6);
+        for(int z=first.y;z<=last.y;++z)for(int x=first.x;x<=last.x;++x)grid.vertices.push_back(position(x,z));
+        for(int z=0;z<depth-1;++z)for(int x=0;x<width-1;++x){const auto a=std::uint32_t(z*width+x),b=a+1,c=a+width,d=c+1;grid.indices.insert(grid.indices.end(),{a,c,b,b,c,d});}
+        return grid;
+    }
     std::vector<glm::vec3> positions()const {
         std::vector<glm::vec3> result;result.reserve(heights.size());
         for(int z=0;z<resolution;++z)for(int x=0;x<resolution;++x)result.push_back(position(x,z));return result;

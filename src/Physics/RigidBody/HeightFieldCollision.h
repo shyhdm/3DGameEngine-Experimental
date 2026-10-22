@@ -118,6 +118,7 @@ public:
     }
     static bool update(physx::PxShape& shape,const TerrainData& terrain,const TerrainData& previous,glm::vec3 scale,glm::vec3 collisionOffset=glm::vec3(0),std::span<const physx::PxHeightFieldSample> prepared={}) {
         using namespace physx;
+        if(terrain.visibleBounds!=glm::vec4(-.5f,-.5f,.5f,.5f))return false;
         const int n=terrain.resolution;
         if(n!=previous.resolution||shape.getGeometry().getType()!=PxGeometryType::eHEIGHTFIELD)return false;
         if(n<17||n>1025||terrain.heights.size()!=std::size_t(n)*n)throw std::invalid_argument("Invalid terrain heightfield.");
@@ -207,6 +208,7 @@ public:
 
     static bool updateTiled(physx::PxRigidActor& actor,const TerrainData& terrain,const TerrainData& previous,glm::vec3 scale,glm::vec3 collisionOffset=glm::vec3(0)) {
         using namespace physx;const int n=terrain.resolution;
+        if(terrain.visibleBounds!=glm::vec4(-.5f,-.5f,.5f,.5f))return false;
         if(n!=previous.resolution||n<17||n>1025||terrain.heights.size()!=std::size_t(n)*n)return false;
         const bool sameBounds=terrain.visibleBounds==previous.visibleBounds;
         if(sameBounds&&terrain.heights.sharesStorage(previous.heights))return true;
