@@ -2,7 +2,7 @@ from pathlib import Path
 import os,subprocess,tempfile
 r=Path(__file__).resolve().parents[2];sdk=Path(os.environ['VULKAN_SDK'])
 s=(r/'Assets/Shaders/RayTracing/Tracing/RayReflections.glsl').read_text(encoding='utf-8')
-body=s[s.index('bool primaryPomShadow='):s.index('bool pomTerrainBackFace(')]
+body='bool primaryPomShadow=false;\n'+s[s.index('vec3 primaryShadowPosition('):s.index('bool pomTerrainBackFace(')]
 prefix='''#version 460
 #define HARDWARE_RAY_QUERY 1
 layout(local_size_x=8,local_size_y=8) in;
@@ -16,6 +16,7 @@ vec4 imageLoad(int x,ivec3 p){
  return vec4(0,0,0,p.z==(scenario()==5?15:19)?encoded:100.0);
 }
 vec3 SafeNormalize(vec3 v){return normalize(v);}
+vec3 PrimaryDirectVisibilityPoint(vec3 p){return p;}
 '''
 suffix='''void main(){int s=scenario();dimensions=ivec4(8,8,s==5?1:0,0);vec3 base=vec3(0,0,5);vec3 value=primaryShadowPosition(ivec2(0),base);
  float expected=s<3?0.0:s<5?.75:s<7?2.0:.0001;

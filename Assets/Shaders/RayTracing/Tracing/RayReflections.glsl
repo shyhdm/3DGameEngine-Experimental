@@ -512,6 +512,26 @@ RaySurface loadSurface(Hit hit,vec3 origin,vec3 ray,float footprint){int p=hit.t
 // lighting stays ray traced; reflection pipelines keep their base-mesh policy.
 // PDO shadow origin is independent of the base surface used by reflections/GI.
 bool primaryPomShadow=false;
+// Curvature-aware visibility origin, following the tangent-plane construction
+// in Ray Tracing Gems II, chapter 4 (https://jo.dreggn.org/home/2021_terminator.pdf).
+// Geometry/material lookup and reflected/transmitted rays retain the real hit.
+vec3 SmoothVisibilityPoint(vec3 p,vec3 a,vec3 b,vec3 c,vec3 na,vec3 nb,vec3 nc,vec3 weights){
+    vec3 displacement=-min(dot(p-a,na),0.0)*na*weights.x-min(dot(p-b,nb),0.0)*nb*weights.y-min(dot(p-c,nc),0.0)*nc*weights.z;
+    float bound=max(length(b-a),max(length(c-a),length(c-b)))*.25;
+    return p+displacement*min(1.0,bound/max(length(displacement),1e-20));
+}
+vec3 PrimaryDirectVisibilityPoint(vec3 position){
+    vec3 ray=SafeNormalize(position-eye.xyz);float epsilon=max(.001,length(position)*.00001);
+    Hit hit;if(!rawTrace(position-ray*epsilon,ray,max(.01,length(position)*.0001),hit))return position;
+    if(abs(hit.t-epsilon)>max(length(position)*.0001,.003))return position;
+    if(dataFloat(materialIndex(hit)+76).y>=0.0)return position;
+    int p=hit.triangleIndex*16,i=hit.instanceIndex*10;
+    mat4 model=mat4(instanceAt(i+5),instanceAt(i+6),instanceAt(i+7),instanceAt(i+8));mat3 normals=transpose(mat3(instanceInverse(hit.instanceIndex)));
+    vec3 a=(model*vec4(triangleAt(p).xyz,1)).xyz,b=(model*vec4(triangleAt(p+1).xyz,1)).xyz,c=(model*vec4(triangleAt(p+2).xyz,1)).xyz;
+    vec3 na=SafeNormalize(normals*triangleAt(p+3).xyz),nb=SafeNormalize(normals*triangleAt(p+4).xyz),nc=SafeNormalize(normals*triangleAt(p+5).xyz);
+    vec3 weights=vec3(1.0-hit.bary.x-hit.bary.y,hit.bary);if(dot(na*weights.x+nb*weights.y+nc*weights.z,ray)>0.0){na=-na;nb=-nb;nc=-nc;}
+    return SmoothVisibilityPoint(position,a,b,c,na,nb,nc,weights);
+}
 vec3 primaryShadowPosition(ivec2 pixel,vec3 position){
     float depth=0.0;
 #if defined(HARDWARE_RAY_QUERY)
@@ -519,7 +539,7 @@ vec3 primaryShadowPosition(ivec2 pixel,vec3 position){
     depth=max(abs(imageLoad(surfaces,ivec3(pixel,motionLayer)).w)-1.0,0.0);
 #endif
     primaryPomShadow=true;
-    return position+SafeNormalize(position-eye.xyz)*depth;
+    return depth>0.0?position+SafeNormalize(position-eye.xyz)*depth:PrimaryDirectVisibilityPoint(position);
 }
 bool pomTerrainBackFace(Hit hit,vec3 ray){
     int m=materialIndex(hit),record=int(dataFloat(m+76).y);

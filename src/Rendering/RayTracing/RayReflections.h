@@ -74,6 +74,15 @@ public:
         }
         if(ready_&&hardwareSelected_&&glm::uintBitsToFloat(texels_[95]).x>0.f)text+="\nSampling: STBN 128x128x64";
         if(neeGiActive_)text+=std::string(rayParameters_.radianceCascades?"\nWorld probe fallback paths ":"\nGI NEE + MIS | New paths ")+std::to_string(rayParameters_.giSamples);
+        text+="\nTerrain ray bindings: "+std::to_string(terrainSurfaces_.size());
+        int diagnosticCount=0;
+        for(const auto& [key,surface]:terrainSurfaces_){
+            if(diagnosticCount++>=12)break;
+            int layers=0;for(int id=0;id<16;++id)if(surface.records[2+id*2].x>=0)++layers;
+            text+=" ["+std::to_string(key)+":"+std::to_string(surface.data->surfaceMask)+",L"+std::to_string(layers)+",O"+std::to_string(surface.offset)+"]";
+        }
+        int bound=0,unbound=0;for(const auto& m:materials_)if(m.terrain>=0)++bound;else ++unbound;
+        text+=" materials "+std::to_string(bound)+"/"+std::to_string(unbound);
         return text+std::string("\nRough reflection GI reuse: ")+(rayParameters_.roughReflectionReuse?"ON":"OFF")+(rayParameters_.radianceCascades?(rayParameters_.bounces>=2?"\nGI: sparse world radiance cascades, two diffuse bounces":"\nGI: sparse world radiance cascades, single bounce"):"\nGI: per-pixel NEE + MIS");
     }
     void setCameraMatrices(const glm::mat4& view,const glm::mat4& projection,glm::vec2 jitter={0,0}){nrdView_=view;nrdProjection_=projection;nrdJitter_=jitter;nrdCameraValid_=true;}
