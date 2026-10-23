@@ -19,11 +19,12 @@ namespace engine {
 class DebugPanel final {
 public:
     void syncSceneRenderDefaults(const Scene& scene) {
-        if(renderSceneIdentity_==scene.editorIdentity())return;
+        if(renderSceneIdentity_==scene.editorIdentity()&&renderLayers_.overrides==scene.renderOverrides())return;
         renderSceneIdentity_=scene.editorIdentity();
-        renderSettings_.terrainPomShadows=scene.terrainPomShadowsDefault();
+        renderLayers_.activate(scene.renderOverrides());
     }
     void draw(double fps,const char* debugText,ImGuiSystem& imgui,Scene* scene=nullptr,const std::string& sceneName={},std::uint64_t activationRevision=0) {
+        if(scene)syncSceneRenderDefaults(*scene);
         if(scene&&namedScene_!=scene->editorIdentity()) {
             for(const auto& object:scene->objects()) {
                 const char* base=object->pointLight?"PointLight":object->spotLight?"SpotLight":nullptr;
@@ -43,13 +44,15 @@ public:
         const bool previousGpu=physicsSettings_.useGpu;
         debugSceneName_=sceneName;
         drawPanel(fps,debugText,imgui,scene,sceneName);
-        const bool previousPomShadows=renderSettings_.terrainPomShadows;
-        settingsPanel_.draw(imgui,renderSettings_,physicsSettings_,hardwareSupported,scene?scene->rayTracingStatus():std::string{},detectHardware);
-        if(previousPomShadows!=renderSettings_.terrainPomShadows)EditorHistory::record("render:terrain-pom-shadows",previousPomShadows,renderSettings_.terrainPomShadows,[this](bool restored){renderSettings_.terrainPomShadows=restored;});
+        const bool previousPomShadows=renderLayers_.effective.terrainPomShadows;
+        settingsPanel_.draw(imgui,renderLayers_.effective,physicsSettings_,hardwareSupported,scene?scene->rayTracingStatus():std::string{},detectHardware);
+        if(previousPomShadows!=renderLayers_.effective.terrainPomShadows)EditorHistory::record("render:terrain-pom-shadows",previousPomShadows,renderLayers_.effective.terrainPomShadows,[this](bool restored){renderLayers_.effective.terrainPomShadows=restored;});
+        renderLayers_.commitEdits();
+        if(scene&&scene->renderOverrides()!=renderLayers_.overrides)scene->setRenderOverrides(renderLayers_.overrides);
         mouseTools_.draw(panelPosition_);
-        prefabs_.drawPreview(renderSettings_);
+        prefabs_.drawPreview(renderLayers_.effective);
         prefabs_.drop(scene);
-        // Settings are session preferences, not scene edits. A compute-mode
+        // Inherited settings are session preferences; explicit overrides belong to the scene. A compute-mode
         // switch rebuilds the world, so invalidate history tied to its old objects.
         if(scene&&previousGpu!=physicsSettings_.useGpu){
             scene->configurePhysics(physicsSettings_);
@@ -62,12 +65,13 @@ public:
     [[nodiscard]] const Scene::MouseOptions& mouseOptions() const noexcept { return mouseTools_.options(); }
     [[nodiscard]] Scene::MouseTool mouseTool() const noexcept { return mouseTools_.selected(); }
     [[nodiscard]] bool paused() const noexcept { return paused_; }
+    void setPaused(bool paused)noexcept{paused_=paused;}
     [[nodiscard]] bool showDebugInfo() const noexcept { return showDebugInfo_; }
     std::string combinedDebugText(const Scene* scene,const char* physics,double fps,int width,int height)const {
         std::string text=commonHeader(scene,fps,width,height)+"\n\n物理\n"+(physics?physics:"");
         text+="\n\n光线追踪\n";
-        const auto rayText=renderSettings_.rayTracing&&scene?scene->rayTracingDebugText():std::string("光线追踪关闭");
-        if(renderSettings_.rayTracing&&renderSettings_.rayParameters.radianceCascades)text+=rcRateSummary(rayText)+"\n";
+        const auto rayText=renderLayers_.effective.rayTracing&&scene?scene->rayTracingDebugText():std::string("光线追踪关闭");
+        if(renderLayers_.effective.rayTracing&&renderLayers_.effective.rayParameters.radianceCascades)text+=rcRateSummary(rayText)+"\n";
         text+=rayText;
         if(scene){const auto fog=scene->volumetricFogStatus();if(!fog.empty())text+="\n"+fog;}
         text+="\n\n系统资源（整个系统／显卡）\n";
@@ -80,33 +84,41 @@ public:
         const float availableWidth=std::max(1.f,viewport->WorkSize.x-16*scale);
         const float availableHeight=std::max(1.f,viewport->WorkSize.y-6*scale);
         auto* draw=ImGui::GetBackgroundDrawList();auto* font=ImGui::GetFont();
-        float fontSize=14*scale;
-        auto header=commonHeader(scene,physics.fps(),width,height);
-        const bool narrow=viewport->WorkSize.x<1000*scale;
-        const auto resourceBounds=drawResources(narrow?fontSize+6*scale:0);
-        const float headerSpace=narrow?availableWidth:std::max(1.f,resourceBounds.x-origin.x-8*scale);
+        const float fontSize=14*scale;
+        const auto header=commonHeader(scene,physics.fps(),width,height);
+        const auto snapshot=resources_.Read();std::array<std::string,4> resourceLabels;
+        const float resourceGap=8*scale,padding=3*scale;
+        float resourceWidth=3*resourceGap;
+        for(std::size_t i=0;i<resourceLabels.size();++i){
+            resourceLabels[i]=SystemResourceMonitor::Format(i,snapshot[i]);
+            resourceWidth+=font->CalcTextSizeA(fontSize,FLT_MAX,0,resourceLabels[i].c_str()).x;
+        }
         const float headerWidth=font->CalcTextSizeA(fontSize,FLT_MAX,0,header.c_str()).x;
-        const float headerFont=std::min(fontSize,fontSize*headerSpace/std::max(1.f,headerWidth));
-        const float headerHeight=narrow?resourceBounds.w-origin.y+3*scale:headerFont+5*scale;
-        draw->PushClipRect({origin.x-3*scale,origin.y-2*scale},{origin.x+availableWidth,origin.y+availableHeight},true);
-        // Background draw order lets ImGui windows cover the overlay normally.
-        // The black backing follows only the header's measured text bounds.
-        draw->AddRectFilled({origin.x-3*scale,origin.y-2*scale},
-            {origin.x+std::min(headerSpace,headerWidth*headerFont/fontSize+3*scale),origin.y+headerFont+2*scale},IM_COL32(0,0,0,150));
+        // Scene and hardware rows share a font and left edge; neither reserves toolbar space.
+        const float fixedWidth=2*padding;
+        const float factor=std::min(1.f,std::max(1.f,availableWidth-fixedWidth)/std::max(1.f,std::max(headerWidth,resourceWidth)));
+        const float headerFont=fontSize*factor;
+        const float rowHeight=headerFont+6*scale;
+        const float headerHeight=2*rowHeight;
+        draw->PushClipRect({origin.x-padding,origin.y-2*scale},{origin.x+availableWidth,origin.y+availableHeight},true);
+        const float headerRight=origin.x+headerWidth*factor+padding;
+        draw->AddRectFilled({origin.x-padding,origin.y-2*scale},
+            {headerRight,origin.y+headerFont+2*scale},IM_COL32(0,0,0,150));
         Debuger::DrawText(header,origin,headerFont);
+        drawResources({origin.x,origin.y+rowHeight},headerFont,resourceGap*factor,resourceWidth*factor,snapshot,resourceLabels);
         // Preserve the diagnostic fields instead of maintaining a display whitelist.
         // The first physics row is replaced by the common scene/resolution/FPS row.
         const std::string physicalText=physics.GetText();
-        const auto rayText=renderSettings_.rayTracing&&scene?scene->rayTracingDebugText():std::string{};
+        const auto rayText=renderLayers_.effective.rayTracing&&scene?scene->rayTracingDebugText():std::string{};
         const double summaryMs[]={averageField(physicalText,"PhysX scene/step (wall, includes waits)"),averageField(physicalText,"Scene+Flow draw CPU"),averageField(rayText,"RayTracing CPU"),scene&&scene->rayTracingHardwareActive()?averageField(rayText,"Vulkan GPU total"):-1.0};
         auto physical=debugFields(physicalText,true);
         addField(physical,physics.GetText(),"Window ","Window ");
         std::vector<std::string> lighting;
-        const auto& parameters=renderSettings_.rayParameters;
+        const auto& parameters=renderLayers_.effective.rayParameters;
         std::string mode=parameters.radianceCascades?"RC":parameters.worldProbes?"DDGI":"Per-pixel";
         if(parameters.radianceCascades)mode+=" | LOD "+std::string(parameters.spatialProbeLod?"ON":"OFF")+" | Levels "+std::to_string(parameters.cascadeCount);
-        lighting=debugFields(renderSettings_.rayTracing?mode+" | "+(scene&&scene->rayTracingHardwareActive()?"Hardware":"Software / preparing"):"Ray tracing OFF",false);
-        if(renderSettings_.rayTracing&&scene){
+        lighting=debugFields(renderLayers_.effective.rayTracing?mode+" | "+(scene&&scene->rayTracingHardwareActive()?"Hardware":"Software / preparing"):"Ray tracing OFF",false);
+        if(renderLayers_.effective.rayTracing&&scene){
             auto fields=debugFields(rayText,false);lighting.insert(lighting.end(),fields.begin(),fields.end());
             const auto status=scene->rayTracingStatus();if(!status.empty()){auto statusFields=debugFields(status,false);lighting.insert(lighting.end(),statusFields.begin(),statusFields.end());}
         }
@@ -135,7 +147,7 @@ public:
         Debuger::DrawText(std::string("Physics ")+(physics.gpuPhysics()?"GPU":"CPU")+" | CPU wall AVG / P95 / MAX ms (overlap)",{origin.x,textY},fontSize);textY+=fontSize;
         drawLines(physicalLines);
         draw->AddText(font,fontSize,{origin.x,textY},IM_COL32(255,255,255,255),"RayTracing | AVG / P95 / MAX ms | CPU includes waits | GPU async");textY+=fontSize;
-        if(renderSettings_.rayTracing&&parameters.radianceCascades){
+        if(renderLayers_.effective.rayTracing&&parameters.radianceCascades){
             const auto rates=rcRateSummary(rayText);
             draw->AddText(font,fontSize,{origin.x,textY},IM_COL32(255,180,60,255),rates.c_str());textY+=fontSize;
         }
@@ -161,7 +173,7 @@ public:
     }
     [[nodiscard]] bool showIcons() const noexcept { return showIcons_; }
     [[nodiscard]] PhysicsSettings& physicsSettings() noexcept { return physicsSettings_; }
-    [[nodiscard]] const RenderSettings& renderSettings() const noexcept { return renderSettings_; }
+    [[nodiscard]] const RenderSettings& renderSettings() const noexcept { return renderLayers_.effective; }
 private:
     EditorHistory history_;
     std::uint64_t historyActivationRevision_=0;
@@ -179,7 +191,7 @@ private:
     PhysicsSettings physicsSettings_;
     SystemResourceMonitor resources_;
     std::uint64_t renderSceneIdentity_=0;
-    RenderSettings renderSettings_;
+    RenderSettingsLayers renderLayers_;
 
     void drawPanel(double fps,const char* debugText,ImGuiSystem& imgui,Scene* scene,const std::string& sceneName) {
         const auto* viewport=ImGui::GetMainViewport();
@@ -293,22 +305,14 @@ private:
         }
         return fields;
     }
-    ImVec4 drawResources(float offsetY)const {
-        const auto* viewport=ImGui::GetMainViewport();const float scale=ImGui::GetStyle().FontScaleDpi;
-        const auto snapshot=resources_.Read();std::array<std::string,4> labels;
-        auto* font=ImGui::GetFont();float size=15*scale,gap=18*scale,totalWidth=0;
-        for(std::size_t i=0;i<labels.size();++i){labels[i]=SystemResourceMonitor::Format(i,snapshot[i]);totalWidth+=font->CalcTextSizeA(size,FLT_MAX,0,labels[i].c_str()).x;}
-        totalWidth+=3*gap;const float available=std::max(1.f,viewport->WorkSize.x-16*scale);
-        if(totalWidth>available){const float factor=available/totalWidth;size*=factor;gap*=factor;totalWidth=available;}
-        ImVec2 pos{viewport->WorkPos.x+(viewport->WorkSize.x-totalWidth)*.5f,viewport->WorkPos.y+6*scale+offsetY};
-        const ImVec4 bounds{pos.x-6*scale,pos.y-3*scale,pos.x+totalWidth+6*scale,pos.y+size+3*scale};
-        auto* draw=ImGui::GetBackgroundDrawList();draw->PushClipRect({bounds.x,bounds.y},{bounds.z,bounds.w},true);
-        draw->AddRectFilled({bounds.x,bounds.y},{bounds.z,bounds.w},IM_COL32(15,18,23,210),4*scale);
+    void drawResources(ImVec2 pos,float size,float gap,float width,const SystemResourceMonitor::Snapshot& snapshot,const std::array<std::string,4>& labels)const {
+        const float scale=ImGui::GetStyle().FontScaleDpi;
+        auto* font=ImGui::GetFont();auto* draw=ImGui::GetBackgroundDrawList();
+        draw->AddRectFilled({pos.x-3*scale,pos.y-2*scale},{pos.x+width+3*scale,pos.y+size+2*scale},IM_COL32(15,18,23,210),3*scale);
         for(std::size_t i=0;i<labels.size();++i){
             const ImU32 color=snapshot[i].percent<0?IM_COL32(170,170,170,255):SystemResourceMonitor::High(i,snapshot[i])?IM_COL32(255,75,75,255):IM_COL32(90,225,120,255);
             draw->AddText(font,size,pos,color,labels[i].c_str());pos.x+=font->CalcTextSizeA(size,FLT_MAX,0,labels[i].c_str()).x+gap;
         }
-        draw->PopClipRect();return bounds;
     }
     // Keep the default window's original row groups; no text-width wrapping.
     static void appendDebugField(std::string& line,const std::string& field){

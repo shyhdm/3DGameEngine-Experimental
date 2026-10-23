@@ -10,6 +10,7 @@ struct DirectionalShadowSettings {
 struct LightingSettings {
     float exposureEV=0.76f;
     float environmentStrength=0.60f;
+    bool operator==(const LightingSettings&)const=default;
 };
 struct RayTracingSettings {
     float resolution=1.f;
@@ -113,5 +114,6 @@ struct RenderSettings {
     float lineWidth=1.0f;
     glm::vec3 background{0.10f,0.16f,0.24f};
     bool terrainPomShadows=false;
+    bool operator==(const RenderSettings&)const=default;
 };
 }

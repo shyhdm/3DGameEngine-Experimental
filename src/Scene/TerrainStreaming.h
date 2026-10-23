@@ -61,6 +61,15 @@ public:
         for(int z=(1-depth)/2;z<=(depth-1)/2;++z)for(int x=(1-width)/2;x<=(width-1)/2;++x){Tile tile;tile.x=x;tile.z=z;tile.preview=definition->generate(x,z,65);tile.expected=tile.preview;tiles_.push_back(std::move(tile));}
         initialize(root,definition,{scale.x,scale.z});
     }
+    TerrainStreaming(Scene& scene,Object& root,std::shared_ptr<const TerrainDefinition> definition):scene_(scene),rootId_(root.id()){
+        definition_=std::move(definition);tileSize_=definition_->tileSize;loadRadius_=definition_->loadRadius;lodScale_=definition_->lodScale;gridCenter_=definition_->center;generator_=definition_->generator;rootMatrix_=root.matrix();
+        const auto inverse=glm::inverse(worldTransform());
+        for(const auto& object:scene_.objects())if(object->id()!=rootId_&&object->meshRenderer&&object->meshRenderer->terrainOwner==rootId_){
+            auto& mesh=*object->meshRenderer;if(!mesh.terrain)throw std::runtime_error("Saved terrain tile has no samples.");
+            const auto center=glm::vec3(inverse*object->matrix()*glm::vec4(0,0,0,1));Tile tile;tile.id=object->id();tile.x=int(std::round(center.x/tileSize_-.5f));tile.z=int(std::round(center.z/tileSize_-.5f));tile.preview=mesh.terrain;tile.expected=mesh.terrain;tile.path=mesh.terrainSourceFile;tile.matrix=object->matrix();tile.surface=mesh.surface;tile.color=mesh.color;tile.material=mesh.material;tiles_.push_back(std::move(tile));
+        }
+        applyDefinition(definition_);synchronize();
+    }
     Object::Id owner()const{return rootId_;}
     bool active()const {const auto* root=scene_.findObject(rootId_);return root&&root->meshRenderer&&root->meshRenderer->terrainEnabled&&root->meshRenderer->terrainOwner==rootId_;}
     TerrainWorldLod* world(){return active()?world_.get():nullptr;}
@@ -397,7 +406,7 @@ private:
         try {
             for(auto& tile:tiles_) {
                 auto* object=scene_.spawnPrefab("Ground",{(tile.x+.5f)*tileSize_,0,(tile.z+.5f)*tileSize_},tileSize_,false);if(!object)throw std::runtime_error("Ground prefab is required for terrain.");
-                created.push_back(object->id());tile.id=object->id();object->name="Terrain "+std::to_string(tile.x)+", "+std::to_string(tile.z);object->setTerrain(tile.preview,true);
+                created.push_back(object->id());tile.id=object->id();object->meshRenderer->terrainSourceFile=tile.path;object->name="Terrain "+std::to_string(tile.x)+", "+std::to_string(tile.z);object->setTerrain(tile.preview,true);
                 auto& mesh=*object->meshRenderer;mesh.material=root.meshRenderer->material;mesh.color=root.meshRenderer->color;mesh.surface=root.meshRenderer->surface;mesh.terrainLodEnabled=root.meshRenderer->terrainLodEnabled;mesh.terrainOwner=rootId_;
                 object->setTransform(Object::fromMatrix(base*object->matrix()));tile.matrix=object->matrix();tile.material=mesh.material;tile.color=mesh.color;tile.surface=mesh.surface;
             }

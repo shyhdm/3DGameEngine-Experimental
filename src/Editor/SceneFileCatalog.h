@@ -1,5 +1,6 @@
 #pragma once
 #include "Scripting/LuaGameConfig.h"
+#include "Editor/SceneDataFiles.h"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -148,14 +149,17 @@ class SceneFileCatalog {
     };
     static void cleanup(const Path& p)noexcept{std::error_code ec;std::filesystem::remove(p,ec);}
 public:
-    struct Document {std::string config;std::map<Path,std::string> files;};
+    struct Document {std::string config;std::map<Path,std::string> files;std::set<Path> folders;};
     struct FileChange {std::optional<std::string> before,after;};
-    struct Change {std::string before,after;std::map<Path,FileChange> files;};
+    struct Change {std::string before,after;std::map<Path,FileChange> files;std::set<Path> beforeFolders,afterFolders;};
     Document capture()const {
-        Document d;d.config=read(config_);for(const auto& e:LuaGameConfig::load(config_).scenes)d.files[managed(e)]=read(e.script);return d;
+        Document d;d.config=read(config_);for(const auto& e:LuaGameConfig::load(config_).scenes){
+            d.files[managed(e)]=read(e.script);const auto data=SceneDataFiles::folder(e.script);SceneDataFiles::check(data,SceneDataFiles::root(e.script));
+            if(std::filesystem::is_directory(data)){d.folders.insert(data);for(const auto& f:std::filesystem::recursive_directory_iterator(data)){SceneDataFiles::check(f.path(),SceneDataFiles::root(e.script));if(f.is_directory())d.folders.insert(f.path());else if(f.is_regular_file())d.files[f.path()]=read(f.path());}}
+        }return d;
     }
     static Change difference(const Document& a,const Document& b){
-        Change c;c.before=a.config;c.after=b.config;
+        Change c;c.before=a.config;c.after=b.config;c.beforeFolders=a.folders;c.afterFolders=b.folders;
         for(const auto& [p,text]:a.files){const auto it=b.files.find(p);if(it==b.files.end())c.files[p]={text,std::nullopt};else if(text!=it->second)c.files[p]={text,it->second};}
         for(const auto& [p,text]:b.files)if(!a.files.contains(p))c.files[p]={std::nullopt,text};return c;
     }
@@ -166,10 +170,15 @@ public:
             const auto& value=forward?c.before:c.after;
             if(std::filesystem::is_symlink(p)||(value?(!std::filesystem::is_regular_file(p)||read(p)!=*value):std::filesystem::exists(p)))throw std::runtime_error("场景文件已被外部修改，不能覆盖撤销。");
         }
+        const auto& directories=forward?change.afterFolders:change.beforeFolders;
+        const auto& oldDirectories=forward?change.beforeFolders:change.afterFolders;
         std::vector<Path> touched;
         try{
-            for(const auto& [p,c]:change.files){touched.push_back(p);const auto& value=forward?c.after:c.before;if(value)write(p,*value);else std::filesystem::remove(p);}
-            ConfigWrite cfg(config_,expected);cfg.publish(desired);cfg.commit();
+            for(const auto& directory:directories){SceneDataFiles::check(directory,SceneDataFiles::root(config_));std::filesystem::create_directories(directory);}
+            for(const auto& [p,c]:change.files){touched.push_back(p);const auto& value=forward?c.after:c.before;if(value){std::filesystem::create_directories(p.parent_path());write(p,*value);}else std::filesystem::remove(p);}
+            ConfigWrite cfg(config_,expected);cfg.publish(desired);
+            for(auto it=oldDirectories.rbegin();it!=oldDirectories.rend();++it)if(!directories.contains(*it)&&std::filesystem::is_directory(*it)&&std::filesystem::is_empty(*it))std::filesystem::remove(*it);
+            cfg.commit();
         }catch(...){for(const auto& p:touched){const auto& c=change.files.at(p);const auto& value=forward?c.before:c.after;if(value)write(p,*value);else cleanup(p);}throw;}
     }
     // Canonicalize the existing parent so Windows spelling/case agrees with managed().
@@ -197,8 +206,9 @@ public:
         std::vector<Edit> edits{{tokens[close].begin,tokens[close].begin,(comma?",":"")+std::string("\n        {name = ")+quote(name)+", script = "+quote(utf8(target.lexically_relative(LuaPaths::scripts(config_))))+"},\n    "}};
         if(s.game.scenes.empty())edits.push_back(replaceToken(s.layout,s.layout.startup,quote(name)));
         const auto source=patched(s.source,std::move(edits));bool created=false;
-        try{write(temp,content);std::filesystem::copy_file(temp,target);created=true;ConfigWrite cfg(config_,s.source);cfg.publish(source);cfg.commit();cleanup(temp);}
-        catch(...){cleanup(temp);if(created&&read(target)==content)cleanup(target);throw;}
+        const auto data=SceneDataFiles::folder(target);SceneDataFiles::check(data,SceneDataFiles::root(target));if(std::filesystem::exists(data))throw std::runtime_error("同名场景数据文件夹已存在。");
+        try{std::filesystem::create_directories(data);write(temp,content);std::filesystem::copy_file(temp,target);created=true;ConfigWrite cfg(config_,s.source);cfg.publish(source);cfg.commit();cleanup(temp);}
+        catch(...){cleanup(temp);if(created&&read(target)==content)cleanup(target);if(std::filesystem::is_directory(data)&&std::filesystem::is_empty(data))std::filesystem::remove(data);throw;}
         return name;
     }
     std::string rename(const std::string& oldName,std::string name,const std::string& current){
@@ -208,9 +218,10 @@ public:
         const auto& entry=s.layout.entries[i];std::vector<Edit> edits{replaceToken(s.layout,entry.nameToken,quote(name)),replaceToken(s.layout,entry.scriptToken,quote(utf8(target.lexically_relative(LuaPaths::scripts(config_)))))};
         if(s.game.startup==oldName)edits.push_back(replaceToken(s.layout,s.layout.startup,quote(name)));
         const auto source=patched(s.source,std::move(edits));const auto stage=old.parent_path()/fromUtf8(".scene-rename-"+unique()+".tmp");const auto content=read(old);const auto time=std::filesystem::last_write_time(old);bool removed=false,created=false;
+        SceneDataFiles::Move dataMove(old,target);
         // Keep a rollback copy, then remove the actual Lua pathname. Editors must
         // receive a removal for old.lua, not only a rename into an ignored .tmp.
-        try{std::filesystem::copy_file(old,stage);if(!std::filesystem::remove(old))throw std::runtime_error("场景文件已变化，请重试。");removed=true;std::filesystem::copy_file(stage,target);created=true;ConfigWrite cfg(config_,s.source);cfg.publish(source);std::filesystem::remove(stage);cfg.commit();}
+        try{std::filesystem::copy_file(old,stage);if(!std::filesystem::remove(old))throw std::runtime_error("场景文件已变化，请重试。");removed=true;std::filesystem::copy_file(stage,target);created=true;ConfigWrite cfg(config_,s.source);cfg.publish(source);std::filesystem::remove(stage);cfg.commit();dataMove.commit();}
         catch(...){if(created&&read(target)==content)cleanup(target);if(removed&&std::filesystem::exists(stage)&&!std::filesystem::exists(old)){std::filesystem::copy_file(stage,old);std::filesystem::last_write_time(old,time);}cleanup(stage);throw;}
         return current==oldName?name:current;
     }
@@ -223,7 +234,8 @@ public:
         if(startup==name){startup.clear();for(const auto& entry:s.game.scenes)if(entry.name!=name){startup=entry.name;break;}}
         std::vector<Edit> edits{{begin,end,""}};if(startup!=s.game.startup)edits.push_back(replaceToken(s.layout,s.layout.startup,quote(startup)));
         const auto source=patched(s.source,std::move(edits));const auto stage=old.parent_path()/fromUtf8(".scene-delete-"+unique()+".tmp");const auto time=std::filesystem::last_write_time(old);bool removed=false;
-        try{std::filesystem::copy_file(old,stage);if(!std::filesystem::remove(old))throw std::runtime_error("场景文件已变化，请重试。");removed=true;ConfigWrite cfg(config_,s.source);cfg.publish(source);std::filesystem::remove(stage);cfg.commit();}
+        SceneDataFiles::Move dataMove(old,old,true);
+        try{std::filesystem::copy_file(old,stage);if(!std::filesystem::remove(old))throw std::runtime_error("场景文件已变化，请重试。");removed=true;ConfigWrite cfg(config_,s.source);cfg.publish(source);dataMove.commit();std::filesystem::remove(stage);cfg.commit();}
         catch(...){if(removed&&std::filesystem::exists(stage)&&!std::filesystem::exists(old)){std::filesystem::copy_file(stage,old);std::filesystem::last_write_time(old,time);}cleanup(stage);throw;}
         return current==name?startup:current;
     }

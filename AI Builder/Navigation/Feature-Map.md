@@ -22,5 +22,6 @@
 | 构建配置与依赖<br>`build` | CMake、Ninja、编译、链接、依赖、测试开关、增量编译、资源复制、编译慢 | [`CMakeLists.txt`](../../CMakeLists.txt)<br>[`CMakePresets.json`](../../CMakePresets.json) | 见结构化索引中的脚本/说明 |
 | AI 导航、功能索引与维护工具<br>`ai-navigation` | AI Builder、索引、导航、定位、测试目录、按改动测试、环境检查、复测计划 | [`AGENTS.md`](../../AGENTS.md)<br>[`AI Builder/README.md`](../../AI%20Builder/README.md)<br>[`UtilitiesTools/UpdateAIIndex.py`](../../UtilitiesTools/UpdateAIIndex.py)<br>[`UtilitiesTools/AIBuilder.py`](../../UtilitiesTools/AIBuilder.py) | 见结构化索引中的脚本/说明 |
 | 通用现场检查、参数实验与可见 AI 托管<br>`runtime-probe` | 自动复测、固定视角、SSR对比、实时诊断、live、复现条件、AI托管中、蓝色渐变边框、现场快照、相机路线、材质对照、当前窗口、不另开后台窗口、优先现场复测 | [`UtilitiesTools/LiveProbe.py`](../../UtilitiesTools/LiveProbe.py)<br>[`src/Core/RuntimeProbe.h`](../../src/Core/RuntimeProbe.h) | Tools.RuntimeProbeProtocol |
+| 编辑/测试模式与场景实例持久化<br>`scene-document` | 模式、保存场景、Ctrl+S、未保存、星号、场景数据、实例属性、scene_instances | [`src/Core/Application.h`](../../src/Core/Application.h)<br>[`src/Editor/SceneArchive.h`](../../src/Editor/SceneArchive.h) | 见结构化索引中的脚本/说明 |
 
 关联实现、着色器、测试文件、构建开关与限制见 project-index.json。

@@ -5,6 +5,7 @@
 #include "Rendering/TerrainRaycast.h"
 #include "Rendering/SceneRenderResources.h"
 #include <filesystem>
+#include "Rendering/Graphics/RenderSettingsLayers.h"
 #include <string_view>
 #include <span>
 #include <functional>
@@ -72,8 +73,10 @@ public:
     virtual std::string rayTracingDebugText()const{return "光追调试信息不可用";}
     virtual std::string rayTracingStatus()const{return {};}
     virtual bool manipulatingObject() const noexcept { return false; }
-    void setTerrainPomShadowsDefault(bool enabled) noexcept { defaultTerrainPomShadows_=enabled; }
-    bool terrainPomShadowsDefault() const noexcept { return defaultTerrainPomShadows_; }
+    void setTerrainPomShadowsDefault(bool enabled) { renderOverrides_["terrainPomShadows"]=enabled; }
+    bool terrainPomShadowsDefault() const { return renderOverrides_.value("terrainPomShadows",false); }
+    const nlohmann::json& renderOverrides()const noexcept{return renderOverrides_;}
+    void setRenderOverrides(const nlohmann::json& patch){RenderSettingsCodec::validate(patch);renderOverrides_=patch;}
     void setRenderSettings(const RenderSettings& settings) noexcept { renderSettings_=settings; }
     [[nodiscard]] const RenderSettings& renderSettings() const noexcept { return renderSettings_; }
     void setDebugOptions(bool wireframe,bool paused) noexcept { wireframe_=wireframe; paused_=paused; }
@@ -397,7 +400,7 @@ public:
     virtual bool previewPrefab(std::string_view,float,float,int,int) { return false; }
     virtual bool dropPrefab(std::string_view,float,float,int,int) { return false; }
     void replaceReloadedObject(Object& old,std::unique_ptr<Object> replacement) {
-        const auto id=old.id();replacement->id_=id;replacement->name=old.name;replacement->parentId_=old.parentId_;replacement->parent_=old.parent_;replacement->disableMultiSelection_=old.disableMultiSelection_;
+        const auto id=old.id();replacement->id_=id;replacement->name=old.name;replacement->persistentId=old.persistentId;replacement->parentId_=old.parentId_;replacement->parent_=old.parent_;replacement->disableMultiSelection_=old.disableMultiSelection_;
         replacement->pendingChildren_.clear();
         auto* next=replacement.get();
         for(auto& child:objects_)if(child->parentId_==id)child->parent_=next;
@@ -416,6 +419,12 @@ public:
         objectIndex_.erase(id);objects_.erase(it);++objectRevision_;return true;
     }
     virtual void relocateScript(const std::filesystem::path&) {}
+    std::function<bool()> documentLeaveGuard;
+    virtual std::uint64_t documentRevision()const{return 0;}
+    virtual std::string documentFingerprint(){return {};}
+    virtual void saveDocument(){throw std::runtime_error("This scene has no Lua document.");}
+    void setEditing(bool value)noexcept{editing_=value;}
+    bool editing()const noexcept{return editing_;}
     virtual bool loadScript(const std::filesystem::path&) { return false; }
     virtual void stopScript() noexcept {}
     virtual const std::string& scriptError() const noexcept { static const std::string empty; return empty; }
@@ -442,9 +451,9 @@ private:
     TerrainEditorSettings terrainEditor_;
     MouseTool mouseTool_=MouseTool::Drag;
     bool toolsVisible_=true,showIcons_=true;
-    bool defaultTerrainPomShadows_=false;
+    nlohmann::json renderOverrides_=nlohmann::json::object();
     RenderSettings renderSettings_;
-    bool wireframe_=false,paused_=false;
+    bool wireframe_=false,paused_=false,editing_=false;
 };
 } // namespace engine
 

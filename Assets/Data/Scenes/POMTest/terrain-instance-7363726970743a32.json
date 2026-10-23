@@ -1,0 +1,11 @@
+{
+  "instanceId": "script:2",
+  "terrain": {
+    "ref": 2
+  },
+  "terrainDefinition": {
+    "file": "resource-1.cbor",
+    "ref": 1
+  },
+  "version": 1
+}

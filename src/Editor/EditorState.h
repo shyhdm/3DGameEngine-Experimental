@@ -77,7 +77,7 @@ public:
     };
     struct Assembly {PhysicsWorld* world=nullptr;std::vector<Part> parts;std::shared_ptr<SoftBody> anchor;std::optional<SoftBody::Snapshot> anchorState;};
     struct ObjectData {
-        Object::Id id=0,parentId=0;std::size_t index=0;std::string name;Transform transform;bool disableMultiSelection=false;
+        Object::Id id=0,parentId=0;std::size_t index=0;std::string name,persistentId;Transform transform;bool disableMultiSelection=false;
         std::optional<MeshRenderer> mesh;
         std::optional<SceneCamera> camera;
         std::optional<DirectionalLight> light;
@@ -95,7 +95,7 @@ public:
         Json key;
     };
     static ObjectData object(const Object& o,std::size_t index=0) {
-        ObjectData r;r.parentId=o.parentId_;r.id=o.id();r.index=index;r.name=o.name;r.transform=o.transform_;r.disableMultiSelection=o.disableMultiSelection_;
+        ObjectData r;r.parentId=o.parentId_;r.id=o.id();r.index=index;r.name=o.name;r.persistentId=o.persistentId;r.transform=o.transform_;r.disableMultiSelection=o.disableMultiSelection_;
         Json mesh=nullptr,camera=nullptr,light=nullptr,parts=Json::array();
         if(o.meshRenderer) {
             r.mesh=*o.meshRenderer;r.mesh->animationPose.reset();r.mesh->groundGpu.reset();r.mesh->terrainGpu.reset();r.mesh->terrainLodGpu.reset();r.mesh->terrainGpuSource.reset();const auto& m=*r.mesh;Json slots=Json::array();for(const auto& s:m.materialSlots)slots.push_back(slot(s));
@@ -126,7 +126,7 @@ public:
     }
     static void restoreObject(Scene& scene,Object::Id id,const std::optional<ObjectData>& s) {
         if(!s){scene.destroyObject(id);return;}
-        auto next=std::make_unique<Object>(s->name);next->id_=id;next->parentId_=s->parentId;next->transform_=s->transform;next->disableMultiSelection_=s->disableMultiSelection;
+        auto next=std::make_unique<Object>(s->name);next->persistentId=s->persistentId;next->id_=id;next->parentId_=s->parentId;next->transform_=s->transform;next->disableMultiSelection_=s->disableMultiSelection;
         auto* world=scene.editorPhysicsWorld();if(!world&&s->assembly)world=s->assembly->world;
         if(s->mesh){next->meshRenderer=std::make_unique<MeshRenderer>(*s->mesh);
             if(auto* current=scene.findObject(id);current&&current->meshRenderer&&current->meshRenderer->importedModel==s->mesh->importedModel)next->meshRenderer->animationPose=current->meshRenderer->animationPose;

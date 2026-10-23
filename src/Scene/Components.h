@@ -23,6 +23,7 @@ struct MeshRenderer {
     glm::vec2 surface{.25f,32};
     MaterialSettings material;
     std::string modelLabel;
+    std::filesystem::path terrainSourceFile;
     std::shared_ptr<const ModelData> importedModel;
     std::vector<MaterialSlot> materialSlots; // Instance-owned; imported resources remain shared and immutable.
     bool groundSlab=false;

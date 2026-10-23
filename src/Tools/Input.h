@@ -61,17 +61,21 @@ public:
         textInput_.clear();
     }
 
+    // Shortcut keys remain consumed until released, including frames after Ctrl is released.
+    void consumeKeyUntilRelease(int key) noexcept {
+        if(validKey(key)&&keysDown_[key])keysConsumed_[key]=true;
+    }
     [[nodiscard]] bool keyDown(int key) const noexcept {
-        return focused() && validKey(key) && keysDown_[key];
+        return focused() && validKey(key) && !keysConsumed_[key] && keysDown_[key];
     }
     [[nodiscard]] bool keyPressed(int key) const noexcept {
-        return focused() && validKey(key) && keysPressed_[key];
+        return focused() && validKey(key) && !keysConsumed_[key] && keysPressed_[key];
     }
     [[nodiscard]] bool keyReleased(int key) const noexcept {
         return validKey(key) && keysReleased_[key];
     }
     [[nodiscard]] bool keyRepeated(int key) const noexcept {
-        return focused() && validKey(key) && keysRepeated_[key];
+        return focused() && validKey(key) && !keysConsumed_[key] && keysRepeated_[key];
     }
     [[nodiscard]] bool mouseDown(int button) const noexcept {
         return focused() && validMouseButton(button) && mouseButtonsDown_[button];
@@ -155,7 +159,7 @@ private:
     static constexpr std::size_t mouseButtonCount_=GLFW_MOUSE_BUTTON_LAST+1;
 
     Window& window_;
-    std::array<unsigned char,keyCount_> keysDown_{};
+    std::array<unsigned char,keyCount_> keysDown_{},keysConsumed_{};
     std::array<unsigned char,keyCount_> keysPressed_{};
     std::array<unsigned char,keyCount_> keysReleased_{};
     std::array<unsigned char,keyCount_> keysRepeated_{};
@@ -185,11 +189,13 @@ private:
     static void keyCallback(GLFWwindow* window,int key,int scancode,int action,int modifiers) {
         auto* input=instance(window);
         if (input && validKey(key)) {
+            if(key==GLFW_KEY_S&&(modifiers&GLFW_MOD_CONTROL)&&!(modifiers&GLFW_MOD_ALT)&&action!=GLFW_RELEASE)input->keysConsumed_[key]=true;
             if (action==GLFW_PRESS) {
                 if (!input->keysDown_[key]) input->keysPressed_[key]=true;
                 input->keysDown_[key]=true;
             } else if (action==GLFW_RELEASE) {
                 input->keysDown_[key]=false;
+                input->keysConsumed_[key]=false;
                 input->keysReleased_[key]=true;
             } else if (action==GLFW_REPEAT) {
                 input->keysDown_[key]=true;
@@ -254,6 +260,7 @@ private:
         for (std::size_t key=0;key<keyCount_;++key) {
             if (keysDown_[key]) keysReleased_[key]=true;
             keysDown_[key]=false;
+            keysConsumed_[key]=false;
         }
         for (std::size_t button=0;button<mouseButtonCount_;++button) {
             if (mouseButtonsDown_[button]) mouseButtonsReleased_[button]=true;

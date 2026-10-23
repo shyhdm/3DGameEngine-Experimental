@@ -3,6 +3,7 @@
 #include "Scene/TerrainStreaming.h"
 #include "Scene/Prefab.h"
 #include "Scripting/LuaScript.h"
+#include "Editor/SceneDocumentFile.h"
 #include "Rendering/SceneRenderer.h"
 #include "Editor/BoxSelection.h"
 #include "Editor/SceneInteraction.h"
@@ -235,7 +236,24 @@ public:
     void restoreEditorDefaults(std::pair<Object::Id,Object::Id> ids) noexcept override {defaultCamera_=ids.first;defaultLight_=ids.second;}
     void relocateScript(const std::filesystem::path& path) override {
         if(scriptPath_.lexically_normal()==path.lexically_normal())return;
-        LiveFiles::relocate(this,scriptPath_,path);scriptPath_=path;
+        LiveFiles::relocate(this,SceneDataFiles::folder(scriptPath_)/"scene.json",SceneDataFiles::folder(path)/"scene.json");LiveFiles::relocate(this,SceneDataFiles::folder(scriptPath_)/"settings-overrides.json",SceneDataFiles::folder(path)/"settings-overrides.json");
+        LiveFiles::relocate(this,scriptPath_,path);scriptPath_=path;script_.relocate(path);
+    }
+    std::uint64_t documentRevision()const override{return sceneFileRevision_;}
+    std::string documentFingerprint()override{return SceneArchive::fingerprint(*this);}
+    void saveDocument()override{
+        if(scriptPath_.empty())throw std::runtime_error("This scene has no Lua file.");
+        const auto dataPath=SceneDataFiles::folder(scriptPath_)/"scene.json";
+        const auto existing=std::filesystem::exists(dataPath)?SceneDataFiles::read(dataPath):std::string{};
+        if(existing!=sceneDataContent_)throw std::runtime_error("Scene instance data changed on disk. Reload or merge before saving.");
+        const auto settingsPath=SceneDataFiles::folder(scriptPath_)/"settings-overrides.json";
+        if((std::filesystem::exists(settingsPath)?SceneDataFiles::read(settingsPath):std::string{})!=sceneSettingsContent_)throw std::runtime_error("Scene settings changed on disk. Reload or merge before saving.");
+        const auto data=SceneArchive::capture(*this);
+        sceneFileContent_=SceneDocumentFile::save(scriptPath_,sceneFileContent_,data.dump());
+        sceneDataContent_=SceneDataFiles::read(dataPath);
+        sceneSettingsContent_=std::filesystem::exists(settingsPath)?SceneDataFiles::read(settingsPath):std::string{};
+        LiveFiles::accept(this,settingsPath);
+        LiveFiles::accept(this,scriptPath_);LiveFiles::accept(this,SceneDataFiles::folder(scriptPath_)/"scene.json");
     }
     bool loadScript(const std::filesystem::path& path) override {
         if(!path.empty())scriptPath_=path;
@@ -246,11 +264,26 @@ public:
                 auto* L=luaL_newstate();if(!L)throw std::runtime_error("Cannot validate Lua script");
                 const int result=luaL_loadfile(L,scriptPath_.string().c_str());std::string error=result==LUA_OK?"":lua_tostring(L,-1);lua_close(L);
                 if(!error.empty())throw std::runtime_error(error);
+                const auto settingsPath=SceneDataFiles::folder(scriptPath_)/"settings-overrides.json";
+                if(std::filesystem::exists(settingsPath)){
+                    SceneDataFiles::check(settingsPath,SceneDataFiles::root(scriptPath_));const auto settings=nlohmann::json::parse(SceneDataFiles::read(settingsPath));
+                    if(settings.at("version")!=1)throw std::runtime_error("Unsupported scene settings version.");RenderSettingsCodec::validate(settings.at("render"));
+                }
+                if(documentLeaveGuard&&!documentLeaveGuard())return;
                 interaction_.clear();placement_.cancel();
                 if(!loadScript({}))throw std::runtime_error(script_.error());
             };
             LiveFiles::watch(this,scriptPath_,reload);
             if(!script_.load(scriptPath_))return false;
+            sceneFileContent_=SceneDocumentFile::read(scriptPath_);
+            const auto dataPath=SceneDataFiles::folder(scriptPath_)/"scene.json";sceneDataContent_=std::filesystem::exists(dataPath)?SceneDataFiles::read(dataPath):std::string{};++sceneFileRevision_;
+            const auto settingsPath=SceneDataFiles::folder(scriptPath_)/"settings-overrides.json";sceneSettingsContent_=std::filesystem::exists(settingsPath)?SceneDataFiles::read(settingsPath):std::string{};
+            LiveFiles::watch(this,settingsPath,reload);
+            // Reconnect archived terrain roots, including terrain created in the editor.
+            terrainStreaming_.clear();
+            for(const auto& object:objects_)if(object->meshRenderer&&object->meshRenderer->terrainDefinition&&object->meshRenderer->terrainOwner==object->id())
+                terrainStreaming_.push_back(std::make_unique<TerrainStreaming>(*this,*object,object->meshRenderer->terrainDefinition));
+            if(std::filesystem::exists(SceneDataFiles::folder(scriptPath_)/"scene.json"))LiveFiles::watch(this,SceneDataFiles::folder(scriptPath_)/"scene.json",reload);
             for(const auto& dependency:script_.dependencies())LiveFiles::watch(this,dependency,reload);
         }
         return true;
@@ -312,6 +345,8 @@ private:
     bool physicsPaused_=false;
     std::string launchError_;
     std::filesystem::path scriptPath_;
+    std::string sceneFileContent_,sceneDataContent_,sceneSettingsContent_;
+    std::uint64_t sceneFileRevision_=0;
     void watchPrefabAssets(){
         const auto reload=[this]{
             placement_.cancel();interaction_.clear();

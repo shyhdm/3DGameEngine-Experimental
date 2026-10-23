@@ -93,6 +93,13 @@ public:
         return -1;
 #endif
     }
+    bool saveShortcut(){
+#ifdef _WIN32
+        return std::exchange(saveShortcut_,false);
+#else
+        return false;
+#endif
+    }
     void render() {
         ImGui::Render(); frameActive_=false;
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
@@ -112,7 +119,7 @@ private:
 #ifdef _WIN32
     HWND shortcutWindow_=nullptr;
     WNDPROC previousWindowProc_=nullptr;
-    bool shortcutZDown_=false;
+    bool shortcutZDown_=false,saveShortcut_=false;
     int shortcutCommand_=0;
     static constexpr const wchar_t* shortcutProperty_=L"3DGameEngine.ImGuiShortcuts";
     void installShortcutInput() {
@@ -137,6 +144,7 @@ private:
             // An IME may replace the virtual key with VK_PROCESSKEY. The scan code still identifies Z.
             const auto scan=static_cast<UINT>((static_cast<ULONG_PTR>(data)>>16)&0xff);
             const auto physical=scan?MapVirtualKeyW(scan,MAPVK_VSC_TO_VK_EX):static_cast<UINT>(key);
+            if(down&&physical=='S'&&(static_cast<ULONG_PTR>(data)&(1u<<30))==0&&(GetKeyState(VK_CONTROL)&0x8000)!=0&&(GetKeyState(VK_MENU)&0x8000)==0)self->saveShortcut_=true;
             if(physical=='Z') {
                 if(up)self->shortcutZDown_=false;
                 else if(!self->shortcutZDown_&&(static_cast<ULONG_PTR>(data)&(1u<<30))==0) {

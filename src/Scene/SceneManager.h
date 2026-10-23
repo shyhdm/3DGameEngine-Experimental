@@ -160,8 +160,10 @@ public:
     [[nodiscard]] std::uint64_t activationRevision() const noexcept {return activationRevision_;}
 
     // Last request wins. Apply at the next frame boundary, never inside a callback.
+    std::function<bool()> leaveGuard;
     void requestSwitch(const std::string& name,bool reload=false) {
         if (!scenes_.contains(name)&&!factories_.contains(name)) throw std::out_of_range("Unknown scene: "+name);
+        if(current_&&(name!=currentName_||reload)&&leaveGuard&&!leaveGuard())return;
         pending_=name;pendingReload_=reload;
     }
     void frame(float deltaTime,float time,int width,int height,

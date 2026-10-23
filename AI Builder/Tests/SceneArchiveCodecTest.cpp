@@ -1,0 +1,125 @@
+#include "Editor/SceneArchive.h"
+#include "Editor/SceneDocumentTitle.h"
+#include "Scripting/LuaScript.h"
+#include "Editor/SceneDocumentFile.h"
+#include "Imgui/ModeToolbar.h"
+#include <imgui_internal.h>
+#include <iostream>
+using namespace engine;
+static int count=0;
+void require(bool v,const char* name){++count;if(!v)throw std::runtime_error(name);}
+class Fixture final:public Scene{public:void render(float,int,int)override{} Object* spawnPrefab(std::string_view name,glm::vec3 position,float size,bool)override{auto& o=createObject(std::string(name));o.meshRenderer=std::make_unique<MeshRenderer>();Transform t;t.position=position;t.scale=glm::vec3(size);o.setTransform(t);return &o;}};
+class PhysicsFixture final:public Scene{public:PhysicsWorld world{false};~PhysicsFixture(){objects_.clear();}PhysicsWorld* editorPhysicsWorld()noexcept override{return &world;}void render(float,int,int)override{}};
+int main()try{
+    RenderSettingsLayers layer;
+    layer.global.lighting().environmentStrength=.42f;layer.global.bloom.strength=.3f;
+    const nlohmann::json special={{"terrainPomShadows",true},{"bloom",{{"strength",.8f}}}};
+    layer.activate(special);require(layer.effective.terrainPomShadows&&!layer.global.terrainPomShadows,"scene POM override does not change global setting");
+    require(layer.effective.bloom.strength==.8f&&layer.effective.lighting().environmentStrength==.42f,"sparse nested override inherits other global values");
+    layer.effective.bloom.strength=.9f;layer.effective.lighting().environmentStrength=.72f;layer.commitEdits();
+    require(layer.global.bloom.strength==.3f&&layer.overrides["bloom"]["strength"]==.9f,"editing overridden value stays scene-local");
+    require(layer.global.lighting().environmentStrength==.72f,"editing inherited value updates global preference");
+    const auto savedPatch=layer.overrides;layer.activate(nlohmann::json::object());
+    require(!layer.effective.terrainPomShadows&&layer.effective.bloom.strength==.3f&&layer.effective.lighting().environmentStrength==.72f,"leaving special scene restores latest global settings");
+    layer.effective.terrainPomShadows=true;layer.commitEdits();layer.activate({{"terrainPomShadows",false}});require(!layer.effective.terrainPomShadows&&layer.global.terrainPomShadows,"explicit false scene override supported");
+    layer.activate(nlohmann::json::object());require(layer.effective.terrainPomShadows,"normal scene inherits global true instead of forced default false");
+    layer.activate(savedPatch);require(layer.effective.bloom.strength==.9f,"returning to scene restores local edits");
+    bool unknown=false;try{layer.activate({{"unknown",true}});}catch(...){unknown=true;}require(unknown,"unknown override rejected");
+    bool wrongType=false;try{layer.activate({{"terrainPomShadows",1}});}catch(...){wrongType=true;}require(wrongType,"wrong override type rejected");
+    RenderSettings roundtrip;RenderSettingsCodec::apply(roundtrip,RenderSettingsCodec::encode(layer.global));require(RenderSettingsCodec::encode(roundtrip)==RenderSettingsCodec::encode(layer.global),"all render settings including vectors roundtrip");
+    SceneDocumentTitle title;
+    require(title.update(L"Custom Engine",false)==L"Custom Engine","clean custom title preserved");
+    require(title.update(L"Custom Engine",true)==L"Custom Engine*","dirty suffix has no space and uses ASCII star");
+    require(title.update(L"Custom Engine*",true)==L"Custom Engine*","repeated title refresh does not duplicate suffix");
+    require(title.update(L"Other title",true)==L"Other title*","external title change during dirty edit becomes new base");
+    require(title.update(L"Other title*",false)==L"Other title","save removes only owned suffix");
+    require(title.update(L"Original*",true)==L"Original**"&&title.update(L"Original**",false)==L"Original*","original title star preserved");
+    title.update(L"Editing",true);require(title.update(L"External clean title",false)==L"External clean title","external title preserved when saving or unloading");
+    const std::wstring longTitle(300,L'X');require(title.update(longTitle,true)==longTitle+L"*","long titles preserved");
+    MaterialSettings material;material.id="instance.custom";material.name="自定义";material.roughness=.87f;material.metallic=.31f;material.opacity=.63f;material.clearcoat=.42f;material.iridescence=.19f;material.attenuationColor={.1f,.2f,.3f};material.texture=std::filesystem::u8path("Textures/测试.png");material.roughnessChannel=2;material.mappings[3].scale={2,3};material.mappings[3].rotation=.4f;
+    auto image=std::make_shared<std::vector<std::uint8_t>>(std::initializer_list<std::uint8_t>{0,1,254,255});material.images[0]=image;material.images[4]=image;auto animation=std::make_shared<TextureRotationAnimation>();animation->times={0,1};animation->values={0,2};material.mappings[0].animation=animation;
+    SceneArchiveCodec encoder,decoder;const auto encoded=encoder.encode(material);auto restored=decoder.decode<MaterialSettings>(encoded);require(restored.id==material.id&&restored.name==material.name,"material names");require(restored.roughness==material.roughness&&restored.clearcoat==material.clearcoat,"material properties");require(restored.texture==material.texture,"UTF-8 texture path");require(restored.attenuationColor==material.attenuationColor,"color properties");require(restored.mappings[3]==material.mappings[3],"texture mapping");require(*restored.images[0]==*image&&restored.images[0]==restored.images[4],"resource bytes and sharing");require(restored.mappings[0].animation->times==animation->times,"mapping animation");
+    auto terrain=std::make_shared<TerrainData>(17);terrain->heights[16]=2.75f;terrain->colors[18]={.2f,.4f,.8f};TerrainData::SurfaceWeights weights{};weights[4]=1;terrain->surfaces[20]=weights;terrain->surfaceMask=16;const auto revision=terrain->heights.revision();SceneArchiveCodec terrainEncoder,terrainDecoder;const auto stored=terrainEncoder.encode(terrain);require(terrain->heights.revision()==revision,"save must not mutate terrain revisions");auto loaded=terrainDecoder.decode<std::shared_ptr<TerrainData>>(stored);require(loaded->resolution==17&&loaded->heights==terrain->heights,"terrain heights");require(loaded->colors==terrain->colors&&loaded->surfaces==terrain->surfaces,"terrain color and paint");
+    auto model=std::make_shared<ModelData>();model->vertices.push_back({{1,2,3},{0,1,0},{.25f,.75f}});model->indices={0};auto anim=std::make_shared<AnimationData>();anim->nodes.emplace_back();anim->nodes[0].translation={3,4,5};model->animation=anim;SceneArchiveCodec modelEncoder,modelDecoder;auto modelCopy=modelDecoder.decode<std::shared_ptr<ModelData>>(modelEncoder.encode(model));require(modelCopy->vertices[0].position==model->vertices[0].position,"generated model geometry");require(modelCopy->animation->nodes[0].translation==glm::vec3(3,4,5),"skeletal animation");
+    EditorState::ObjectData object;object.id=123;object.parentId=7;object.persistentId="instance:stable";object.name="Example";object.transform.position={4,5,6};object.camera.emplace();object.camera->farPlane=345;object.mesh.emplace();object.mesh->material=material;object.mesh->terrain=terrain;object.rigidBody.emplace();object.rigidBody->values.mass=4.5f;object.rigidBody->desc.generation.mode=CollisionMode::Decomposition;SceneArchiveCodec objectEncoder,objectDecoder;auto copy=objectDecoder.decode<EditorState::ObjectData>(objectEncoder.encode(object));require(copy.persistentId==object.persistentId&&copy.parentId==7,"instance ID and parent");require(copy.camera->farPlane==345&&copy.transform.position==glm::vec3(4,5,6),"camera and transform");require(copy.rigidBody->values.mass==4.5f&&copy.rigidBody->desc.generation.mode==CollisionMode::Decomposition,"physics settings");require(copy.mesh->terrain->heights[16]==2.75f,"object terrain resource");
+    Fixture first;auto& camera=first.createObject("Camera");camera.camera=std::make_unique<SceneCamera>();first.setActiveCamera(camera.id());auto& original=first.createObject("Generated");original.meshRenderer=std::make_unique<MeshRenderer>();auto& removed=first.createObject("Deleted");const auto removedId=removed.id();SceneArchive::identify(first);
+    const auto stable=original.persistentId;original.name="Edited";auto pose=original.transform();pose.position={8,9,10};original.setTransform(pose);original.meshRenderer->material.roughness=.82f;first.destroyObject(removedId);auto& added=first.createObject("Added");added.pointLight=std::make_unique<PointLight>();added.pointLight->intensity=24;
+    const auto archive=SceneArchive::capture(first);Fixture second;auto& secondCamera=second.createObject("Camera");secondCamera.camera=std::make_unique<SceneCamera>();const auto cameraId=secondCamera.id();second.setActiveCamera(cameraId);second.createObject("Generated").meshRenderer=std::make_unique<MeshRenderer>();second.createObject("Deleted");SceneArchive::restore(second,archive);
+    require(second.objectCount()==3,"saved object creation/deletion");Object* edited=nullptr;Object* loadedLight=nullptr;for(const auto& o:second.objects()){if(o->persistentId==stable)edited=o.get();if(o->name=="Added")loadedLight=o.get();}
+    require(edited&&edited->name=="Edited"&&edited->transform().position==glm::vec3(8,9,10),"instance values after full scene restore");require(edited->meshRenderer->material.roughness==.82f,"material after full restore");require(loadedLight&&loadedLight->pointLight&&loadedLight->pointLight->intensity==24,"new instance component after full restore");require(second.camera()==second.findObject(cameraId)->camera.get(),"original Lua camera ID retained");
+    const auto clean=SceneArchive::fingerprint(second);edited->name="Dirty";require(SceneArchive::fingerprint(second)!=clean,"edit changes document fingerprint");edited->name="Edited";require(SceneArchive::fingerprint(second)==clean,"undo to saved values clears fingerprint");
+    const auto path=std::filesystem::current_path()/"lua-fixture/Assets/Scripts/Scene/Example.lua";std::filesystem::create_directories(path.parent_path());
+    const std::string source="local instance\nfunction on_start() local c=scene.create_camera('Camera'); scene.set_active_camera(c); instance=scene.spawn('Cube',0,1,0,1) end\nfunction on_update(dt) local f=assert(io.open(scene.data_file('source.r16'),'rb')); f:close(); assert(not pcall(scene.data_file,'../../escape')); scene.set_name(instance,'ScriptStillWorks') end\n";SceneDataFiles::write(path,source);
+    SceneDataFiles::write(SceneDataFiles::folder(path)/"source.r16",std::string("source-height-data"));
+    Fixture luaFirst;LuaScript lua(luaFirst);require(lua.load(path),"original Lua loads");Object* luaObject=nullptr;for(const auto& o:luaFirst.objects())if(o->meshRenderer)luaObject=o.get();require(luaObject!=nullptr,"Lua generates instance");luaFirst.setRenderOverrides({{"terrainPomShadows",true}});luaObject->name="SavedInstance";luaObject->meshRenderer->material.roughness=.93f;const auto luaData=SceneArchive::capture(luaFirst);SceneDocumentFile::save(path,source,luaData.dump());
+    require(std::filesystem::exists(SceneDataFiles::folder(path)/"settings-overrides.json"),"scene override attachment saved separately");
+    const auto settingsDocument=nlohmann::json::parse(SceneDataFiles::read(SceneDataFiles::folder(path)/"settings-overrides.json"));require(settingsDocument["render"].size()==1&&settingsDocument["render"]["terrainPomShadows"]==true,"attachment contains sparse override only");
+    Fixture luaSecond;LuaScript reloaded(luaSecond);require(reloaded.load(path),"saved Lua and external instance data load");require(luaSecond.renderOverrides()==luaFirst.renderOverrides(),"Lua restores scene override attachment");Object* luaCopy=nullptr;for(const auto& o:luaSecond.objects())if(o->meshRenderer)luaCopy=o.get();require(luaCopy&&luaCopy->name=="SavedInstance"&&luaCopy->meshRenderer->material.roughness==.93f,"Lua instance overrides restored");reloaded.update(.1f);require(luaCopy->name=="ScriptStillWorks","original script local object reference survives restore");
+    const auto renamed=path.parent_path()/"Renamed.lua";std::filesystem::rename(path,renamed);{SceneDataFiles::Move move(path,renamed);move.commit();}reloaded.relocate(renamed);reloaded.update(.1f);require(reloaded.error().empty(),"scene-local data_file follows scene rename and rejects escape");
+    const auto terrainFolder=std::filesystem::path(__FILE__).parent_path().parent_path().parent_path()/"Assets/Data/Scenes/TerrainDemo";
+    const auto manifest=nlohmann::json::parse(SceneDataFiles::read(terrainFolder/"terrain-world-main.json"));TerrainGenerator actualGenerator(manifest.at("generator"),terrainFolder);
+    require(actualGenerator.resolution(manifest.at("tile_size"))==1025,"migrated TerrainDemo heightmap loads at original resolution");require(std::isfinite(actualGenerator.height(0,0)),"migrated R16 height samples are valid");
+    const auto multiPath=path.parent_path()/"Multiple.lua";SceneDataFiles::write(multiPath,"function on_start() end\n");
+    Fixture multi;auto& landA=multi.createObject("Same name");auto& landB=multi.createObject("Same name");
+    landA.persistentId="terrain:a/b";landB.persistentId="terrain:a:b";
+    for(auto* land:{&landA,&landB}){land->meshRenderer=std::make_unique<MeshRenderer>();land->meshRenderer->terrainEnabled=true;land->meshRenderer->terrain=std::make_shared<TerrainData>(17);}
+    auto heightA=std::make_shared<TerrainData>(17),heightB=std::make_shared<TerrainData>(17);heightA->heights[0]=3.f;heightB->heights[0]=9.f;landA.meshRenderer->terrain=heightA;landB.meshRenderer->terrain=heightB;
+    const auto multiFolder=SceneDataFiles::folder(multiPath);const auto multiSource=SceneDocumentFile::read(multiPath);
+    const auto multiSaved=SceneDocumentFile::save(multiPath,multiSource,SceneArchive::capture(multi).dump());
+    auto multiDoc=nlohmann::json::parse(SceneDataFiles::read(multiFolder/"scene.json"));
+    const auto fileA=multiDoc["objects"][0]["terrainFile"].get<std::string>(),fileB=multiDoc["objects"][1]["terrainFile"].get<std::string>();
+    require(fileA!=fileB,"distinct instance IDs produce distinct terrain files despite equal names and unsafe ID characters");
+    require(std::filesystem::exists(multiFolder/fileA)&&std::filesystem::exists(multiFolder/fileB),"both terrain instance files saved");
+    Fixture multiLoaded;SceneArchive::restore(multiLoaded,multiDoc,multiFolder);
+    require(multiLoaded.objects()[0]->meshRenderer->terrain->heights[0]==3.f&&multiLoaded.objects()[1]->meshRenderer->terrain->heights[0]==9.f,"two independent terrain heights roundtrip");
+    auto wrong=multiDoc;wrong["objects"][0]["terrainFile"]=fileB;bool mismatch=false;try{Fixture invalid;SceneArchive::restore(invalid,wrong,multiFolder);}catch(...){mismatch=true;}require(mismatch,"terrain file association mismatch rejected");
+    wrong=multiDoc;wrong["objects"][0]["terrainFile"]="../../escape.json";bool escaped=false;try{Fixture invalid;SceneArchive::restore(invalid,wrong,multiFolder);}catch(...){escaped=true;}require(escaped,"terrain file path escape rejected");
+    landA.name="Renamed ground";const auto resaved=SceneDocumentFile::save(multiPath,multiSaved,SceneArchive::capture(multi).dump());
+    require(nlohmann::json::parse(SceneDataFiles::read(multiFolder/"scene.json"))["objects"][0]["terrainFile"]==fileA,"terrain object rename retains stable filename");
+    multi.destroyObject(landB.id());SceneDocumentFile::save(multiPath,resaved,SceneArchive::capture(multi).dump());
+    require(std::filesystem::exists(multiFolder/fileA)&&!std::filesystem::exists(multiFolder/fileB),"resave removes only deleted terrain generated files");
+    for(const auto& entry:std::filesystem::directory_iterator(multiFolder))require(!entry.is_directory(),"multiple terrain files remain flat");
+    const auto movedPath=multiPath.parent_path()/"MultipleRenamed.lua";std::filesystem::rename(multiPath,movedPath);{SceneDataFiles::Move move(multiPath,movedPath);move.commit();}
+    Fixture movedTerrain;const auto movedFolder=SceneDataFiles::folder(movedPath);SceneArchive::restore(movedTerrain,nlohmann::json::parse(SceneDataFiles::read(movedFolder/"scene.json")),movedFolder);
+    require(movedTerrain.objects()[0]->meshRenderer->terrain->heights[0]==3.f,"scene rename retains terrain file associations");
+    ImGui::CreateContext();auto& io=ImGui::GetIO();io.IniFilename=nullptr;io.DisplaySize={1440,900};io.DeltaTime=1.f/60.f;unsigned char* pixels;int w,h;io.Fonts->GetTexDataAsRGBA32(&pixels,&w,&h);
+    ModeToolbarState toolbarState;bool toolbarDirty=false;
+    const auto frame=[&](EditorMode mode,ImVec2 mouse,bool down){io.AddMousePosEvent(mouse.x,mouse.y);io.AddMouseButtonEvent(0,down);ImGui::NewFrame();auto action=drawModeToolbar(mode,toolbarDirty,toolbarState);ImGui::Render();return action;};
+    frame(EditorMode::Test,{-100,-100},false);auto* toolbar=ImGui::FindWindowByName("##ModeToolbar");require(toolbar&&toolbar->Size.x==160&&toolbar->Size.y==40,"toolbar size and default test layout");const auto origin=toolbar->Pos;
+    const auto click=[&](EditorMode mode,ImVec2 point){frame(mode,point,false);frame(mode,point,true);return frame(mode,point,false);};
+    require(click(EditorMode::Test,{origin.x+21,origin.y+20}).mode==0,"edit button action");require(click(EditorMode::Test,{origin.x+60,origin.y+20}).mode==1,"test button action");require(click(EditorMode::Test,{origin.x+99,origin.y+20}).mode==-1,"play button remains inactive");require(click(EditorMode::Test,{origin.x+138,origin.y+20}).mode==-1,"director button remains inactive");
+    const auto settle=[&](EditorMode mode){for(int i=0;i<20;++i)frame(mode,{-100,-100},false);};
+    settle(EditorMode::Edit);require(toolbar->Size.x==160&&toolbar->Pos.x==origin.x,"clean edit hides save button");
+    toolbarDirty=true;frame(EditorMode::Edit,{-100,-100},false);
+    require(toolbar->Size.x>160&&toolbar->Size.x<199,"dirty scene animates save outward over multiple frames");
+    require(std::abs(toolbar->Pos.x+toolbar->Size.x-160-origin.x)<.01f,"mode anchor fixed during save animation");
+    settle(EditorMode::Edit);require(toolbar->Size.x==199,"square save fully extended layout");
+    require(toolbar->Pos.x+39==origin.x&&toolbar->Pos.y==origin.y,"save extends left without moving mode buttons");
+    require(click(EditorMode::Edit,{origin.x+21,origin.y+20}).mode==0,"edit icon retains original hit region");
+    require(click(EditorMode::Edit,{origin.x+60,origin.y+20}).mode==1,"test icon retains original hit region");
+    require(click(EditorMode::Edit,{toolbar->Pos.x+20,toolbar->Pos.y+20}).save,"square save button action");
+    require(click(EditorMode::Edit,{toolbar->Pos.x+37,toolbar->Pos.y+34}).save,"save button covers same 35 by 32 size as mode buttons");
+    toolbarDirty=false;frame(EditorMode::Edit,{-100,-100},false);
+    require(toolbar->Size.x>160&&toolbar->Size.x<199,"successful save animates inward over multiple frames");
+    require(!click(EditorMode::Edit,{origin.x-16,origin.y+20}).save,"retracting clean save cannot be activated");
+    settle(EditorMode::Edit);require(toolbar->Size.x==160&&toolbarState.saveProgress==0,"successful save fully retracts");
+    toolbarDirty=true;settle(EditorMode::Edit);require(toolbarState.saveProgress==1,"new edit extends save again");
+    frame(EditorMode::Edit,{-100,-100},false);require(click(EditorMode::Edit,{toolbar->Pos.x+20,toolbar->Pos.y+20}).save,"dirty save remains available until successful save");
+    toolbarDirty=false;settle(EditorMode::Test);require(toolbar->Pos.x==origin.x&&toolbar->Pos.y==origin.y,"leaving edit retains toolbar anchor");
+    ImGui::DestroyContext();
+    PhysicsFixture physicsFirst;auto& rigid=physicsFirst.createObject("Rigid");RigidBodyDesc desc;desc.position={2,3,4};desc.size={1,2,3};desc.staticFriction=.71f;desc.dynamicFriction=.52f;desc.restitution=.34f;rigid.body=std::make_unique<RigidBody>(physicsFirst.world,desc);rigid.body->SetMass(6.25f);rigid.body->SetDamping(.12f,.23f);rigid.body->SetVelocity({1,2,3});rigid.body->SetAngularVelocity({.1f,.2f,.3f});
+    auto& ground=physicsFirst.createObject("Ground");RigidBodyDesc groundDesc;groundDesc.isStatic=true;groundDesc.size={8,1,8};ground.body=std::make_unique<RigidBody>(physicsFirst.world,groundDesc);ground.meshRenderer=std::make_unique<MeshRenderer>();ground.meshRenderer->groundSlab=true;ground.setTerrain(terrain,true);SceneArchive::identify(physicsFirst);const auto physicsData=SceneArchive::capture(physicsFirst);PhysicsFixture physicsSecond;SceneArchive::restore(physicsSecond,physicsData);Object* savedRigid=nullptr;Object* savedGround=nullptr;for(const auto& o:physicsSecond.objects()){if(o->name=="Rigid")savedRigid=o.get();if(o->name=="Ground")savedGround=o.get();}
+    require(savedRigid&&savedRigid->body,"real rigid body restored");const auto properties=savedRigid->body->GetProperties();require(properties.position==glm::vec3(2,3,4)&&properties.scale==glm::vec3(1,2,3),"real physics pose and scale restored");require(std::abs(properties.mass-6.25f)<.001f&&properties.staticFriction==.71f&&properties.dynamicFriction==.52f&&properties.restitution==.34f,"real physics mass and material restored");require(properties.velocity==glm::vec3(1,2,3)&&properties.angularVelocity==glm::vec3(.1f,.2f,.3f),"real physics velocities restored");require(properties.linearDamping==.12f&&properties.angularDamping==.23f,"real physics damping restored");require(savedGround&&savedGround->meshRenderer->terrainEnabled&&savedGround->meshRenderer->terrain->heights[16]==2.75f&&savedGround->body->GetProperties().isStatic,"real terrain collision and heights restored");
+    PhysicsFixture moving;moving.setEditing(true);moving.setDebugOptions(false,false);
+    auto& falling=moving.createObject("Falling");RigidBodyDesc fallingDesc;fallingDesc.position={0,8,0};fallingDesc.size={1,1,1};falling.body=std::make_unique<RigidBody>(moving.world,fallingDesc);
+    moving.world.Update(.05f);const auto atSave=falling.body->GetProperties();require(atSave.position.y<8&&atSave.velocity.y<0,"unpaused edit scene simulates falling rigid body");
+    const auto runningPath=path.parent_path()/"Running.lua";const std::string runningSource="function on_start() end\n";SceneDataFiles::write(runningPath,runningSource);
+    const auto runningFingerprint=SceneArchive::fingerprint(moving);SceneDocumentFile::save(runningPath,runningSource,SceneArchive::capture(moving).dump());
+    require(!moving.paused()&&moving.editing(),"saving running edit scene does not force pause or change mode");
+    moving.world.Update(.05f);require(falling.body->GetProperties().position.y<atSave.position.y,"simulation continues after save");require(SceneArchive::fingerprint(moving)!=runningFingerprint,"post-save simulation creates new unsaved state");
+    PhysicsFixture runningCopy;const auto runningFolder=SceneDataFiles::folder(runningPath);SceneArchive::restore(runningCopy,nlohmann::json::parse(SceneDataFiles::read(runningFolder/"scene.json")),runningFolder);
+    auto* restoredFalling=runningCopy.objects()[0].get();const auto restoredAtSave=restoredFalling->body->GetProperties();
+    require(glm::length(restoredAtSave.position-atSave.position)<.00001f,"running scene restores exact saved live rigid pose instead of original spawn pose");
+    require(glm::length(restoredAtSave.velocity-atSave.velocity)<.00001f,"running scene restores saved live velocity");
+    std::cout<<"Scene codec: "<<count<<" checks passed\n";return 0;
+}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

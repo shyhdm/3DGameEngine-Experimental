@@ -1,0 +1,150 @@
+#pragma once
+#include "Editor/EditorState.h"
+#include "Scene/TerrainDefinition.h"
+#include "Editor/SceneDataFiles.h"
+#include <unordered_map>
+#include <typeindex>
+
+namespace engine {
+namespace document_detail {
+template<class T> struct Fields;
+template<> struct Fields<Transform> {template<class F> static void visit(Transform& v,F&& f){f("position",v.position);f("rotationDegrees",v.rotationDegrees);f("scale",v.scale);}};
+template<> struct Fields<Vertex> {template<class F> static void visit(Vertex& v,F&& f){f("position",v.position);f("normal",v.normal);f("texCoord",v.texCoord);f("texCoord1",v.texCoord1);f("texCoord2",v.texCoord2);f("color",v.color);f("tangent",v.tangent);f("joints",v.joints);f("weights",v.weights);}};
+template<> struct Fields<TextureRotationAnimation> {template<class F> static void visit(TextureRotationAnimation& v,F&& f){f("times",v.times);f("values",v.values);}};
+template<> struct Fields<MaterialMapping> {template<class F> static void visit(MaterialMapping& v,F&& f){f("uv",v.uv);f("wrapS",v.wrapS);f("wrapT",v.wrapT);f("minFilter",v.minFilter);f("magFilter",v.magFilter);f("offset",v.offset);f("scale",v.scale);f("rotation",v.rotation);f("animation",v.animation);}};
+template<> struct Fields<MaterialSettings> {template<class F> static void visit(MaterialSettings& v,F&& f){f("id",v.id);f("name",v.name);f("images",v.images);f("mappings",v.mappings);f("extraTextures",v.extraTextures);f("metallicChannel",v.metallicChannel);f("roughnessChannel",v.roughnessChannel);f("doubleSided",v.doubleSided);f("texture",v.texture);f("normalTexture",v.normalTexture);f("metallicTexture",v.metallicTexture);f("roughnessTexture",v.roughnessTexture);f("aoTexture",v.aoTexture);f("emissiveTexture",v.emissiveTexture);f("emissiveColor",v.emissiveColor);f("normalScale",v.normalScale);f("aoStrength",v.aoStrength);f("emissiveStrength",v.emissiveStrength);f("tiling",v.tiling);f("metallic",v.metallic);f("roughness",v.roughness);f("ambient",v.ambient);f("diffuse",v.diffuse);f("clearcoat",v.clearcoat);f("clearcoatRoughness",v.clearcoatRoughness);f("clearcoatNormalScale",v.clearcoatNormalScale);f("alphaMode",v.alphaMode);f("opacity",v.opacity);f("alphaCutoff",v.alphaCutoff);f("unlit",v.unlit);f("sheenColor",v.sheenColor);f("specularColor",v.specularColor);f("attenuationColor",v.attenuationColor);f("diffuseTransmissionColor",v.diffuseTransmissionColor);f("sheenRoughness",v.sheenRoughness);f("specularFactor",v.specularFactor);f("anisotropy",v.anisotropy);f("anisotropyRotation",v.anisotropyRotation);f("iridescence",v.iridescence);f("iridescenceIor",v.iridescenceIor);f("iridescenceThicknessMin",v.iridescenceThicknessMin);f("iridescenceThicknessMax",v.iridescenceThicknessMax);f("transmission",v.transmission);f("ior",v.ior);f("thickness",v.thickness);f("attenuationDistance",v.attenuationDistance);f("dispersion",v.dispersion);f("diffuseTransmission",v.diffuseTransmission);f("retroreflection",v.retroreflection);f("volumeScatter",v.volumeScatter);f("scatterAnisotropy",v.scatterAnisotropy);f("multiscatterColor",v.multiscatterColor);}};
+template<> struct Fields<MaterialSlot> {template<class F> static void visit(MaterialSlot& v,F&& f){f("material",v.material);f("color",v.color);f("surface",v.surface);}};
+template<> struct Fields<AnimationNode> {template<class F> static void visit(AnimationNode& v,F&& f){f("parent",v.parent);f("translation",v.translation);f("scale",v.scale);f("rotation",v.rotation);f("rest",v.rest);f("matrix",v.matrix);}};
+template<> struct Fields<AnimationSkin> {template<class F> static void visit(AnimationSkin& v,F&& f){f("joints",v.joints);f("inverseBind",v.inverseBind);}};
+template<> struct Fields<AnimationTrack> {template<class F> static void visit(AnimationTrack& v,F&& f){f("path",v.path);f("node",v.node);f("interpolation",v.interpolation);f("times",v.times);f("values",v.values);}};
+template<> struct Fields<AnimationClip> {template<class F> static void visit(AnimationClip& v,F&& f){f("name",v.name);f("duration",v.duration);f("tracks",v.tracks);}};
+template<> struct Fields<AnimationData> {template<class F> static void visit(AnimationData& v,F&& f){f("nodes",v.nodes);f("skins",v.skins);f("clips",v.clips);}};
+template<> struct Fields<AnimatorSettings> {template<class F> static void visit(AnimatorSettings& v,F&& f){f("clip",v.clip);f("playing",v.playing);f("loop",v.loop);f("speed",v.speed);f("seek",v.seek);f("seekSerial",v.seekSerial);}};
+template<> struct Fields<ImportedMaterialVariant> {template<class F> static void visit(ImportedMaterialVariant& v,F&& f){f("name",v.name);f("material",v.material);f("color",v.color);}};
+template<> struct Fields<ImportedPart> {template<class F> static void visit(ImportedPart& v,F&& f){f("mesh",v.mesh);f("material",v.material);f("color",v.color);f("transform",v.transform);f("node",v.node);f("sourceNode",v.sourceNode);f("skin",v.skin);f("variants",v.variants);}};
+template<> struct Fields<ImportedNode> {template<class F> static void visit(ImportedNode& v,F&& f){f("collisionHulls",v.collisionHulls);f("name",v.name);f("mesh",v.mesh);f("transform",v.transform);f("extras",v.extras);}};
+template<> struct Fields<ImportedLight> {template<class F> static void visit(ImportedLight& v,F&& f){f("name",v.name);f("type",v.type);f("transform",v.transform);f("color",v.color);f("intensity",v.intensity);f("range",v.range);f("innerDegrees",v.innerDegrees);f("outerDegrees",v.outerDegrees);f("unlimitedRange",v.unlimitedRange);}};
+template<> struct Fields<ModelData> {template<class F> static void visit(ModelData& v,F&& f){f("animation",v.animation);f("animationTransform",v.animationTransform);f("jointPalette",v.jointPalette);f("parts",v.parts);f("nodes",v.nodes);f("lights",v.lights);f("vertices",v.vertices);f("indices",v.indices);}};
+template<> struct Fields<TerrainData> {template<class F> static void visit(TerrainData& v,F&& f){f("resolution",v.resolution);f("skirtDepth",v.skirtDepth);f("lodRangeScale",v.lodRangeScale);f("lodMorphStart",v.lodMorphStart);f("lodEdgeScale",v.lodEdgeScale);f("visibleBounds",v.visibleBounds);f("heights",v.heights);f("colors",v.colors);f("surfaces",v.surfaces);f("surfaceMask",v.surfaceMask);}};
+template<> struct Fields<TerrainDefinition> {template<class F> static void visit(TerrainDefinition& v,F&& f){f("tileSize",v.tileSize);f("loadRadius",v.loadRadius);f("lodScale",v.lodScale);f("groundDepth",v.groundDepth);f("resolution",v.resolution);f("baseSurfaceLayer",v.baseSurfaceLayer);f("center",v.center);f("seedDimensions",v.seedDimensions);f("seed",v.seed);f("generator",v.generator);}};
+template<> struct Fields<MeshRenderer> {template<class F> static void visit(MeshRenderer& v,F&& f){f("terrainDefinition",v.terrainDefinition);f("model",v.model);f("color",v.color);f("surface",v.surface);f("material",v.material);f("modelLabel",v.modelLabel);f("terrainSourceFile",v.terrainSourceFile);f("importedModel",v.importedModel);f("materialSlots",v.materialSlots);f("groundSlab",v.groundSlab);f("terrainEnabled",v.terrainEnabled);f("terrainLodEnabled",v.terrainLodEnabled);f("terrainLodStrength",v.terrainLodStrength);f("terrainOwner",v.terrainOwner);f("terrainDimensions",v.terrainDimensions);f("terrain",v.terrain);f("animator",v.animator);}};
+template<> struct Fields<SceneCamera> {template<class F> static void visit(SceneCamera& v,F&& f){f("position",v.position);f("yaw",v.yaw);f("pitch",v.pitch);f("fieldOfView",v.fieldOfView);f("nearPlane",v.nearPlane);f("farPlane",v.farPlane);f("moveSpeed",v.moveSpeed);f("fastMultiplier",v.fastMultiplier);f("mouseSensitivity",v.mouseSensitivity);}};
+template<> struct Fields<DirectionalLight> {template<class F> static void visit(DirectionalLight& v,F&& f){f("azimuth",v.azimuth);f("elevation",v.elevation);f("color",v.color);f("intensity",v.intensity);f("angularDiameter",v.angularDiameter);}};
+template<> struct Fields<PointLight> {template<class F> static void visit(PointLight& v,F&& f){f("color",v.color);f("intensity",v.intensity);f("range",v.range);f("radius",v.radius);f("enabled",v.enabled);f("debugGrid",v.debugGrid);f("unlimitedRange",v.unlimitedRange);}};
+template<> struct Fields<SpotLight> {template<class F> static void visit(SpotLight& v,F&& f){f("color",v.color);f("intensity",v.intensity);f("range",v.range);f("radius",v.radius);f("enabled",v.enabled);f("debugGrid",v.debugGrid);f("unlimitedRange",v.unlimitedRange);f("innerDegrees",v.innerDegrees);f("outerDegrees",v.outerDegrees);}};
+template<> struct Fields<CollisionSettings> {template<class F> static void visit(CollisionSettings& v,F&& f){f("mode",v.mode);f("maxHulls",v.maxHulls);f("quality",v.quality);f("maxVertices",v.maxVertices);}};
+template<> struct Fields<RigidBodyDesc> {template<class F> static void visit(RigidBodyDesc& v,F&& f){f("shape",v.shape);f("position",v.position);f("rotation",v.rotation);f("size",v.size);f("collisionOffset",v.collisionOffset);f("density",v.density);f("staticFriction",v.staticFriction);f("dynamicFriction",v.dynamicFriction);f("restitution",v.restitution);f("isStatic",v.isStatic);f("collisionVertices",v.collisionVertices);f("collisionIndices",v.collisionIndices);f("generation",v.generation);f("generatedHulls",v.generatedHulls);f("authoredHulls",v.authoredHulls);f("triangleCollision",v.triangleCollision);f("terrain",v.terrain);f("primitiveCollision",v.primitiveCollision);f("collisionFamily",v.collisionFamily);f("excludeFamilyContacts",v.excludeFamilyContacts);f("createCollisionShape",v.createCollisionShape);f("collisionMaxVertices",v.collisionMaxVertices);f("collisionGPUData",v.collisionGPUData);}};
+template<> struct Fields<RigidBody::Properties> {template<class F> static void visit(RigidBody::Properties& v,F&& f){f("position",v.position);f("rotationDegrees",v.rotationDegrees);f("scale",v.scale);f("velocity",v.velocity);f("angularVelocity",v.angularVelocity);f("mass",v.mass);f("staticFriction",v.staticFriction);f("dynamicFriction",v.dynamicFriction);f("restitution",v.restitution);f("linearDamping",v.linearDamping);f("angularDamping",v.angularDamping);f("isStatic",v.isStatic);f("sleeping",v.sleeping);}};
+template<> struct Fields<HingeFrame> {template<class F> static void visit(HingeFrame& v,F&& f){f("position",v.position);f("axis",v.axis);f("reference",v.reference);}};
+template<> struct Fields<HingeJointDesc> {template<class F> static void visit(HingeJointDesc& v,F&& f){f("parent",v.parent);f("child",v.child);f("lowerDegrees",v.lowerDegrees);f("upperDegrees",v.upperDegrees);f("connectedCollision",v.connectedCollision);}};
+template<> struct Fields<physx::PxVec3> {template<class F> static void visit(physx::PxVec3& v,F&& f){f("x",v.x);f("y",v.y);f("z",v.z);}};
+template<> struct Fields<physx::PxVec4> {template<class F> static void visit(physx::PxVec4& v,F&& f){f("x",v.x);f("y",v.y);f("z",v.z);f("w",v.w);}};
+template<> struct Fields<physx::PxQuat> {template<class F> static void visit(physx::PxQuat& v,F&& f){f("x",v.x);f("y",v.y);f("z",v.z);f("w",v.w);}};
+template<> struct Fields<physx::PxTransform> {template<class F> static void visit(physx::PxTransform& v,F&& f){f("p",v.p);f("q",v.q);}};
+template<> struct Fields<SoftBody::CenterAnchor> {template<class F> static void visit(SoftBody::CenterAnchor& v,F&& f){f("tetrahedron",v.tetrahedron);f("target",v.target);}};
+template<> struct Fields<SoftBody::Snapshot> {template<class F> static void visit(SoftBody::Snapshot& v,F&& f){f("simulation",v.simulation);f("velocity",v.velocity);f("collision",v.collision);f("rest",v.rest);f("rotation",v.rotation);f("scale",v.scale);f("mass",v.mass);f("stiffness",v.stiffness);f("poisson",v.poisson);f("linearDamping",v.linearDamping);f("dynamicFriction",v.dynamicFriction);f("elasticityDamping",v.elasticityDamping);f("isStatic",v.isStatic);f("centerAnchors",v.centerAnchors);f("hingeFrames",v.hingeFrames);f("rigidCoords",v.rigidCoords);f("rigidFrames",v.rigidFrames);f("hingeLimits",v.hingeLimits);f("fitPose",v.fitPose);}};
+template<> struct Fields<EditorState::Body> {template<class F> static void visit(EditorState::Body& v,F&& f){f("desc",v.desc);f("values",v.values);f("dynamicMemory",v.dynamicMemory);f("requested",v.requested);f("enabled",v.enabled);}};
+template<> struct Fields<EditorState::Part> {template<class F> static void visit(EditorState::Part& v,F&& f){f("node",v.node);f("name",v.name);f("fixedParent",v.fixedParent);f("meshTransform",v.meshTransform);f("restTransform",v.restTransform);f("restRotation",v.restRotation);f("rigidBody",v.rigidBody);f("joint",v.joint);f("restHinge",v.restHinge);f("softCache",v.softCache);f("softRest",v.softRest);f("softState",v.softState);f("soft",v.soft);}};
+template<> struct Fields<EditorState::Assembly> {template<class F> static void visit(EditorState::Assembly& v,F&& f){f("parts",v.parts);f("anchor",v.anchor);f("anchorState",v.anchorState);}};
+template<> struct Fields<EditorState::ObjectData> {template<class F> static void visit(EditorState::ObjectData& v,F&& f){f("id",v.id);f("parentId",v.parentId);f("index",v.index);f("name",v.name);f("persistentId",v.persistentId);f("transform",v.transform);f("disableMultiSelection",v.disableMultiSelection);f("mesh",v.mesh);f("camera",v.camera);f("light",v.light);f("pointLight",v.pointLight);f("spotLight",v.spotLight);f("rigidBody",v.rigidBody);f("softBody",v.softBody);f("softSource",v.softSource);f("softSourceRenderer",v.softSourceRenderer);f("softSourceTransform",v.softSourceTransform);f("rigidSourceTransform",v.rigidSourceTransform);f("rigidParameters",v.rigidParameters);f("softRestState",v.softRestState);f("softSourceState",v.softSourceState);f("softState",v.softState);f("assembly",v.assembly);}};
+
+template<class T> struct Shared:std::false_type{};
+template<class T> struct Shared<std::shared_ptr<T>>:std::true_type {using Item=std::remove_const_t<T>;};
+template<class T> struct Optional:std::false_type{};
+template<class T> struct Optional<std::optional<T>>:std::true_type {using Item=T;};
+template<class T> struct Samples:std::false_type{};
+template<class T> struct Samples<TerrainSamples<T>>:std::true_type {using Item=T;};
+template<class T> struct Glm:std::false_type{};
+template<glm::length_t N,class T,glm::qualifier Q> struct Glm<glm::vec<N,T,Q>>:std::true_type{static constexpr int count=N;};
+template<glm::length_t C,glm::length_t R,class T,glm::qualifier Q> struct Glm<glm::mat<C,R,T,Q>>:std::true_type{static constexpr int count=C;};
+template<class T,glm::qualifier Q> struct Glm<glm::qua<T,Q>>:std::true_type{static constexpr int count=4;};
+}
+// Persistent values only. GPU objects, raw addresses, jobs and world ownership never enter the file.
+class SceneArchiveCodec final {
+public:
+    using Json=nlohmann::json;
+    explicit SceneArchiveCodec(PhysicsWorld* world=nullptr,std::filesystem::path directory={}):world_(world),directory_(std::move(directory)){}
+    template<class T> Json encode(const T& value){Json j;transfer(const_cast<T&>(value),j,false);return j;}
+    template<class T> T decode(const Json& input){T result{};auto j=input;transfer(result,j,true);return result;}
+private:
+    PhysicsWorld* world_;
+    std::filesystem::path directory_;
+    std::unordered_map<const void*,std::size_t> encoded_;
+    std::unordered_map<std::size_t,std::pair<std::type_index,std::shared_ptr<void>>> decoded_;
+    template<class T> void transfer(T& value,Json& j,bool read){
+        using namespace document_detail;
+        if constexpr(std::is_same_v<T,Json>){if(read)value=j;else j=value;}
+        else if constexpr(std::is_same_v<T,std::filesystem::path>){if(read)value=std::filesystem::u8path(j.get<std::string>());else {const auto s=value.generic_u8string();j=std::string(reinterpret_cast<const char*>(s.data()),s.size());}}
+        else if constexpr(std::is_arithmetic_v<T>||std::is_same_v<T,std::string>){if(read){value=j.get<T>();if constexpr(std::is_floating_point_v<T>)if(!std::isfinite(value))throw std::runtime_error("Non-finite saved scene property.");}else{if constexpr(std::is_floating_point_v<T>)if(!std::isfinite(value))throw std::runtime_error("Cannot save a non-finite scene property.");j=value;}}
+        else if constexpr(std::is_enum_v<T>){int v=static_cast<int>(value);transfer(v,j,read);if(read)value=static_cast<T>(v);}
+        else if constexpr(Glm<T>::value){if(!read)j=Json::array();else if(j.size()!=Glm<T>::count)throw std::runtime_error("Invalid scene vector.");for(int i=0;i<Glm<T>::count;++i){if(!read)j.push_back(nullptr);transfer(value[i],j.at(i),read);}}
+        else if constexpr(Optional<T>::value){if(read){if(j.is_null())value.reset();else{value.emplace();transfer(*value,j,true);}}else if(value)transfer(*value,j,false);else j=nullptr;}
+        else if constexpr(Shared<T>::value){
+            using Item=typename Shared<T>::Item;
+            if(!read){
+                if(!value){j=nullptr;return;}
+                const auto [it,added]=encoded_.try_emplace(value.get(),encoded_.size()+1);j={{"ref",it->second}};if(!added)return;
+                if constexpr(std::is_same_v<Item,ModelData>){for(const auto& prefab:Prefab::all())if(prefab.imported.get()==value.get()){j["assetModel"]=prefab.templateId;return;}}
+                if constexpr(std::is_same_v<Item,std::vector<std::uint8_t>>){
+                    for(const auto& prefab:Prefab::all()){
+                        const auto match=[&](const MaterialSettings& material,int slot){for(std::size_t map=0;map<materialMapCount;++map)if(material.images[map].get()==value.get()){j["assetImage"]={prefab.templateId,slot,map};return true;}return false;};
+                        if(match(prefab.material,-1))return;for(std::size_t i=0;i<prefab.materialSlots.size();++i)if(match(prefab.materialSlots[i].material,int(i)))return;
+                    }
+                }
+                if constexpr(std::is_same_v<Item,SoftBody>){
+                    auto& b=*value;auto state=b.capture();j["value"]={{"resolution",b.archiveResolution_},{"scale",b.archiveScale_}};
+                    auto position=b.GetPosition();transfer(position,j["value"]["position"],false);transfer(b.type_,j["value"]["type"],false);transfer(b.imported_,j["value"]["model"],false);transfer(state,j["value"]["state"],false);
+                }else transfer(const_cast<Item&>(*value),j["value"],false);
+            }else{
+                if(j.is_null()){value.reset();return;}
+                const auto id=j.at("ref").get<std::size_t>();
+                if(auto it=decoded_.find(id);it!=decoded_.end()){if(it->second.first!=std::type_index(typeid(Item)))throw std::runtime_error("Invalid scene resource reference type.");value=std::static_pointer_cast<Item>(it->second.second);return;}
+                if constexpr(std::is_same_v<Item,ModelData>){if(j.contains("assetModel")){for(const auto& prefab:Prefab::all())if(prefab.templateId==j.at("assetModel").get<std::string>()&&prefab.imported){auto result=std::const_pointer_cast<ModelData>(prefab.imported);decoded_.emplace(id,std::make_pair(std::type_index(typeid(Item)),result));value=result;return;}throw std::runtime_error("Saved scene model asset is missing.");}}
+                if constexpr(std::is_same_v<Item,std::vector<std::uint8_t>>){if(j.contains("assetImage")){const auto& asset=j.at("assetImage");for(const auto& prefab:Prefab::all())if(prefab.templateId==asset.at(0).get<std::string>()){
+                    const int slot=asset.at(1);const auto& material=slot<0?prefab.material:prefab.materialSlots.at(std::size_t(slot)).material;const auto image=material.images.at(asset.at(2).get<std::size_t>());if(!image)throw std::runtime_error("Saved image asset is missing.");auto result=std::const_pointer_cast<std::vector<std::uint8_t>>(image);decoded_.emplace(id,std::make_pair(std::type_index(typeid(Item)),result));value=result;return;
+                }throw std::runtime_error("Saved image asset is missing.");}}
+                if(j.contains("file")){
+                    const auto file=directory_/std::filesystem::u8path(j.at("file").get<std::string>());SceneDataFiles::check(file,directory_);const auto bytes=SceneDataFiles::read(file);j["value"]=Json::from_cbor(bytes.begin(),bytes.end());
+                }
+                if(!j.contains("value"))throw std::runtime_error("Missing scene resource.");
+                std::shared_ptr<Item> result;
+                if constexpr(std::is_same_v<Item,SoftBody>){
+                    if(!world_)throw std::runtime_error("Scene physics world unavailable.");auto& data=j.at("value");
+                    glm::vec3 position;ModelType type;std::shared_ptr<const ModelData> model;SoftBody::Snapshot state;
+                    transfer(position,data.at("position"),true);transfer(type,data.at("type"),true);transfer(model,data.at("model"),true);transfer(state,data.at("state"),true);
+                    result=std::make_shared<SoftBody>(*world_,type,position,glm::vec3(0),data.at("scale").get<float>(),state.mass,data.at("resolution").get<unsigned>(),model);result->SetSceneEnabled(false);
+                    const auto simulation=result->actor_->getSimulationMesh()->getNbVertices(),collision=result->actor_->getCollisionMesh()->getNbVertices();
+                    if(state.simulation.size()!=simulation||state.velocity.size()!=simulation||state.collision.size()!=collision||state.rest.size()!=collision||state.rigidCoords.size()!=state.rigidFrames.size())throw std::runtime_error("Saved soft-body buffers do not match the cooked mesh.");
+                    result->restore(state);result->SetSceneEnabled(false);
+                }else{result=std::shared_ptr<Item>(new Item());decoded_.emplace(id,std::make_pair(std::type_index(typeid(Item)),result));transfer(*result,j.at("value"),true);}
+                decoded_.insert_or_assign(id,std::make_pair(std::type_index(typeid(Item)),result));value=std::move(result);
+            }
+        }
+        else if constexpr(Samples<T>::value){
+            using Item=typename Samples<T>::Item;
+            if(!read){j={{"size",value.size()},{"runs",Json::array()}};std::size_t i=0;const auto& source=std::as_const(value);
+                while(i<source.size()){std::size_t end=i+1;while(end<source.size()&&source[end]==source[i])++end;j["runs"].push_back(Json::array({end-i,encode(source[i])}));i=end;}
+            }else{const auto size=j.at("size").get<std::size_t>();if(size>std::size_t(1025)*1025)throw std::runtime_error("Invalid terrain sample count.");T result;result.resize(size);std::size_t i=0;for(auto& run:j.at("runs")){const auto count=run.at(0).get<std::size_t>();if(count>size-i)throw std::runtime_error("Invalid terrain sample run.");Item item{};transfer(item,run.at(1),true);for(std::size_t end=i+count;i<end;++i)result[i]=item;}if(i!=size)throw std::runtime_error("Incomplete terrain samples.");value=std::move(result);}
+        }
+        else if constexpr(std::is_same_v<T,TerrainGenerator>){
+            const auto field=[&](const char* name,auto& v){transfer(v,read?j.at(name):j[name],read);};
+            field("mapResolution",value.mapResolution_);field("mapSize",value.mapSize_);field("mapHeights",value.mapHeights_);field("seed",value.seed_);field("spacing",value.spacing_);field("origin",value.origin_);
+            if(!read){j["layers"]=Json::array();for(auto& layer:value.layers_)j["layers"].push_back({layer.wavelength,layer.amplitude});}
+            else {value.layers_.clear();for(const auto& layer:j.at("layers"))value.layers_.push_back({layer.at(0).get<double>(),layer.at(1).get<double>()});}
+        }
+        else if constexpr(requires{value.first;value.second;}){if(!read)j=Json::array({nullptr,nullptr});transfer(value.first,j.at(0),read);transfer(value.second,j.at(1),read);}
+        else if constexpr(requires{Fields<T>::visit(value,[](const char*,auto&){});}){
+            if(!read)j=Json::object();Fields<T>::visit(value,[&](const char* name,auto& member){transfer(member,read?j.at(name):j[name],read);});
+            if constexpr(std::is_same_v<T,TerrainData>){if(!read)j["generated"]=value.isGenerated();else {if(value.resolution<17||value.resolution>1025||value.heights.size()!=std::size_t(value.resolution)*value.resolution||value.colors.size()!=value.heights.size()||value.surfaces.size()!=value.heights.size())throw std::runtime_error("Invalid saved terrain dimensions.");if(j.value("generated",false))value.markGenerated();}}
+        }
+        else if constexpr(requires{value.resize(std::size_t{});value.begin();}){
+            if(!read){j=Json::array();for(auto& item:value){Json next;transfer(item,next,false);j.push_back(std::move(next));}}
+            else{if(!j.is_array()||j.size()>64000000)throw std::runtime_error("Invalid scene array.");value.resize(j.size());for(std::size_t i=0;i<j.size();++i)transfer(value[i],j.at(i),true);}
+        }
+        else if constexpr(requires{std::tuple_size<T>::value;value.begin();}){
+            if(!read)j=Json::array();else if(j.size()!=value.size())throw std::runtime_error("Invalid fixed scene array.");for(std::size_t i=0;i<value.size();++i){if(!read)j.push_back(nullptr);transfer(value[i],j.at(i),read);}
+        }
+        else static_assert(sizeof(T)==0,"Scene property has no durable codec");
+    }
+};
+}

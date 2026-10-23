@@ -16,6 +16,7 @@ class ScenePanel final {
     using Sync=std::function<void(const std::string&,const std::string&,const std::string&)>;
     using Record=std::function<void(std::string,std::function<void()>,std::function<void()>)>;
     Sync sync_;Record record_;
+    std::function<bool()> leaveGuard_;
     void finishFileEdit(const SceneFileCatalog::Document& before,const std::string& beforeCurrent,const std::string& afterCurrent,const std::string& from={},const std::string& to={}){
         auto change=std::make_shared<const SceneFileCatalog::Change>(SceneFileCatalog::difference(before,files_->capture()));
         sync_(afterCurrent,from,to);
@@ -40,6 +41,7 @@ class ScenePanel final {
         try{
             const auto name=SceneFileCatalog::normalizeName(name_.data());
             if(action_==Action::Rename&&name==selected_){cancelEdit();return;}
+            if(action_==Action::Create&&leaveGuard_&&!leaveGuard_())return;
             const auto before=files_->capture();const auto current=scenes.currentName();
             const auto from=action_==Action::Rename?selected_:std::string{};
             const auto next=action_==Action::Create?files_->create(name,group_):files_->rename(selected_,name,scenes.currentName());
@@ -56,7 +58,6 @@ class ScenePanel final {
         inputActive_=ImGui::IsItemActive();
         const bool deactivated=ImGui::IsItemDeactivated();
         if(ImGui::IsItemEdited())error_.clear();
-        if(ImGui::IsItemHovered())ImGui::SetTooltip("点击其他位置或回车确认，Esc取消");
         if((wasActive||focused)&&ImGui::IsKeyPressed(ImGuiKey_Escape)){cancelEdit();return;}
         if(enter||(wasActive&&deactivated))commitName(scenes);
     }
@@ -76,13 +77,16 @@ class ScenePanel final {
         const bool cancel=cancelClicked||cancelKey||(enter&&ImGui::IsItemFocused());
         if(cancel){ImGui::CloseCurrentPopup();cancelEdit();}
         if((deleteClicked||enter)&&action_==Action::Delete)try{
-            const auto before=files_->capture();const auto current=scenes.currentName();
+            const auto current=scenes.currentName();
+            if(selected_==current&&leaveGuard_&&!leaveGuard_()){ImGui::EndPopup();return;}
+            const auto before=files_->capture();
             const auto next=files_->erase(selected_,current);
             ImGui::CloseCurrentPopup();cancelEdit();finishFileEdit(before,current,next);
         }catch(const std::exception& e){error_=e.what();}
         ImGui::EndPopup();
     }
 public:
+    void setLeaveGuard(std::function<bool()> guard){leaveGuard_=std::move(guard);}
     void setSyncError(std::string error){syncError_=std::move(error);}
     void configure(const std::filesystem::path& config,Sync sync,Record record={}){files_=std::make_unique<SceneFileCatalog>(config);sync_=std::move(sync);record_=std::move(record);}
     void draw(SceneManager& scenes) {

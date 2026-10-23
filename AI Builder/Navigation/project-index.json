@@ -88,7 +88,7 @@
       "cmake_options": [
         "ENGINE_BUILD_HOST_INPUT_TESTS"
       ],
-      "notes": "统一渲染配置含渲染、光照、图形三个标签；RenderConfig 绘制在 EditorCode.dll，设置数据结构变化仍需要引擎更新；展示规则查找键保持稳定。 全局各向异性过滤由图形标签控制：关闭(1)/2/4/8/16，默认8，恢复默认包含此项；TextureFiltering按当前GL上下文能力钳制。地形数组与普通Texture绑定时更新已有GPU参数，GLB材质采样器缓存键包含过滤级别，保留最近点及非mipmap过滤语义；不重解码、不重新上传贴图。此项控制OpenGL纹理采样，不修改Vulkan硬件光追的独立采样实现。 全局“POM 阴影”勾选框位于图形标签的阴影距离（米）下方，RenderSettings默认关闭；DebugPanel在场景首次激活时采用场景默认值，后续可手动切换，接入EditorHistory撤回/重做，图形恢复默认将其关闭。配置字段追加在结构尾部，面板settingsSize校验隔离不匹配模块。 图形标签的天空盒控件改为“无/天空”下拉，位于阴影距离（米）上方，仍映射原RenderSettings.skybox布尔值，保留已有展示查找键及恢复默认行为。"
+      "notes": "统一渲染配置含渲染、光照、图形三个标签；RenderConfig 绘制在 EditorCode.dll，设置数据结构变化仍需要引擎更新；展示规则查找键保持稳定。 全局各向异性过滤由图形标签控制：关闭(1)/2/4/8/16，默认8，恢复默认包含此项；TextureFiltering按当前GL上下文能力钳制。地形数组与普通Texture绑定时更新已有GPU参数，GLB材质采样器缓存键包含过滤级别，保留最近点及非mipmap过滤语义；不重解码、不重新上传贴图。此项控制OpenGL纹理采样，不修改Vulkan硬件光追的独立采样实现。 全局“POM 阴影”勾选框位于图形标签的阴影距离（米）下方，RenderSettings默认关闭；DebugPanel通过RenderSettingsLayers将场景覆盖叠加到独立全局设置，离开后恢复全局；后续可手动切换，接入EditorHistory撤回/重做，图形恢复默认将其关闭。配置字段追加在结构尾部，面板settingsSize校验隔离不匹配模块。 图形标签的天空盒控件改为“无/天空”下拉，位于阴影距离（米）上方，仍映射原RenderSettings.skybox布尔值，保留已有展示查找键及恢复默认行为。"
     },
     {
       "id": "raster",
@@ -532,7 +532,7 @@
         "src/Rendering/TerrainWorldLod.h",
         "src/Rendering/Shader.h",
         "src/Rendering/Graphics/RenderCommon.h",
-        "Assets/Data/Terrains/TerrainDemo.json"
+        "Assets/Data/Scenes/TerrainDemo/terrain-world-main.json"
       ],
       "test_files": [
         "AI Builder/Tests/TerrainTests.cpp",
@@ -647,6 +647,7 @@
         "src/Scripting/LuaScript.h",
         "src/Scripting/LuaGameConfig.h",
         "src/Tools/Camera.h",
+        "src/Tools/Input.h",
         "Assets/Scripts/Scene",
         "src/Imgui/DebugPanel.h",
         "src/Scene/SceneGroup.h",
@@ -681,7 +682,7 @@
       "cmake_options": [
         "ENGINE_BUILD_SOFTBODY_TESTS"
       ],
-      "notes": "场景 Lua 重载会重新初始化场景；不同于 UI DLL 热替换。 POMTest.lua 显式设置碎石沙地的纹理尺寸、POM高度、粗糙度倍率/偏移与法线强度，作为该场景加载默认值；球体位置与相机位置、yaw/pitch也在此设置，直接角度配置不再同时指定target。不修改全局纹理配置。 scene.set_pom_shadows(bool)设置本场景POM阴影加载默认值；POMTest.on_start显式开启，其他场景默认关闭；Application在场景激活时同步到编辑器渲染设置，不按每帧覆盖用户选择。 场景Lua顶部使用实际Lua赋值scene_group = \"Test\"或\"Standard\"声明归属，不使用注释标记。分类读取只解析顶部字面量赋值，不执行场景内容；支持单双引号、空白、分号和行末注释。未声明默认Test，未知值、重复声明和非字面量赋值报错；旧注释标记不再生效。LuaGameConfig加载分类并由SceneManager按注册名保存；面板按Standard/Test顺序显示可展开/收起分组，组内保留注册顺序、当前高亮和切换/重载行为。现有全部10个场景显式归入Test；元数据在注册阶段读取，修改归属后需模块重新初始化。 空场景分组只保留标题，不显示empty占位文字、不创建空子窗口、不预留额外空行；标题不提供右键创建入口，有内容时也不追加空白占位行。 ScenePanel按钮右键提供重命名/删除，删除必须确认，确认框支持主键盘Enter及数字键盘Enter确认、Esc取消；只在已显示且获焦的确认框响应，打开确认框的同一次Enter不透传删除，键盘焦点明确在取消按钮时Enter仍取消；场景面板正文全部空白区域右键可创建，包含子窗口背景、按钮间隙、分组内容范围内的左右内边距、底部边角及最后一组下方剩余区域；分组标题、场景按钮和名称输入框排除。创建菜单仅响应明确分组区间：展开分组的标题下沿到下一分组标题上沿，末组到面板底部；收起分组没有创建区域，不按最近标题猜测归属，横向覆盖其全部空白与边角；Standard上方保留4逻辑像素紧凑留白，按DPI缩放，整个Standard标题上沿及标题高度范围内的边角均不提供创建菜单，创建必须位于第一个分组标题下方；不再依赖小块子窗口右键范围，名称框预填唯一新场景名称。SceneFileCatalog只编辑静态Game.lua的对应字符串/条目，保留其他字段和注释；重命名同步显示名、Lua文件名、注册路径及startup，删除同步移除注册项和文件，当前场景删除后选择剩余startup。创建生成当前组的scene_group与基础相机脚本并打开。支持中文UTF-8名称，拒绝重名、非法/保留文件名、越界/符号链接和共用文件的单独删除/重命名；配置及文件修改失败尝试回滚，写入时目录锁避免双客户端同时编辑。删除最后一个场景允许空startup/列表，界面仍可创建恢复；新建首场景成为startup。场景文件操作通过Application.syncSceneFiles与SceneManager.syncCatalog局部同步，不请求模块重载。重命名迁移注册键、当前名及待切换名，保留实例指针、激活修订、相机/物理/地形状态，替换未来工厂的脚本路径；StandardScene.relocateScript迁移现有监听而不执行on_start。新建登记并切到新场景；删除当前场景在下一帧切到剩余场景后移除旧实例，删空允许无当前场景并能重新创建恢复。Game.lua外部编辑也同步登记而非重载引擎；其他Lua继续既有场景/依赖/配置的局部监听处理。LiveFiles.accept只确认本次登记表写入，relocate只迁移重命名脚本监听，不吞掉无关脚本变化。源资产为权威编辑位置，运行目录只保存同步生成的副本。创建/重命名/删除的文件差异记录到EditorHistory共享时间线，独立条目且跨场景保留；场景切换只剔除绑定旧场景的普通编辑记录，不留下悬空场景引用。撤销/重做恢复精确Lua内容、名称、注册位置、startup与分组，并局部同步；外部修改过登记表或相关文件则拒绝覆盖且保留撤销游标，失败回滚本次文件变化。只记录受影响文件差异，不恢复无关场景文件。SceneFileCatalog构造时canonical解析配置父目录后保留文件名，使Windows下assets/Assets等不同大小写拼写统一，避免向注册表写入伪越界../路径；不解析配置文件本身，保留符号链接配置拒绝检查。隔离事务回归覆盖与实际构建定义一致的assets/Assets混合大小写入口下的新建、重命名和删除。无窗口回归在项目外临时目录执行，不对真实项目场景增删改。 TestScenePanelFiles使用生产ScenePanel、真实文件事务及CPU ImGui交互，场景注册以轻量适配器替代，覆盖右键、输入、取消、删除确认和分组创建；不创建引擎窗口。 重命名在原按钮位置使用与原按钮相同宽度的行内输入框，新建在对应组追加按名称自然宽度显示的预填输入框，不强制拉长；点击其他位置失焦或Enter确认，Esc优先取消；收起正在编辑的分组也确认输入。CPU ImGui回归通过点击原80像素按钮之外、旧160像素输入框之内的位置，同时验证自然宽度及失焦确认。空或全空白输入取消，重命名保持原名，新建不创建；未改名称的重命名不操作文件。只有删除使用确认弹窗，重名等失败在组内提示并保留输入。 SceneCatalogLiveTest用生产SceneManager/LiveFiles及CPU场景/GL适配器验证重命名保留身份、状态与激活修订、工厂新路径、增删/删空恢复、监听迁移及外部修改仍生效；不创建引擎窗口。ScenePanelFilesTest覆盖三项文件操作完整撤销/重做链，并以真实鼠标事件验证分组标题无创建菜单、Standard顶部保留4逻辑像素留白且该留白左/中/右均无创建入口、分组内容边角/内边距/按钮间隙/剩余背景可创建以及归属正确，并覆盖单组及两组收起时原区域不响应菜单。TerrainSurfaceHistoryTest另验证持久文件记录跨clearScene、失败不移动游标及重做分支清理。 EditorHistory.record忽略前后相同的标量/枚举，DebugPanel只在POM阴影开关实际改变时记录，防止每帧空记录挤掉场景文件撤销及清除重做。TerrainSurfaceHistoryTest以真实临时场景文件重命名、新建和删除，在每项撤销和重做前各经过160帧同值记录，使用shortcuts的原生撤销/重做命令验证文件名及startup恢复。场景Lua名称允许用户重命名，实际路径以Game.lua为准，索引关联场景目录以避免文件名失效。 SceneScriptMirror在开发源目录与可执行文件旁assets/Scripts目录不同的情况下，启动及场景文件操作/撤销重做/登记同步后复制变化的Scene/*.lua和Game.lua，立即删除受管旧副本，不触发引擎重载；按内容比较保持未变副本时间戳。部署.scene-files.manifest只记录该同步器管理的相对场景路径；初次迁移认领旧部署Game.lua登记文件，并清理与当前源文件内容完全相同的旧重命名副本，未受管且内容不同的部署独有文件保留。校验相对路径及目标父目录，拒绝越界和符号链接；源与部署同目录时跳过。同步失败在场景面板显示警告，不吞掉源文件操作的撤销记录。SceneFileCatalogTest覆盖复制、新建/删除/重命名、撤销重做、中文、删空、同目录跳过、未变时间戳、旧副本迁移与未知文件保留及恶意清单拒绝。 SceneFileCatalog删除及重命名先复制回滚备份，再直接remove原Lua路径，不再把原Lua先rename到.tmp后只删临时名；确保Windows目录观察者收到原.lua的FILE_ACTION_REMOVED，并对新名称收到FILE_ACTION_ADDED，避免依赖扩展名过滤的IDE文件树遗留旧项。失败恢复文件及原始last_write_time，保留LiveFiles已有戳，避免失败操作触发场景重建。SceneFileCatalogTest使用真实ReadDirectoryChangesW验证重命名旧Lua移除/新Lua新增及删除Lua移除通知；此通知验证不等同于所有Visual Studio版本的UI即时刷新保证。",
+      "notes": "场景 Lua 重载会重新初始化场景；不同于 UI DLL 热替换。 POMTest.lua 显式设置碎石沙地的纹理尺寸、POM高度、粗糙度倍率/偏移与法线强度，作为该场景加载默认值；球体位置与相机位置、yaw/pitch也在此设置，直接角度配置不再同时指定target。不修改全局纹理配置。 scene.set_pom_shadows(bool)设置本场景POM阴影加载默认值；POMTest.on_start显式开启，其他场景默认关闭；Application在场景激活时同步到编辑器渲染设置，不按每帧覆盖用户选择。 场景Lua顶部使用实际Lua赋值scene_group = \"Test\"或\"Standard\"声明归属，不使用注释标记。分类读取只解析顶部字面量赋值，不执行场景内容；支持单双引号、空白、分号和行末注释。未声明默认Test，未知值、重复声明和非字面量赋值报错；旧注释标记不再生效。LuaGameConfig加载分类并由SceneManager按注册名保存；面板按Standard/Test顺序显示可展开/收起分组，组内保留注册顺序、当前高亮和切换/重载行为。现有全部10个场景显式归入Test；元数据在注册阶段读取，修改归属后需模块重新初始化。 空场景分组只保留标题，不显示empty占位文字、不创建空子窗口、不预留额外空行；标题不提供右键创建入口，有内容时也不追加空白占位行。 ScenePanel按钮右键提供重命名/删除，删除必须确认，确认框支持主键盘Enter及数字键盘Enter确认、Esc取消；只在已显示且获焦的确认框响应，打开确认框的同一次Enter不透传删除，键盘焦点明确在取消按钮时Enter仍取消；场景面板正文全部空白区域右键可创建，包含子窗口背景、按钮间隙、分组内容范围内的左右内边距、底部边角及最后一组下方剩余区域；分组标题、场景按钮和名称输入框排除。创建菜单仅响应明确分组区间：展开分组的标题下沿到下一分组标题上沿，末组到面板底部；收起分组没有创建区域，不按最近标题猜测归属，横向覆盖其全部空白与边角；Standard上方保留4逻辑像素紧凑留白，按DPI缩放，整个Standard标题上沿及标题高度范围内的边角均不提供创建菜单，创建必须位于第一个分组标题下方；不再依赖小块子窗口右键范围，名称框预填唯一新场景名称。SceneFileCatalog只编辑静态Game.lua的对应字符串/条目，保留其他字段和注释；重命名同步显示名、Lua文件名、注册路径及startup，删除同步移除注册项和文件，当前场景删除后选择剩余startup。创建生成当前组的scene_group与基础相机脚本并打开。支持中文UTF-8名称，拒绝重名、非法/保留文件名、越界/符号链接和共用文件的单独删除/重命名；配置及文件修改失败尝试回滚，写入时目录锁避免双客户端同时编辑。删除最后一个场景允许空startup/列表，界面仍可创建恢复；新建首场景成为startup。场景文件操作通过Application.syncSceneFiles与SceneManager.syncCatalog局部同步，不请求模块重载。重命名迁移注册键、当前名及待切换名，保留实例指针、激活修订、相机/物理/地形状态，替换未来工厂的脚本路径；StandardScene.relocateScript迁移现有监听而不执行on_start。新建登记并切到新场景；删除当前场景在下一帧切到剩余场景后移除旧实例，删空允许无当前场景并能重新创建恢复。Game.lua外部编辑也同步登记而非重载引擎；其他Lua继续既有场景/依赖/配置的局部监听处理。LiveFiles.accept只确认本次登记表写入，relocate只迁移重命名脚本监听，不吞掉无关脚本变化。源资产为权威编辑位置，运行目录只保存同步生成的副本。创建/重命名/删除的文件差异记录到EditorHistory共享时间线，独立条目且跨场景保留；场景切换只剔除绑定旧场景的普通编辑记录，不留下悬空场景引用。撤销/重做恢复精确Lua内容、名称、注册位置、startup与分组，并局部同步；外部修改过登记表或相关文件则拒绝覆盖且保留撤销游标，失败回滚本次文件变化。只记录受影响文件差异，不恢复无关场景文件。SceneFileCatalog构造时canonical解析配置父目录后保留文件名，使Windows下assets/Assets等不同大小写拼写统一，避免向注册表写入伪越界../路径；不解析配置文件本身，保留符号链接配置拒绝检查。隔离事务回归覆盖与实际构建定义一致的assets/Assets混合大小写入口下的新建、重命名和删除。无窗口回归在项目外临时目录执行，不对真实项目场景增删改。 TestScenePanelFiles使用生产ScenePanel、真实文件事务及CPU ImGui交互，场景注册以轻量适配器替代，覆盖右键、输入、取消、删除确认和分组创建；不创建引擎窗口。 重命名在原按钮位置使用与原按钮相同宽度的行内输入框，新建在对应组追加按名称自然宽度显示的预填输入框，不强制拉长；点击其他位置失焦或Enter确认，Esc优先取消，名称输入框不显示悬浮操作提示；收起正在编辑的分组也确认输入。CPU ImGui回归通过点击原80像素按钮之外、旧160像素输入框之内的位置，同时验证自然宽度及失焦确认。空或全空白输入取消，重命名保持原名，新建不创建；未改名称的重命名不操作文件。只有删除使用确认弹窗，重名等失败在组内提示并保留输入。 SceneCatalogLiveTest用生产SceneManager/LiveFiles及CPU场景/GL适配器验证重命名保留身份、状态与激活修订、工厂新路径、增删/删空恢复、监听迁移及外部修改仍生效；不创建引擎窗口。ScenePanelFilesTest覆盖三项文件操作完整撤销/重做链，并以真实鼠标事件验证分组标题无创建菜单、Standard顶部保留4逻辑像素留白且该留白左/中/右均无创建入口、分组内容边角/内边距/按钮间隙/剩余背景可创建以及归属正确，并覆盖单组及两组收起时原区域不响应菜单。TerrainSurfaceHistoryTest另验证持久文件记录跨clearScene、失败不移动游标及重做分支清理。 EditorHistory.record忽略前后相同的标量/枚举，DebugPanel只在POM阴影开关实际改变时记录，防止每帧空记录挤掉场景文件撤销及清除重做。TerrainSurfaceHistoryTest以真实临时场景文件重命名、新建和删除，在每项撤销和重做前各经过160帧同值记录，使用shortcuts的原生撤销/重做命令验证文件名及startup恢复。场景Lua名称允许用户重命名，实际路径以Game.lua为准，索引关联场景目录以避免文件名失效。 SceneScriptMirror在开发源目录与可执行文件旁assets/Scripts目录不同的情况下，启动及场景文件操作/撤销重做/登记同步后复制变化的Scene/*.lua和Game.lua，立即删除受管旧副本，不触发引擎重载；按内容比较保持未变副本时间戳。部署.scene-files.manifest只记录该同步器管理的相对场景路径；初次迁移认领旧部署Game.lua登记文件，并清理与当前源文件内容完全相同的旧重命名副本，未受管且内容不同的部署独有文件保留。校验相对路径及目标父目录，拒绝越界和符号链接；源与部署同目录时跳过。同步失败在场景面板显示警告，不吞掉源文件操作的撤销记录。SceneFileCatalogTest覆盖复制、新建/删除/重命名、撤销重做、中文、删空、同目录跳过、未变时间戳、旧副本迁移与未知文件保留及恶意清单拒绝。 SceneFileCatalog删除及重命名先复制回滚备份，再直接remove原Lua路径，不再把原Lua先rename到.tmp后只删临时名；确保Windows目录观察者收到原.lua的FILE_ACTION_REMOVED，并对新名称收到FILE_ACTION_ADDED，避免依赖扩展名过滤的IDE文件树遗留旧项。失败恢复文件及原始last_write_time，保留LiveFiles已有戳，避免失败操作触发场景重建。SceneFileCatalogTest使用真实ReadDirectoryChangesW验证重命名旧Lua移除/新Lua新增及删除Lua移除通知；此通知验证不等同于所有Visual Studio版本的UI即时刷新保证。",
       "script_tests": [
         {
           "path": "AI Builder/Tests/TestSceneGroups.py",
@@ -728,7 +729,10 @@
         "src/Imgui",
         "src/Rendering/Effects/OutlineEffect.h",
         "src/Rendering/Effects/OutlineMaskBatch.h",
-        "src/Editor/TerrainSurfaceHistory.h"
+        "src/Editor/TerrainSurfaceHistory.h",
+        "src/Imgui/ModeToolbar.h",
+        "src/Core/Application.h",
+        "src/Imgui/AITakeoverOverlay.h"
       ],
       "test_files": [
         "AI Builder/Tests/PrefabLivePreviewTest.cpp",
@@ -744,7 +748,7 @@
       "cmake_options": [
         "ENGINE_BUILD_SOFTBODY_TESTS"
       ],
-      "notes": "数据修改与面板展示属于不同边界；更新源网格可能重建实例，不能承诺保留软体变形。 TAA 选中描边在抗锯齿完成后以无抖动投影直接合成，不进入历史帧；仅 TAA 且存在选中/放置网格时补绘无抖动 AODepth 作为遮挡深度，保留材质裁剪和地形 POM 深度。现场描边回归需要当前窗口已有可见选中物体，不自行创建测试窗口。 地形纹理材质GUI的尺寸、凹凸幅度、粗糙度倍率/偏移、法线强度和POM开关通过TerrainSurfaceHistory捕获前后值，逐字段记录到EditorHistory共享时间线，连续拖动复用既有active-ID合并规则。恢复按稳定材质ID查找，不保存Surface指针或复制异步纹理资源；只恢复变化字段，避免覆盖其他参数。修改、撤销和重做均由逐帧材质uniform及既有阴影参数缓存键生效，不写场景/Lua，不更改固定累计64步。TestTerrainSurfaceHistory在项目外编译真实EditorHistory/TerrainPanel并使用纯CPU ImGui上下文，无引擎窗口，覆盖六项控制、undo/redo、拖动合并、分离操作、重做分支、材质重排/扩容及字段隔离；使用已有Release Ninja依赖且不配置或构建引擎。 默认右侧Debug/Hierarchy/Properties/Prefabs及Scene停靠列宽312逻辑像素，保持45%视口宽度上限及原上下分割；MouseTools自动适应内容且默认最小宽192逻辑像素，首次定位紧贴停靠列左侧。两者按FontScaleDpi缩放，初始化后保留用户对停靠布局的调整。 EditorHistory.record忽略前后相同的标量/枚举，DebugPanel只在POM阴影开关实际改变时记录，防止每帧空记录挤掉场景文件撤销及清除重做。TerrainSurfaceHistoryTest以真实临时场景文件重命名、新建和删除，在每项撤销和重做前各经过160帧同值记录，使用shortcuts的原生撤销/重做命令验证文件名及startup恢复。场景Lua名称允许用户重命名，实际路径以Game.lua为准，索引关联场景目录以避免文件名失效。",
+      "notes": "数据修改与面板展示属于不同边界；更新源网格可能重建实例，不能承诺保留软体变形。 TAA 选中描边在抗锯齿完成后以无抖动投影直接合成，不进入历史帧；仅 TAA 且存在选中/放置网格时补绘无抖动 AODepth 作为遮挡深度，保留材质裁剪和地形 POM 深度。现场描边回归需要当前窗口已有可见选中物体，不自行创建测试窗口。 地形纹理材质GUI的尺寸、凹凸幅度、粗糙度倍率/偏移、法线强度和POM开关通过TerrainSurfaceHistory捕获前后值，逐字段记录到EditorHistory共享时间线，连续拖动复用既有active-ID合并规则。恢复按稳定材质ID查找，不保存Surface指针或复制异步纹理资源；只恢复变化字段，避免覆盖其他参数。修改、撤销和重做均由逐帧材质uniform及既有阴影参数缓存键生效，不写场景/Lua，不更改固定累计64步。TestTerrainSurfaceHistory在项目外编译真实EditorHistory/TerrainPanel并使用纯CPU ImGui上下文，无引擎窗口，覆盖六项控制、undo/redo、拖动合并、分离操作、重做分支、材质重排/扩容及字段隔离；使用已有Release Ninja依赖且不配置或构建引擎。 默认右侧Debug/Hierarchy/Properties/Prefabs及Scene停靠列宽312逻辑像素，保持45%视口宽度上限及原上下分割；MouseTools自动适应内容且默认最小宽192逻辑像素，首次定位紧贴停靠列左侧。两者按FontScaleDpi缩放，初始化后保留用户对停靠布局的调整。 EditorHistory.record忽略前后相同的标量/枚举，DebugPanel只在POM阴影开关实际改变时记录，防止每帧空记录挤掉场景文件撤销及清除重做。TerrainSurfaceHistoryTest以真实临时场景文件重命名、新建和删除，在每项撤销和重做前各经过160帧同值记录，使用shortcuts的原生撤销/重做命令验证文件名及startup恢复。场景Lua名称允许用户重命名，实际路径以Game.lua为准，索引关联场景目录以避免文件名失效。 ModeToolbar在主视口顶部居中始终绘制编辑模式/测试模式/游玩模式/导演模式四个横排按钮，采用黑色半透明矩形底与铅笔/烧瓶/播放/场记板矢量图标；编辑/测试模式切换、保存及未保存保护由scene-document条目负责；游玩和导演暂未启用。绘制位于F1编辑器可见性和错误分支之外；四个按钮仅显示20逻辑像素图标，按钮为35×32逻辑像素，外框四周留4逻辑像素边距；整体160×40逻辑像素（原192×48尺寸的5/6），紧贴主视口顶部居中，名称通过悬停提示显示。资源条位于场景/分辨率/三角形/FPS信息的第二行，与第一行左对齐，保留独立底色、统一字号及2逻辑像素行间隔；详细诊断紧随资源条，保留左上角起点及原诊断行距，不为模式工具栏预留高度。AI托管提示按工具栏底部偏移。尺寸按FontScaleDpi缩放，图标不依赖外部字体或贴图。",
       "script_tests": [
         {
           "path": "AI Builder/Tests/TestSelectionOutlineLive.py",
@@ -978,6 +982,67 @@
         }
       ],
       "notes": "排查与复测默认复用用户当前窗口，先live-status/live-inspect再live；普通实验不另开后台或隐藏引擎。仅窗口生命周期/故障隔离等确需独立进程的测试例外，并说明原因；仅排查不写回原始项目文件。接口未覆盖须如实说明，不等于任意函数或面板均可调用。协议2：inspect只读现场，run按配置修改渲染参数/命名对象材质/相机路线。AI接管时顶部与蓝色渐变边框可见，可结束托管；成功、取消、失败均解除，干净截图排除提示层。SSR、AO及相机路线共用机制。无comparison仅captured，不等于正确；配置断言通过也不自动证明根因。场景切换可能重建对象，不能恢复完整物理状态。 现场 objects 支持临时 terrain 编辑：layer、position、radius、pom；按变体与结束时恢复原始地形数据及POM，不保存资源。 临时terrain编辑支持height_meters（0..2），结束与变体切换时恢复原幅度；inspect的terrain_textures可读取POM状态与幅度。 inspect提供纹理load_starts/decode_loads/disk_loads/last_load_ms和terrain_gpu_uploads，用于证明复用且未重复解码或上传。 现场settings支持anisotropic_filtering=1/2/4/8/16；每阶段返回requested/effective/terrain_actual和GPU上传计数，验证切换后真实采样参数且无重复上传。 terrain临时编辑新增tile_meters、roughness_scale、roughness_offset、normal_strength，客户端和引擎同范围校验；备份并逐阶段/结束恢复全部参数，未指定POM保留原开关。inspect输出上述参数及effective_normal_strength，便于验证幅度联动和无重复GPU上传。 法线联动现为POM固有行为，实验协议不再接受独立联动开关；法线联动状态由pom与实际effective_normal_strength表达。 live-inspect地形geometry提供基础顶点/三角形、实际碰撞三角形/高度场样本及本地渲染表面三角形计数；渲染CPU求值预算上限20万拓扑三角形，超限时不返回渲染计数，世界LOD路径不等同于本地网格计数。 inspect.terrain_height_bounds显式读回GPU驻留高度范围，返回layers/levels/mismatched_levels；保留原纹理绑定和pack布局/PBO，不加入逐帧路径。 settings.terrain_pom_shadows为布尔开关；inspect.settings返回实际值，并通过scene_default_pom_shadows返回场景加载默认。显式切换测试场景时采用目标场景的此默认值，再应用profile和variant覆盖；当前场景测试保留当前选择。 inspect返回terrain_texture_resolution和terrain_streaming的tiles/detailed/pending/error；采集变体结果增加实际draw_calls、terrain_batch_draws、terrain_patch_instances和scene_triangles，便于大面积地形纹理与批处理复测。"
+    },
+    {
+      "id": "scene-document",
+      "title": "编辑/测试模式与场景实例持久化",
+      "keywords": [
+        "模式",
+        "保存场景",
+        "Ctrl+S",
+        "未保存",
+        "星号",
+        "场景数据",
+        "实例属性",
+        "scene_instances"
+      ],
+      "entry": [
+        "src/Core/Application.h",
+        "src/Editor/SceneArchive.h"
+      ],
+      "related": [
+        "src/Editor/SceneArchiveCodec.h",
+        "src/Editor/SceneDocumentFile.h",
+        "src/Editor/SceneDocumentTitle.h",
+        "src/Rendering/Graphics/RenderSettingsLayers.h",
+        "src/Editor/SceneDataFiles.h",
+        "src/Imgui/ModeToolbar.h",
+        "src/Imgui/ImGuiSystem.h",
+        "src/Scene/Scene.h",
+        "src/Scene/Object.h",
+        "src/Scene/Components.h",
+        "src/Scene/StandardScene.h",
+        "src/Scene/TerrainStreaming.h",
+        "src/Scene/TerrainGenerator.h",
+        "src/Scripting/LuaScript.h",
+        "src/Core/Window.h",
+        "src/Scene/SceneManager.h",
+        "src/Editor/EditorState.h",
+        "src/Physics/SoftBody/SoftBody.h",
+        "src/Editor/SceneFileCatalog.h",
+        "src/Editor/SceneScriptMirror.h",
+        "src/Imgui/ScenePanel.h",
+        "src/Scripting/SceneBindings.h"
+      ],
+      "test_files": [
+        "AI Builder/Tests/SceneDocumentFileTest.cpp",
+        "AI Builder/Tests/SceneArchiveCodecTest.cpp",
+        "AI Builder/Tests/TestSceneArchive.py",
+        "AI Builder/Tests/TestSceneDocumentFiles.py"
+      ],
+      "ctest": [],
+      "cmake_options": [],
+      "notes": "场景渲染覆盖独立保存为平铺settings-overrides.json，version=1及render稀疏对象；使用RenderSettings实际字段名，嵌套结构只写指定属性。POMTest附件仅terrainPomShadows=true，普通场景继承全局。Setting未覆盖字段修改作用于全局，已覆盖字段修改作用于当前场景并参与未保存检测/保存，POM阴影保留既有撤销记录；跨场景恢复全局，配置附件随场景重命名/删除/撤销同步。支持完整RenderSettings，编辑器外观及PhysicsSettings保持全局，不随场景保存。旧pomShadows=true可读取，旧未声明false不再强制覆盖全局。默认测试模式，编辑与测试按钮重载当前场景；游玩/导演保留未启用。编辑与测试模式使用相同运行行为，脚本输入与物理发射均正常；进入编辑模式时自动将Debug暂停勾选，进入其他模式自动取消Debug暂停；模式内完全由Debug暂停控制，不再逐帧强制暂停。保存当前帧同步完成后的实例状态，不要求暂停；CPU物理回归验证下落刚体运行中保存、持续模拟及恢复时刻的位置/速度。编辑模式显示保存按钮，原生Ctrl+S支持IME。Ctrl+S的S在输入层消费到松键，屏蔽Down/Pressed/Repeated及绑定动作，先松Ctrl也不会后退；原生快捷键在相机更新前同样消费，普通S松开重按恢复移动。四个模式按钮始终按原160×40布局居中；保存按钮与模式按钮共用35×32宽高，位于编辑按钮左侧并顶部对齐，仅编辑模式有未保存修改时显示；以0.18秒平滑伸缩向左扩展39逻辑像素，保存成功后收回，失败保留。动画期间通过裁剪滑出，不缩放按钮；原四个模式按钮及点击区域保持原位。对象独立persistentId，原Lua on_start先创建内容再按稳定实例标识覆盖保存值；现有脚本默认按创建顺序生成script键，用户新增实例生成独立键。Assets/Data/Scenes/<Lua文件名>/scene.json保存实例属性，共享资源去重且预制件模型/内嵌图像用资源引用；大块数据使用同目录resource-<ref>.cbor。保存只替换Lua末尾scene_instances数据引用，保留原逻辑，Lua与数据文件保存失败回滚并防止覆盖外部修改。保存保留场景目录身份，逐文件原子发布；不替换整目录，避免Visual Studio等目录监听失效，新建/修改/删除均产生实际文件通知。SceneDocumentFileTest验证Windows目录身份和ReadDirectoryChangesW通知。捕获对象层级、全部材质映射/动画参数、相机/灯光、刚体描述和状态、软体快照、组件及地形定义/生成器/高度/颜色/材质权重，恢复不存原生指针/GPU对象。编辑期轻量属性签名不读回GPU，未保存时在现有窗口标题末尾追加无空格半角*，保存/撤销恢复基线或卸载时仅移除本模块追加的后缀；外部自定义标题与原有星号保留，不限制128字符。离开确认框不附加是/否/取消操作说明行。离开当前场景/模式和关闭外层或子窗口前使用Windows原生保存/不保存/取消；失败不继续。运行时钩子在DLL卸载前恢复，不修改宿主ABI或重启窗口。场景目录随重命名、删除、创建、撤销/重做同步，部署镜像同步数据文件。文件测试只用临时目录，不触碰真实场景。 Lua可用scene.set_instance_id(runtimeId, stableKey)显式声明稳定源实例标识，便于重排生成逻辑；未声明的脚本对象按创建顺序派生源键。SceneArchiveCodecTest用真实Lua/EditorState/CPU PhysX/CPU ImGui验证值与资源共享、COW不变、整场景还原、局部Lua对象引用继续可用、模式/保存按钮、刚体参数和地形碰撞，不创建引擎窗口。软体GPU和Windows保存对话框点击路径仍需对应现场验证，不由这些CPU用例代替。 场景数据目录平铺，不新建资源子目录。每个地形按persistentId编码为terrain-instance-<十六进制ID>.json，scene.json以terrainFile关联，加载校验实例ID；原有内联格式仍可读取。重复保存只清理旧文档引用的生成文件，保留用户源文件。TerrainDemo源清单为terrain-world-main.json，PNG和R16放共享Assets/Data/Terrains；Lua通过scene.data_file读取场景目录，重命名同步绑定。",
+      "script_tests": [
+        {
+          "path": "AI Builder/Tests/TestSceneArchive.py",
+          "kind": "manual"
+        },
+        {
+          "path": "AI Builder/Tests/TestSceneDocumentFiles.py",
+          "kind": "manual"
+        }
+      ]
     }
   ]
 }

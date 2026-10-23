@@ -7,6 +7,8 @@
 
 namespace engine {
 class TerrainGenerator final {
+    friend class SceneArchiveCodec;
+    TerrainGenerator()=default;
 public:
     explicit TerrainGenerator(const nlohmann::json& json,const std::filesystem::path& directory={}) {
         if(json.at("type")=="heightmap_r16") {

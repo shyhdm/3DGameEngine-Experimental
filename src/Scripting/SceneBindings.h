@@ -2,6 +2,7 @@
 #include "Scene/Scene.h"
 #include "Scene/Prefab.h"
 #include "Scripting/LuaPaths.h"
+#include "Editor/SceneDataFiles.h"
 #include "Rendering/TerrainSurfaceLibrary.h"
 #include <nlohmann/json.hpp>
 #include <fstream>
@@ -14,10 +15,11 @@ class SceneBindings final {
 public:
     explicit SceneBindings(Scene& scene):scene_(scene){}
     void setInput(const Input& input,bool mouseBlocked,bool keyboardBlocked){input_=&input;mouseBlocked_=mouseBlocked;keyboardBlocked_=keyboardBlocked;}
-    void setScriptPath(const std::filesystem::path& path){assets_=LuaPaths::scripts(path).parent_path();}
+    void setScriptPath(const std::filesystem::path& path){assets_=LuaPaths::scripts(path).parent_path();sceneData_=SceneDataFiles::folder(path);}
     void clearInput() noexcept { input_=nullptr; }
     void registerAll(lua_State* L){
         lua_newtable(L);
+        bind(L,"data_file",guarded<dataFile>);
         bind(L,"spawn",guarded<spawn,true>);
         bind(L,"spawn_soft",guarded<spawnSoft,true>);
         bind(L,"convert_to_soft",guarded<convertToSoft,true>);
@@ -47,6 +49,7 @@ public:
         bind(L,"set_rotation",guarded<setRotation,true>);
         bind(L,"set_scale",guarded<setScale,true>);
         bind(L,"set_name",guarded<setName,true>);
+        bind(L,"set_instance_id",guarded<setInstanceId,true>);
         bind(L,"set_static",guarded<setStatic,true>);
         bind(L,"set_multi_selection_disabled",guarded<setMultiSelectionDisabled,true>);
         bind(L,"forward",guarded<forward>);
@@ -62,7 +65,7 @@ public:
         lua_setglobal(L,"input");
     }
 private:
-    std::filesystem::path assets_=Prefab::assetsDirectory();
+    std::filesystem::path assets_=Prefab::assetsDirectory(),sceneData_;
     Scene& scene_;const Input* input_=nullptr;bool mouseBlocked_=true,keyboardBlocked_=true;
     void bind(lua_State* L,const char* name,lua_CFunction fn){
         lua_pushlightuserdata(L,this);lua_pushstring(L,name);lua_pushcclosure(L,fn,2);lua_setfield(L,-2,name);
@@ -73,6 +76,17 @@ private:
         return {static_cast<float>(luaL_checknumber(L,first)),static_cast<float>(luaL_checknumber(L,first+1)),static_cast<float>(luaL_checknumber(L,first+2))};
     }
     // No C++ exception may cross the Lua C boundary; errors return nil/false + message.
+    static int dataFile(lua_State* L){
+        const auto relative=LuaPaths::path(luaL_checkstring(L,1));
+        if(relative.empty()||relative.is_absolute()||relative.has_root_name())throw std::runtime_error("Scene data path must be relative.");
+        auto* self=static_cast<SceneBindings*>(lua_touserdata(L,lua_upvalueindex(1)));const auto path=self->sceneData_/relative;
+        SceneDataFiles::check(path,self->sceneData_);const auto text=LuaPaths::utf8(path);lua_pushlstring(L,text.data(),text.size());return 1;
+    }
+    static int setInstanceId(lua_State* L){
+        const auto objectId=id(L);const std::string key=luaL_checkstring(L,2);if(key.empty()||key.size()>256)throw std::runtime_error("Instance ID must contain 1..256 UTF-8 bytes.");
+        auto* object=scene(L).findObject(objectId);if(!object)throw std::runtime_error("Unknown scene object.");const auto persistent="authored:"+key;
+        for(const auto& other:scene(L).objects())if(other.get()!=object&&other->persistentId==persistent)throw std::runtime_error("Duplicate scene instance ID.");object->persistentId=persistent;lua_pushboolean(L,true);return 1;
+    }
     static int setPomShadows(lua_State* L) {
         luaL_checktype(L,1,LUA_TBOOLEAN);scene(L).setTerrainPomShadowsDefault(lua_toboolean(L,1)!=0);
         lua_pushboolean(L,true);return 1;

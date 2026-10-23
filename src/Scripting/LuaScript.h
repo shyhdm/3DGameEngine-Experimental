@@ -1,5 +1,6 @@
 #pragma once
 #include "Scripting/SceneBindings.h"
+#include "Editor/SceneArchive.h"
 #include "Scripting/LuaPaths.h"
 #include <lua.hpp>
 #include <fstream>
@@ -9,11 +10,12 @@
 namespace engine {
 class LuaScript final {
 public:
-    explicit LuaScript(Scene& scene):bindings_(scene) {}
+    explicit LuaScript(Scene& scene):bindings_(scene),scene_(scene) {}
     ~LuaScript() { stop(); }
     LuaScript(const LuaScript&)=delete;
     LuaScript& operator=(const LuaScript&)=delete;
     void stop() noexcept { if(state_) lua_close(state_); state_=nullptr; running_=false; bindings_.clearInput(); }
+    void relocate(const std::filesystem::path& path){bindings_.setScriptPath(path);}
     const std::string& error() const noexcept { return error_; }
     bool load(const std::filesystem::path& path) {
         stop(); error_.clear();
@@ -26,8 +28,28 @@ public:
         bindings_.setScriptPath(path);bindings_.registerAll(state_);
         const std::string chunkName="@"+LuaPaths::utf8(path);
         if(luaL_loadbuffer(state_,source.data(),source.size(),chunkName.c_str())!=LUA_OK || lua_pcall(state_,0,0,0)!=LUA_OK) return fail();
+        scene_.setRenderOverrides(nlohmann::json::object());
+        SceneArchive::resetSurfaceDefaults();
         running_=true;
         call("on_start",0,false);
+        if(!running_)return false;
+        try{
+            SceneArchive::identify(scene_);
+            lua_getglobal(state_,"scene_instances");
+            if(!lua_isnil(state_,-1)){
+                if(!lua_istable(state_,-1))throw std::runtime_error("scene_instances must be a table.");
+                lua_getfield(state_,-1,"version");const bool version=lua_isinteger(state_,-1)&&lua_tointeger(state_,-1)==1;lua_pop(state_,1);
+                lua_getfield(state_,-1,"file");if(!version||lua_type(state_,-1)!=LUA_TSTRING||std::string(lua_tostring(state_,-1))!="scene.json")throw std::runtime_error("Invalid scene instance data reference.");
+                const auto directory=SceneDataFiles::folder(path);SceneDataFiles::check(directory,SceneDataFiles::root(path));
+                SceneArchive::restore(scene_,nlohmann::json::parse(SceneDataFiles::read(directory/"scene.json")),directory);lua_pop(state_,1);
+            }
+            lua_pop(state_,1);
+            const auto settingsPath=SceneDataFiles::folder(path)/"settings-overrides.json";
+            if(std::filesystem::exists(settingsPath)){
+                SceneDataFiles::check(settingsPath,SceneDataFiles::root(path));const auto settings=nlohmann::json::parse(SceneDataFiles::read(settingsPath));
+                if(settings.at("version")!=1)throw std::runtime_error("Unsupported scene settings version.");scene_.setRenderOverrides(settings.at("render"));
+            }
+        }catch(const std::exception& e){error_=e.what();running_=false;lua_settop(state_,0);}
         return running_;
     }
     std::vector<std::filesystem::path> dependencies()const {
@@ -44,6 +66,7 @@ public:
     void update(float dt) { if(running_) call("on_update",dt,true); }
 private:
     SceneBindings bindings_;
+    Scene& scene_;
     lua_State* state_=nullptr;
     bool running_=false;
     std::string error_;

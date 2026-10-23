@@ -7,6 +7,7 @@
 #include "Rendering/Lights/DirectionalLight.h"
 #include "Rendering/Lights/PunctualLight.h"
 #include <cstdint>
+#include <chrono>
 #include <string>
 
 namespace engine {
@@ -17,7 +18,7 @@ class Object final {
     friend struct Prefab;
 public:
     using Id=std::uint64_t;
-    explicit Object(std::string label="Object"):name(std::move(label)) {}
+    explicit Object(std::string label="Object"):name(std::move(label)),persistentId("instance:"+std::to_string(std::chrono::system_clock::now().time_since_epoch().count())+":"+std::to_string(id_)) {}
     Object(PhysicsWorld& world,const RigidBodyDesc& desc,ModelType type,glm::vec3 tint,std::string label={})
         :Object(label.empty()?"Object":std::move(label)) {
         meshRenderer=std::make_unique<MeshRenderer>();
@@ -131,6 +132,7 @@ private:
     std::vector<std::unique_ptr<Object>> pendingChildren_;
 public:
     std::string name;
+    std::string persistentId; // Stable scene-instance identity; independent of the runtime actor ID.
     std::unique_ptr<MeshRenderer> meshRenderer;
     std::unique_ptr<RigidBody> body;
     std::shared_ptr<SoftBody> softBody; // Undo snapshots can retain detached actors.

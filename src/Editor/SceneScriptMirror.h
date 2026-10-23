@@ -1,5 +1,6 @@
 #pragma once
 #include "Scripting/LuaGameConfig.h"
+#include "Editor/SceneDataFiles.h"
 #include <map>
 #include <set>
 #include <sstream>
@@ -59,6 +60,7 @@ public:
         const auto config=destination_/"Config/Game.lua";
         if(std::filesystem::is_symlink(config)||!contained(std::filesystem::weakly_canonical(config.parent_path()),destination_))throw std::runtime_error("Invalid deployed scene configuration path.");
         write(config,read(source_/"Config/Game.lua"));
+        SceneDataFiles::mirror(source_,destination_);
         std::string paths;for(const auto& [relative,text]:current)paths+=LuaPaths::utf8(relative)+"\n";
         write(manifest,paths);
     }

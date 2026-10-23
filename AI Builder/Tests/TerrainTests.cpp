@@ -537,7 +537,7 @@ static void globalTerrainEditTests(const nlohmann::json& settings) {
     check(area==std::uint64_t(3)*1024*1024&&globalSeamError(world)<.02f,"Removed regions remain holes in the global quadtree");
 }
 static nlohmann::json terrainRegressionManifest(const std::filesystem::path& assets) {
-    auto manifest=nlohmann::json::parse(std::ifstream(assets/"Data/Terrains/TerrainDemo.json"));
+    auto manifest=nlohmann::json::parse(std::ifstream(assets/"Data/Scenes/TerrainDemo/terrain-world-main.json"));
     manifest["generator"]=nlohmann::json::parse(R"({"type":"rolling_hills","seed":29417,"sample_spacing":1.25,"layers":[{"wavelength":800,"amplitude":24},{"wavelength":160,"amplitude":10},{"wavelength":40,"amplitude":4},{"wavelength":12,"amplitude":1},{"wavelength":4,"amplitude":0.2}]})");return manifest;
 }
 static void hugeTerrainTests(const std::filesystem::path& directory) {
@@ -924,8 +924,8 @@ static void standardSceneGpuTests() {
 }
 
 static void importedTerrainTests(const std::filesystem::path& directory) {
-    const auto assets=std::filesystem::path(__FILE__).parent_path().parent_path().parent_path()/"Assets";const auto folder=assets/"Data/Terrains";
-    const auto manifest=nlohmann::json::parse(std::ifstream(folder/"TerrainDemo.json"));const auto config=manifest.at("generator");TerrainGenerator generator(config,folder);
+    const auto assets=std::filesystem::path(__FILE__).parent_path().parent_path().parent_path()/"Assets";const auto folder=assets/"Data/Scenes/TerrainDemo";
+    const auto manifest=nlohmann::json::parse(std::ifstream(folder/"terrain-world-main.json"));const auto config=manifest.at("generator");TerrainGenerator generator(config,folder);
     auto baseConfig=config;baseConfig.erase("detail");TerrainGenerator base(baseConfig,folder);float smallest=1e9f,largest=-1e9f;
     for(int z=-40;z<=40;++z)for(int x=-40;x<=40;++x){const float delta=generator.height(x*1.25,z*1.25)-base.height(x*1.25,z*1.25);check(std::abs(delta)<=6.51f,"Added roughness stays within its meter-scale envelope");smallest=std::min(smallest,delta);largest=std::max(largest,delta);}
     check(largest-smallest>2,"Imported terrain gains visible small-scale relief");

@@ -14,3 +14,7 @@ end
 function on_update(dt)
     -- 在这里编写游戏逻辑；物理调试发射、模拟和绘制由 C++ 处理。
 end
+
+-- engine.scene-instances.begin
+scene_instances = { version = 1, file = "scene.json" }
+-- engine.scene-instances.end

@@ -16,6 +16,7 @@
 #endif
 
 #include <cstdio>
+#include <functional>
 #include <algorithm>
 #include <stdexcept>
 #include <string>
@@ -172,7 +173,9 @@ public:
     [[nodiscard]] GLFWwindow* nativeHandle() const noexcept { return handle_; }
     [[nodiscard]] unsigned int focusRevision() const noexcept { return focusRevision_; }
     [[nodiscard]] bool shouldClose() const { return glfwWindowShouldClose(handle_) == GLFW_TRUE; }
+    std::function<bool()> closeGuard;
     void requestClose() {
+        if(closeGuard&&!closeGuard())return;
 #ifdef _WIN32
         auto owner=GetAncestor(glfwGetWin32Window(handle_),GA_ROOT);
         if(!confirmExit(owner))return;

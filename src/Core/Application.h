@@ -15,10 +15,12 @@
 #include <chrono>
 #include "Core/LiveFiles.h"
 #include "Editor/SceneScriptMirror.h"
+#include "Editor/SceneDocumentTitle.h"
 #include "Core/EngineHostBridge.h"
 #include "Core/EditorCode.h"
 #include "Core/RuntimeProbe.h"
 #include "Imgui/AITakeoverOverlay.h"
+#include "Imgui/ModeToolbar.h"
 #ifdef _WIN32
 #include "Core/ErrorText.h"
 #endif
@@ -38,16 +40,20 @@ struct ClearColor {
 
 class Application final {
 public:
-    explicit Application(const WindowConfig& config = {}) : window_(config),input_(window_),imgui_(window_) {}
+    explicit Application(const WindowConfig& config = {}) : window_(config),input_(window_),imgui_(window_) {
+        scenes_.leaveGuard=[this]{return confirmSceneLeave();};scenePanel_.setLeaveGuard([this]{return confirmSceneLeave();});
+        window_.closeGuard=[this]{closeRequested_=true;return false;};
+    }
 
-    ~Application() { LiveFiles::forget(this);window_.makeCurrent(); ObjectPanels::releaseSoftScaleEdits();scenes_.clear(); }
+    ~Application() { releaseDocumentWindow();LiveFiles::forget(this);window_.makeCurrent(); ObjectPanels::releaseSoftScaleEdits();scenes_.clear(); }
 
-    void setHost(const EngineHostBridge* host){host_=host;EditorCode::owner=host?host->user:nullptr;EditorCode::configure=host?host->configureEditorField:nullptr;EditorCode::draw=host?host->drawEditorPanel:nullptr;}
+    void setHost(const EngineHostBridge* host){host_=host;installDocumentWindow();EditorCode::owner=host?host->user:nullptr;EditorCode::configure=host?host->configureEditorField:nullptr;EditorCode::draw=host?host->drawEditorPanel:nullptr;}
     void requestModuleReload(){reloadRequested_=true;}
     void enableSceneFiles(const std::filesystem::path& config,std::function<std::unique_ptr<Scene>(const std::filesystem::path&)> factory,const std::filesystem::path& deployedScripts={}){
         sceneConfig_=config;sceneFactory_=std::move(factory);
         scenePanel_.configure(config,[this](const std::string& next,const std::string& from,const std::string& to){syncSceneFiles(next,from,to);},
             [this](std::string key,std::function<void()> undo,std::function<void()> redo){debugPanel_.history().pushPersistent(std::move(key),std::move(undo),std::move(redo));});
+        for(const auto& entry:LuaGameConfig::load(config).scenes){const auto data=SceneDataFiles::folder(entry.script);SceneDataFiles::check(data,SceneDataFiles::root(entry.script));std::filesystem::create_directories(data);}
         if(!deployedScripts.empty()){sceneMirror_=std::make_unique<SceneScriptMirror>(LuaPaths::scripts(config),deployedScripts);syncSceneMirror();}
     }
     void syncSceneMirror(){
@@ -74,12 +80,12 @@ public:
 
         double previousTime=glfwGetTime();
         while (!window_.shouldClose()) {
-            if(reloadRequested_){if(host_)host_->beginReload(host_->user);return 1;}
+            if(reloadRequested_){if(!confirmSceneLeave()){reloadRequested_=false;continue;}if(host_)host_->beginReload(host_->user);return 1;}
             if(probe_)try{probe_->poll(scenes_,debugPanel_.renderSettings(),frameError_.empty()?LiveFiles::error():frameError_);}catch(const std::exception& e){probe_->fail(scenes_,e.what());}
             const auto frameBegin=std::chrono::steady_clock::now();
             // The host also dispatches native input. Clear transient state before either event pump.
             input_.beginFrame();
-            if(host_){if(!scenes_.currentName().empty())host_->rememberScene(host_->user,scenes_.currentName().c_str());const char* error=nullptr;const int action=host_->poll(host_->user,&error);hostError_=error?error:"";if(action){if(action==1)host_->beginReload(host_->user);return action;}}
+            if(host_){if(!scenes_.currentName().empty())host_->rememberScene(host_->user,scenes_.currentName().c_str());const char* error=nullptr;const int action=host_->poll(host_->user,&error);hostError_=error?error:"";if(action&&!(action==1&&deferredHostReload_&&documentDirty_)){if(!confirmSceneLeave())deferredHostReload_=action==1;else{if(action==1)host_->beginReload(host_->user);return action;}}}
             const auto oldRevision=LiveFiles::revision();LiveFiles::poll();if(LiveFiles::revision()!=oldRevision)frameError_.clear();
             window_.pollEvents();
             if (window_.shouldClose()) {
@@ -111,6 +117,11 @@ public:
             const auto editorBegin=std::chrono::steady_clock::now();
             auto sceneBegin=editorBegin,sceneEnd=editorBegin;
             imgui_.beginFrame();
+            const bool queuedSave=std::exchange(saveRequested_,false);
+            if(imgui_.saveShortcut()){
+                input_.consumeKeyUntilRelease(GLFW_KEY_S);
+                if(mode_==EditorMode::Edit)saveRequested_=true;
+            }
             ObjectPanels::beginSoftScaleFrame();
             try {
                 std::string error=hostError_;if(error.empty())error=LiveFiles::error();if(error.empty())error=frameError_;
@@ -135,6 +146,8 @@ public:
                         const bool testing=probe_&&probe_->active();
                         scene.setMouseTool(debugPanel_.mouseTool(),showDebug_&&!testing);
                         scene.setMouseOptions(debugPanel_.mouseOptions());
+                        if(!scene.documentLeaveGuard)scene.documentLeaveGuard=[this]{return confirmSceneLeave();};
+                        scene.setEditing(mode_==EditorMode::Edit&&!testing);
                         scene.setDebugOptions(testing?false:debugPanel_.wireframe(),testing?probe_->paused():debugPanel_.paused());
                         scene.setShowIcons(!testing&&debugPanel_.showIcons());
                         scene.setRenderSettings(testing?probe_->settings():debugPanel_.renderSettings());
@@ -170,8 +183,27 @@ public:
                     ImGui::TextUnformatted(error.c_str());
                     ImGui::PopTextWrapPos();ImGui::End();ImGui::PopStyleColor();
                 }
-                if(probe_&&probe_->active()&&drawAITakeoverOverlay())probe_->fail(scenes_,"Cancelled by user");
+                refreshDocument();
+                if(queuedSave&&mode_==EditorMode::Edit)saveSceneDocument();
+                const auto modeToolbar=drawModeToolbar(mode_,documentDirty_,modeToolbarState_);
+                if(modeToolbar.save)saveRequested_=true;
+                if(modeToolbar.mode>=0&&!(probe_&&probe_->active())){
+                    const auto next=static_cast<EditorMode>(modeToolbar.mode);
+                    if(confirmSceneLeave()&&!scenes_.currentName().empty()){
+                        mode_=next;debugPanel_.setPaused(next==EditorMode::Edit);documentDirty_=false;documentIdentity_=0;
+                        scenes_.requestSwitch(scenes_.currentName(),true);
+                    }
+                }
+                const float modeToolbarBottom=modeToolbar.bottom;
+                if(probe_&&probe_->active()&&drawAITakeoverOverlay(modeToolbarBottom+6*ImGui::GetStyle().FontScaleDpi))probe_->fail(scenes_,"Cancelled by user");
                 imgui_.render();
+                if(closeRequested_){closeRequested_=false;refreshDocument(true);const bool dirty=documentDirty_;if(confirmSceneLeave()){
+#ifdef _WIN32
+                    if(dirty||confirmExit(documentWindow_))window_.close();
+#else
+                    window_.close();
+#endif
+                }}
                 if(probe_)try{probe_->afterOverlay(width,height);}catch(const std::exception& e){probe_->fail(scenes_,e.what());}
             } catch (const std::exception& error) { ObjectPanels::releaseSoftScaleEdits();drawCalls_.cancelFrame();imgui_.cancelFrame();releaseActiveCamera();frameError_=error.what();if(probe_)probe_->fail(scenes_,frameError_);continue; }
             drawCalls_.endFrame();
@@ -222,6 +254,85 @@ public:
     [[nodiscard]] Input& input() noexcept { return input_; }
 
 private:
+    EditorMode mode_=EditorMode::Test;
+    ModeToolbarState modeToolbarState_;
+    bool documentDirty_=false,saveRequested_=false,documentPrompt_=false,deferredHostReload_=false,closeRequested_=false;
+    std::uint64_t documentIdentity_=0,documentRevision_=0;
+    std::string savedDocumentFingerprint_;
+    std::chrono::steady_clock::time_point documentCheck_{};
+#ifdef _WIN32
+    SceneDocumentTitle documentTitle_;
+    HWND documentWindow_=nullptr;WNDPROC documentWindowProc_=nullptr;
+    static constexpr const wchar_t* documentWindowProperty_=L"3DGameEngine.SceneDocument";
+    static LRESULT CALLBACK documentWindowProc(HWND hwnd,UINT message,WPARAM w,LPARAM l){
+        auto* self=static_cast<Application*>(GetPropW(hwnd,documentWindowProperty_));
+        if(!self)return DefWindowProcW(hwnd,message,w,l);
+        if(message==WM_CLOSE||(message==WM_KEYDOWN&&w==VK_ESCAPE&&!(l&(1LL<<30)))){
+            self->closeRequested_=true;return 0;
+        }
+        return CallWindowProcW(self->documentWindowProc_,hwnd,message,w,l);
+    }
+#endif
+    void installDocumentWindow(){
+#ifdef _WIN32
+        if(!host_||!host_->window)return;
+        documentWindow_=static_cast<HWND>(host_->window);
+        if(!SetPropW(documentWindow_,documentWindowProperty_,this))throw std::runtime_error("Cannot install scene save guard.");
+        SetLastError(0);documentWindowProc_=reinterpret_cast<WNDPROC>(SetWindowLongPtrW(documentWindow_,GWLP_WNDPROC,reinterpret_cast<LONG_PTR>(documentWindowProc)));
+        if(!documentWindowProc_&&GetLastError()){RemovePropW(documentWindow_,documentWindowProperty_);documentWindow_=nullptr;throw std::runtime_error("Cannot install scene save guard.");}
+#endif
+    }
+    void releaseDocumentWindow()noexcept{
+#ifdef _WIN32
+        if(!documentWindow_)return;
+        if(reinterpret_cast<WNDPROC>(GetWindowLongPtrW(documentWindow_,GWLP_WNDPROC))==documentWindowProc)SetWindowLongPtrW(documentWindow_,GWLP_WNDPROC,reinterpret_cast<LONG_PTR>(documentWindowProc_));
+        RemovePropW(documentWindow_,documentWindowProperty_);updateDocumentTitle(false);documentWindow_=nullptr;
+#endif
+    }
+    void refreshDocument(bool force=false){
+        auto* scene=scenes_.current();if(mode_!=EditorMode::Edit||!scene){documentDirty_=false;documentIdentity_=0;updateDocumentTitle(documentDirty_);return;}
+        const auto now=std::chrono::steady_clock::now();
+        if(documentIdentity_!=scene->editorIdentity()||documentRevision_!=scene->documentRevision()){
+            documentIdentity_=scene->editorIdentity();documentRevision_=scene->documentRevision();savedDocumentFingerprint_=scene->documentFingerprint();documentDirty_=false;documentCheck_=now;
+        }else if(force||now-documentCheck_>=std::chrono::milliseconds(100)){
+            documentDirty_=scene->documentFingerprint()!=savedDocumentFingerprint_;documentCheck_=now;
+        }
+        updateDocumentTitle(documentDirty_);
+    }
+    void updateDocumentTitle(bool dirty){
+#ifdef _WIN32
+        const auto hwnd=host_?static_cast<HWND>(host_->window):GetAncestor(glfwGetWin32Window(window_.nativeHandle()),GA_ROOT);
+        if(!hwnd||!IsWindow(hwnd))return;
+        std::wstring current(std::size_t(GetWindowTextLengthW(hwnd))+1,L'\0');
+        current.resize(std::size_t(GetWindowTextW(hwnd,current.data(),int(current.size()))));
+        const auto title=documentTitle_.update(current,dirty);
+        if(current!=title)SetWindowTextW(hwnd,title.c_str());
+#endif
+    }
+    bool saveSceneDocument(){
+        auto* scene=scenes_.current();if(mode_!=EditorMode::Edit||!scene)return false;
+        try{scene->saveDocument();syncSceneMirror();savedDocumentFingerprint_=scene->documentFingerprint();documentDirty_=false;documentIdentity_=scene->editorIdentity();updateDocumentTitle(documentDirty_);return true;}
+        catch(const std::exception& e){
+#ifdef _WIN32
+            const auto decoded=ErrorText::decode(e.what());const int n=MultiByteToWideChar(CP_UTF8,0,decoded.data(),int(decoded.size()),nullptr,0);std::wstring text(n,L'\0');MultiByteToWideChar(CP_UTF8,0,decoded.data(),int(decoded.size()),text.data(),n);
+            MessageBoxW(documentWindow_,text.c_str(),L"场景保存失败",MB_OK|MB_ICONERROR|MB_APPLMODAL);
+#else
+            frameError_=e.what();
+#endif
+            return false;
+        }
+    }
+    bool confirmSceneLeave(){
+        if(documentPrompt_)return false;
+        refreshDocument(true);if(!documentDirty_)return true;
+        documentPrompt_=true;releaseActiveCamera();bool proceed=false;
+#ifdef _WIN32
+        const int answer=MessageBoxW(documentWindow_,L"当前场景有未保存的更改。\n是否保存当前场景？",L"保存当前场景",MB_YESNOCANCEL|MB_ICONQUESTION|MB_DEFBUTTON3|MB_APPLMODAL);
+        if(answer==IDYES)proceed=saveSceneDocument();else if(answer==IDNO)proceed=true;
+#endif
+        documentPrompt_=false;if(proceed){documentDirty_=false;savedDocumentFingerprint_=scenes_.current()?scenes_.current()->documentFingerprint():std::string{};updateDocumentTitle(documentDirty_);}
+        return proceed;
+    }
     std::unique_ptr<RuntimeProbe> probe_;
     bool reloadRequested_=false;
     std::filesystem::path sceneConfig_;

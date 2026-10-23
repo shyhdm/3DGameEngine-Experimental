@@ -8,8 +8,9 @@ function on_start()
         azimuth = 35, elevation = 28, color = {1, 0.92, 0.78}, intensity = 3,
     }))
     local terrain = assert(scene.spawn("Ground", 0, 0, 0, 1, {
-        terrain = {world = "Data/Terrains/TerrainDemo.json"},
+        terrain = {world = scene.data_file("terrain-world-main.json")},
     }))
+    scene.set_instance_id(terrain, "terrain:main")
     local eye_height = scene.terrain_height(terrain, 0.5, 0.5) + 2
     assert(scene.set_camera(camera, {
         position = {0, eye_height, 0}, target = {0, eye_height, -40},

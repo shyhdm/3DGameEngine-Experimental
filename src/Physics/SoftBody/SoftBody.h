@@ -20,6 +20,9 @@
 namespace engine {
 // PhysX GPU volume simulation, with a shared engine mesh for all render passes.
 class SoftBody final {
+    friend class SceneArchiveCodec;
+    unsigned archiveResolution_=4;
+    float archiveScale_=1;
 public:
     struct CenterAnchor {physx::PxU32 tetrahedron;physx::PxVec4 target;};
     struct Snapshot {
@@ -33,6 +36,7 @@ public:
     };
     SoftBody(PhysicsWorld& world,ModelType type,glm::vec3 position,glm::vec3 velocity,float scale,float mass,unsigned resolution=4,std::shared_ptr<const ModelData> imported={})
         :state_(world.state_),type_(type),scale_(scale),mass_(mass),imported_(std::move(imported)) {
+        archiveResolution_=resolution;archiveScale_=scale;
         using namespace physx;
         if(!world.UsesGpu())throw std::runtime_error("Soft bodies require GPU physics.");
         if(!finite(position)||!finite(velocity)||!std::isfinite(scale)||scale<.001f||scale>1000||!std::isfinite(mass)||mass<0)
