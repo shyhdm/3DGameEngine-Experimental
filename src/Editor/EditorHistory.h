@@ -3,15 +3,16 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <functional>
+#include <type_traits>
 
 namespace engine {
 // One shared timeline for editor parameters and scene lifecycle changes.
 class EditorHistory final {
 public:
-    struct Change {std::string key;std::function<void()> undo,redo;int priority=10;bool isolated=false;};
+    struct Change {std::string key;std::function<void()> undo,redo;int priority=10;bool isolated=false;bool persistent=false;};
     void beginFrame(Scene* scene) {
         const auto identity=scene?scene->editorIdentity():0;
-        if(scene!=scene_||identity!=sceneIdentity_){clear();scene_=scene;sceneIdentity_=identity;}
+        if(scene!=scene_||identity!=sceneIdentity_){clearScene();scene_=scene;sceneIdentity_=identity;}
         current_=this;frame_.clear();touched_.clear();initialIds_.clear();
         if(scene){selectionBefore_=selection(*scene);for(const auto& o:scene->objects())initialIds_.push_back(o->id());std::sort(initialIds_.begin(),initialIds_.end());}
         startActive_=ImGui::GetActiveID();
@@ -125,6 +126,8 @@ public:
     }
     template<class T,class Apply> static void record(std::string key,const T& before,const T& after,Apply apply,int priority=10,bool isolated=false) {
         if(!current_||current_->applying_)return;
+        // Repainting an unchanged scalar must not consume history or erase redo.
+        if constexpr(std::is_arithmetic_v<T>||std::is_enum_v<T>)if(before==after)return;
         current_->frame_.push_back({std::move(key),[before,apply]{apply(before);},[after,apply]{apply(after);},priority,isolated});
     }
     template<class Owner,class T> static void setCameraValue(Scene& scene,Object& object,const char* key,T Owner::* member,const T& value) {
@@ -163,6 +166,16 @@ public:
     bool canRedo()const{return cursor_<entries_.size();}
     bool undo(){return apply(false);}
     bool redo(){return apply(true);}
+    void pushPersistent(std::string key,std::function<void()> undo,std::function<void()> redo){
+        if(applying_)return;if(cursor_<entries_.size())entries_.erase(entries_.begin()+cursor_,entries_.end());
+        entries_.push_back({{std::move(key),std::move(undo),std::move(redo),10,true,true}});
+        if(entries_.size()>128)entries_.erase(entries_.begin());cursor_=entries_.size();mergeId_=0;error_.clear();
+    }
+    void clearScene(){
+        std::vector<std::vector<Change>> kept;std::size_t cursor=0;
+        for(std::size_t i=0;i<entries_.size();++i)if(std::all_of(entries_[i].begin(),entries_[i].end(),[](const auto& c){return c.persistent;})){if(i<cursor_)++cursor;kept.push_back(std::move(entries_[i]));}
+        entries_=std::move(kept);cursor_=cursor;frame_.clear();pending_.clear();terrainResize_.reset();mergeId_=0;error_.clear();
+    }
     void clear(){entries_.clear();frame_.clear();pending_.clear();terrainResize_.reset();cursor_=0;mergeId_=0;error_.clear();}
     const std::string& error()const{return error_;}
 private:

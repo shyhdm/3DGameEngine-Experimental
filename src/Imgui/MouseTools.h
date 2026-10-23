@@ -2,6 +2,7 @@
 #include "Core/EditorPresentation.h"
 #include "Scene/Scene.h"
 #include <imgui.h>
+#include <cfloat>
 
 namespace engine {
 class MouseTools final {
@@ -12,6 +13,7 @@ public:
     void draw(ImVec2 panelPosition) {
         const float dpi=ImGui::GetStyle().FontScaleDpi;
         ImGui::SetNextWindowPos(ImVec2(panelPosition.x,ImGui::GetMainViewport()->WorkPos.y),ImGuiCond_FirstUseEver,ImVec2(1,0));
+        ImGui::SetNextWindowSizeConstraints(ImVec2(192.f*dpi,0),ImVec2(FLT_MAX,FLT_MAX));
         constexpr auto flags=ImGuiWindowFlags_AlwaysAutoResize|ImGuiWindowFlags_NoDocking|ImGuiWindowFlags_NoSavedSettings;
         if(ImGui::Begin(EditorPresentation::label("presentation/MouseTools/text/MouseTools","MouseTools").c_str(),nullptr,flags)) {
             icon(Scene::MouseTool::Drag,"拖拽工具",dpi);

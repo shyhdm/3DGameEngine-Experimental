@@ -415,6 +415,7 @@ public:
         if(activeLightId_==id)activeLightId_=0;
         objectIndex_.erase(id);objects_.erase(it);++objectRevision_;return true;
     }
+    virtual void relocateScript(const std::filesystem::path&) {}
     virtual bool loadScript(const std::filesystem::path&) { return false; }
     virtual void stopScript() noexcept {}
     virtual const std::string& scriptError() const noexcept { static const std::string empty; return empty; }

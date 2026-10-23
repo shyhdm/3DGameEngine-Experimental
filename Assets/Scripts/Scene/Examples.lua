@@ -1,3 +1,4 @@
+scene_group = "Test"
 local display_size = 2.4
 local gap = 0.45
 

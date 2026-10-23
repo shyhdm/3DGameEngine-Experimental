@@ -1,3 +1,4 @@
+scene_group = "Test"
 function on_start()
     assert(scene.set_pom_shadows(true))
     local ground = assert(scene.spawn("Ground", 0, 0, 0, 1, true))

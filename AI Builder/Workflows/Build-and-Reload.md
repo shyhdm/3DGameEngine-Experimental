@@ -19,7 +19,7 @@ cmake --build out/build/windows-release --target 3DGameEngineDemo -j 2
 
 保存后仍自动后台增量编译，窗口继续运行。生产对象由 Ninja 记录实际包含的头文件，不再把全部引擎头文件绑定给所有对象；`cmake/MsvcDeps.cmake` 从 MSVC `/sourceDependencies` 的 UTF-8 JSON 读取实际包含文件，转成 Ninja 的 ASCII 依赖前缀，避免中文语言包和控制台代码页导致依赖丢失（需要 VS 2019 16.7+）。切换后第一次构建需要重编以建立正确依赖记录，后续只编译实际受影响的对象。头文件中的大型引擎实现仍会重编 main.cpp，不能保证任意修改瞬时完成。
 
-`cmake/RuntimeAssets.cmake` 为资源与授权文件逐一建立输出依赖，`EngineRuntimeAssets` 只同步新增、变更或缺失的文件；C++ 链接后不再全量复制资源。光追 SPIR-V 的源目录发布也按文件增量执行。新增资源通过 CONFIGURE_DEPENDS 自动发现；删除源文件仍不清理部署目录中的旧副本，与原复制行为一致。离线回归：`python "AI Builder/Tests/TestIncrementalAssets.py"`；在 x64 开发环境运行 `python "AI Builder/Tests/TestIncrementalDependencies.py"` 检查中文头文件依赖、无关文件不重编和错误保留。两者可指定 --cmake 和 --ninja，不创建引擎窗口。
+`cmake/RuntimeAssets.cmake` 为资源与授权文件逐一建立输出依赖，`EngineRuntimeAssets` 只同步新增、变更或缺失的文件；C++ 链接后不再全量复制资源。光追 SPIR-V 的源目录发布也按文件增量执行。新增资源通过 CONFIGURE_DEPENDS 自动发现；通用构建资产同步仍不清理已删除源文件的旧副本。场景编辑另由SceneScriptMirror在启动及场景文件操作/撤销重做后即时同步运行目录的受管Scene Lua和Game.lua，按清单清理删除/重命名副本；与当前源内容完全相同的旧重命名副本可迁移清理，未知部署独有内容保留。同步不触发引擎重载，失败在Scene面板提示。离线回归：`python "AI Builder/Tests/TestIncrementalAssets.py"`；在 x64 开发环境运行 `python "AI Builder/Tests/TestIncrementalDependencies.py"` 检查中文头文件依赖、无关文件不重编和错误保留。两者可指定 --cmake 和 --ninja，不创建引擎窗口。
 
 ## 热重载边界
 

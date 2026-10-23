@@ -233,6 +233,10 @@ public:
     PhysicsWorld* editorPhysicsWorld() noexcept override {return physics_.get();}
     std::pair<Object::Id,Object::Id> editorDefaults() const noexcept override {return {defaultCamera_,defaultLight_};}
     void restoreEditorDefaults(std::pair<Object::Id,Object::Id> ids) noexcept override {defaultCamera_=ids.first;defaultLight_=ids.second;}
+    void relocateScript(const std::filesystem::path& path) override {
+        if(scriptPath_.lexically_normal()==path.lexically_normal())return;
+        LiveFiles::relocate(this,scriptPath_,path);scriptPath_=path;
+    }
     bool loadScript(const std::filesystem::path& path) override {
         if(!path.empty())scriptPath_=path;
         clearContents();softFailureSaved_=false;ensureDefaults();renderer_.resetRayTracingScene();

@@ -514,7 +514,7 @@
         "src/Rendering/Graphics/RenderSettings.h",
         "AI Builder/Profiles/terrain-randomization.json",
         ".gitattributes",
-        "Assets/Scripts/Scene/POMTest.lua",
+        "Assets/Scripts/Scene",
         "src/Scripting/SceneBindings.h",
         "AI Builder/Profiles/pom-sphere.json",
         "AI Builder/Profiles/terrain-materials.json",
@@ -624,7 +624,16 @@
         "Lua",
         "场景加载",
         "对象",
-        "相机"
+        "相机",
+        "场景归属",
+        "场景分类",
+        "Standard",
+        "Test",
+        "scene_group",
+        "场景右键菜单",
+        "新建场景",
+        "重命名场景",
+        "删除场景"
       ],
       "entry": [
         "src/Scene/StandardScene.h",
@@ -639,11 +648,32 @@
         "src/Scripting/LuaGameConfig.h",
         "src/Tools/Camera.h",
         "Assets/Scripts/Scene",
-        "src/Imgui/DebugPanel.h"
+        "src/Imgui/DebugPanel.h",
+        "src/Scene/SceneGroup.h",
+        "src/Scene/SceneManager.h",
+        "src/Imgui/ScenePanel.h",
+        "src/Core/main.cpp",
+        "Assets/Scripts/Config/Game.lua",
+        "src/Editor/SceneFileCatalog.h",
+        "src/Core/LiveFiles.h",
+        "src/Editor/EditorHistory.h",
+        "src/Scripting/LuaPaths.h",
+        "src/Editor/SceneScriptMirror.h"
       ],
       "test_files": [
         "AI Builder/Tests/LuaReloadTest.cpp",
-        "AI Builder/Tests/TestSceneSwitchPhysics.py"
+        "AI Builder/Tests/TestSceneSwitchPhysics.py",
+        "AI Builder/Tests/SceneGroupTest.cpp",
+        "AI Builder/Tests/TestSceneGroups.py",
+        "AI Builder/Tests/SceneFileCatalogTest.cpp",
+        "AI Builder/Tests/TestSceneFileCatalog.py",
+        "AI Builder/Tests/ScenePanelTestRegistry.h",
+        "AI Builder/Tests/ScenePanelFilesTest.cpp",
+        "AI Builder/Tests/TestScenePanelFiles.py",
+        "AI Builder/Tests/SceneCatalogLiveTest.cpp",
+        "AI Builder/Tests/TestSceneCatalogLive.py",
+        "AI Builder/Tests/TerrainSurfaceHistoryTest.cpp",
+        "AI Builder/Tests/TestTerrainSurfaceHistory.py"
       ],
       "ctest": [
         "Editor.LuaReload"
@@ -651,7 +681,25 @@
       "cmake_options": [
         "ENGINE_BUILD_SOFTBODY_TESTS"
       ],
-      "notes": "场景 Lua 重载会重新初始化场景；不同于 UI DLL 热替换。 POMTest.lua 显式设置碎石沙地的纹理尺寸、POM高度、粗糙度倍率/偏移与法线强度，作为该场景加载默认值；球体位置与相机位置、yaw/pitch也在此设置，直接角度配置不再同时指定target。不修改全局纹理配置。 scene.set_pom_shadows(bool)设置本场景POM阴影加载默认值；POMTest.on_start显式开启，其他场景默认关闭；Application在场景激活时同步到编辑器渲染设置，不按每帧覆盖用户选择。"
+      "notes": "场景 Lua 重载会重新初始化场景；不同于 UI DLL 热替换。 POMTest.lua 显式设置碎石沙地的纹理尺寸、POM高度、粗糙度倍率/偏移与法线强度，作为该场景加载默认值；球体位置与相机位置、yaw/pitch也在此设置，直接角度配置不再同时指定target。不修改全局纹理配置。 scene.set_pom_shadows(bool)设置本场景POM阴影加载默认值；POMTest.on_start显式开启，其他场景默认关闭；Application在场景激活时同步到编辑器渲染设置，不按每帧覆盖用户选择。 场景Lua顶部使用实际Lua赋值scene_group = \"Test\"或\"Standard\"声明归属，不使用注释标记。分类读取只解析顶部字面量赋值，不执行场景内容；支持单双引号、空白、分号和行末注释。未声明默认Test，未知值、重复声明和非字面量赋值报错；旧注释标记不再生效。LuaGameConfig加载分类并由SceneManager按注册名保存；面板按Standard/Test顺序显示可展开/收起分组，组内保留注册顺序、当前高亮和切换/重载行为。现有全部10个场景显式归入Test；元数据在注册阶段读取，修改归属后需模块重新初始化。 空场景分组只保留标题，不显示empty占位文字、不创建空子窗口、不预留额外空行；标题不提供右键创建入口，有内容时也不追加空白占位行。 ScenePanel按钮右键提供重命名/删除，删除必须确认，确认框支持主键盘Enter及数字键盘Enter确认、Esc取消；只在已显示且获焦的确认框响应，打开确认框的同一次Enter不透传删除，键盘焦点明确在取消按钮时Enter仍取消；场景面板正文全部空白区域右键可创建，包含子窗口背景、按钮间隙、分组内容范围内的左右内边距、底部边角及最后一组下方剩余区域；分组标题、场景按钮和名称输入框排除。创建菜单仅响应明确分组区间：展开分组的标题下沿到下一分组标题上沿，末组到面板底部；收起分组没有创建区域，不按最近标题猜测归属，横向覆盖其全部空白与边角；Standard上方保留4逻辑像素紧凑留白，按DPI缩放，整个Standard标题上沿及标题高度范围内的边角均不提供创建菜单，创建必须位于第一个分组标题下方；不再依赖小块子窗口右键范围，名称框预填唯一新场景名称。SceneFileCatalog只编辑静态Game.lua的对应字符串/条目，保留其他字段和注释；重命名同步显示名、Lua文件名、注册路径及startup，删除同步移除注册项和文件，当前场景删除后选择剩余startup。创建生成当前组的scene_group与基础相机脚本并打开。支持中文UTF-8名称，拒绝重名、非法/保留文件名、越界/符号链接和共用文件的单独删除/重命名；配置及文件修改失败尝试回滚，写入时目录锁避免双客户端同时编辑。删除最后一个场景允许空startup/列表，界面仍可创建恢复；新建首场景成为startup。场景文件操作通过Application.syncSceneFiles与SceneManager.syncCatalog局部同步，不请求模块重载。重命名迁移注册键、当前名及待切换名，保留实例指针、激活修订、相机/物理/地形状态，替换未来工厂的脚本路径；StandardScene.relocateScript迁移现有监听而不执行on_start。新建登记并切到新场景；删除当前场景在下一帧切到剩余场景后移除旧实例，删空允许无当前场景并能重新创建恢复。Game.lua外部编辑也同步登记而非重载引擎；其他Lua继续既有场景/依赖/配置的局部监听处理。LiveFiles.accept只确认本次登记表写入，relocate只迁移重命名脚本监听，不吞掉无关脚本变化。源资产为权威编辑位置，运行目录只保存同步生成的副本。创建/重命名/删除的文件差异记录到EditorHistory共享时间线，独立条目且跨场景保留；场景切换只剔除绑定旧场景的普通编辑记录，不留下悬空场景引用。撤销/重做恢复精确Lua内容、名称、注册位置、startup与分组，并局部同步；外部修改过登记表或相关文件则拒绝覆盖且保留撤销游标，失败回滚本次文件变化。只记录受影响文件差异，不恢复无关场景文件。SceneFileCatalog构造时canonical解析配置父目录后保留文件名，使Windows下assets/Assets等不同大小写拼写统一，避免向注册表写入伪越界../路径；不解析配置文件本身，保留符号链接配置拒绝检查。隔离事务回归覆盖与实际构建定义一致的assets/Assets混合大小写入口下的新建、重命名和删除。无窗口回归在项目外临时目录执行，不对真实项目场景增删改。 TestScenePanelFiles使用生产ScenePanel、真实文件事务及CPU ImGui交互，场景注册以轻量适配器替代，覆盖右键、输入、取消、删除确认和分组创建；不创建引擎窗口。 重命名在原按钮位置使用与原按钮相同宽度的行内输入框，新建在对应组追加按名称自然宽度显示的预填输入框，不强制拉长；点击其他位置失焦或Enter确认，Esc优先取消；收起正在编辑的分组也确认输入。CPU ImGui回归通过点击原80像素按钮之外、旧160像素输入框之内的位置，同时验证自然宽度及失焦确认。空或全空白输入取消，重命名保持原名，新建不创建；未改名称的重命名不操作文件。只有删除使用确认弹窗，重名等失败在组内提示并保留输入。 SceneCatalogLiveTest用生产SceneManager/LiveFiles及CPU场景/GL适配器验证重命名保留身份、状态与激活修订、工厂新路径、增删/删空恢复、监听迁移及外部修改仍生效；不创建引擎窗口。ScenePanelFilesTest覆盖三项文件操作完整撤销/重做链，并以真实鼠标事件验证分组标题无创建菜单、Standard顶部保留4逻辑像素留白且该留白左/中/右均无创建入口、分组内容边角/内边距/按钮间隙/剩余背景可创建以及归属正确，并覆盖单组及两组收起时原区域不响应菜单。TerrainSurfaceHistoryTest另验证持久文件记录跨clearScene、失败不移动游标及重做分支清理。 EditorHistory.record忽略前后相同的标量/枚举，DebugPanel只在POM阴影开关实际改变时记录，防止每帧空记录挤掉场景文件撤销及清除重做。TerrainSurfaceHistoryTest以真实临时场景文件重命名、新建和删除，在每项撤销和重做前各经过160帧同值记录，使用shortcuts的原生撤销/重做命令验证文件名及startup恢复。场景Lua名称允许用户重命名，实际路径以Game.lua为准，索引关联场景目录以避免文件名失效。 SceneScriptMirror在开发源目录与可执行文件旁assets/Scripts目录不同的情况下，启动及场景文件操作/撤销重做/登记同步后复制变化的Scene/*.lua和Game.lua，立即删除受管旧副本，不触发引擎重载；按内容比较保持未变副本时间戳。部署.scene-files.manifest只记录该同步器管理的相对场景路径；初次迁移认领旧部署Game.lua登记文件，并清理与当前源文件内容完全相同的旧重命名副本，未受管且内容不同的部署独有文件保留。校验相对路径及目标父目录，拒绝越界和符号链接；源与部署同目录时跳过。同步失败在场景面板显示警告，不吞掉源文件操作的撤销记录。SceneFileCatalogTest覆盖复制、新建/删除/重命名、撤销重做、中文、删空、同目录跳过、未变时间戳、旧副本迁移与未知文件保留及恶意清单拒绝。 SceneFileCatalog删除及重命名先复制回滚备份，再直接remove原Lua路径，不再把原Lua先rename到.tmp后只删临时名；确保Windows目录观察者收到原.lua的FILE_ACTION_REMOVED，并对新名称收到FILE_ACTION_ADDED，避免依赖扩展名过滤的IDE文件树遗留旧项。失败恢复文件及原始last_write_time，保留LiveFiles已有戳，避免失败操作触发场景重建。SceneFileCatalogTest使用真实ReadDirectoryChangesW验证重命名旧Lua移除/新Lua新增及删除Lua移除通知；此通知验证不等同于所有Visual Studio版本的UI即时刷新保证。",
+      "script_tests": [
+        {
+          "path": "AI Builder/Tests/TestSceneGroups.py",
+          "kind": "manual"
+        },
+        {
+          "path": "AI Builder/Tests/TestSceneFileCatalog.py",
+          "kind": "manual"
+        },
+        {
+          "path": "AI Builder/Tests/TestScenePanelFiles.py",
+          "kind": "manual"
+        },
+        {
+          "path": "AI Builder/Tests/TestSceneCatalogLive.py",
+          "kind": "manual"
+        }
+      ]
     },
     {
       "id": "editor-prefab",
@@ -696,7 +744,7 @@
       "cmake_options": [
         "ENGINE_BUILD_SOFTBODY_TESTS"
       ],
-      "notes": "数据修改与面板展示属于不同边界；更新源网格可能重建实例，不能承诺保留软体变形。 TAA 选中描边在抗锯齿完成后以无抖动投影直接合成，不进入历史帧；仅 TAA 且存在选中/放置网格时补绘无抖动 AODepth 作为遮挡深度，保留材质裁剪和地形 POM 深度。现场描边回归需要当前窗口已有可见选中物体，不自行创建测试窗口。 地形纹理材质GUI的尺寸、凹凸幅度、粗糙度倍率/偏移、法线强度和POM开关通过TerrainSurfaceHistory捕获前后值，逐字段记录到EditorHistory共享时间线，连续拖动复用既有active-ID合并规则。恢复按稳定材质ID查找，不保存Surface指针或复制异步纹理资源；只恢复变化字段，避免覆盖其他参数。修改、撤销和重做均由逐帧材质uniform及既有阴影参数缓存键生效，不写场景/Lua，不更改固定累计64步。TestTerrainSurfaceHistory在项目外编译真实EditorHistory/TerrainPanel并使用纯CPU ImGui上下文，无引擎窗口，覆盖六项控制、undo/redo、拖动合并、分离操作、重做分支、材质重排/扩容及字段隔离；使用已有Release Ninja依赖且不配置或构建引擎。",
+      "notes": "数据修改与面板展示属于不同边界；更新源网格可能重建实例，不能承诺保留软体变形。 TAA 选中描边在抗锯齿完成后以无抖动投影直接合成，不进入历史帧；仅 TAA 且存在选中/放置网格时补绘无抖动 AODepth 作为遮挡深度，保留材质裁剪和地形 POM 深度。现场描边回归需要当前窗口已有可见选中物体，不自行创建测试窗口。 地形纹理材质GUI的尺寸、凹凸幅度、粗糙度倍率/偏移、法线强度和POM开关通过TerrainSurfaceHistory捕获前后值，逐字段记录到EditorHistory共享时间线，连续拖动复用既有active-ID合并规则。恢复按稳定材质ID查找，不保存Surface指针或复制异步纹理资源；只恢复变化字段，避免覆盖其他参数。修改、撤销和重做均由逐帧材质uniform及既有阴影参数缓存键生效，不写场景/Lua，不更改固定累计64步。TestTerrainSurfaceHistory在项目外编译真实EditorHistory/TerrainPanel并使用纯CPU ImGui上下文，无引擎窗口，覆盖六项控制、undo/redo、拖动合并、分离操作、重做分支、材质重排/扩容及字段隔离；使用已有Release Ninja依赖且不配置或构建引擎。 默认右侧Debug/Hierarchy/Properties/Prefabs及Scene停靠列宽312逻辑像素，保持45%视口宽度上限及原上下分割；MouseTools自动适应内容且默认最小宽192逻辑像素，首次定位紧贴停靠列左侧。两者按FontScaleDpi缩放，初始化后保留用户对停靠布局的调整。 EditorHistory.record忽略前后相同的标量/枚举，DebugPanel只在POM阴影开关实际改变时记录，防止每帧空记录挤掉场景文件撤销及清除重做。TerrainSurfaceHistoryTest以真实临时场景文件重命名、新建和删除，在每项撤销和重做前各经过160帧同值记录，使用shortcuts的原生撤销/重做命令验证文件名及startup恢复。场景Lua名称允许用户重命名，实际路径以Game.lua为准，索引关联场景目录以避免文件名失效。",
       "script_tests": [
         {
           "path": "AI Builder/Tests/TestSelectionOutlineLive.py",

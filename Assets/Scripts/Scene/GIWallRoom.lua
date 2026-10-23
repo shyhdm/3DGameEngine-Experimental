@@ -1,3 +1,4 @@
+scene_group = "Test"
 local function wall(name, x, y, z, sx, sy, sz, color)
     local id = assert(scene.spawn("Cube", x, y, z, 1, true))
     assert(scene.set_name(id, name))

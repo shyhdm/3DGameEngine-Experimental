@@ -1,3 +1,4 @@
+scene_group = "Test"
 function on_start()
     local camera = scene.camera() or assert(scene.create_camera("Terrain Camera"))
     assert(scene.set_active_camera(camera))

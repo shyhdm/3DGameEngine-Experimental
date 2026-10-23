@@ -14,6 +14,7 @@
 #include "Physics/PhysicsWorld/PhysicsWorld.h"
 #include <chrono>
 #include "Core/LiveFiles.h"
+#include "Editor/SceneScriptMirror.h"
 #include "Core/EngineHostBridge.h"
 #include "Core/EditorCode.h"
 #include "Core/RuntimeProbe.h"
@@ -43,6 +44,24 @@ public:
 
     void setHost(const EngineHostBridge* host){host_=host;EditorCode::owner=host?host->user:nullptr;EditorCode::configure=host?host->configureEditorField:nullptr;EditorCode::draw=host?host->drawEditorPanel:nullptr;}
     void requestModuleReload(){reloadRequested_=true;}
+    void enableSceneFiles(const std::filesystem::path& config,std::function<std::unique_ptr<Scene>(const std::filesystem::path&)> factory,const std::filesystem::path& deployedScripts={}){
+        sceneConfig_=config;sceneFactory_=std::move(factory);
+        scenePanel_.configure(config,[this](const std::string& next,const std::string& from,const std::string& to){syncSceneFiles(next,from,to);},
+            [this](std::string key,std::function<void()> undo,std::function<void()> redo){debugPanel_.history().pushPersistent(std::move(key),std::move(undo),std::move(redo));});
+        if(!deployedScripts.empty()){sceneMirror_=std::make_unique<SceneScriptMirror>(LuaPaths::scripts(config),deployedScripts);syncSceneMirror();}
+    }
+    void syncSceneMirror(){
+        if(!sceneMirror_)return;
+        try{sceneMirror_->sync();scenePanel_.setSyncError({});}
+        catch(const std::exception& e){scenePanel_.setSyncError(std::string("运行目录场景副本同步失败：")+e.what());}
+    }
+    void syncSceneFiles(const std::string& preferred={},const std::string& from={},const std::string& to={}){
+        const auto game=LuaGameConfig::load(sceneConfig_);auto target=preferred.empty()?scenes_.currentName():preferred;
+        if(!from.empty()&&target==from)target=to;
+        if(std::none_of(game.scenes.begin(),game.scenes.end(),[&](const auto& e){return e.name==target;}))target=game.startup;
+        scenes_.syncCatalog(game.scenes,sceneFactory_,target,from,to);LiveFiles::accept(this,sceneConfig_);syncSceneMirror();
+        if(host_)host_->rememberScene(host_->user,scenes_.currentName().c_str());
+    }
     void enableAutomation(const std::filesystem::path& directory){probe_=std::make_unique<RuntimeProbe>(directory);}
     using FrameCallback = std::function<void(float, int, int)>;
     int run(const FrameCallback& render = {}) {
@@ -205,6 +224,9 @@ public:
 private:
     std::unique_ptr<RuntimeProbe> probe_;
     bool reloadRequested_=false;
+    std::filesystem::path sceneConfig_;
+    std::unique_ptr<SceneScriptMirror> sceneMirror_;
+    std::function<std::unique_ptr<Scene>(const std::filesystem::path&)> sceneFactory_;
     const EngineHostBridge* host_=nullptr;std::string hostError_,frameError_;
     Window window_;
     Input input_;

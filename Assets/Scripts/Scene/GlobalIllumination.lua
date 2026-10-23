@@ -1,3 +1,4 @@
+scene_group = "Test"
 function on_start()
     local room = assert(scene.spawn("SponzaGI", 0, 0, 0, 1, false))
     assert(scene.set_name(room, "全局光照·Sponza 大厅"))

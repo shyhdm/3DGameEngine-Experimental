@@ -1,3 +1,4 @@
+scene_group = "Test"
 -- 明亮玻璃测试房：正面和前半屋顶开放，方便观察折射与窗格投影。
 local function object(prefab, name, position, scale, material, parameters, rotation, collision)
     local id = assert(scene.spawn(prefab, position[1], position[2], position[3], 1, collision ~= false))

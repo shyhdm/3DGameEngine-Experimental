@@ -1,3 +1,4 @@
+scene_group = "Test"
 local cube_count = 20
 local cube_size = 1
 local first_height = 1.5

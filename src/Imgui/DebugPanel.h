@@ -31,7 +31,7 @@ public:
             }
             namedScene_=scene->editorIdentity();
         }
-        if(historyActivationRevision_!=activationRevision){history_.clear();historyActivationRevision_=activationRevision;}
+        if(historyActivationRevision_!=activationRevision){history_.clearScene();historyActivationRevision_=activationRevision;}
         history_.beginFrame(scene);
         history_.shortcuts(scene&&scene->manipulatingObject(),imgui.historyShortcut());
         ObjectPanels::deleteSelectedShortcut(scene);
@@ -45,7 +45,7 @@ public:
         drawPanel(fps,debugText,imgui,scene,sceneName);
         const bool previousPomShadows=renderSettings_.terrainPomShadows;
         settingsPanel_.draw(imgui,renderSettings_,physicsSettings_,hardwareSupported,scene?scene->rayTracingStatus():std::string{},detectHardware);
-        EditorHistory::record("render:terrain-pom-shadows",previousPomShadows,renderSettings_.terrainPomShadows,[this](bool restored){renderSettings_.terrainPomShadows=restored;});
+        if(previousPomShadows!=renderSettings_.terrainPomShadows)EditorHistory::record("render:terrain-pom-shadows",previousPomShadows,renderSettings_.terrainPomShadows,[this](bool restored){renderSettings_.terrainPomShadows=restored;});
         mouseTools_.draw(panelPosition_);
         prefabs_.drawPreview(renderSettings_);
         prefabs_.drop(scene);
@@ -53,10 +53,11 @@ public:
         // switch rebuilds the world, so invalidate history tied to its old objects.
         if(scene&&previousGpu!=physicsSettings_.useGpu){
             scene->configurePhysics(physicsSettings_);
-            if(previousGpu!=physicsSettings_.useGpu){history_.clear();history_.resetSceneTracking();}
+            if(previousGpu!=physicsSettings_.useGpu){history_.clearScene();history_.resetSceneTracking();}
         }
         history_.endFrame();
     }
+    EditorHistory& history(){return history_;}
     [[nodiscard]] bool wireframe() const noexcept { return physicsSettings_.collisionGrid; }
     [[nodiscard]] const Scene::MouseOptions& mouseOptions() const noexcept { return mouseTools_.options(); }
     [[nodiscard]] Scene::MouseTool mouseTool() const noexcept { return mouseTools_.selected(); }
@@ -183,7 +184,7 @@ private:
     void drawPanel(double fps,const char* debugText,ImGuiSystem& imgui,Scene* scene,const std::string& sceneName) {
         const auto* viewport=ImGui::GetMainViewport();
         const float scale=ImGui::GetStyle().FontScaleDpi;
-        const float width=std::min(300.0f*scale,viewport->WorkSize.x*0.45f);
+        const float width=std::min(312.0f*scale,viewport->WorkSize.x*0.45f);
         const bool initialize=!dockInitialized_;
         if(initialize) {
             const ImGuiID dockId=ImHashStr("EngineEditorDock");

@@ -1,3 +1,4 @@
+scene_group = "Test"
 -- 基础场景默认提供相机和平行光，Lua 负责配置它们和创建场景内容。
 function on_start()
     scene.set_camera(scene.camera(), {

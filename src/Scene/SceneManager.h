@@ -1,5 +1,6 @@
 #pragma once
 #include "Scene/Scene.h"
+#include "Scene/SceneGroup.h"
 #include "Rendering/OpenGL.h"
 #include <array>
 #include <algorithm>
@@ -7,6 +8,7 @@
 #include <chrono>
 #include <functional>
 #include <map>
+#include <set>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -94,16 +96,46 @@ public:
         catch (...) { scenes_.erase(name); throw; }
         return result;
     }
-    void registerScene(const std::string& name,std::function<std::unique_ptr<Scene>()> factory) {
+    void registerScene(const std::string& name,std::function<std::unique_ptr<Scene>()> factory,SceneGroup group=SceneGroup::Test) {
         requireIdle();
         if(name.empty()||!factory)throw std::invalid_argument("Scene name and factory are required.");
         if(scenes_.contains(name)||factories_.contains(name))throw std::invalid_argument("Scene already registered: "+name);
         factories_.emplace(name,std::move(factory));
-        try { sceneOrder_.push_back(name); }
-        catch (...) { factories_.erase(name); throw; }
+        try { sceneGroups_.emplace(name,group);sceneOrder_.push_back(name); }
+        catch (...) { sceneGroups_.erase(name);factories_.erase(name); throw; }
+    }
+    // Catalog changes preserve live instances; retired active scenes leave at the frame boundary.
+    template<class Entries,class Factory>
+    void syncCatalog(const Entries& entries,Factory factory,const std::string& preferred={},const std::string& from={},const std::string& to={}) {
+        requireIdle();
+        if(!from.empty()&&from!=to&&(scenes_.contains(from)||factories_.contains(from))){
+            if(scenes_.contains(to)||factories_.contains(to))throw std::invalid_argument("Scene already registered: "+to);
+            auto instance=scenes_.extract(from);if(!instance.empty()){instance.key()=to;scenes_.insert(std::move(instance));}
+            factories_.erase(from);sceneGroups_.erase(from);
+            if(currentName_==from)currentName_=to;if(pending_==from)pending_=to;
+        }
+        std::set<std::string> wanted;std::vector<std::string> order;
+        for(const auto& e:entries){
+            wanted.insert(e.name);order.push_back(e.name);sceneGroups_[e.name]=e.group;
+            factories_[e.name]=[factory,path=e.script]{return factory(path);};
+            if(auto* scene=find(e.name))scene->relocateScript(e.script);
+        }
+        sceneOrder_=std::move(order);
+        std::erase_if(factories_,[&](const auto& e){return !wanted.contains(e.first);});
+        std::erase_if(sceneGroups_,[&](const auto& e){return !wanted.contains(e.first);});
+        std::erase_if(scenes_,[&](const auto& e){return e.second.get()!=current_&&!wanted.contains(e.first);});
+        retired_.clear();if(current_&&!wanted.contains(currentName_))retired_=currentName_;
+        if(!pending_.empty()&&!wanted.contains(pending_)){pending_.clear();pendingReload_=false;}
+        clearPending_=wanted.empty();
+        if(!preferred.empty()&&wanted.contains(preferred)&&preferred!=currentName_)requestSwitch(preferred);
+        else if(!retired_.empty()&&!order.empty())requestSwitch(order.front());
     }
     [[nodiscard]] std::vector<std::string> names() const {
         return sceneOrder_;
+    }
+    [[nodiscard]] SceneGroup group(const std::string& name) const noexcept {
+        const auto it=sceneGroups_.find(name);
+        return it==sceneGroups_.end()?SceneGroup::Test:it->second;
     }
     [[nodiscard]] Scene* find(const std::string& name) const noexcept {
         const auto it=scenes_.find(name);
@@ -143,6 +175,10 @@ public:
             explicit Guard(bool& value):busy(value) { busy=true; }
             ~Guard() { busy=false; }
         } guard(busy_);
+        if(clearPending_){
+            if(current_)current_->releaseRenderSceneResources();deactivate();scenes_.clear();
+            pending_.clear();pendingReload_=false;clearPending_=false;retired_.clear();++activationRevision_;
+        }
         if (!pending_.empty()) {
             std::string next=std::exchange(pending_,{});
             const bool reload=std::exchange(pendingReload_,false);
@@ -158,6 +194,7 @@ public:
                 currentName_=std::move(next);++activationRevision_;
             }
         }
+        if(!retired_.empty()&&retired_!=currentName_){scenes_.erase(retired_);retired_.clear();}
         if (current_) {
             if (beforeUpdate) beforeUpdate(*current_,deltaTime);
             const auto updateBegin=std::chrono::steady_clock::now();
@@ -179,7 +216,7 @@ public:
         const auto instances=scenes_.erase(name);
         const auto factories=factories_.erase(name);
         if(!instances&&!factories)throw std::out_of_range("Unknown scene: "+name);
-        std::erase(sceneOrder_,name);
+        sceneGroups_.erase(name);std::erase(sceneOrder_,name);
     }
     void clear() {
         requireIdle();
@@ -187,7 +224,7 @@ public:
         busy_=true;
         deactivate();
         pending_.clear();pendingReload_=false;
-        factories_.clear();scenes_.clear();sceneOrder_.clear();
+        factories_.clear();scenes_.clear();sceneOrder_.clear();sceneGroups_.clear();
         renderResources_=std::make_shared<SceneRenderResources>();
         busy_=false;
     }
@@ -195,6 +232,7 @@ private:
     std::shared_ptr<SceneRenderResources> renderResources_=std::make_shared<SceneRenderResources>();
     // Preserve Lua registration order independently of the lookup maps.
     std::vector<std::string> sceneOrder_;
+    std::map<std::string,SceneGroup> sceneGroups_;
     std::map<std::string,std::unique_ptr<Scene>> scenes_;
     std::map<std::string,std::function<std::unique_ptr<Scene>()>> factories_;
     Scene* realize(const std::string& name) {
@@ -208,7 +246,8 @@ private:
     }
     Scene* current_=nullptr;
     std::string currentName_,pending_;
-    bool busy_=false,pendingReload_=false;
+    bool busy_=false,pendingReload_=false,clearPending_=false;
+    std::string retired_;
     std::uint64_t activationRevision_=0;
     std::unique_ptr<detail::SceneGpuTimer> renderTimer_;
     double drawMilliseconds_=0;

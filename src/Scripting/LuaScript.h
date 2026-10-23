@@ -24,7 +24,7 @@ public:
         if(!state_) { error_="Cannot create Lua state."; return false; }
         luaL_openlibs(state_);LuaPaths::configure(state_,path);
         bindings_.setScriptPath(path);bindings_.registerAll(state_);
-        const std::string chunkName="@"+path.generic_string();
+        const std::string chunkName="@"+LuaPaths::utf8(path);
         if(luaL_loadbuffer(state_,source.data(),source.size(),chunkName.c_str())!=LUA_OK || lua_pcall(state_,0,0,0)!=LUA_OK) return fail();
         running_=true;
         call("on_start",0,false);
