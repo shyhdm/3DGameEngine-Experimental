@@ -23,6 +23,7 @@
 #include "Imgui/ModeToolbar.h"
 #ifdef _WIN32
 #include "Core/ErrorText.h"
+#include "Core/CenteredDialog.h"
 #endif
 
 #include <cstdio>
@@ -53,6 +54,9 @@ public:
         sceneConfig_=config;sceneFactory_=std::move(factory);
         scenePanel_.configure(config,[this](const std::string& next,const std::string& from,const std::string& to){syncSceneFiles(next,from,to);},
             [this](std::string key,std::function<void()> undo,std::function<void()> redo){debugPanel_.history().pushPersistent(std::move(key),std::move(undo),std::move(redo));});
+#ifdef _WIN32
+        scenePanel_.setDeleteConfirmation([this](const std::string& name){releaseActiveCamera();return confirmSceneDelete(documentWindow_,name);});
+#endif
         for(const auto& entry:LuaGameConfig::load(config).scenes){const auto data=SceneDataFiles::folder(entry.script);SceneDataFiles::check(data,SceneDataFiles::root(entry.script));std::filesystem::create_directories(data);}
         if(!deployedScripts.empty()){sceneMirror_=std::make_unique<SceneScriptMirror>(LuaPaths::scripts(config),deployedScripts);syncSceneMirror();}
     }
@@ -197,9 +201,10 @@ public:
                 const float modeToolbarBottom=modeToolbar.bottom;
                 if(probe_&&probe_->active()&&drawAITakeoverOverlay(modeToolbarBottom+6*ImGui::GetStyle().FontScaleDpi))probe_->fail(scenes_,"Cancelled by user");
                 imgui_.render();
+                scenePanel_.processPendingDialogs(scenes_);
                 if(closeRequested_){closeRequested_=false;refreshDocument(true);const bool dirty=documentDirty_;if(confirmSceneLeave()){
 #ifdef _WIN32
-                    if(dirty||confirmExit(documentWindow_))window_.close();
+                    if(dirty||centeredConfirmExit(documentWindow_))window_.close();
 #else
                     window_.close();
 #endif
@@ -315,7 +320,7 @@ private:
         catch(const std::exception& e){
 #ifdef _WIN32
             const auto decoded=ErrorText::decode(e.what());const int n=MultiByteToWideChar(CP_UTF8,0,decoded.data(),int(decoded.size()),nullptr,0);std::wstring text(n,L'\0');MultiByteToWideChar(CP_UTF8,0,decoded.data(),int(decoded.size()),text.data(),n);
-            MessageBoxW(documentWindow_,text.c_str(),L"场景保存失败",MB_OK|MB_ICONERROR|MB_APPLMODAL);
+            centeredMessageBox(documentWindow_,text.c_str(),L"场景保存失败",MB_OK|MB_ICONERROR|MB_APPLMODAL);
 #else
             frameError_=e.what();
 #endif
@@ -327,7 +332,7 @@ private:
         refreshDocument(true);if(!documentDirty_)return true;
         documentPrompt_=true;releaseActiveCamera();bool proceed=false;
 #ifdef _WIN32
-        const int answer=MessageBoxW(documentWindow_,L"当前场景有未保存的更改。\n是否保存当前场景？",L"保存当前场景",MB_YESNOCANCEL|MB_ICONQUESTION|MB_DEFBUTTON3|MB_APPLMODAL);
+        const int answer=centeredMessageBox(documentWindow_,L"当前场景有未保存的更改。\n是否保存当前场景？",L"保存当前场景",MB_YESNOCANCEL|MB_ICONQUESTION|MB_DEFBUTTON3|MB_APPLMODAL);
         if(answer==IDYES)proceed=saveSceneDocument();else if(answer==IDNO)proceed=true;
 #endif
         documentPrompt_=false;if(proceed){documentDirty_=false;savedDocumentFingerprint_=scenes_.current()?scenes_.current()->documentFingerprint():std::string{};updateDocumentTitle(documentDirty_);}

@@ -1,9 +1,9 @@
 {
-  "activeCamera": 119,
-  "activeLight": 120,
+  "activeCamera": 57,
+  "activeLight": 58,
   "defaults": [
-    119,
-    120
+    57,
+    58
   ],
   "objects": [
     {
@@ -15,16 +15,16 @@
         "mouseSensitivity": 0.11999999731779099,
         "moveSpeed": 2.5,
         "nearPlane": 0.10000000149011612,
-        "pitch": -21.074974060058594,
+        "pitch": -22.754987716674805,
         "position": [
-          2.602187395095825,
-          5.732114791870117,
-          9.283853530883789
+          2.8603036403656006,
+          6.452150821685791,
+          11.713210105895996
         ],
-        "yaw": -106.10968017578125
+        "yaw": -103.94937896728516
       },
       "disableMultiSelection": false,
-      "id": 119,
+      "id": 57,
       "index": 0,
       "light": null,
       "mesh": null,
@@ -97,7 +97,7 @@
       "assembly": null,
       "camera": null,
       "disableMultiSelection": false,
-      "id": 120,
+      "id": 58,
       "index": 1,
       "light": {
         "angularDiameter": 0.0,
@@ -180,7 +180,7 @@
       "assembly": null,
       "camera": null,
       "disableMultiSelection": false,
-      "id": 121,
+      "id": 59,
       "index": 2,
       "light": null,
       "mesh": {
@@ -1047,7 +1047,7 @@
       "assembly": null,
       "camera": null,
       "disableMultiSelection": false,
-      "id": 122,
+      "id": 60,
       "index": 3,
       "light": null,
       "mesh": {
@@ -1911,7 +1911,6 @@
       }
     }
   ],
-  "pomShadows": false,
   "surfaces": [
     {
       "height": 0.03999999910593033,

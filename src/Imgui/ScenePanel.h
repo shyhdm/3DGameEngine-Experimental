@@ -17,6 +17,7 @@ class ScenePanel final {
     using Record=std::function<void(std::string,std::function<void()>,std::function<void()>)>;
     Sync sync_;Record record_;
     std::function<bool()> leaveGuard_;
+    std::function<bool(const std::string&)> deleteConfirmation_;
     void finishFileEdit(const SceneFileCatalog::Document& before,const std::string& beforeCurrent,const std::string& afterCurrent,const std::string& from={},const std::string& to={}){
         auto change=std::make_shared<const SceneFileCatalog::Change>(SceneFileCatalog::difference(before,files_->capture()));
         sync_(afterCurrent,from,to);
@@ -35,7 +36,7 @@ class ScenePanel final {
             open_=action==Action::Delete;focus_=true;
         }catch(const std::exception& e){error_=e.what();action_=action;open_=action==Action::Delete;focus_=true;}
     }
-    void cancelEdit(){action_=Action::None;error_.clear();focus_=false;inputActive_=false;}
+    void cancelEdit(){open_=false;action_=Action::None;error_.clear();focus_=false;inputActive_=false;}
     void commitName(SceneManager& scenes){
         if(std::string_view(name_.data()).find_first_not_of(" \t\r\n")==std::string_view::npos){cancelEdit();return;}
         try{
@@ -62,8 +63,11 @@ class ScenePanel final {
         if(enter||(wasActive&&deactivated))commitName(scenes);
     }
     void dialog(SceneManager& scenes){
+        if(deleteConfirmation_)return;
         const char* title="删除场景###SceneFileDialog";
         if(open_){ImGui::OpenPopup(title);open_=false;}
+        const auto* viewport=ImGui::GetMainViewport();
+        ImGui::SetNextWindowPos({viewport->Pos.x+viewport->Size.x*.5f,viewport->Pos.y+viewport->Size.y*.5f},ImGuiCond_Appearing,{.5f,.5f});
         if(!ImGui::BeginPopupModal(title,nullptr,ImGuiWindowFlags_AlwaysAutoResize))return;
         ImGui::Text("确定删除场景“%s”及其 Lua 文件？",selected_.c_str());
         if(!error_.empty()){ImGui::PushTextWrapPos(ImGui::GetCursorPosX()+380*ImGui::GetStyle().FontScaleDpi);ImGui::TextColored(ImVec4(1,.45f,.35f,1),"%s",error_.c_str());ImGui::PopTextWrapPos();}
@@ -86,6 +90,19 @@ class ScenePanel final {
         ImGui::EndPopup();
     }
 public:
+    void setDeleteConfirmation(std::function<bool(const std::string&)> confirm){deleteConfirmation_=std::move(confirm);}
+    // Process native modal UI after ImGui rendering, then record the same file transaction.
+    void processPendingDialogs(SceneManager& scenes){
+        if(!files_||!deleteConfirmation_||action_!=Action::Delete||!open_)return;
+        open_=false;
+        try{
+            if(!deleteConfirmation_(selected_)){cancelEdit();return;}
+            const auto current=scenes.currentName();
+            if(selected_==current&&leaveGuard_&&!leaveGuard_()){cancelEdit();return;}
+            const auto before=files_->capture();const auto next=files_->erase(selected_,current);
+            cancelEdit();finishFileEdit(before,current,next);
+        }catch(const std::exception& e){cancelEdit();error_=e.what();}
+    }
     void setLeaveGuard(std::function<bool()> guard){leaveGuard_=std::move(guard);}
     void setSyncError(std::string error){syncError_=std::move(error);}
     void configure(const std::filesystem::path& config,Sync sync,Record record={}){files_=std::make_unique<SceneFileCatalog>(config);sync_=std::move(sync);record_=std::move(record);}

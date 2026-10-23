@@ -118,6 +118,17 @@ int main(int argc,char** argv)try {
     }
     rightClick(1,false);activate("删除");check(fs::exists(folder/"Renamed.lua"),"Keypad delete happened before confirmation");
     key(ImGuiKey_KeypadEnter);check(!fs::exists(folder/"Renamed.lua")&&ImGui::GetTopMostPopupModal()==nullptr,"Keypad Enter did not confirm deletion");
+    {SceneFileCatalog catalog(config);catalog.create("Native",SceneGroup::Standard);manager.load(config,"Native");frame();frame();}
+    int confirmations=0;bool confirmDelete=false;
+    panel.setDeleteConfirmation([&](const std::string& name){check(!GImGui->WithinFrameScope,"native confirmation ran inside ImGui frame");check(name=="Native","native confirmation selected wrong scene");++confirmations;return confirmDelete;});
+    rightClick(0,false);activate("删除");check(ImGui::GetTopMostPopupModal()==nullptr&&confirmations==0,"native delete incorrectly opened ImGui modal or ran immediately");
+    panel.processPendingDialogs(manager);check(confirmations==1&&fs::exists(folder/"Native.lua"),"native cancellation deleted scene");
+    confirmDelete=true;rightClick(0,false);activate("删除");panel.processPendingDialogs(manager);
+    check(confirmations==2&&!fs::exists(folder/"Native.lua"),"native acceptance did not delete scene");
+    edits.back().first();check(fs::exists(folder/"Native.lua"),"native deletion undo failed");
+    panel.setLeaveGuard([]{return false;});rightClick(0,false);activate("删除");panel.processPendingDialogs(manager);
+    check(confirmations==3&&fs::exists(folder/"Native.lua"),"native deletion ignored unsaved leave guard");
+    panel.setLeaveGuard({});edits.back().second();check(!fs::exists(folder/"Native.lua"),"native deletion redo failed");
     ImGui::DestroyContext();std::cout<<"PASS: "<<checks<<" production ScenePanel right-click/natural width/click-away commit/inline input/blank preservation/Escape/delete confirmation checks with real file transactions, CPU ImGui only\n";
     return 0;
 }catch(const std::exception& e){std::cerr<<"ScenePanel UI test: "<<e.what()<<'\n';return 1;}

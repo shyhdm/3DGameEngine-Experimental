@@ -1004,6 +1004,7 @@
         "src/Editor/SceneArchiveCodec.h",
         "src/Editor/SceneDocumentFile.h",
         "src/Editor/SceneDocumentTitle.h",
+        "src/Core/CenteredDialog.h",
         "src/Rendering/Graphics/RenderSettingsLayers.h",
         "src/Editor/SceneDataFiles.h",
         "src/Imgui/ModeToolbar.h",
@@ -1025,6 +1026,8 @@
         "src/Scripting/SceneBindings.h"
       ],
       "test_files": [
+        "AI Builder/Tests/CenteredDialogTest.cpp",
+        "AI Builder/Tests/TestCenteredDialog.py",
         "AI Builder/Tests/SceneDocumentFileTest.cpp",
         "AI Builder/Tests/SceneArchiveCodecTest.cpp",
         "AI Builder/Tests/TestSceneArchive.py",
@@ -1032,8 +1035,12 @@
       ],
       "ctest": [],
       "cmake_options": [],
-      "notes": "场景渲染覆盖独立保存为平铺settings-overrides.json，version=1及render稀疏对象；使用RenderSettings实际字段名，嵌套结构只写指定属性。POMTest附件仅terrainPomShadows=true，普通场景继承全局。Setting未覆盖字段修改作用于全局，已覆盖字段修改作用于当前场景并参与未保存检测/保存，POM阴影保留既有撤销记录；跨场景恢复全局，配置附件随场景重命名/删除/撤销同步。支持完整RenderSettings，编辑器外观及PhysicsSettings保持全局，不随场景保存。旧pomShadows=true可读取，旧未声明false不再强制覆盖全局。默认测试模式，编辑与测试按钮重载当前场景；游玩/导演保留未启用。编辑与测试模式使用相同运行行为，脚本输入与物理发射均正常；进入编辑模式时自动将Debug暂停勾选，进入其他模式自动取消Debug暂停；模式内完全由Debug暂停控制，不再逐帧强制暂停。保存当前帧同步完成后的实例状态，不要求暂停；CPU物理回归验证下落刚体运行中保存、持续模拟及恢复时刻的位置/速度。编辑模式显示保存按钮，原生Ctrl+S支持IME。Ctrl+S的S在输入层消费到松键，屏蔽Down/Pressed/Repeated及绑定动作，先松Ctrl也不会后退；原生快捷键在相机更新前同样消费，普通S松开重按恢复移动。四个模式按钮始终按原160×40布局居中；保存按钮与模式按钮共用35×32宽高，位于编辑按钮左侧并顶部对齐，仅编辑模式有未保存修改时显示；以0.18秒平滑伸缩向左扩展39逻辑像素，保存成功后收回，失败保留。动画期间通过裁剪滑出，不缩放按钮；原四个模式按钮及点击区域保持原位。对象独立persistentId，原Lua on_start先创建内容再按稳定实例标识覆盖保存值；现有脚本默认按创建顺序生成script键，用户新增实例生成独立键。Assets/Data/Scenes/<Lua文件名>/scene.json保存实例属性，共享资源去重且预制件模型/内嵌图像用资源引用；大块数据使用同目录resource-<ref>.cbor。保存只替换Lua末尾scene_instances数据引用，保留原逻辑，Lua与数据文件保存失败回滚并防止覆盖外部修改。保存保留场景目录身份，逐文件原子发布；不替换整目录，避免Visual Studio等目录监听失效，新建/修改/删除均产生实际文件通知。SceneDocumentFileTest验证Windows目录身份和ReadDirectoryChangesW通知。捕获对象层级、全部材质映射/动画参数、相机/灯光、刚体描述和状态、软体快照、组件及地形定义/生成器/高度/颜色/材质权重，恢复不存原生指针/GPU对象。编辑期轻量属性签名不读回GPU，未保存时在现有窗口标题末尾追加无空格半角*，保存/撤销恢复基线或卸载时仅移除本模块追加的后缀；外部自定义标题与原有星号保留，不限制128字符。离开确认框不附加是/否/取消操作说明行。离开当前场景/模式和关闭外层或子窗口前使用Windows原生保存/不保存/取消；失败不继续。运行时钩子在DLL卸载前恢复，不修改宿主ABI或重启窗口。场景目录随重命名、删除、创建、撤销/重做同步，部署镜像同步数据文件。文件测试只用临时目录，不触碰真实场景。 Lua可用scene.set_instance_id(runtimeId, stableKey)显式声明稳定源实例标识，便于重排生成逻辑；未声明的脚本对象按创建顺序派生源键。SceneArchiveCodecTest用真实Lua/EditorState/CPU PhysX/CPU ImGui验证值与资源共享、COW不变、整场景还原、局部Lua对象引用继续可用、模式/保存按钮、刚体参数和地形碰撞，不创建引擎窗口。软体GPU和Windows保存对话框点击路径仍需对应现场验证，不由这些CPU用例代替。 场景数据目录平铺，不新建资源子目录。每个地形按persistentId编码为terrain-instance-<十六进制ID>.json，scene.json以terrainFile关联，加载校验实例ID；原有内联格式仍可读取。重复保存只清理旧文档引用的生成文件，保留用户源文件。TerrainDemo源清单为terrain-world-main.json，PNG和R16放共享Assets/Data/Terrains；Lua通过scene.data_file读取场景目录，重命名同步绑定。",
+      "notes": "场景渲染覆盖独立保存为平铺settings-overrides.json，version=1及render稀疏对象；使用RenderSettings实际字段名，嵌套结构只写指定属性。POMTest附件仅terrainPomShadows=true，普通场景继承全局。Setting未覆盖字段修改作用于全局，已覆盖字段修改作用于当前场景并参与未保存检测/保存，POM阴影保留既有撤销记录；跨场景恢复全局，配置附件随场景重命名/删除/撤销同步。支持完整RenderSettings，编辑器外观及PhysicsSettings保持全局，不随场景保存。旧pomShadows=true可读取，旧未声明false不再强制覆盖全局。默认测试模式，编辑与测试按钮重载当前场景；游玩/导演保留未启用。编辑与测试模式使用相同运行行为，脚本输入与物理发射均正常；进入编辑模式时自动将Debug暂停勾选，进入其他模式自动取消Debug暂停；模式内完全由Debug暂停控制，不再逐帧强制暂停。保存当前帧同步完成后的实例状态，不要求暂停；CPU物理回归验证下落刚体运行中保存、持续模拟及恢复时刻的位置/速度。编辑模式显示保存按钮，原生Ctrl+S支持IME。Ctrl+S的S在输入层消费到松键，屏蔽Down/Pressed/Repeated及绑定动作，先松Ctrl也不会后退；原生快捷键在相机更新前同样消费，普通S松开重按恢复移动。四个模式按钮始终按原160×40布局居中；保存按钮与模式按钮共用35×32宽高，位于编辑按钮左侧并顶部对齐，仅编辑模式有未保存修改时显示；以0.18秒平滑伸缩向左扩展39逻辑像素，保存成功后收回，失败保留。动画期间通过裁剪滑出，不缩放按钮；原四个模式按钮及点击区域保持原位。对象独立persistentId，原Lua on_start先创建内容再按稳定实例标识覆盖保存值；现有脚本默认按创建顺序生成script键，用户新增实例生成独立键。Assets/Data/Scenes/<Lua文件名>/scene.json保存实例属性，共享资源去重且预制件模型/内嵌图像用资源引用；大块数据使用同目录resource-<ref>.cbor。保存只替换Lua末尾scene_instances数据引用，保留原逻辑，Lua与数据文件保存失败回滚并防止覆盖外部修改。保存保留场景目录身份，逐文件原子发布；不替换整目录，避免Visual Studio等目录监听失效，新建/修改/删除均产生实际文件通知。SceneDocumentFileTest验证Windows目录身份和ReadDirectoryChangesW通知。捕获对象层级、全部材质映射/动画参数、相机/灯光、刚体描述和状态、软体快照、组件及地形定义/生成器/高度/颜色/材质权重，恢复不存原生指针/GPU对象。编辑期轻量属性签名不读回GPU，未保存时在现有窗口标题末尾追加无空格半角*，保存/撤销恢复基线或卸载时仅移除本模块追加的后缀；外部自定义标题与原有星号保留，不限制128字符。离开确认框不附加是/否/取消操作说明行。运行中保存询问、保存失败和退出确认由CenteredDialogScope在Windows对话框首次激活时按引擎主窗口居中，并钳制到所在显示器工作区；不改宿主ABI或重启窗口。Windows场景删除使用居中的原生确定/取消弹窗，仅显示场景名与删除询问；Enter确定，Escape/叉号取消。确认延迟到ImGui帧结束后处理，保留未保存保护和文件撤销/重做。未配置原生回调的平台保留ImGui回退。离开当前场景/模式和关闭外层或子窗口前使用Windows原生保存/不保存/取消；失败不继续。运行时钩子在DLL卸载前恢复，不修改宿主ABI或重启窗口。场景目录随重命名、删除、创建、撤销/重做同步，部署镜像同步数据文件。文件测试只用临时目录，不触碰真实场景。 Lua可用scene.set_instance_id(runtimeId, stableKey)显式声明稳定源实例标识，便于重排生成逻辑；未声明的脚本对象按创建顺序派生源键。SceneArchiveCodecTest用真实Lua/EditorState/CPU PhysX/CPU ImGui验证值与资源共享、COW不变、整场景还原、局部Lua对象引用继续可用、模式/保存按钮、刚体参数和地形碰撞，不创建引擎窗口。软体GPU和Windows保存对话框点击路径仍需对应现场验证，不由这些CPU用例代替。 场景数据目录平铺，不新建资源子目录。每个地形按persistentId编码为terrain-instance-<十六进制ID>.json，scene.json以terrainFile关联，加载校验实例ID；原有内联格式仍可读取。重复保存只清理旧文档引用的生成文件，保留用户源文件。TerrainDemo源清单为terrain-world-main.json，PNG和R16放共享Assets/Data/Terrains；Lua通过scene.data_file读取场景目录，重命名同步绑定。",
       "script_tests": [
+        {
+          "path": "AI Builder/Tests/TestCenteredDialog.py",
+          "kind": "manual"
+        },
         {
           "path": "AI Builder/Tests/TestSceneArchive.py",
           "kind": "manual"
