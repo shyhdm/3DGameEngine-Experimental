@@ -111,6 +111,7 @@ public:
                 if (!scenes_.current()) releaseActiveCamera();
                 scenes_.frame(probe_?probe_->frameDelta(deltaTime):deltaTime,probe_?probe_->renderTime(static_cast<float>(now)):static_cast<float>(now),width,height,
                     [this](Scene& scene,float dt) {
+                        debugPanel_.syncSceneRenderDefaults(scene);
                         if(probe_)try{probe_->beforeScene(scene,scenes_);}catch(const std::exception& e){probe_->fail(scenes_,e.what());}
                         const bool testing=probe_&&probe_->active();
                         scene.setMouseTool(debugPanel_.mouseTool(),showDebug_&&!testing);

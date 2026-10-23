@@ -1,4 +1,5 @@
 function on_start()
+    assert(scene.set_pom_shadows(true))
     local ground = assert(scene.spawn("Ground", 0, 0, 0, 1, true))
     assert(scene.set_name(ground, "POM Ground"))
     assert(scene.set_scale(ground, 8, 1, 8))

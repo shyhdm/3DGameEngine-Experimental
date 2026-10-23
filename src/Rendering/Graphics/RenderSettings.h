@@ -112,5 +112,6 @@ struct RenderSettings {
     bool depthTest=true,depthWrite=true,cullBackFaces=true;
     float lineWidth=1.0f;
     glm::vec3 background{0.10f,0.16f,0.24f};
+    bool terrainPomShadows=false;
 };
 }

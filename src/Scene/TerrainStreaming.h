@@ -1,6 +1,7 @@
 #pragma once
 #include "Scene/Scene.h"
 #include "Scene/TerrainDefinition.h"
+#include "Rendering/TerrainSurfaceLibrary.h"
 #include "Rendering/TerrainWorldLod.h"
 #include <nlohmann/json.hpp>
 #include <fstream>
@@ -21,13 +22,21 @@ public:
         tileSize_=manifest.at("tile_size").get<float>();loadRadius_=manifest.value("load_radius",tileSize_*1.25f);
         if(!std::isfinite(tileSize_)||tileSize_<1||tileSize_>10000||!std::isfinite(loadRadius_)||loadRadius_<tileSize_*lodScale_*.25f||loadRadius_>tileSize_*4)throw std::invalid_argument("Invalid terrain streaming distances.");
         if(manifest.contains("generator")){generator_=std::make_shared<TerrainGenerator>(manifest.at("generator"),path.parent_path());if(generator_->resolution(tileSize_)<=65)throw std::invalid_argument("Generated world tiles require more than 65 samples per side.");}
+        auto definition=std::make_shared<TerrainDefinition>();definition->tileSize=tileSize_;definition->loadRadius=loadRadius_;definition->lodScale=lodScale_;definition->generator=generator_;
+        if(manifest.contains("base_texture")){
+            if(!generator_||!manifest.at("base_texture").is_string())throw std::invalid_argument("Base texture requires a generated terrain world and a texture ID.");
+            auto& library=TerrainSurfaceLibrary::instance();if(!library.error.empty())throw std::runtime_error(library.error);
+            const auto id=manifest.at("base_texture").get<std::string>();const auto found=std::find_if(library.surfaces.begin(),library.surfaces.end(),[&](const auto& surface){return surface.id==id;});
+            if(found==library.surfaces.end())throw std::invalid_argument("Unknown terrain base texture: "+id);
+            definition->baseSurfaceLayer=int(found-library.surfaces.begin());library.request(definition->baseSurfaceLayer);
+        }
         const auto& entries=manifest.at("tiles");if(!entries.is_array()||entries.empty()||entries.size()>4096)throw std::invalid_argument("Invalid terrain world tile count.");
         std::set<std::pair<int,int>> coordinates;
         for(const auto& entry:entries) {
             Tile tile;tile.x=entry.at("x").get<int>();tile.z=entry.at("z").get<int>();
             if(std::abs(double(tile.x))>1024||std::abs(double(tile.z))>1024||!coordinates.emplace(tile.x,tile.z).second)throw std::invalid_argument("Invalid terrain tile coordinate.");
             std::shared_ptr<TerrainData> preview;
-            if(generator_)preview=generator_->generate(tile.x,tile.z,tileSize_,65);
+            if(generator_)preview=definition->generate(tile.x,tile.z,65);
             else {
                 tile.path=path.parent_path()/std::filesystem::u8path(entry.at("file").get<std::string>());
                 if(!std::filesystem::is_regular_file(tile.path))throw std::invalid_argument("Missing terrain tile: "+tile.path.string());
@@ -37,7 +46,6 @@ public:
         }
         int minX=1024,minZ=1024,maxX=-1024,maxZ=-1024;
         for(const auto& tile:tiles_){minX=std::min(minX,tile.x);minZ=std::min(minZ,tile.z);maxX=std::max(maxX,tile.x);maxZ=std::max(maxZ,tile.z);}
-        auto definition=std::make_shared<TerrainDefinition>();definition->tileSize=tileSize_;definition->loadRadius=loadRadius_;definition->lodScale=lodScale_;definition->generator=generator_;
         definition->resolution=generator_?generator_->resolution(tileSize_):1025;definition->center={float(minX+maxX+1)*.5f,float(minZ+maxZ+1)*.5f};
         auto* root=existing?existing:scene_.spawnPrefab("Ground",{definition->center.x*tileSize_,0,definition->center.y*tileSize_},1,false);
         if(!root)throw std::runtime_error("Cannot create terrain root.");
@@ -72,7 +80,7 @@ public:
         auto* root=scene_.findObject(rootId_);if(capture)capture(*root);root->meshRenderer->terrainDefinition=definition;synchronize();
     }
     void assign(std::shared_ptr<const TerrainData> data) {
-        auto definition=std::make_shared<TerrainDefinition>(*definition_);definition->generator.reset();definition->seed=std::move(data);definition->seedDimensions=size(rootId_);
+        auto definition=std::make_shared<TerrainDefinition>(*definition_);definition->generator.reset();definition->baseSurfaceLayer=-1;definition->seed=std::move(data);definition->seedDimensions=size(rootId_);
         std::vector<std::pair<Object*,std::shared_ptr<TerrainData>>> edits;
         for(const auto& tile:tiles_)if(auto* object=scene_.findObject(tile.id))edits.emplace_back(object,definition->generate(tile.x,tile.z,std::min(resolution(),object->meshRenderer->terrain->resolution)));
         for(auto& [object,data]:edits){data->visibleBounds=object->meshRenderer->terrain->visibleBounds;object->setTerrain(std::move(data),true);}
@@ -393,7 +401,9 @@ private:
                 auto& mesh=*object->meshRenderer;mesh.material=root.meshRenderer->material;mesh.color=root.meshRenderer->color;mesh.surface=root.meshRenderer->surface;mesh.terrainLodEnabled=root.meshRenderer->terrainLodEnabled;mesh.terrainOwner=rootId_;
                 object->setTransform(Object::fromMatrix(base*object->matrix()));tile.matrix=object->matrix();tile.material=mesh.material;tile.color=mesh.color;tile.surface=mesh.surface;
             }
-            root.body->SetTerrainRootGeometry();rootMatrix_=root.matrix();auto& mesh=*root.meshRenderer;mesh.terrain=definition_->seed?definition_->seed:std::make_shared<TerrainData>(17);mesh.terrainLodEnabled=true;mesh.terrainEnabled=true;mesh.terrainOwner=rootId_;mesh.terrainDimensions=dimensions;mesh.terrainDefinition=definition_;mesh.terrainGpu.reset();mesh.terrainLodGpu.reset();
+            std::shared_ptr<const TerrainData> rootData=definition_->seed;
+            if(!rootData){auto data=std::make_shared<TerrainData>(17);definition_->applyBaseSurface(*data);rootData=std::move(data);}
+            root.body->SetTerrainRootGeometry();rootMatrix_=root.matrix();auto& mesh=*root.meshRenderer;mesh.terrain=std::move(rootData);mesh.terrainLodEnabled=true;mesh.terrainEnabled=true;mesh.terrainOwner=rootId_;mesh.terrainDimensions=dimensions;mesh.terrainDefinition=definition_;mesh.terrainGpu.reset();mesh.terrainLodGpu.reset();
         }catch(...){for(auto id:created)scene_.destroyObject(id);throw;}
         synchronize();
     }

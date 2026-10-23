@@ -21,6 +21,11 @@ class LiveTests(unittest.TestCase):
         self.root=Path(self.temp.name)
         self.profile=json.loads((root/'AI Builder/Profiles/ssr-room.json').read_text(encoding='utf-8'))
 
+    def test_pom_shadow_boolean(self):
+        for value in (True,False):live.validate_settings({'terrain_pom_shadows':value})
+        for value in (0,1,0.0,'false',None):
+            with self.subTest(value=value),self.assertRaises(ValueError):live.validate_settings({'terrain_pom_shadows':value})
+
     def test_anisotropic_filtering(self):
         for value in (1,2,4,8,16):live.validate_settings({'anisotropic_filtering':value})
         for value in (0,3,32,True,8.0,'8'):

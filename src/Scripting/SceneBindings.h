@@ -22,6 +22,7 @@ public:
         bind(L,"spawn_soft",guarded<spawnSoft,true>);
         bind(L,"convert_to_soft",guarded<convertToSoft,true>);
         bind(L,"set_terrain",guarded<setTerrain,true>);
+        bind(L,"set_pom_shadows",guarded<setPomShadows,true>);
         bind(L,"set_terrain_size",guarded<setTerrainSize,true>);
         bind(L,"read_terrain",guarded<readTerrain>);
         bind(L,"load_terrain_world",guarded<loadTerrainWorld,true>);
@@ -72,6 +73,10 @@ private:
         return {static_cast<float>(luaL_checknumber(L,first)),static_cast<float>(luaL_checknumber(L,first+1)),static_cast<float>(luaL_checknumber(L,first+2))};
     }
     // No C++ exception may cross the Lua C boundary; errors return nil/false + message.
+    static int setPomShadows(lua_State* L) {
+        luaL_checktype(L,1,LUA_TBOOLEAN);scene(L).setTerrainPomShadowsDefault(lua_toboolean(L,1)!=0);
+        lua_pushboolean(L,true);return 1;
+    }
     static int spawn(lua_State* L) {
         const char* name=luaL_checkstring(L,1);
         const auto p=vector(L,2);

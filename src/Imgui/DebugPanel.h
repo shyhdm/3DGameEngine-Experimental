@@ -18,6 +18,11 @@
 namespace engine {
 class DebugPanel final {
 public:
+    void syncSceneRenderDefaults(const Scene& scene) {
+        if(renderSceneIdentity_==scene.editorIdentity())return;
+        renderSceneIdentity_=scene.editorIdentity();
+        renderSettings_.terrainPomShadows=scene.terrainPomShadowsDefault();
+    }
     void draw(double fps,const char* debugText,ImGuiSystem& imgui,Scene* scene=nullptr,const std::string& sceneName={},std::uint64_t activationRevision=0) {
         if(scene&&namedScene_!=scene->editorIdentity()) {
             for(const auto& object:scene->objects()) {
@@ -38,7 +43,9 @@ public:
         const bool previousGpu=physicsSettings_.useGpu;
         debugSceneName_=sceneName;
         drawPanel(fps,debugText,imgui,scene,sceneName);
+        const bool previousPomShadows=renderSettings_.terrainPomShadows;
         settingsPanel_.draw(imgui,renderSettings_,physicsSettings_,hardwareSupported,scene?scene->rayTracingStatus():std::string{},detectHardware);
+        EditorHistory::record("render:terrain-pom-shadows",previousPomShadows,renderSettings_.terrainPomShadows,[this](bool restored){renderSettings_.terrainPomShadows=restored;});
         mouseTools_.draw(panelPosition_);
         prefabs_.drawPreview(renderSettings_);
         prefabs_.drop(scene);
@@ -170,6 +177,7 @@ private:
     bool dockInitialized_=false;
     PhysicsSettings physicsSettings_;
     SystemResourceMonitor resources_;
+    std::uint64_t renderSceneIdentity_=0;
     RenderSettings renderSettings_;
 
     void drawPanel(double fps,const char* debugText,ImGuiSystem& imgui,Scene* scene,const std::string& sceneName) {

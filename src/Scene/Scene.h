@@ -72,6 +72,8 @@ public:
     virtual std::string rayTracingDebugText()const{return "光追调试信息不可用";}
     virtual std::string rayTracingStatus()const{return {};}
     virtual bool manipulatingObject() const noexcept { return false; }
+    void setTerrainPomShadowsDefault(bool enabled) noexcept { defaultTerrainPomShadows_=enabled; }
+    bool terrainPomShadowsDefault() const noexcept { return defaultTerrainPomShadows_; }
     void setRenderSettings(const RenderSettings& settings) noexcept { renderSettings_=settings; }
     [[nodiscard]] const RenderSettings& renderSettings() const noexcept { return renderSettings_; }
     void setDebugOptions(bool wireframe,bool paused) noexcept { wireframe_=wireframe; paused_=paused; }
@@ -439,6 +441,7 @@ private:
     TerrainEditorSettings terrainEditor_;
     MouseTool mouseTool_=MouseTool::Drag;
     bool toolsVisible_=true,showIcons_=true;
+    bool defaultTerrainPomShadows_=false;
     RenderSettings renderSettings_;
     bool wireframe_=false,paused_=false;
 };

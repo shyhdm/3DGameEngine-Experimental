@@ -155,9 +155,11 @@ private:
         if(ImGui::Combo("抗锯齿",&antiAliasing,"关闭\0FXAA\0SMAA\0TAA\0"))settings.antiAliasing.mode=static_cast<AntiAliasingMode>(antiAliasing);
         if(ImGui::IsItemHovered())ImGui::SetTooltip("FXAA：快速平滑边缘；SMAA：更精细的单帧边缘处理；TAA：结合多帧降低边缘闪烁，转动和遮挡变化时校验历史。");
         if(settings.antiAliasing.mode==AntiAliasingMode::TAA){ImGui::SliderFloat("TAA 稳定程度",&settings.antiAliasing.historyWeight,.5f,.97f,"%.2f",ImGuiSliderFlags_AlwaysClamp);if(ImGui::IsItemHovered())ImGui::SetTooltip("较高值更稳定，较低值对画面变化响应更快。");}
+        int skybox=settings.skybox?1:0;
+        if(ImGui::Combo(EditorPresentation::label("presentation/RenderConfig/text/天空盒","天空盒").c_str(),&skybox,"无\0天空\0"))settings.skybox=skybox==1;
         settings.directionalShadows.cascaded=true; // Normal rendering always selects cascaded sun shadows.
         {ImGui::SliderFloat("阴影距离（米）",&settings.directionalShadows.distance,10.f,20000.f,"%.0f",ImGuiSliderFlags_Logarithmic|ImGuiSliderFlags_AlwaysClamp);if(ImGui::IsItemHovered())ImGui::SetTooltip("四层太阳阴影，覆盖距离受相机远裁剪面限制。扩大距离会增加远处投影物的绘制开销。");}
-        ImGui::Checkbox(EditorPresentation::label("presentation/RenderConfig/text/天空盒","天空盒").c_str(),&settings.skybox);
+        ImGui::Checkbox("POM 阴影",&settings.terrainPomShadows);
         ImGui::Checkbox(EditorPresentation::label("presentation/RenderConfig/text/Bloom 泛光","Bloom 泛光").c_str(),&settings.bloom.enabled);
         if(settings.bloom.enabled&&ImGui::TreeNode(EditorPresentation::label("presentation/RenderConfig/text/泛光参数","泛光参数").c_str())){
             ImGui::SliderFloat(EditorPresentation::label("presentation/RenderConfig/text/强度","强度").c_str(),&settings.bloom.strength,EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/强度/minimum/1",0),EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/强度/maximum/1",2),"%.3f",ImGuiSliderFlags_AlwaysClamp);
@@ -223,7 +225,7 @@ private:
             ImGui::TreePop();
         }
         if(ImGui::Button("恢复默认")){
-            RenderSettings defaults;settings.antiAliasing=defaults.antiAliasing;settings.anisotropicFiltering=defaults.anisotropicFiltering;settings.directionalShadows=defaults.directionalShadows;settings.skybox=defaults.skybox;settings.bloom=defaults.bloom;settings.lensFlare=defaults.lensFlare;settings.volumetricFog=defaults.volumetricFog;settings.screenSpaceReflections=defaults.screenSpaceReflections;settings.screenSpaceGI=defaults.screenSpaceGI;settings.ambientOcclusion=defaults.ambientOcclusion;
+            RenderSettings defaults;settings.antiAliasing=defaults.antiAliasing;settings.anisotropicFiltering=defaults.anisotropicFiltering;settings.directionalShadows=defaults.directionalShadows;settings.terrainPomShadows=defaults.terrainPomShadows;settings.skybox=defaults.skybox;settings.bloom=defaults.bloom;settings.lensFlare=defaults.lensFlare;settings.volumetricFog=defaults.volumetricFog;settings.screenSpaceReflections=defaults.screenSpaceReflections;settings.screenSpaceGI=defaults.screenSpaceGI;settings.ambientOcclusion=defaults.ambientOcclusion;
         }
         ImGui::PopItemWidth();ImGui::PopID();
     }

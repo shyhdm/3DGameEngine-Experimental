@@ -51,7 +51,7 @@ def discover(base=None, now=None):
     return results
 
 
-BOOL_SETTINGS={'ao','ssr','ssgi','bloom','fog','lens_flare','skybox','ray_tracing','depth_test','depth_write','cull_back_faces'}
+BOOL_SETTINGS={'ao','ssr','ssgi','bloom','fog','lens_flare','skybox','ray_tracing','depth_test','depth_write','cull_back_faces','terrain_pom_shadows'}
 NUMERIC_SETTINGS={'exposure':(-10,10),'ambient':(0,10),'shadow_distance':(1,70000),'ssr_distance':(.1,10000),'ao_radius':(.01,1000),'ssgi_radius':(.01,1000),'ao_strength':(0,10),'ssr_strength':(0,10),'ssgi_strength':(0,10)}
 
 def bounded(value, low, high):

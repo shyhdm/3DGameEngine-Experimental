@@ -2,6 +2,8 @@
 #include "Rendering/Material.h"
 #include "Rendering/DirectionalShadowView.h"
 #include "Diagnostics/RayTracingDiagnostics.h"
+#include "Rendering/Effects/FogVolumeInputs.h"
+#include <optional>
 #include <fstream>
 #include <sstream>
 #include <array>
@@ -17,11 +19,15 @@ public:
                  glm::vec3 camera,glm::vec3 sun,glm::vec3 radiance,const glm::mat4& lightSpace,
                  GLuint shadow,const VolumetricFogSettings& settings,
                  const std::vector<PunctualLightData>& lights,const std::array<glm::vec4,16>& shadowInfo,
-                 const std::array<glm::mat4,16>& shadowMatrices,GLuint localShadow,const DirectionalCascades* cascades=nullptr) {
+                 const std::array<glm::mat4,16>& shadowMatrices,GLuint localShadow,const DirectionalCascades* cascades=nullptr,std::uint64_t shadowRevision=0) {
         active_=false;
-        if(!settings.enabled){timer_.Reset();error_.clear();return false;}
+        if(!settings.enabled){timer_.Reset();cached_.reset();reused_=false;error_.clear();return false;}
         if(!error_.empty())return false;
         try {
+            auto inputs=FogVolumeInputs::capture(width,height,projection,view,camera,sun,radiance,lightSpace,shadow,settings,lights,shadowInfo,shadowMatrices,localShadow,cascades,shadowRevision);
+            if(cached_&&*cached_==inputs){active_=true;reused_=true;return true;}
+            // Commit only after a successful dispatch; exceptions never validate stale data.
+            cached_.reset();reused_=false;
             initialize();State saved(getIndexed_,bindImage_);
             const int columns=std::clamp((width+3)/4,1,384),rows=std::clamp((height+3)/4,1,216);
             gl::ActiveTexture(gl::Texture0);gl::BindSampler(0,0);glBindTexture(0x806F,texture_);
@@ -58,7 +64,7 @@ public:
             gl::ActiveTexture(gl::Texture0+1);gl::BindSampler(1,0);glBindTexture(0x8C1A,localShadow);gl::Uniform1i(location("localShadowMap"),1);
             bindImage_(0,texture_,0,GL_TRUE,0,0x88B9,0x881A);
             {RayGpuTimer::Scope timing(&timer_);dispatch_((columns+7)/8,(rows+7)/8,1);barrier_(0x20|0x8);}
-            active_=true;return true;
+            cached_=std::move(inputs);active_=true;return true;
         }catch(const std::exception& e){error_=e.what();return false;}
     }
     void bind(Material& material)const {
@@ -66,8 +72,9 @@ public:
         material.set("fogCameraForward",forward_);material.set("fogParameters",glm::vec4(near_,far_,viewport_));
         if(active_){GLint old=0;glGetIntegerv(0x84E0,&old);gl::ActiveTexture(gl::Texture0+29);gl::BindSampler(29,0);glBindTexture(0x806F,texture_);gl::ActiveTexture(old);}
     }
-    std::string status()const {if(!error_.empty())return "体积光未启用："+error_;return active_?timer_.Stats("Fog grid GPU AVG / P95 / MAX"):std::string{};}
+    std::string status()const {if(!error_.empty())return "体积光未启用："+error_;return active_?(reused_?std::string("Fog grid: cached (no dispatch)"):timer_.Stats("Fog grid GPU AVG / P95 / MAX")):std::string{};}
 private:
+    std::optional<FogVolumeInputs> cached_;bool reused_=false;
     static constexpr int slices=128;
     using Dispatch=void(APIENTRY*)(GLuint,GLuint,GLuint);using Barrier=void(APIENTRY*)(GLbitfield);
     using BindImage=void(APIENTRY*)(GLuint,GLuint,GLint,GLboolean,GLint,GLenum,GLenum);using GetIndexed=void(APIENTRY*)(GLenum,GLuint,GLint*);

@@ -14,7 +14,7 @@ inline void vector3(const Json& v){require(v.is_array()&&v.size()==3,"Expected t
 inline void camera(const Json& c){require(c.is_object(),"Camera must be object");vector3(c.at("position"));number(c.at("yaw"),-360,360);number(c.at("pitch"),-89,89);number(c.at("fov"),1,120);}
 inline void settings(const Json& s){
  require(s.is_object(),"Settings must be object");
- const std::set<std::string> booleans={"ao","ssr","ssgi","bloom","fog","lens_flare","skybox","ray_tracing","depth_test","depth_write","cull_back_faces"};
+ const std::set<std::string> booleans={"ao","ssr","ssgi","bloom","fog","lens_flare","skybox","ray_tracing","depth_test","depth_write","cull_back_faces","terrain_pom_shadows"};
  for(auto i=s.begin();i!=s.end();++i){const auto& key=i.key();if(booleans.contains(key)){require(i.value().is_boolean(),"Setting must be boolean");continue;}
   if(key=="aa"){require(i.value().is_string(),"AA must be string");const auto a=i.value().get<std::string>();require(a=="off"||a=="fxaa"||a=="smaa"||a=="taa","Unsupported AA");}
   else if(key=="anisotropic_filtering"){require(i.value().is_number_integer(),"Filtering must be integer");number(i.value(),1,16);const int level=i.value().get<int>();require(level==1||level==2||level==4||level==8||level==16,"Invalid filtering level");}

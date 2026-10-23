@@ -23,5 +23,7 @@ int main(){
  bad["profile"]["variants"][0]["camera_path"][1]["t"]=0;reject(bad);
  bad=request;bad["profile"]["variants"][1]["name"]="off";reject(bad);
  engine::probe::validate({{"id",std::string(32,'c')},{"session","runtime"},{"command","inspect"}});++checked;
+ for(bool enabled:{false,true}){bad=request;bad["profile"]["settings"]={{"terrain_pom_shadows",enabled}};engine::probe::validate(bad);++checked;}
+ bad=request;bad["profile"]["settings"]={{"terrain_pom_shadows",1}};reject(bad);
  std::cout<<"PASS "<<checked<<" runtime protocol checks\n";
 }
