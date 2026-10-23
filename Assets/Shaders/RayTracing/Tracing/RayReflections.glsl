@@ -507,10 +507,20 @@ RaySurface loadSurface(Hit hit,vec3 origin,vec3 ray,float footprint){int p=hit.t
     result.alpha=clamp(alpha.x*baseMap.a*vertexAlpha(hit),0.0,1.0);result.alphaCutoff=alpha.y;result.alphaMode=alpha.z;result.doubleSided=alpha.w>.5;result.unlit=scatterColor.w>.5;vec3 emission=dataFloat(m+11).rgb;result.emission=any(greaterThan(emission,vec3(0)))?emission*linearColor(mapSample(hit,5,footprint,ray).rgb):vec3(0);result.attenuation=atten.rgb;result.attenuationDistance=atten.w;result.ior=max(trans.w,1.0);result.thickness=volume.x>0.0&&(s.trans>0.0||s.scatterWeight>0.0)?volume.x*mapSample(hit,17,footprint,ray).g:volume.x;result.dispersion=volume.y;result.ao=mix(1.0,mapSample(hit,4,footprint,ray).r,diffuse.w)*mix(1.0,terrain.ao,terrain.coverage);return result;
 }
 #endif
-#if defined(PASS_INDIRECT)
 // A recessed POM surface can expose receivers behind its coarse triangle.
 // That single-sided triangle's back face is not a GI/shadow blocker. Primary
 // lighting stays ray traced; reflection pipelines keep their base-mesh policy.
+// PDO shadow origin is independent of the base surface used by reflections/GI.
+bool primaryPomShadow=false;
+vec3 primaryShadowPosition(ivec2 pixel,vec3 position){
+    float depth=0.0;
+#if defined(HARDWARE_RAY_QUERY)
+    int motionLayer=imageSize(surfaces).z-(dimensions.z!=0?4:0)-1;
+    depth=max(abs(imageLoad(surfaces,ivec3(pixel,motionLayer)).w)-1.0,0.0);
+#endif
+    primaryPomShadow=true;
+    return position+SafeNormalize(position-eye.xyz)*depth;
+}
 bool pomTerrainBackFace(Hit hit,vec3 ray){
     int m=materialIndex(hit),record=int(dataFloat(m+76).y);
     if(record<0||dataFloat(record+1).y<.5||dataFloat(m+8).w>.5)return false;
@@ -519,17 +529,18 @@ bool pomTerrainBackFace(Hit hit,vec3 ray){
     vec3 e1=model*(triangleAt(p+1).xyz-triangleAt(p).xyz),e2=model*(triangleAt(p+2).xyz-triangleAt(p).xyz);
     return dot(cross(e1,e2),ray)>=0.0;
 }
-#endif
 bool trace(vec3 origin,vec3 ray,float limit,out Hit hit){float traveled=0.0;RAY_LOOP for(int skip=0;skip<32;++skip){Hit candidate;if(traveled>=limit||!rawTrace(origin+ray*traveled,ray,limit-traveled,candidate))return false;
 #if defined(PASS_INDIRECT)
 if(pomTerrainBackFace(candidate,ray)){traveled+=candidate.t+.0002;continue;}
+#else
+if(primaryPomShadow&&pomTerrainBackFace(candidate,ray)){traveled+=candidate.t+.0002;continue;}
 #endif
 int m=materialIndex(candidate);vec4 alpha=dataFloat(m+8);if(alpha.z<.5){hit=candidate;hit.t+=traveled;return true;}float coverage=alpha.x*mapSample(candidate,0,0.0001,ray).a*vertexAlpha(candidate);bool accept=!(alpha.z>0.5&&alpha.z<1.5&&coverage<alpha.y)&&!(alpha.z>1.5&&coverage<=.001);if(accept){hit=candidate;hit.t+=traveled;return true;}traveled+=candidate.t+.0002;}return false;}
 bool trace(vec3 origin,vec3 ray,out Hit hit){return trace(origin,ray,10000.0,hit);}
 float rayVisibilityPolicy(vec3 position,vec3 normal,vec3 direction,float distance,float glassSunBlend){
     vec3 origin=position+normal*max(.0002,length(position)*.000004);float traveled=0.0,visibility=1.0;bool glassSeen=false;
 #if defined(HARDWARE_RAY_QUERY)
-    if(dataFloat(69).x>.5
+    if(dataFloat(69).x>.5&&(!primaryPomShadow||dataFloat(69).y<.5)
 #if defined(PASS_INDIRECT)
         &&dataFloat(69).y<.5
 #endif
@@ -753,6 +764,7 @@ bool movingShadowReceiver(vec3 position,vec3 direction,float reach,float radius,
 }
 void evaluateShadows(ivec2 pixel,ivec2 size,out vec4 first,out vec4 second){
     first=vec4(0);second=vec4(0);vec4 position=inputAt(pixel,0);if(position.a<=0.0)return;
+    position.xyz=primaryShadowPosition(pixel,position.xyz);
     vec3 normal=SafeNormalize(inputAt(pixel,2).xyz);randomState=uint(pixel.x)+uint(pixel.y)*uint(size.x)+uint(frameNumber())*9781u+0x735a2d97u;
     beginRaySamples(pixel,64u);
     uint hard=uint(inputAt(pixel,4).a);float value[18];for(int i=0;i<18;++i)value[i]=1.0;
@@ -1014,7 +1026,7 @@ void evaluateRays(ivec2 pixel,ivec2 size,out vec4 reflected,out vec4 lighting,ou
     vec3 roughGeometric=inputAt(pixel,2).xyz;
     if(dataFloat(95).z>.5&&(flags&4u)!=0u&&inputAt(pixel,1).w>=.75&&dot(roughGeometric,roughGeometric)>.5){
         reflected=vec4(0,0,0,1);
-        lighting.a=float(directVisibility(position.xyz,SafeNormalize(roughGeometric)));
+        lighting.a=float(directVisibility(primaryShadowPosition(pixel,position.xyz),SafeNormalize(roughGeometric)));
         return;
     }
 #endif
@@ -1097,7 +1109,7 @@ void evaluateRays(ivec2 pixel,ivec2 size,out vec4 reflected,out vec4 lighting,ou
     }
     // A>=1 retains the validity contract; A-1 is the actual reflection hit distance.
     reflected=vec4(reflection,1.0+reflectionDistance);
-    lighting.a=float(directVisibility(position.xyz,geometric));
+    lighting.a=float(directVisibility(primaryShadowPosition(pixel,position.xyz),geometric));
 #endif
 }
 void main(){

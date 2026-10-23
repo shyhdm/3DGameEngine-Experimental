@@ -69,6 +69,7 @@
     "AI Builder/Tests/TestLiveTakeover.py",
     "AI Builder/Tests/TestNrdDiffuse.py",
     "AI Builder/Tests/TestPomRayOcclusion.py",
+    "AI Builder/Tests/TestPrimaryPomShadow.py",
     "AI Builder/Tests/TestProbeDependencies.py",
     "AI Builder/Tests/TestRadianceCascadeLod.py",
     "AI Builder/Tests/TestRadianceCascadeStorage.py",

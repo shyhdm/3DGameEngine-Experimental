@@ -1013,7 +1013,48 @@ float RasterPunctualVisibility(int index){
     }
     return 1.0-blocked/max(total,1.0)*clamp(shadowStrength,0.0,1.0);
 }
-float PunctualVisibility(int index){return (!RaySurfaceValid()||terrainPomShadows)?RasterPunctualVisibility(index):hasRaySoftShadows?SoftShadowVisibility(index+1):((uint(RayLighting().a)&(1u<<uint(index)))!=0u?1.0:0.0);}
+vec3 pomShadowPosition;float pomShadowRayDepth=0.0;
+float PomHeightVisibility(vec3 lightDirectionToSource){
+    if(!terrainPomShadows||!terrainSurfaceEnabled||pomShadowRayDepth<=0.0)return 1.0;
+    vec3 N=normalize(i.worldNormal),L=normalize(lightDirectionToSource);
+    if(dot(N,L)<=0.0)return 1.0;
+    vec2 meters=(i.uv-vec2(.5))*200.0,dx=dFdx(meters),dy=dFdy(meters);
+    vec3 px=dFdx(i.worldPosition),py=dFdy(i.worldPosition);float det=dx.x*dy.y-dy.x*dx.y;
+    vec3 Pu=abs(det)>1e-12?(px*dy.y-py*dx.y)/det:vec3(1,0,0);
+    vec3 Pv=abs(det)>1e-12?(py*dx.x-px*dy.x)/det:vec3(0,0,-1);
+    mat3 dual=TerrainUvDualFrame(Pu,Pv,N);vec3 offset=pomShadowPosition-i.worldPosition;
+    vec2 start=meters+vec2(dot(offset,dual[0]),dot(offset,dual[1]));
+    vec2 velocity=vec2(dot(L,dual[0]),dot(L,dual[1]));
+    vec3 localOrigin=(terrainGeometry.localFromWorld*vec4(pomShadowPosition,1)).xyz;
+    vec3 localRay=-mat3(terrainGeometry.localFromWorld)*L;
+    bool curved=terrainGeometry.info.w>.5;
+    float fade=TerrainPomDistanceFade(terrainPomFadeRange,length(terrainPomFadeOrigin-i.worldPosition));
+    vec2 weightDx=dFdx(i.terrainSurfaceUV.xy),weightDy=dFdy(i.terrainSurfaceUV.xy);
+    float occlusion=0.0;
+    for(int plane=0;plane<4;++plane){
+        vec4 weights=textureGrad(terrainSurfaceWeights,vec3(i.terrainSurfaceUV.xy,i.terrainSurfaceUV.z+float(plane)),weightDx,weightDy);
+        for(int channel=0;channel<4;++channel){
+            int id=plane*4+channel;vec4 meta=terrainSurfaceInfo[id];float weight=weights[channel],amplitude=meta.z*fade;
+            if(weight<.001||meta.x<0.0||meta.w<.5||amplitude<=1e-6)continue;
+            float reach=min(amplitude/max(dot(L,N),.05),amplitude*4.0);
+            TerrainBaseCell cell=TerrainBaseCache();float blocked=0.0;
+            for(int step=1;step<=24;++step){
+                float t=reach*float(step)/24.0;
+                float depth=curved?TerrainTraceDepthCached(localOrigin,localRay,t,amplitude,cell):dot(i.worldPosition-(pomShadowPosition+L*t),dual[2])/amplitude;
+                if(curved&&terrainPomFieldEnabled&&!cell.valid)break;
+                if(depth<0.0)break;
+                vec2 uv=(start+velocity*t)/meta.y;TerrainPatternData pattern=TerrainPattern(uv);
+                vec3 lods=TerrainHeightLods(dx/meta.y,dy/meta.y,pattern);
+                float mean=textureLod(terrainSurfaceAoHeight,vec3(.5,.5,meta.x),16.0).g;
+                float heightDepth=1.0-TerrainHeightValue(uv,meta.x,pattern,lods,mean);
+                if(depth>heightDepth+.015){blocked=1.0;break;}
+            }
+            occlusion+=weight*blocked;
+        }
+    }
+    return 1.0-clamp(occlusion,0.0,1.0);
+}
+float PunctualVisibility(int index){float baseVisibility=!RaySurfaceValid()?RasterPunctualVisibility(index):hasRaySoftShadows?SoftShadowVisibility(index+1):((uint(RayLighting().a)&(1u<<uint(index)))!=0u?1.0:0.0);return baseVisibility*PomHeightVisibility(punctualPositionRange[index].xyz-pomShadowPosition);}
 layout(location=0) out vec4 outputColor;
 #if defined(PASS_GIINPUTS)
 layout(location=1) out vec4 giGeometry;
@@ -1211,7 +1252,7 @@ float CalculateShadow(vec3 N,vec3 L){
     vec3 dx=dFdx(i.worldPosition),dy=dFdy(i.worldPosition);
     vec3 nx=dFdx(N),ny=dFdy(N);
     bool curved=dot(nx,nx)+dot(ny,ny)>1e-12;
-    if(RaySurfaceValid()&&!terrainPomShadows)return 1.0-(hasRaySoftShadows?SoftShadowVisibility(0):float(uint(RayLighting().a)>>16)/255.0);
+    if(RaySurfaceValid())return 1.0-(hasRaySoftShadows?SoftShadowVisibility(0):float(uint(RayLighting().a)>>16)/255.0)*PomHeightVisibility(L);
     return DirectionalShadowAt(rasterShadowReceiverPosition,dx,dy,max(dot(N,L),0.0),clamp(shadowFilterRadius,0,3),curved);
 }
 // Thin-film interference adapted from Khronos glTF-Sample-Renderer (Apache-2.0).
@@ -1522,6 +1563,11 @@ void main()
             float depth=clip.z/clip.w*.5+.5;
             if(depth>=gl_FragCoord.z&&depth<=1.0){
                 gl_FragDepth=depth;
+#if defined(PASS_RAYINPUTS) && !defined(PASS_AAINPUTS)
+                // Preserve the motion-valid sign and previous position. The spare
+                // magnitude carries PDO depth only for primary shadow queries.
+                if(terrainPomShadows)rayPreviousWorld.w=(rayPreviousWorld.w>.5?1.0:-1.0)*(1.0+terrainSurface.rayDepth);
+#endif
 #if !defined(PASS_RAYINPUTS) || defined(PASS_AAINPUTS)
                 surfacePosition=candidate;
 #endif
@@ -1529,6 +1575,7 @@ void main()
         }
     }
     shadingWorldPosition=surfacePosition;
+    pomShadowPosition=surfacePosition;pomShadowRayDepth=terrainSurface.rayDepth;
     // Coarse terrain shadows are projected onto the same geometric receiver.
     // A recessed PDO receiver would otherwise sit behind its own coarse caster.
     rasterShadowReceiverPosition=TerrainShadowReceiver(i.worldPosition,surfacePosition,terrainSurface.coverage,terrainPomShadows);

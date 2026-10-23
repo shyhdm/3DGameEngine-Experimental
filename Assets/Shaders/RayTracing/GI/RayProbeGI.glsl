@@ -495,6 +495,17 @@ void rcRecordSegment(vec3 origin,vec3 end){
 // A recessed POM surface can expose receivers behind its coarse triangle.
 // That single-sided triangle's back face is not a GI/shadow blocker. Primary
 // lighting stays ray traced; reflection pipelines keep their base-mesh policy.
+// PDO shadow origin is independent of the base surface used by reflections/GI.
+bool primaryPomShadow=false;
+vec3 primaryShadowPosition(ivec2 pixel,vec3 position){
+    float depth=0.0;
+#if defined(HARDWARE_RAY_QUERY)
+    int motionLayer=imageSize(surfaces).z-(dimensions.z!=0?4:0)-1;
+    depth=max(abs(imageLoad(surfaces,ivec3(pixel,motionLayer)).w)-1.0,0.0);
+#endif
+    primaryPomShadow=true;
+    return position+SafeNormalize(position-eye.xyz)*depth;
+}
 bool pomTerrainBackFace(Hit hit,vec3 ray){
     int m=materialIndex(hit),record=int(dataFloat(m+76).y);
     if(record<0||dataFloat(record+1).y<.5||dataFloat(m+8).w>.5)return false;
@@ -662,6 +673,7 @@ bool movingShadowReceiver(vec3 position,vec3 direction,float reach,float radius,
 }
 void evaluateShadows(ivec2 pixel,ivec2 size,out vec4 first,out vec4 second){
     first=vec4(0);second=vec4(0);vec4 position=inputAt(pixel,0);if(position.a<=0.0)return;
+    position.xyz=primaryShadowPosition(pixel,position.xyz);
     vec3 normal=SafeNormalize(inputAt(pixel,2).xyz);randomState=uint(pixel.x)+uint(pixel.y)*uint(size.x)+uint(frameNumber())*9781u+0x735a2d97u;
     beginRaySamples(pixel,64u);
     uint hard=uint(inputAt(pixel,4).a);float value[18];for(int i=0;i<18;++i)value[i]=1.0;
@@ -842,15 +854,16 @@ void evaluateRays(ivec2 pixel,ivec2 size,out vec4 reflected,out vec4 lighting,ou
     // The dedicated soft-shadow pass replaces these bits for area lights.
     // Keep hard visibility for all lights that do not run a soft query.
     bool softPass=dataFloat(69).z>13.5;
-    float sunVisible=softPass&&dataFloat(3).x>0.0?1.0:rayVisibilityPolicy(position.xyz,geometric,SafeNormalize(sun.xyz),10000.0,clamp(unpackHalf2x16(textureAt(70).w).x,0.0,1.0));
+    vec3 shadowPosition=primaryShadowPosition(pixel,position.xyz);
+    float sunVisible=softPass&&dataFloat(3).x>0.0?1.0:rayVisibilityPolicy(shadowPosition,geometric,SafeNormalize(sun.xyz),10000.0,clamp(unpackHalf2x16(textureAt(70).w).x,0.0,1.0));
     uint visibility=uint(clamp(sunVisible,0.0,1.0)*255.0+.5)<<16;
     RAY_LOOP for(int i=0;i<min(int(textureAt(0).x),16);++i){
         vec4 light=dataFloat(4+i*4),kind=dataFloat(7+i*4);
-        vec3 delta=light.xyz-position.xyz;float distance=length(delta);
+        vec3 delta=light.xyz-shadowPosition;float distance=length(delta);
         bool within=light.w<=0.0||distance<light.w;
         bool cone=kind.y<1.5||dot(-SafeNormalize(delta),dataFloat(6+i*4).xyz)>dataFloat(6+i*4).w;
         bool softLight=softPass&&kind.z>0.0&&within&&cone;
-        if(softLight||rayVisibility(position.xyz,geometric,SafeNormalize(delta),distance)>.5)visibility|=1u<<uint(i);
+        if(softLight||rayVisibility(shadowPosition,geometric,SafeNormalize(delta),distance)>.5)visibility|=1u<<uint(i);
     }
     lighting.a=float(visibility);
 #endif

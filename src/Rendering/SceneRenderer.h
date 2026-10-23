@@ -411,7 +411,7 @@ public:
             }
           }catch(const std::exception& e){rayFailed_=true;rayError_=e.what();std::cerr<<"Ray reflections unavailable: "<<e.what()<<char(10);material_.set("hasRayReflections",false);}
         }
-        if((!traced||settings.terrainPomShadows)&&!punctualLights.empty()){
+        if(!traced&&!punctualLights.empty()){
             if(!fogLocalShadows)renderPunctualShadows(punctualLights,cubeStyle,preview);
             else{punctualShadows_.bindTexture();material_.set("hasPunctualShadowMap",true);}
         }
