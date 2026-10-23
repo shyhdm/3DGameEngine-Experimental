@@ -2,6 +2,7 @@
 #include "Rendering/TerrainSurfaceLibrary.h"
 #include "Rendering/TextureFiltering.h"
 #include "Rendering/Shader.h"
+#include "Rendering/Texture.h"
 #include "Scene/TerrainData.h"
 #include <map>
 
@@ -29,7 +30,24 @@ class TerrainSurfaceGpu {
         if(bounds_)glDeleteTextures(1,&bounds_);bounds_=nextBounds;
         glDeleteTextures(3,old.data());color_=next[0];normal_=next[1];height_=next[2];capacity_=size;
     }
+    std::array<std::array<std::shared_ptr<Texture>,3>,16> rayTextures_{};
 public:
+    // Cached base maps for secondary rays. Never export or trace POM geometry.
+    const Texture* rayTexture(int id,int component){
+        if(id<0||id>=16||component<0||component>=3||slots_[id]<0)return nullptr;
+        auto& cached=rayTextures_[id][component];if(cached)return cached.get();
+        using Read=void(APIENTRY*)(GLuint,GLint,GLint,GLint,GLint,GLsizei,GLsizei,GLsizei,GLenum,GLenum,GLsizei,void*);
+        auto read=reinterpret_cast<Read>(glfwGetProcAddress("glGetTextureSubImage"));
+        if(!read)throw std::runtime_error("Ray terrain textures require texture subimage readback");
+        int level=0,size=TerrainSurfaceLibrary::instance().resolution;while(size>1024){size/=2;++level;}
+        std::vector<std::uint8_t> pixels(std::size_t(size)*size*4);
+        GLint pbo;glGetIntegerv(0x88ED,&pbo);gl::BindBuffer(0x88EB,0);
+        const std::array<GLenum,7> names{GL_PACK_ALIGNMENT,0x0D02,0x806C,0x0D04,0x0D03,0x806B,0x0D00};
+        std::array<GLint,7> pack{};for(int i=0;i<7;++i){glGetIntegerv(names[i],&pack[i]);glPixelStorei(names[i],i==0?1:0);}
+        read(component==0?color_:component==1?normal_:height_,level,0,0,slots_[id],size,size,1,GL_RGBA,GL_UNSIGNED_BYTE,GLsizei(pixels.size()),pixels.data());
+        for(int i=0;i<7;++i)glPixelStorei(names[i],pack[i]);gl::BindBuffer(0x88EB,pbo);
+        TextureOptions options;options.flipVertically=false;cached=std::make_shared<Texture>(size,size,pixels,options);return cached.get();
+    }
     std::uint64_t uploads()const{return uploads_;}
     struct BoundsAudit {int layers=0,levels=0,mismatchedLevels=0;};
     // Explicit diagnostics only: read back all resident levels without changing GL pack state.

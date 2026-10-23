@@ -61,7 +61,6 @@ public:
         glm::vec4 material;
         glm::ivec4 timing;
         std::array<glm::ivec4,2> cascadePools{};
-        glm::vec4 ddgiOrigin{};glm::ivec4 ddgiCounts{};glm::vec4 ddgiOptions{};
     };
     static std::unique_ptr<HardwareRayTracing> Create(const std::filesystem::path& path) {
         auto result = std::unique_ptr<HardwareRayTracing>(new HardwareRayTracing);
@@ -79,7 +78,7 @@ public:
             ReleaseOutput();ReleaseSampledTextures();ReleaseSampledImage(whiteImage_);for(auto sampler:raySamplers_)if(sampler)Load<PFN_vkDestroySampler>("vkDestroySampler")(device_,sampler,nullptr);
             for (auto& [key, mesh] : meshes_){ReleaseMesh(mesh);}
             for(auto& mesh:terrainMeshPool_)ReleaseMesh(mesh);
-            ReleaseTerrains();Release(top_); Release(scratch_); Release(instances_); Release(instanceData_); Release(triangles_);Release(triangleStaging_); Release(parameters_); Release(textureData_);Release(textureStaging_);Release(ddgiProbes_);Release(probeQueue_);Release(cascadeRadiance_);Release(statsReadback_);
+            ReleaseTerrains();Release(top_); Release(scratch_); Release(instances_); Release(instanceData_); Release(triangles_);Release(triangleStaging_); Release(parameters_); Release(textureData_);Release(textureStaging_);Release(probeQueue_);Release(cascadeRadiance_);Release(statsReadback_);
             for (auto& b : history_)Release(b);
             for (auto p : pipelines_)if (p)vkDestroyPipeline(device_, p, nullptr);
             for(auto cache:pipelineCaches_)if(cache)vkDestroyPipelineCache(device_,cache,nullptr);
@@ -103,7 +102,6 @@ public:
     HardwareRayTracing& operator=(const HardwareRayTracing&) = delete;
     void ResetScene() {
         glFinish();Wait();ReleaseSampledTextures();UpdateSampledTextures({});
-        ddgiValid_=false;Release(ddgiProbes_);ddgiProbes_=Allocate(16,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_SRC_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT);
         Release(cascadeRadiance_);cascadePools_={4096,1024,256,64,16,8,8};cascadePoolDemand_.fill(0);
         Release(top_);
         for(auto& [key,mesh]:meshes_){ReleaseMesh(mesh);}
@@ -288,12 +286,12 @@ public:
     void SetTextureHeader(const glm::uvec4* data,std::size_t count){if(textureStaging_.mapped&&count*sizeof(glm::uvec4)<=textureData_.size)SetTextureRange(0,data,count);}
     // Vulkan pipeline compilation does not need the OpenGL context. Keep the
     // editor responsive while the driver prepares a newly used material path.
-    bool Prepare(bool basic,bool transmission,bool classic,bool soft,bool worldProbes=false,bool cascades=false,bool twoBounce=false,bool spatialLod=false){
+    bool Prepare(bool basic,bool transmission,bool classic,bool soft,bool cascades=false,bool twoBounce=false,bool spatialLod=false){
         if(pipelineBuild_.valid()){
             if(pipelineBuild_.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return false;
             pipelineBuild_.get();
         }
-        auto requested=RequiredPipelines(basic,transmission,classic,soft,worldProbes,cascades,twoBounce,spatialLod);
+        auto requested=RequiredPipelines(basic,transmission,classic,soft,cascades,twoBounce,spatialLod);
         if(std::all_of(requested.begin(),requested.end(),[this](int i){return pipelines_[i]!=VK_NULL_HANDLE;}))return true;
         pipelineBuild_=std::async(std::launch::async,[this,requested=std::move(requested)]{EnsurePipelines(requested);});return false;
     }
@@ -330,7 +328,7 @@ public:
 #endif
     GLuint Draw(const std::vector<glm::vec4>& source, const Parameters& parameters,bool spatialLod=false) {
         Wait();cascadeTwoBounceTiming_=false;if(parameters.material.x!=2)cascadeCacheValid_=false;
-        if(!Prepare(parameters.dimensions.w!=0,parameters.dimensions.z!=0,parameters.timing.w!=0,parameters.eye.w>0,parameters.material.x==3,parameters.material.x==2,parameters.material.x==2&&parameters.material.y>0,spatialLod))throw std::logic_error("Ray pipelines are not ready.");
+        if(!Prepare(parameters.dimensions.w!=0,parameters.dimensions.z!=0,parameters.timing.w!=0,parameters.eye.w>0,parameters.material.x==2,parameters.material.x==2&&parameters.material.y>0,spatialLod))throw std::logic_error("Ray pipelines are not ready.");
         Resize(parameters.dimensions.x, parameters.dimensions.y,parameters.eye.w>0,parameters.material.x==2,std::clamp(int(parameters.sun.w),1,7),parameters.material.y>0,parameters.dimensions.z!=0);
 #if defined(ENGINE_NRD)
         nrdActive_=nrdSpecularActive_=nrdTransmissionActive_=false;
@@ -373,12 +371,7 @@ public:
         }
         const bool rebuildTop=!top_.handle||topGeometryChanged_||previousInstances_.size()!=count||
             std::memcmp(previousInstances_.data(),descriptions,count*sizeof(VkAccelerationStructureInstanceKHR))!=0;
-        const bool worldProbes=parameters.material.x==3;
-        const auto probeCount=uint32_t(parameters.ddgiCounts.x*parameters.ddgiCounts.y*parameters.ddgiCounts.z);
-        const VkDeviceSize ddgiBytes=worldProbes?VkDeviceSize(probeCount)*74*2*std::clamp(int(parameters.material.y),1,4)*sizeof(glm::vec4):16;
-        if(ddgiBytes>storageLimit_)throw std::runtime_error("DDGI volume exceeds the device buffer limit");
-        if(ddgiProbes_.size!=ddgiBytes){Release(ddgiProbes_);ddgiProbes_=Allocate(ddgiBytes,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_SRC_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT);ddgiValid_=false;}
-        auto uploaded=parameters;if(worldProbes&&!ddgiValid_)uploaded.material.z=1.f;for(int i=0;i<7;++i)uploaded.cascadePools[i/4][i%4]=int(cascadePools_[i]);
+        auto uploaded=parameters;for(int i=0;i<7;++i)uploaded.cascadePools[i/4][i%4]=int(cascadePools_[i]);
         std::memcpy(parameters_.mapped, &uploaded, sizeof(uploaded));
         VkAccelerationStructureGeometryKHR geometry{ VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR };
         geometry.geometryType = VK_GEOMETRY_TYPE_INSTANCES_KHR;
@@ -449,25 +442,6 @@ public:
                 vkCmdPipelineBarrier(command_,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,1,&order,0,nullptr,0,nullptr);}
             const int phase=pass==passCount?Shadows:pass==0?Reflection:pass==1?Indirect:Transmission;
             Stamp(phase,false);
-            if(pass==1&&worldProbes){
-                const bool reset=uploaded.material.z>.5f;
-                Barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_ACCESS_TRANSFER_WRITE_BIT|VK_ACCESS_TRANSFER_READ_BIT);
-                const VkDeviceSize bankBytes=ddgiBytes/2;
-                if(reset)fillBuffer_(command_,ddgiProbes_.handle,0,ddgiBytes,0);
-                else{VkBufferCopy copy{VkDeviceSize(1-parameters.timing.z)*bankBytes,VkDeviceSize(parameters.timing.z)*bankBytes,bankBytes};Load<PFN_vkCmdCopyBuffer>("vkCmdCopyBuffer")(command_,ddgiProbes_.handle,ddgiProbes_.handle,1,&copy);}
-                Barrier(VK_PIPELINE_STAGE_TRANSFER_BIT,VK_ACCESS_TRANSFER_WRITE_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
-                const int budget=reset||parameters.ddgiOptions.z<.5f?int(probeCount):std::min(int(probeCount),parameters.ddgiCounts.w);
-                for(int bounce=0;bounce<std::clamp(int(parameters.material.y),1,4);++bounce){
-                    if(bounce)Barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_WRITE_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
-                    pushConstants_(command_,pipelineLayout_,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(bounce),&bounce);
-                    vkCmdBindPipeline(command_,VK_PIPELINE_BIND_POINT_COMPUTE,pipelines_[parameters.dimensions.w!=0?28:26]);
-                    vkCmdDispatch(command_,budget,1,1);
-                }
-                ddgiValid_=true;Stamp(phase,true);Stamp(Resolve,false);
-                Barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_WRITE_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
-                vkCmdBindPipeline(command_,VK_PIPELINE_BIND_POINT_COMPUTE,pipelines_[parameters.dimensions.w!=0?29:27]);
-                vkCmdDispatch(command_,(width_+7)/8,(height_+7)/8,1);Stamp(Resolve,true);continue;
-            }
             if(pass==1&&parameters.material.x==2){
                 cascadeActiveLevels_=std::clamp(int(parameters.sun.w),1,7);
                 auto cascadePipeline=[&](int index){return pipelines_[CascadePipelineIndex(index,parameters.dimensions.w!=0)];};
@@ -884,7 +858,6 @@ private:
         VkFenceCreateInfo fence{ VK_STRUCTURE_TYPE_FENCE_CREATE_INFO }; Check(vkCreateFence(device_, &fence, nullptr, &fence_), "create fence");
         pushConstants_=Load<PFN_vkCmdPushConstants>("vkCmdPushConstants");dispatchBase_=Load<PFN_vkCmdDispatchBase>("vkCmdDispatchBase");fillBuffer_=Load<PFN_vkCmdFillBuffer>("vkCmdFillBuffer");dispatchIndirect_=Load<PFN_vkCmdDispatchIndirect>("vkCmdDispatchIndirect");
         parameters_ = Allocate(sizeof(Parameters), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, true);
-        ddgiProbes_=Allocate(16,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_SRC_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT);
         CreatePipelines();
         std::cout << "Hardware ray tracing active: " << deviceName_ << " (Vulkan Ray Query)\n";
     }
@@ -1031,8 +1004,8 @@ private:
     }
     #include "RaySampledTextureSupport.inl"
     void CreatePipelines() {
-        std::vector<VkDescriptorSetLayoutBinding> bindings(8);
-        for (uint32_t i = 0; i < bindings.size(); ++i)bindings[i] = { i,i == 0 ? VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR : i == 6 ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : i == 3 ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr };
+        std::vector<VkDescriptorSetLayoutBinding> bindings;
+        for(uint32_t binding:{0u,1u,2u,3u,4u,6u,7u})bindings.push_back({binding,binding==0?VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR:binding==6?VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER:binding==3?VK_DESCRIPTOR_TYPE_STORAGE_IMAGE:VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr});
         if(sampledTexturesSupported_){bindings.push_back({8,VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,SampledTextureCapacity,VK_SHADER_STAGE_COMPUTE_BIT,nullptr});bindings.push_back({9,VK_DESCRIPTOR_TYPE_SAMPLER,RaySamplerCount,VK_SHADER_STAGE_COMPUTE_BIT,nullptr});}
         bindings.push_back({10,VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr});
         VkDescriptorSetLayoutCreateInfo layout{ VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO }; layout.bindingCount = static_cast<uint32_t>(bindings.size()); layout.pBindings = bindings.data();
@@ -1041,7 +1014,7 @@ private:
         VkPushConstantRange cascadePush{VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(int)};
         pipelineLayout.pushConstantRangeCount=1;pipelineLayout.pPushConstantRanges=&cascadePush;
         Check(vkCreatePipelineLayout(device_, &pipelineLayout, nullptr, &pipelineLayout_), "create pipeline layout");
-        std::vector<VkDescriptorPoolSize> sizes{{VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR,1},{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,6},{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,1},{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,1}};if(sampledTexturesSupported_){sizes.push_back({VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,SampledTextureCapacity});sizes.push_back({VK_DESCRIPTOR_TYPE_SAMPLER,RaySamplerCount});}
+        std::vector<VkDescriptorPoolSize> sizes{{VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR,1},{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,5},{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,1},{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,1}};if(sampledTexturesSupported_){sizes.push_back({VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,SampledTextureCapacity});sizes.push_back({VK_DESCRIPTOR_TYPE_SAMPLER,RaySamplerCount});}
         VkDescriptorPoolCreateInfo pool{ VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO }; pool.maxSets = 1; pool.poolSizeCount = uint32_t(sizes.size()); pool.pPoolSizes = sizes.data();
         Check(vkCreateDescriptorPool(device_, &pool, nullptr, &descriptorPool_), "create descriptors");
         VkDescriptorSetAllocateInfo allocate{ VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO }; allocate.descriptorPool = descriptorPool_; allocate.descriptorSetCount = 1; allocate.pSetLayouts = &descriptorLayout_;
@@ -1049,7 +1022,7 @@ private:
 
         InitializeSampledTextures();InitializeShaderCaches(bindings);
     }
-    inline static constexpr std::array<const char*,30> ShaderNames{"RayReflection.spv","RayIndirect.spv","RayTransmission.spv","RayReflectionBasic.spv","RayIndirectBasic.spv","RayReflectionClassic.spv","RayIndirectClassic.spv","RaySoftShadows.spv","RayProbeCascadeTrace.spv","RayProbeCascadeMergeFar.spv","RayProbeCascadeMergeNear.spv","RayProbeCascadeIntegrate.spv","RayProbeCascadeResolve.spv","RayProbeCascadeBounceTrace.spv","RayProbeCascadeBounceIntegrate.spv","RayProbeCascadeBounceResolve.spv","RayProbeCascadePrepare.spv","RayProbeCascRequest.spv","RayProbeCascadeTraceBasic.spv","RayProbeCascadeMergeFarBasic.spv","RayProbeCascadeIntegrateBasic.spv","RayProbeCascadeResolveBasic.spv","RayProbeCascadeBounceTraceBasic.spv","RayProbeCascadePrepareBasic.spv","RayProbeCascadeArgs.spv","RayTransmissionBasic.spv","RayDDGIUpdate.spv","RayDDGIResolve.spv","RayDDGIUpdateBasic.spv","RayDDGIResolveBasic.spv"};
+    inline static constexpr std::array<const char*,26> ShaderNames{"RayReflection.spv","RayIndirect.spv","RayTransmission.spv","RayReflectionBasic.spv","RayIndirectBasic.spv","RayReflectionClassic.spv","RayIndirectClassic.spv","RaySoftShadows.spv","RayProbeCascadeTrace.spv","RayProbeCascadeMergeFar.spv","RayProbeCascadeMergeNear.spv","RayProbeCascadeIntegrate.spv","RayProbeCascadeResolve.spv","RayProbeCascadeBounceTrace.spv","RayProbeCascadeBounceIntegrate.spv","RayProbeCascadeBounceResolve.spv","RayProbeCascadePrepare.spv","RayProbeCascRequest.spv","RayProbeCascadeTraceBasic.spv","RayProbeCascadeMergeFarBasic.spv","RayProbeCascadeIntegrateBasic.spv","RayProbeCascadeResolveBasic.spv","RayProbeCascadeBounceTraceBasic.spv","RayProbeCascadePrepareBasic.spv","RayProbeCascadeArgs.spv","RayTransmissionBasic.spv"};
     struct CachedShader {std::filesystem::path file,cacheFile;std::vector<uint32_t> code;std::string error;};
     std::filesystem::path ResolveShaderFile(const char* name)const{
         auto file=ShaderAssets::rayBinary(shaderPath_,name);std::error_code error;
@@ -1082,7 +1055,7 @@ private:
             RayCacheFingerprint layout;layout.text("HardwareRayTracing pipeline layout v2, cascade int push constant");layout.number(1);layout.number(0);layout.number(bindings.size());
             for(const auto& binding:bindings){layout.number(binding.binding);layout.number(binding.descriptorType);layout.number(binding.descriptorCount);layout.number(binding.stageFlags);layout.number(0);}
             layout.number(sizeof(Parameters));
-            for(size_t offset:{offsetof(Parameters,inverseVP),offsetof(Parameters,viewProjection),offsetof(Parameters,previousVP),offsetof(Parameters,previousInverseVP),offsetof(Parameters,eye),offsetof(Parameters,sun),offsetof(Parameters,previousEye),offsetof(Parameters,dimensions),offsetof(Parameters,material),offsetof(Parameters,timing),offsetof(Parameters,cascadePools),offsetof(Parameters,ddgiOrigin),offsetof(Parameters,ddgiCounts),offsetof(Parameters,ddgiOptions)})layout.number(offset);
+            for(size_t offset:{offsetof(Parameters,inverseVP),offsetof(Parameters,viewProjection),offsetof(Parameters,previousVP),offsetof(Parameters,previousInverseVP),offsetof(Parameters,eye),offsetof(Parameters,sun),offsetof(Parameters,previousEye),offsetof(Parameters,dimensions),offsetof(Parameters,material),offsetof(Parameters,timing),offsetof(Parameters,cascadePools)})layout.number(offset);
             layout.text("main");layout.number(VK_SHADER_STAGE_COMPUTE_BIT);layout.number(0);layout.number(0);const auto layoutKey=layout.key();
             RayCacheFingerprint device;device.number(cacheDevice_.vendorID);device.number(cacheDevice_.deviceID);device.number(cacheDevice_.driverVersion);device.number(cacheDevice_.apiVersion);device.bytes(cacheDevice_.pipelineCacheUUID);const auto deviceKey=device.key();
             for(size_t i=0;i<ShaderNames.size();++i){auto& shader=cachedShaders_[i];if(shader.code.empty())continue;
@@ -1119,7 +1092,7 @@ private:
         if(pass==2)return basic?25:2;
         throw std::logic_error("Invalid main ray pass");
     }
-    static std::vector<int> RequiredPipelines(bool basic,bool transmission,bool classic,bool soft,bool worldProbes,bool cascades,bool twoBounce,bool /*spatialLod*/){
+    static std::vector<int> RequiredPipelines(bool basic,bool transmission,bool classic,bool soft,bool cascades,bool twoBounce,bool /*spatialLod*/){
         std::vector<int> requested{MainPipelineIndex(0,basic,classic)};
         if(transmission&&!classic)requested.push_back(MainPipelineIndex(2,basic,classic));
         if(soft)requested.push_back(7);
@@ -1127,7 +1100,7 @@ private:
             for(int i:{8,9,11,12,16})requested.push_back(CascadePipelineIndex(i,basic));
             if(twoBounce){requested.push_back(CascadePipelineIndex(13,basic));requested.push_back(14);}
             requested.push_back(17);requested.push_back(24);
-        }else if(worldProbes){requested.push_back(basic?28:26);requested.push_back(basic?29:27);}
+        }
         else requested.push_back(MainPipelineIndex(1,basic,classic));
         return requested;
     }
@@ -1170,16 +1143,17 @@ private:
     }
     void UpdateDescriptors() {
         VkWriteDescriptorSetAccelerationStructureKHR acceleration{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR }; acceleration.accelerationStructureCount = 1; acceleration.pAccelerationStructures = &top_.handle;
-        std::array<VkWriteDescriptorSet, 8> writes{};
-        const Buffer* buffers[] = { &triangles_,&instanceData_,nullptr,&textureData_,&ddgiProbes_,&parameters_,&probeQueue_ };
-        std::array<VkDescriptorBufferInfo, 7> infos{};
-        VkDescriptorImageInfo image{ VK_NULL_HANDLE,outputView_,VK_IMAGE_LAYOUT_GENERAL };
-        for (uint32_t i = 0; i < writes.size(); ++i) {
-            auto& w = writes[i]; w.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET; w.dstSet = descriptorSet_; w.dstBinding = i; w.descriptorCount = 1;
-            w.descriptorType = i == 0 ? VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR : i == 6 ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : i == 3 ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-            if (!i)w.pNext = &acceleration;
-            else if (i == 3)w.pImageInfo = &image;
-            else { infos[i - 1] = { buffers[i - 1]->handle,0,buffers[i - 1]->size }; w.pBufferInfo = &infos[i - 1]; }
+        constexpr std::array<uint32_t,7> slots{0,1,2,3,4,6,7};
+        std::array<VkWriteDescriptorSet,7> writes{};
+        const Buffer* buffers[]={nullptr,&triangles_,&instanceData_,nullptr,&textureData_,&parameters_,&probeQueue_};
+        std::array<VkDescriptorBufferInfo,7> infos{};
+        VkDescriptorImageInfo image{VK_NULL_HANDLE,outputView_,VK_IMAGE_LAYOUT_GENERAL};
+        for(std::size_t i=0;i<slots.size();++i){
+            const auto binding=slots[i];auto& w=writes[i];w.sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;w.dstSet=descriptorSet_;w.dstBinding=binding;w.descriptorCount=1;
+            w.descriptorType=binding==0?VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR:binding==6?VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER:binding==3?VK_DESCRIPTOR_TYPE_STORAGE_IMAGE:VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+            if(binding==0)w.pNext=&acceleration;
+            else if(binding==3)w.pImageInfo=&image;
+            else{infos[i]={buffers[i]->handle,0,buffers[i]->size};w.pBufferInfo=&infos[i];}
         }
         vkUpdateDescriptorSets(device_, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
         VkDescriptorBufferInfo poolInfo{cascadeRadiance_.handle,0,cascadeRadiance_.size};
@@ -1353,8 +1327,8 @@ private:
     std::vector<Mesh> terrainMeshPool_;
     Structure top_;
     std::array<uint32_t,7> cascadePools_{4096,1024,256,64,16,8,8},cascadePoolDemand_{};
-    Buffer cascadeRadiance_;bool ddgiValid_=false;
-    Buffer textureStaging_,statsReadback_,triangleStaging_;std::vector<VkBufferCopy> textureCopies_,geometryCopies_;Buffer probeQueue_,ddgiProbes_,textureData_,triangles_, instances_, instanceData_, scratch_, parameters_, history_[2];
+    Buffer cascadeRadiance_;
+    Buffer textureStaging_,statsReadback_,triangleStaging_;std::vector<VkBufferCopy> textureCopies_,geometryCopies_;Buffer probeQueue_,textureData_,triangles_, instances_, instanceData_, scratch_, parameters_, history_[2];
 #if defined(ENGINE_NRD)
     std::unique_ptr<RayNrdDenoiser> nrd_,nrdSpecular_,nrdTransmission_;RayNrdDenoiser::Frame nrdFrame_;std::span<const glm::vec4> nrdMotion_{};
     bool nrdEnabled_=false,nrdActive_=false,nrdSpecularActive_=false,nrdTransmissionActive_=false,nrdAttempted_=false,nrdSupported_=false;std::string nrdError_;

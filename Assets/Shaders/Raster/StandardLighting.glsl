@@ -10,17 +10,9 @@ uniform sampler2DArray probeSurfaces;
 uniform mat4 probeVP;
 uniform vec2 probeSize;
 uniform int probeMetaLayer,probeLevel,probeLevelOffset;
-uniform bool worldProbeDebug;
-uniform vec3 worldProbeOrigin,worldProbeCounts;uniform float worldProbeSpacing;
 flat out vec3 probeColor;
 void main(){
     ivec2 size=ivec2(probeSize);vec3 position=vec3(0);bool valid=false;
-    if(worldProbeDebug){
-        ivec3 counts=ivec3(worldProbeCounts);int index=gl_VertexID;
-        ivec3 cell=ivec3(index%counts.x,(index/counts.x)%counts.y,index/(counts.x*counts.y));
-        position=worldProbeOrigin+vec3(cell)*worldProbeSpacing;valid=true;
-        probeColor=vec3(.15,.7,1);gl_PointSize=5.0;
-    }else{
         int index=gl_VertexID+probeLevelOffset;
         ivec3 address=ivec3(index%size.x,(index/size.x)%size.y,probeMetaLayer+index/(size.x*size.y));
         vec4 meta=texelFetch(probeSurfaces,address,0);
@@ -33,7 +25,6 @@ void main(){
         else if(probeLevel==5)probeColor=vec3(.1,1,1);
         else probeColor=vec3(1,1,.2);
         gl_PointSize=6.0;
-    }
     if(!valid||any(isnan(position))||any(isinf(position))){gl_Position=vec4(2,2,2,1);return;}
     gl_Position=probeVP*vec4(position,1);
     // Offset the diagnostic markers slightly to avoid depth fighting.
@@ -1022,7 +1013,7 @@ float RasterPunctualVisibility(int index){
     }
     return 1.0-blocked/max(total,1.0)*clamp(shadowStrength,0.0,1.0);
 }
-float PunctualVisibility(int index){return !RaySurfaceValid()?RasterPunctualVisibility(index):hasRaySoftShadows?SoftShadowVisibility(index+1):((uint(RayLighting().a)&(1u<<uint(index)))!=0u?1.0:0.0);}
+float PunctualVisibility(int index){return (!RaySurfaceValid()||terrainPomShadows)?RasterPunctualVisibility(index):hasRaySoftShadows?SoftShadowVisibility(index+1):((uint(RayLighting().a)&(1u<<uint(index)))!=0u?1.0:0.0);}
 layout(location=0) out vec4 outputColor;
 #if defined(PASS_GIINPUTS)
 layout(location=1) out vec4 giGeometry;
@@ -1220,7 +1211,7 @@ float CalculateShadow(vec3 N,vec3 L){
     vec3 dx=dFdx(i.worldPosition),dy=dFdy(i.worldPosition);
     vec3 nx=dFdx(N),ny=dFdy(N);
     bool curved=dot(nx,nx)+dot(ny,ny)>1e-12;
-    if(RaySurfaceValid())return 1.0-(hasRaySoftShadows?SoftShadowVisibility(0):float(uint(RayLighting().a)>>16)/255.0);
+    if(RaySurfaceValid()&&!terrainPomShadows)return 1.0-(hasRaySoftShadows?SoftShadowVisibility(0):float(uint(RayLighting().a)>>16)/255.0);
     return DirectionalShadowAt(rasterShadowReceiverPosition,dx,dy,max(dot(N,L),0.0),clamp(shadowFilterRadius,0,3),curved);
 }
 // Thin-film interference adapted from Khronos glTF-Sample-Renderer (Apache-2.0).

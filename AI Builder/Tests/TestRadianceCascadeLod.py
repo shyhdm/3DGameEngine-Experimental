@@ -68,7 +68,7 @@ vec4 inputAt(ivec2 p,int layer){
     return vec4(0,0,0,float(p.x+p.y*8));
 }
 vec3 rcIrradiance(vec3 position,vec3 normal,bool first,out float support){support=scenario()==3||scenario()==14?0:1;return position;}
-vec3 rcFallback(ivec2 p,int bounces){return inputAt(p,0).xyz;}
+vec3 rcFallback(ivec2 p,int bounces,out float hitDistance){hitDistance=1.0;return inputAt(p,0).xyz;}
 void rcTestStore(int ignored,ivec3 address,vec4 value){int layer=address.z==4?0:address.z==6?1:2;results[(scenario()*3+layer)*64+address.y*8+address.x]=value;}
 #define imageStore rcTestStore
 '''

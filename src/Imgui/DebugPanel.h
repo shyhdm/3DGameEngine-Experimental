@@ -115,7 +115,7 @@ public:
         addField(physical,physics.GetText(),"Window ","Window ");
         std::vector<std::string> lighting;
         const auto& parameters=renderLayers_.effective.rayParameters;
-        std::string mode=parameters.radianceCascades?"RC":parameters.worldProbes?"DDGI":"Per-pixel";
+        std::string mode=parameters.radianceCascades?"RC":"Per-pixel";
         if(parameters.radianceCascades)mode+=" | LOD "+std::string(parameters.spatialProbeLod?"ON":"OFF")+" | Levels "+std::to_string(parameters.cascadeCount);
         lighting=debugFields(renderLayers_.effective.rayTracing?mode+" | "+(scene&&scene->rayTracingHardwareActive()?"Hardware":"Software / preparing"):"Ray tracing OFF",false);
         if(renderLayers_.effective.rayTracing&&scene){
@@ -341,7 +341,7 @@ private:
     static std::vector<std::string> fixedLightingLines(const std::vector<std::string>& fields){
         // These are the reference screenshot's rows, not width-based wrapping.
         const std::vector<std::vector<std::string_view>> groups={
-            {"Per-pixel","DDGI","RC","LOD ","Levels ","Hardware","Software / preparing","Ray tracing OFF","RayTracing ON","Scale ","Samples ","Bounces ","Denoise ON","Denoise OFF","Reuse ","Trace ","Instances "},
+            {"Per-pixel","RC","LOD ","Levels ","Hardware","Software / preparing","Ray tracing OFF","RayTracing ON","Scale ","Samples ","Bounces ","Denoise ON","Denoise OFF","Reuse ","Trace ","Instances "},
             {"BVH triangles","Window ","RayTracing CPU","Prepare CPU","Inputs "},
             {"HardwareTrace ","Indirect ","Denoise ","CPU includes","GPU timings"},
             {"HardwareTrace includes","Vulkan GPU total","TLAS update"},

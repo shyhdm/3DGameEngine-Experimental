@@ -18,14 +18,14 @@ uniform mat4 previousVP,currentVP;
 uniform vec2 viewport;
 uniform bool historyValid,cameraMoving,geometryMoving,lightingMoving;
 uniform int stepWidth,guideBank,momentOffset;
-uniform bool firstPass,radianceCascadesGI,worldProbeGI,nrdDiffuse,nrdSpecular,nrdTransmission;
+uniform bool firstPass,radianceCascadesGI,nrdDiffuse,nrdSpecular,nrdTransmission;
 uniform bool roughReflectionReuse;
 layout(location=0) out vec4 reflected;
 layout(location=1) out vec4 lighting;
 layout(location=2) out vec4 transmitted;
 float luminance(vec3 c){return dot(c,vec3(.2126,.7152,.0722));}
 vec4 guide(ivec2 p,int layer){int actual=layer<3?layer+guideBank*6:layer>=10&&layer<=12?(1-guideBank)*6+layer-10:(layer==6||layer==7)?9+guideBank*2+layer-6:layer;return texelFetch(surfaces,ivec3(p,actual),0);}
-bool sharedGI(){return radianceCascadesGI||worldProbeGI;}
+bool sharedGI(){return radianceCascadesGI;}
 int giSpacing(){return 1;}
 // RC resolve writes fallback in Z and supported world reconstruction in W.
 // This is a spatial reconstruction result, not a stochastic pixel estimate.

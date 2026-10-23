@@ -68,11 +68,13 @@
     "AI Builder/Tests/TestLiveProbe.py",
     "AI Builder/Tests/TestLiveTakeover.py",
     "AI Builder/Tests/TestNrdDiffuse.py",
+    "AI Builder/Tests/TestPomRayOcclusion.py",
     "AI Builder/Tests/TestProbeDependencies.py",
     "AI Builder/Tests/TestRadianceCascadeLod.py",
     "AI Builder/Tests/TestRadianceCascadeStorage.py",
     "AI Builder/Tests/TestRasterShadowSampling.py",
     "AI Builder/Tests/TestRayPomVisibility.py",
+    "AI Builder/Tests/TestRayTerrainSurface.py",
     "AI Builder/Tests/TestSceneArchive.py",
     "AI Builder/Tests/TestSceneCatalogLive.py",
     "AI Builder/Tests/TestSceneDocumentFiles.py",
@@ -95,7 +97,6 @@
     "AI Builder/Tests/TestTerrainSurfaceShaders.py",
     "AI Builder/Tests/TestTerrainTextures.py",
     "AI Builder/Tests/TestTextureFiltering.py",
-    "AI Builder/Tests/TestWorldProbeGI.py",
     "AI Builder/Tests/TextureFilteringTests.cpp"
   ],
   "sources": [

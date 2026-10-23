@@ -127,18 +127,21 @@ public:
                 if(mode_==EditorMode::Edit)saveRequested_=true;
             }
             ObjectPanels::beginSoftScaleFrame();
+            bool editorUiVisible=false;
             try {
                 std::string error=hostError_;if(error.empty())error=LiveFiles::error();if(error.empty())error=frameError_;
                 if(error.empty()&&scenes_.current())error=scenes_.current()->scriptError();
+                bool editorUiVisible=false;
                 if(error.empty()) {
                 if(!(probe_&&probe_->active())&&ImGui::IsKeyPressed(ImGuiKey_F1,false)) showDebug_=!showDebug_;
-                if(showDebug_&&!(probe_&&probe_->active())) {
+                editorUiVisible=showDebug_&&!(probe_&&probe_->active());
+                if(editorUiVisible) {
                     debugPanel_.draw(debuger_.fps(),debuger_.GetText(),imgui_,scenes_.current(),scenes_.currentName(),scenes_.activationRevision());
                     scenePanel_.draw(scenes_);
                     if(debugPanel_.showDebugInfo())debugPanel_.drawCombinedDebug(scenes_.current(),debuger_,width,height);
                 }
-                if(showDebug_ && profilerOpen_&&!(probe_&&probe_->active())) profilerPanel_.draw(profilerOpen_,profiler_,debuger_.fps());
-                if(showDebug_&&drawCallsOpen_&&!(probe_&&probe_->active()))drawCallsPanel_.draw(drawCallsOpen_,drawCalls_);
+                if(editorUiVisible&&profilerOpen_) profilerPanel_.draw(profilerOpen_,profiler_,debuger_.fps());
+                if(editorUiVisible&&drawCallsOpen_)drawCallsPanel_.draw(drawCallsOpen_,drawCalls_);
                 ObjectPanels::endSoftScaleFrame(input_.focused()?scenes_.current():nullptr);
                 sceneBegin=std::chrono::steady_clock::now();
                 if (!showDebug_ && scenes_.current()) scenes_.current()->cancelPrefabPreview();
@@ -189,7 +192,7 @@ public:
                 }
                 refreshDocument();
                 if(queuedSave&&mode_==EditorMode::Edit)saveSceneDocument();
-                const auto modeToolbar=drawModeToolbar(mode_,documentDirty_,modeToolbarState_);
+                const auto modeToolbar=editorUiVisible?drawModeToolbar(mode_,documentDirty_,modeToolbarState_):ModeToolbarAction{};
                 if(modeToolbar.save)saveRequested_=true;
                 if(modeToolbar.mode>=0&&!(probe_&&probe_->active())){
                     const auto next=static_cast<EditorMode>(modeToolbar.mode);
@@ -198,8 +201,7 @@ public:
                         scenes_.requestSwitch(scenes_.currentName(),true);
                     }
                 }
-                const float modeToolbarBottom=modeToolbar.bottom;
-                if(probe_&&probe_->active()&&drawAITakeoverOverlay(modeToolbarBottom+6*ImGui::GetStyle().FontScaleDpi))probe_->fail(scenes_,"Cancelled by user");
+                if(probe_&&probe_->active()&&drawAITakeoverOverlay())probe_->fail(scenes_,"Cancelled by user");
                 imgui_.render();
                 scenePanel_.processPendingDialogs(scenes_);
                 if(closeRequested_){closeRequested_=false;refreshDocument(true);const bool dirty=documentDirty_;if(confirmSceneLeave()){
@@ -237,7 +239,7 @@ public:
             sample.softBodies=soft.bodies;sample.softTetrahedra=soft.tetrahedra;
             debuger_.Record(scenes_.currentName(),physics.rigid,width,height,sample,scenes_.currentIndex(),scenes_.renderGpuMilliseconds(),
                 physics.worlds>0 && physics.gpuWorlds==physics.worlds);
-            if(showDebug_ && profilerOpen_&&!(probe_&&probe_->active())) {
+            if(editorUiVisible&&profilerOpen_) {
                 const double update=scenes_.updateMilliseconds()/1000.0;
                 const double draw=scenes_.drawMilliseconds()/1000.0;
                 const auto seconds=[](auto duration) { return std::chrono::duration<double>(duration).count(); };

@@ -59,14 +59,14 @@ private:
         if(settings.rayTracing&&!rayStatus.empty())ImGui::TextWrapped("%s",rayStatus.c_str());
         if(settings.rayTracing&&ImGui::TreeNode(EditorPresentation::label("presentation/RenderConfig/text/光追参数","光追参数").c_str())) {
             auto& parameters=settings.rayParameters;
-            const char* giNames[]={"逐像素光追","世界空间探针 (DDGI)","辐射级联 RC"};
-            int giMode=parameters.radianceCascades?2:parameters.worldProbes?1:0;
+            const char* giNames[]={"逐像素光追","辐射级联 RC"};
+            int giMode=parameters.radianceCascades?1:0;
             if(ImGui::BeginCombo(EditorPresentation::label("presentation/RenderConfig/text/全局光照","全局光照").c_str(),giNames[giMode])){
-                for(int mode=0;mode<3;++mode){
+                for(int mode=0;mode<2;++mode){
                     ImGui::BeginDisabled(mode!=0&&(!hardware||settings.lightingModel==LightingModel::BlinnPhong));
                     if(ImGui::Selectable(giNames[mode],giMode==mode)){
-                        if(mode==2&&giMode!=mode)parameters.spatialProbeLod=true;
-                        parameters.radianceCascades=mode==2;parameters.worldProbes=mode==1;
+                        if(mode==1&&giMode!=mode)parameters.spatialProbeLod=true;
+                        parameters.radianceCascades=mode==1;
                     }
                     if(mode!=0&&ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))ImGui::SetTooltip("%s",EditorPresentation::text("presentation/RenderConfig/text/需要硬件光线追踪和 PBR 光照。","需要硬件光线追踪和 PBR 光照。").c_str());
                     if(giMode==mode)ImGui::SetItemDefaultFocus();
@@ -74,14 +74,14 @@ private:
                 }
                 ImGui::EndCombo();
             }
-            if(parameters.radianceCascades||parameters.worldProbes)ImGui::Checkbox(EditorPresentation::label("presentation/RenderConfig/text/显示探针","显示探针").c_str(),&parameters.showProbes);
-            if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",EditorPresentation::text("presentation/RenderConfig/text/DDGI 显示网格采样位置，RC 按层级着色；遮挡位置不显示。","DDGI 显示网格采样位置，RC 按层级着色；遮挡位置不显示。").c_str());
+            if(parameters.radianceCascades)ImGui::Checkbox(EditorPresentation::label("presentation/RenderConfig/text/显示探针","显示探针").c_str(),&parameters.showProbes);
+            if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",EditorPresentation::text("presentation/RenderConfig/text/RC 按层级着色显示采样位置；遮挡位置不显示。","RC 按层级着色显示采样位置；遮挡位置不显示。").c_str());
             ImGui::DragFloat(EditorPresentation::label("presentation/RenderConfig/text/光追范围（米）","光追范围（米）").c_str(),&parameters.sceneRadius,1.f,10.f,10000.f,"%.0f",ImGuiSliderFlags_AlwaysClamp);
             if(ImGui::IsItemHovered())ImGui::SetTooltip("仅摄像机附近的物体参与光追；远景继续正常显示。范围外的物体不会贡献反射、间接光或光追遮挡。");
             ImGui::SliderFloat(EditorPresentation::label("presentation/RenderConfig/text/光追分辨率","光追分辨率").c_str(),&parameters.resolution,EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/光追分辨率/minimum/1",.25f),EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/光追分辨率/maximum/1",1.f),"%.2fx",ImGuiSliderFlags_AlwaysClamp);
             ImGui::SliderInt(EditorPresentation::label("presentation/RenderConfig/text/采样","采样").c_str(),&parameters.samples,EditorPresentation::number("presentation/RenderConfig/SliderInt/采样/minimum/1",1),EditorPresentation::number("presentation/RenderConfig/SliderInt/采样/maximum/1",32),"%d",ImGuiSliderFlags_AlwaysClamp);
             if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",EditorPresentation::text("presentation/RenderConfig/text/用于玻璃透射路径；间接光采样单独设置。","用于玻璃透射路径；间接光采样单独设置。").c_str());
-            {ImGui::SliderInt(parameters.radianceCascades?"回退采样":"间接光采样",&parameters.giSamples,EditorPresentation::number("presentation/RenderConfig/SliderInt/layout/minimum/1",1),EditorPresentation::number("presentation/RenderConfig/SliderInt/layout/maximum/1",32),"%d",ImGuiSliderFlags_AlwaysClamp);if(ImGui::IsItemHovered())ImGui::SetTooltip(parameters.radianceCascades?"表面附近没有可见的世界空间探针时，用于回退追踪的新路径数。":"逐像素模式每个像素的新路径数；世界探针模式用于探针覆盖不足处的回退追踪。");}
+            {ImGui::SliderInt(parameters.radianceCascades?"回退采样":"间接光采样",&parameters.giSamples,EditorPresentation::number("presentation/RenderConfig/SliderInt/layout/minimum/1",1),EditorPresentation::number("presentation/RenderConfig/SliderInt/layout/maximum/1",32),"%d",ImGuiSliderFlags_AlwaysClamp);if(ImGui::IsItemHovered())ImGui::SetTooltip(parameters.radianceCascades?"表面附近没有可见的世界空间探针时，用于回退追踪的新路径数。":"逐像素模式每个像素的新路径数。");}
             ImGui::SliderInt(EditorPresentation::label("presentation/RenderConfig/text/反弹","反弹").c_str(),&parameters.bounces,EditorPresentation::number("presentation/RenderConfig/SliderInt/反弹/minimum/1",1),EditorPresentation::number("presentation/RenderConfig/SliderInt/反弹/maximum/1",4),"%d",ImGuiSliderFlags_AlwaysClamp);
             if(ImGui::IsItemHovered())ImGui::SetTooltip(parameters.radianceCascades?"玻璃等路径最多4次反弹；辐射级联目前为1次漫反射反弹，设置2及以上启用第2次，不会继续增加级联反弹。":"反射、玻璃透射和间接光的最大路径次数。");
             ImGui::Checkbox(EditorPresentation::label("presentation/RenderConfig/text/降噪","降噪").c_str(),&parameters.denoise);
@@ -113,16 +113,6 @@ private:
                 if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))ImGui::SetTooltip("%s",EditorPresentation::text("presentation/RenderConfig/text/世界空间探针间距倍率：小于1更密，大于1更疏。启用空间LOD后，远处平坦区域按2×2或4×4像素共享GI重建及回退；深度、法线和对象边界保持精细计算。","世界空间探针间距倍率：小于1更密，大于1更疏。启用空间LOD后，远处平坦区域按2×2或4×4像素共享GI重建及回退；深度、法线和对象边界保持精细计算。").c_str());
                 ImGui::EndDisabled();
                 ImGui::EndDisabled();
-            }
-            if(parameters.worldProbes){
-                ImGui::InputFloat3("探针网格原点",&parameters.probeOrigin.x);
-                ImGui::InputInt3("探针数量 XYZ",&parameters.probeCounts.x);
-                parameters.probeCounts=glm::clamp(parameters.probeCounts,glm::ivec3(2),glm::ivec3(32));
-                ImGui::SliderFloat(EditorPresentation::label("presentation/RenderConfig/text/世界探针间距","世界探针间距").c_str(),&parameters.probeSpacing,EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/世界探针间距/minimum/1",.25f),EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/世界探针间距/maximum/1",10.f),"%.2f");
-                ImGui::SliderInt(EditorPresentation::label("presentation/RenderConfig/text/每帧更新探针","每帧更新探针").c_str(),&parameters.probeUpdatesPerFrame,EditorPresentation::number("presentation/RenderConfig/SliderInt/每帧更新探针/minimum/1",32),EditorPresentation::number("presentation/RenderConfig/SliderInt/每帧更新探针/maximum/1",4096));
-                ImGui::SliderFloat(EditorPresentation::label("presentation/RenderConfig/text/探针历史权重","探针历史权重").c_str(),&parameters.probeHistory,EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/探针历史权重/minimum/1",0.f),EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/探针历史权重/maximum/1",.98f),"%.2f");
-                if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",EditorPresentation::text("presentation/RenderConfig/text/较高权重更稳定，但光照变化后收敛更慢；每个探针使用64个方向，并保存遮挡距离统计。","较高权重更稳定，但光照变化后收敛更慢；每个探针使用64个方向，并保存遮挡距离统计。").c_str());
-                ImGui::TextUnformatted(EditorPresentation::text("presentation/RenderConfig/text/覆盖不足处使用逐像素回退；网格位置不随相机移动。","覆盖不足处使用逐像素回退；网格位置不随相机移动。").c_str());
             }
             ImGui::TreePop();
         }

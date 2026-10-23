@@ -25,5 +25,7 @@ int main(){
  engine::probe::validate({{"id",std::string(32,'c')},{"session","runtime"},{"command","inspect"}});++checked;
  for(bool enabled:{false,true}){bad=request;bad["profile"]["settings"]={{"terrain_pom_shadows",enabled}};engine::probe::validate(bad);++checked;}
  bad=request;bad["profile"]["settings"]={{"terrain_pom_shadows",1}};reject(bad);
+ for(const auto* mode:{"per_pixel","radiance_cascades"}){bad=request;bad["profile"]["settings"]={{"gi_mode",mode}};engine::probe::validate(bad);++checked;}
+ for(const auto& mode:Json::array({"unknown",0,true,nullptr,Json::array()})){bad=request;bad["profile"]["settings"]={{"gi_mode",mode}};reject(bad);}
  std::cout<<"PASS "<<checked<<" runtime protocol checks\n";
 }

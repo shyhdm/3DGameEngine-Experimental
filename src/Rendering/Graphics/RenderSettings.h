@@ -27,11 +27,6 @@ struct RayTracingSettings {
     float probeLodPixels=64.f;
     int cascadeCount=3,gatherCascade=0;
     float cascadeDistanceMultiplier=1.f,probeStepMultiplier=1.f;
-    bool worldProbes=false;
-    glm::vec3 probeOrigin{-15,-2,-15};
-    glm::ivec3 probeCounts{16,8,16};
-    float probeSpacing=2.f,probeHistory=.9f;
-    int probeUpdatesPerFrame=256;
     bool roughReflectionReuse=true;
     bool operator==(const RayTracingSettings&)const=default;
 };

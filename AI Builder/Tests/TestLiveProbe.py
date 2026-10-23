@@ -26,6 +26,11 @@ class LiveTests(unittest.TestCase):
         for value in (0,1,0.0,'false',None):
             with self.subTest(value=value),self.assertRaises(ValueError):live.validate_settings({'terrain_pom_shadows':value})
 
+    def test_gi_modes(self):
+        for value in ('per_pixel','radiance_cascades'):live.validate_settings({'gi_mode':value})
+        for value in ('unknown',0,True,None,[]):
+            with self.subTest(value=value),self.assertRaises(ValueError):live.validate_settings({'gi_mode':value})
+
     def test_anisotropic_filtering(self):
         for value in (1,2,4,8,16):live.validate_settings({'anisotropic_filtering':value})
         for value in (0,3,32,True,8.0,'8'):

@@ -73,8 +73,9 @@ public:
         if(object.meshRenderer&&object.meshRenderer->terrainOwner&&object.meshRenderer->terrainOwner!=object.id()){const auto* root=scene_.findObject(object.meshRenderer->terrainOwner);if(!root||!root->meshRenderer||!root->meshRenderer->terrainEnabled||root->meshRenderer->terrainOwner!=root->id())return;}
         if(object.meshRenderer&&object.meshRenderer->terrainOwner==object.id()) {
             if(geometryOnly){if(auto* world=scene_.terrainWorldLod(object.id());world&&world->owner()&&scene_.camera()){
-                auto views=terrainShadowViews();
-                world->prepare(scene_.camera()->position,std::span<const glm::mat4>(views.data(),cascades_.count+1));for(const auto& patch:world->patches())visitor(*patch.mesh,patch.matrix,static_cast<const ImportedPart*>(nullptr));
+                auto views=terrainShadowViews();auto activeViews=std::span<const glm::mat4>(views.data(),cascades_.count+1);
+                if(rayRadius>0){views[0]=glm::ortho(-rayRadius,rayRadius,-rayRadius,rayRadius,-rayRadius,rayRadius)*glm::translate(glm::mat4(1),-scene_.camera()->position);activeViews=std::span<const glm::mat4>(views.data(),1);}
+                world->prepare(scene_.camera()->position,activeViews);for(const auto& patch:world->patches())visitor(*patch.mesh,patch.matrix,static_cast<const ImportedPart*>(nullptr));
             } else for(const auto& tile:scene_.objects())if(tile->id()!=object.id()&&tile->meshRenderer&&tile->meshRenderer->terrainOwner==object.id())visitMeshes(*tile,visitor,true,preserveCull,rayRadius);}
             return;
         }
@@ -385,6 +386,9 @@ public:
             }
             std::vector<RayReflections::Entry> entries;
             const auto collectRay=[&](const Object& object){if(!object.meshRenderer)return;
+                // A managed world is submitted once through its live LOD nodes.
+                // Raw source tiles are collision/editing inputs, not additional ray surfaces.
+                if(object.meshRenderer->terrainOwner&&object.meshRenderer->terrainOwner!=object.id())return;
                 visitDrawMeshes(object,[&](const Mesh& mesh,const glm::mat4& matrix,const ImportedPart* part,bool){
                     if(!rayTransformInvertible(matrix))return;
                     const auto [low,high]=mesh.selectionBounds(matrix);
@@ -397,7 +401,7 @@ public:
                     const auto color=part?(slot?slot->color:part->color)*renderer.color:renderer.color;
                     const Texture* base=m.images[0]?&materialTextures_.get(m.images[0]):m.texture.empty()?nullptr:&materialTextures_.get(m.texture);
                     entries.push_back({&mesh,matrix,color,m.metallic,m.roughness,&m,base,RayReflections::materialMaps(m,materialTextures_),slot?slot->surface:renderer.surface,object.id()});
-                },false,false,rayRadius);
+                },true,false,rayRadius);
             };
             for(const auto& object:scene_.objects())collectRay(*object);if(preview)collectRay(*preview);
             reflections_->setEnvironment(environment_.filtered(),environment_.revision());
@@ -407,7 +411,7 @@ public:
             }
           }catch(const std::exception& e){rayFailed_=true;rayError_=e.what();std::cerr<<"Ray reflections unavailable: "<<e.what()<<char(10);material_.set("hasRayReflections",false);}
         }
-        if(!traced&&!punctualLights.empty()){
+        if((!traced||settings.terrainPomShadows)&&!punctualLights.empty()){
             if(!fogLocalShadows)renderPunctualShadows(punctualLights,cubeStyle,preview);
             else{punctualShadows_.bindTexture();material_.set("hasPunctualShadowMap",true);}
         }

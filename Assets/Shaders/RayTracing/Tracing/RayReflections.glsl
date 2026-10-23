@@ -378,6 +378,82 @@ vec3 EvaluatePunctual(Surface s,vec3 V,vec3 L)
 
 
 mat3 basis(vec3 n);
+float TerrainPatternHash(vec2 p){
+    vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);
+}
+struct TerrainPatternData {vec3 weights;vec4 a,b,c;};
+vec4 TerrainPatternTransform(vec2 cell){
+    float seed=TerrainPatternHash(cell+vec2(37,19));
+    float angle=floor(seed*4.0)*1.57079632679,scale=mix(.85,1.15,TerrainPatternHash(cell+vec2(71,113)));
+    return vec4(TerrainPatternHash(cell+vec2(17,53)),TerrainPatternHash(cell+vec2(97,29)),cos(angle)*scale,sin(angle)*scale);
+}
+TerrainPatternData TerrainPattern(vec2 uv){
+    vec2 grid=mat2(1,0,-.57735026919,1.15470053838)*uv*.65,cell=floor(grid),f=fract(grid);vec2 a,b,c;vec3 weights;
+    if(f.x+f.y<1.0){a=cell;b=cell+vec2(1,0);c=cell+vec2(0,1);weights=vec3(1.0-f.x-f.y,f.x,f.y);}
+    else{a=cell+vec2(1);b=cell+vec2(0,1);c=cell+vec2(1,0);weights=vec3(f.x+f.y-1.0,1.0-f.x,1.0-f.y);}
+    weights=pow(max(weights,vec3(0)),vec3(2));weights/=max(dot(weights,vec3(1)),1e-8);
+    TerrainPatternData result;result.weights=weights;result.a=TerrainPatternTransform(a);result.b=TerrainPatternTransform(b);result.c=TerrainPatternTransform(c);return result;
+}
+struct RayTerrainResult {vec3 color,normal;float roughness,ao,coverage;};
+vec2 RayTerrainNormalGradient(vec3 encoded){vec3 n=encoded*2.0-1.0;return -n.xy/max(abs(n.z),max(max(abs(n.x),abs(n.y))/128.0,1e-4));}
+vec4 RayTerrainSample(int offset,vec2 uv,float lod,TerrainPatternData pattern,int kind){
+    vec4 mean=baseSample(offset,vec2(.5),true,16.0,ivec2(10497)),mixed=vec4(0);
+    if(kind==2)mean.rgb=linearColor(mean.rgb);
+    vec2 meanGradient=kind==1?RayTerrainNormalGradient(mean.xyz):vec2(0);
+    float contrast=inversesqrt(dot(pattern.weights,pattern.weights));
+    for(int branch=0;branch<3;++branch){
+        vec4 transform=branch==0?pattern.a:branch==1?pattern.b:pattern.c;
+        mat2 rotation=mat2(transform.z,transform.w,-transform.w,transform.z);
+        vec4 value=baseSample(offset,rotation*uv+transform.xy,true,max(0.0,lod+log2(length(transform.zw))),ivec2(10497));
+        if(kind==2)value.rgb=linearColor(value.rgb);
+        if(kind==1){mixed.xy+=transpose(rotation)*(RayTerrainNormalGradient(value.xyz)-meanGradient)*pattern.weights[branch];mixed.w+=(value.w-mean.w)*pattern.weights[branch];}
+        else mixed+=(value-mean)*pattern.weights[branch];
+    }
+    if(kind==1)return vec4(normalize(vec3(-mixed.xy*contrast,1))*.5+.5,clamp(mean.w+mixed.w*contrast,0.0,1.0));
+    return clamp(mean+mixed*contrast,0.0,1.0);
+}
+// Secondary rays evaluate only the base mesh and texture layers, with zero POM steps.
+RayTerrainResult rayTerrainSurface(Hit hit,vec3 normal,float footprint,vec3 ray){
+    RayTerrainResult result;result.color=vec3(0);result.normal=normal;result.roughness=1.0;result.ao=1.0;result.coverage=0.0;
+    int record=int(dataFloat(materialIndex(hit)+76).y);if(record<0)return result;
+    int p=hit.triangleIndex*16;float u=hit.bary.x,v=hit.bary.y;
+    vec3 local=triangleAt(p).xyz*(1.0-u-v)+triangleAt(p+1).xyz*u+triangleAt(p+2).xyz*v;
+    float size=dataFloat(record+1).x;vec2 weightsUv=(local.xz+.5)*(size-1.0)/size+.5/size;
+    vec2 t0=(rawUv(hit,0,0)-.5)*200.0,t1=(rawUv(hit,0,1)-.5)*200.0,t2=(rawUv(hit,0,2)-.5)*200.0;
+    vec2 meters=t0*(1.0-u-v)+t1*u+t2*v;
+    int instance=hit.instanceIndex*10;mat3 model=mat3(mat4(instanceAt(instance+5),instanceAt(instance+6),instanceAt(instance+7),instanceAt(instance+8)));
+    vec3 e1=model*(triangleAt(p+1).xyz-triangleAt(p).xyz),e2=model*(triangleAt(p+2).xyz-triangleAt(p).xyz);
+    float x=dot(e1,e1),y=dot(e1,e2),z=dot(e2,e2),det=max(x*z-y*y,1e-30);
+    vec2 a=t1-t0,b=t2-t0;
+    vec3 gradientU=(e1*(a.x*z-b.x*y)+e2*(b.x*x-a.x*y))/det;
+    vec3 gradientV=(e1*(a.y*z-b.y*y)+e2*(b.y*x-a.y*y))/det;
+    float vertical=max(abs(dot(SafeNormalize(model[1]),normal)),.05);
+    vec4 colorsHeight[16],normalsRoughness[16];vec2 weightsAo[16];
+    int count=0;float coverage=0.0,maxScore=-1.0;
+    for(int plane=0;plane<4;++plane){
+        int weightOffset=int(dataFloat(record)[plane]);
+        vec2 w0=(triangleAt(p).xz+.5)*(size-1.0)/size+.5/size;
+        vec2 w1=(triangleAt(p+1).xz+.5)*(size-1.0)/size+.5/size;
+        vec2 w2=(triangleAt(p+2).xz+.5)*(size-1.0)/size+.5/size;
+        vec4 weights=baseSample(weightOffset,weightsUv,true,mapLod(hit,weightOffset,w1-w0,w2-w0,footprint,ray),ivec2(33071));
+        for(int channel=0;channel<4;++channel){
+            int id=plane*4+channel;vec4 meta=dataFloat(record+2+id*2);float weight=weights[channel];if(weight<.001||meta.x<0.0)continue;
+            vec2 uv=meters/meta.w;TerrainPatternData pattern=TerrainPattern(uv);
+            float lod=mapLod(hit,int(meta.x),a/meta.w,b/meta.w,footprint,ray);
+            vec4 color=RayTerrainSample(int(meta.x),uv,lod,pattern,2),nr=RayTerrainSample(int(meta.y),uv,lod,pattern,1),ah=RayTerrainSample(int(meta.z),uv,lod,pattern,0);
+            vec4 parameters=dataFloat(record+3+id*2);vec3 n=nr.xyz*2.0-1.0;n=SafeNormalize(vec3(n.xy*parameters.z,max(n.z,1e-4)));
+            colorsHeight[count]=vec4(color.rgb,ah.g);normalsRoughness[count]=vec4(normal*n.z+vertical*(gradientU*n.x+gradientV*n.y),clamp(nr.w*parameters.x+parameters.y,.04,1.0));
+            weightsAo[count]=vec2(weight,ah.r);++count;coverage+=weight;maxScore=max(maxScore,weight+ah.g*.35);
+        }
+    }
+    float baseWeight=max(1.0-coverage,0.0),baseScore=baseWeight+.175;if(baseWeight>0.0)maxScore=max(maxScore,baseScore);
+    float threshold=maxScore-.25,total=baseWeight*max(baseScore-threshold,0.0),surfaceTotal=0.0;
+    vec3 blendedNormal=vec3(0);float roughness=0.0,ao=0.0;
+    for(int layer=0;layer<count;++layer){float weight=weightsAo[layer].x*max(weightsAo[layer].x+colorsHeight[layer].a*.35-threshold,0.0);result.color+=colorsHeight[layer].rgb*weight;blendedNormal+=normalsRoughness[layer].xyz*weight;roughness+=normalsRoughness[layer].w*weight;ao+=weightsAo[layer].y*weight;surfaceTotal+=weight;}
+    if(surfaceTotal>0.0){result.color/=surfaceTotal;result.normal=SafeNormalize(blendedNormal);result.roughness=roughness/surfaceTotal;result.ao=ao/surfaceTotal;result.coverage=surfaceTotal/max(total+surfaceTotal,1e-6);}
+    return result;
+}
+
 struct RaySurface {Surface s;vec3 position,geometric,emission,attenuation;float alpha,alphaMode,alphaCutoff,ior,thickness,attenuationDistance,dispersion,ao;bool unlit,doubleSided,front;};
 #if defined(BASIC_PBR)
 RaySurface loadSurface(Hit hit,vec3 origin,vec3 ray,float footprint){
@@ -391,10 +467,12 @@ RaySurface loadSurface(Hit hit,vec3 origin,vec3 ray,float footprint){
     vec3 normal=SafeNormalize(normalMatrix*(triangleAt(p+3).xyz*(1.0-u-v)+triangleAt(p+4).xyz*u+triangleAt(p+5).xyz*v));if(dot(normal,ray)>0.0)normal=-normal;
     vec4 baseMap=mapSample(hit,0,footprint,ray),alpha=dataFloat(m+8),scatter=dataFloat(m+9),diffuse=dataFloat(m+7);
     vec3 vertexColor=unpackColor(uint(triangleAt(p+2).w)).rgb*(1.0-u-v)+unpackColor(uint(triangleAt(p+3).w)).rgb*u+unpackColor(uint(triangleAt(p+4).w)).rgb*v;
+    RayTerrainResult terrain=rayTerrainSurface(hit,normal,footprint,ray);
     Surface s;s.base=dataFloat(m+75).rgb*vertexColor*linearColor(baseMap.rgb);
     s.metal=dataFloat(m+75).w>0.0?clamp(dataFloat(m+75).w*mapSample(hit,2,footprint,ray)[clamp(int(scatter.z),0,3)],0.0,1.0):0.0;
     s.r=clamp(dataFloat(m+76).x*mapSample(hit,3,footprint,ray)[clamp(int(scatter.w),0,3)],.04,1.0);
     s.N=mappedNormalValue(hit,normal,1,dataFloat(m).w,mapSample(hit,1,footprint,ray));s.C=normal;
+    s.base=mix(s.base,dataFloat(m+75).rgb*vertexColor*terrain.color,terrain.coverage);s.N=SafeNormalize(mix(s.N,terrain.normal,terrain.coverage));s.r=mix(s.r,terrain.roughness,terrain.coverage);
     mat3 frame=basis(s.N);s.T=frame[0];s.B=frame[1];s.aniso=0.0;
     float dielectric=sq((max(dataFloat(m+4).w,1.0)-1.0)/(max(dataFloat(m+4).w,1.0)+1.0));s.f0=mix(vec3(dielectric),s.base,s.metal);s.specWeight=1.0;
     s.coat=0.0;s.coatR=.1;s.sheen=vec3(0);s.sheenR=.5;s.film=0.0;s.filmIor=1.3;s.filmThickness=400.0;
@@ -407,16 +485,18 @@ RaySurface loadSurface(Hit hit,vec3 origin,vec3 ray,float footprint){
     // Extra material textures/lobes still select the full path in the renderer.
     vec4 trans=dataFloat(m+4),atten=dataFloat(m+5),volume=dataFloat(m+6);
     result.s.trans=classicMode()?0.0:clamp(trans.z,0.0,1.0);
-    result.attenuation=atten.rgb;result.attenuationDistance=atten.w;result.ior=max(trans.w,1.0);result.thickness=volume.x;result.dispersion=volume.y;result.ao=mix(1.0,mapSample(hit,4,footprint,ray).r,diffuse.w);return result;
+    result.attenuation=atten.rgb;result.attenuationDistance=atten.w;result.ior=max(trans.w,1.0);result.thickness=volume.x;result.dispersion=volume.y;result.ao=mix(1.0,mapSample(hit,4,footprint,ray).r,diffuse.w)*mix(1.0,terrain.ao,terrain.coverage);return result;
 }
 #else
 RaySurface loadSurface(Hit hit,vec3 origin,vec3 ray,float footprint){int p=hit.triangleIndex*16,m=materialIndex(hit);float u=hit.bary.x,v=hit.bary.y;int instance=hit.instanceIndex*10;mat3 normalMatrix=transpose(mat3(instanceInverse(hit.instanceIndex)));mat3 model=mat3(mat4(instanceAt(instance+5),instanceAt(instance+6),instanceAt(instance+7),instanceAt(instance+8)));
     RaySurface result;result.position=origin+ray*hit.t;result.geometric=SafeNormalize(cross(model*(triangleAt(p+1).xyz-triangleAt(p).xyz),model*(triangleAt(p+2).xyz-triangleAt(p).xyz)));result.front=dot(result.geometric,ray)<0.0;if(!result.front)result.geometric=-result.geometric;
     vec3 normal=SafeNormalize(normalMatrix*(triangleAt(p+3).xyz*(1.0-u-v)+triangleAt(p+4).xyz*u+triangleAt(p+5).xyz*v));if(dot(normal,ray)>0.0)normal=-normal;
     vec4 coat=dataFloat(m),sheen=dataFloat(m+1),specular=dataFloat(m+2),film=dataFloat(m+3),trans=dataFloat(m+4),atten=dataFloat(m+5),volume=dataFloat(m+6),diffuse=dataFloat(m+7),alpha=dataFloat(m+8),scatter=dataFloat(m+9),scatterColor=dataFloat(m+10);
+    RayTerrainResult terrain=rayTerrainSurface(hit,normal,footprint,ray);
     Surface s;vec4 baseMap=mapSample(hit,0,footprint,ray);vec3 vertexColor=unpackColor(uint(triangleAt(p+2).w)).rgb*(1.0-u-v)+unpackColor(uint(triangleAt(p+3).w)).rgb*u+unpackColor(uint(triangleAt(p+4).w)).rgb*v;
     s.base=dataFloat(m+75).rgb*vertexColor*linearColor(baseMap.rgb);s.metal=dataFloat(m+75).w>0.0?clamp(dataFloat(m+75).w*mapSample(hit,2,footprint,ray)[clamp(int(scatter.z),0,3)],0.0,1.0):0.0;s.r=clamp(dataFloat(m+76).x*mapSample(hit,3,footprint,ray)[clamp(int(scatter.w),0,3)],.04,1.0);
     s.N=mappedNormalValue(hit,normal,1,coat.w,mapSample(hit,1,footprint,ray));s.C=coat.x>0.0?mappedNormalValue(hit,normal,8,coat.z,mapSample(hit,8,footprint,ray)):normal;
+    s.base=mix(s.base,dataFloat(m+75).rgb*vertexColor*terrain.color,terrain.coverage);s.N=SafeNormalize(mix(s.N,terrain.normal,terrain.coverage));s.r=mix(s.r,terrain.roughness,terrain.coverage);
     mat3 frame=film.x>0.0?worldFrame(hit,s.N,13):basis(s.N);vec3 aniso=film.x>0.0&&hasMap(hit,13)?mapSample(hit,13,footprint,ray).rgb:vec3(1,.5,1);vec2 direction=aniso.rg*2.0-1.0;direction=dot(direction,direction)>1e-12?normalize(direction):vec2(1,0);float c=cos(film.y),sn=sin(film.y);direction=mat2(c,sn,-sn,c)*direction;s.T=SafeNormalize(frame[0]*direction.x+frame[1]*direction.y);s.B=SafeNormalize(cross(s.N,s.T));s.aniso=clamp(film.x*aniso.b,0.0,1.0);
     s.coat=coat.x>0.0?clamp(coat.x*mapSample(hit,6,footprint,ray).r,0.0,1.0):0.0;s.coatR=s.coat>0.0?clamp(coat.y*mapSample(hit,7,footprint,ray).g,.04,1.0):clamp(coat.y,.04,1.0);s.sheen=any(greaterThan(sheen.rgb,vec3(0)))?sheen.rgb*linearColor(mapSample(hit,9,footprint,ray).rgb):vec3(0);s.sheenR=any(greaterThan(s.sheen,vec3(0)))?clamp(sheen.w*mapSample(hit,10,footprint,ray).a,.04,1.0):clamp(sheen.w,.04,1.0);
     float specWeight=specular.w*mapSample(hit,11,footprint,ray).a;vec3 specColor=specular.rgb*linearColor(mapSample(hit,12,footprint,ray).rgb);float dielectric=sq((max(trans.w,1.0)-1.0)/(max(trans.w,1.0)+1.0));s.f0=mix(min(vec3(dielectric)*specColor,vec3(1))*specWeight,s.base,s.metal);s.specWeight=mix(specWeight,1.0,s.metal);
@@ -424,15 +504,36 @@ RaySurface loadSurface(Hit hit,vec3 origin,vec3 ray,float footprint){int p=hit.t
     s.scatterWeight=clamp(scatter.x,0.0,1.0);s.scatterOpticalDepth=max(volume.x,0.0)*scatter.x;s.scatterAniso=scatter.y;s.scatterColor=scatterColor.rgb;s.classicSpec=max(instanceAt(instance+9).x,0.0);s.classicExponent=max(instanceAt(instance+9).y,1.0);s.classicDiffuse=max(dataFloat(m+11).w,0.0);s.classicAmbient=max(dataFloat(m+14).y,0.0);
     if(classicMode()){s.metal=0.0;s.r=clamp(pow(2.0/(s.classicExponent+2.0),.25),.04,1.0);s.f0=vec3(clamp(s.classicSpec,0.0,1.0));s.trans=0.0;s.aniso=0.0;}
     result.s=s;
-    result.alpha=clamp(alpha.x*baseMap.a*vertexAlpha(hit),0.0,1.0);result.alphaCutoff=alpha.y;result.alphaMode=alpha.z;result.doubleSided=alpha.w>.5;result.unlit=scatterColor.w>.5;vec3 emission=dataFloat(m+11).rgb;result.emission=any(greaterThan(emission,vec3(0)))?emission*linearColor(mapSample(hit,5,footprint,ray).rgb):vec3(0);result.attenuation=atten.rgb;result.attenuationDistance=atten.w;result.ior=max(trans.w,1.0);result.thickness=volume.x>0.0&&(s.trans>0.0||s.scatterWeight>0.0)?volume.x*mapSample(hit,17,footprint,ray).g:volume.x;result.dispersion=volume.y;result.ao=mix(1.0,mapSample(hit,4,footprint,ray).r,diffuse.w);return result;
+    result.alpha=clamp(alpha.x*baseMap.a*vertexAlpha(hit),0.0,1.0);result.alphaCutoff=alpha.y;result.alphaMode=alpha.z;result.doubleSided=alpha.w>.5;result.unlit=scatterColor.w>.5;vec3 emission=dataFloat(m+11).rgb;result.emission=any(greaterThan(emission,vec3(0)))?emission*linearColor(mapSample(hit,5,footprint,ray).rgb):vec3(0);result.attenuation=atten.rgb;result.attenuationDistance=atten.w;result.ior=max(trans.w,1.0);result.thickness=volume.x>0.0&&(s.trans>0.0||s.scatterWeight>0.0)?volume.x*mapSample(hit,17,footprint,ray).g:volume.x;result.dispersion=volume.y;result.ao=mix(1.0,mapSample(hit,4,footprint,ray).r,diffuse.w)*mix(1.0,terrain.ao,terrain.coverage);return result;
 }
 #endif
-bool trace(vec3 origin,vec3 ray,float limit,out Hit hit){float traveled=0.0;RAY_LOOP for(int skip=0;skip<32;++skip){Hit candidate;if(traveled>=limit||!rawTrace(origin+ray*traveled,ray,limit-traveled,candidate))return false;int m=materialIndex(candidate);vec4 alpha=dataFloat(m+8);if(alpha.z<.5){hit=candidate;hit.t+=traveled;return true;}float coverage=alpha.x*mapSample(candidate,0,0.0001,ray).a*vertexAlpha(candidate);bool accept=!(alpha.z>0.5&&alpha.z<1.5&&coverage<alpha.y)&&!(alpha.z>1.5&&coverage<=.001);if(accept){hit=candidate;hit.t+=traveled;return true;}traveled+=candidate.t+.0002;}return false;}
+#if defined(PASS_INDIRECT)
+// A recessed POM surface can expose receivers behind its coarse triangle.
+// That single-sided triangle's back face is not a GI/shadow blocker. Primary
+// lighting stays ray traced; reflection pipelines keep their base-mesh policy.
+bool pomTerrainBackFace(Hit hit,vec3 ray){
+    int m=materialIndex(hit),record=int(dataFloat(m+76).y);
+    if(record<0||dataFloat(record+1).y<.5||dataFloat(m+8).w>.5)return false;
+    int p=hit.triangleIndex*16,i=hit.instanceIndex*10;
+    mat3 model=mat3(mat4(instanceAt(i+5),instanceAt(i+6),instanceAt(i+7),instanceAt(i+8)));
+    vec3 e1=model*(triangleAt(p+1).xyz-triangleAt(p).xyz),e2=model*(triangleAt(p+2).xyz-triangleAt(p).xyz);
+    return dot(cross(e1,e2),ray)>=0.0;
+}
+#endif
+bool trace(vec3 origin,vec3 ray,float limit,out Hit hit){float traveled=0.0;RAY_LOOP for(int skip=0;skip<32;++skip){Hit candidate;if(traveled>=limit||!rawTrace(origin+ray*traveled,ray,limit-traveled,candidate))return false;
+#if defined(PASS_INDIRECT)
+if(pomTerrainBackFace(candidate,ray)){traveled+=candidate.t+.0002;continue;}
+#endif
+int m=materialIndex(candidate);vec4 alpha=dataFloat(m+8);if(alpha.z<.5){hit=candidate;hit.t+=traveled;return true;}float coverage=alpha.x*mapSample(candidate,0,0.0001,ray).a*vertexAlpha(candidate);bool accept=!(alpha.z>0.5&&alpha.z<1.5&&coverage<alpha.y)&&!(alpha.z>1.5&&coverage<=.001);if(accept){hit=candidate;hit.t+=traveled;return true;}traveled+=candidate.t+.0002;}return false;}
 bool trace(vec3 origin,vec3 ray,out Hit hit){return trace(origin,ray,10000.0,hit);}
 float rayVisibilityPolicy(vec3 position,vec3 normal,vec3 direction,float distance,float glassSunBlend){
     vec3 origin=position+normal*max(.0002,length(position)*.000004);float traveled=0.0,visibility=1.0;bool glassSeen=false;
 #if defined(HARDWARE_RAY_QUERY)
-    if(dataFloat(69).x>.5){
+    if(dataFloat(69).x>.5
+#if defined(PASS_INDIRECT)
+        &&dataFloat(69).y<.5
+#endif
+    ){
         // Only visibility is needed: stop at the first blocker, without closest
         // hit attributes, material reads or an alpha/transmission walk.
         // Preserve the original strict hit.t < distance endpoint contract.
