@@ -1,9 +1,9 @@
 {
-  "activeCamera": 116,
-  "activeLight": 117,
+  "activeCamera": 115,
+  "activeLight": 116,
   "defaults": [
-    116,
-    117
+    115,
+    116
   ],
   "objects": [
     {
@@ -15,16 +15,16 @@
         "mouseSensitivity": 0.11999999731779099,
         "moveSpeed": 22.600000381469727,
         "nearPlane": 0.10000000149011612,
-        "pitch": -10.716765403747559,
+        "pitch": -12.036768913269043,
         "position": [
-          9.053604125976563,
-          6.364312171936035,
-          17.037052154541016
+          10.275320053100586,
+          9.855154037475586,
+          26.318952560424805
         ],
-        "yaw": -120.48042297363281
+        "yaw": -107.03947448730469
       },
       "disableMultiSelection": false,
-      "id": 116,
+      "id": 115,
       "index": 0,
       "light": null,
       "mesh": null,
@@ -97,7 +97,7 @@
       "assembly": null,
       "camera": null,
       "disableMultiSelection": false,
-      "id": 117,
+      "id": 116,
       "index": 1,
       "light": {
         "angularDiameter": 0.0,
@@ -180,7 +180,7 @@
       "assembly": null,
       "camera": null,
       "disableMultiSelection": false,
-      "id": 118,
+      "id": 117,
       "index": 2,
       "light": null,
       "mesh": {
@@ -216,7 +216,7 @@
         "terrainEnabled": true,
         "terrainLodEnabled": true,
         "terrainLodStrength": 1.0,
-        "terrainOwner": 118,
+        "terrainOwner": 117,
         "terrainSourceFile": ""
       },
       "name": "Ground",
@@ -572,7 +572,7 @@
       "assembly": null,
       "camera": null,
       "disableMultiSelection": false,
-      "id": 119,
+      "id": 118,
       "index": 3,
       "light": null,
       "mesh": {
@@ -808,10 +808,10 @@
           "primitiveCollision": true,
           "restitution": 0.15000000596046448,
           "rotation": [
-            0.9997931122779846,
-            3.4504421364545124e-06,
-            0.020338116213679314,
-            -3.6036099118064158e-06
+            0.9997932314872742,
+            3.4504425912018633e-06,
+            0.020338118076324463,
+            -3.6036103665537667e-06
           ],
           "shape": 0,
           "size": [
@@ -892,7 +892,7 @@
             1.0,
             1.0
           ],
-          "sleeping": true,
+          "sleeping": false,
           "staticFriction": 0.6000000238418579,
           "velocity": [
             0.0,
@@ -1033,7 +1033,7 @@
             "rigidBody": {
               "desc": {
                 "authoredHulls": {
-                  "ref": 68
+                  "ref": 16
                 },
                 "collisionFamily": 1,
                 "collisionGPUData": true,
@@ -18532,7 +18532,7 @@
                 "dynamicFriction": 0.5,
                 "excludeFamilyContacts": true,
                 "generatedHulls": {
-                  "ref": 67
+                  "ref": 15
                 },
                 "generation": {
                   "maxHulls": 32,
@@ -18790,7 +18790,7 @@
             "rigidBody": {
               "desc": {
                 "authoredHulls": {
-                  "ref": 70
+                  "ref": 18
                 },
                 "collisionFamily": 1,
                 "collisionGPUData": true,
@@ -34691,7 +34691,7 @@
                 "dynamicFriction": 0.5,
                 "excludeFamilyContacts": false,
                 "generatedHulls": {
-                  "ref": 69
+                  "ref": 17
                 },
                 "generation": {
                   "maxHulls": 32,
@@ -34708,8 +34708,8 @@
                 "primitiveCollision": false,
                 "restitution": 0.15000000596046448,
                 "rotation": [
-                  5.938979086295149e-09,
-                  -1.9189748854842037e-05,
+                  6.171816835376376e-09,
+                  -1.9189741578884423e-05,
                   -1.81439361313096e-08,
                   1.0
                 ],
@@ -34792,7 +34792,7 @@
                   1.2999999523162842,
                   1.2999999523162842
                 ],
-                "sleeping": true,
+                "sleeping": false,
                 "staticFriction": 0.6000000238418579,
                 "velocity": [
                   0.0,
@@ -34873,7 +34873,7 @@
             "rigidBody": {
               "desc": {
                 "authoredHulls": {
-                  "ref": 72
+                  "ref": 20
                 },
                 "collisionFamily": 1,
                 "collisionGPUData": true,
@@ -112137,7 +112137,7 @@
                 "dynamicFriction": 0.5,
                 "excludeFamilyContacts": true,
                 "generatedHulls": {
-                  "ref": 71
+                  "ref": 19
                 },
                 "generation": {
                   "maxHulls": 32,
@@ -112395,7 +112395,7 @@
             "rigidBody": {
               "desc": {
                 "authoredHulls": {
-                  "ref": 74
+                  "ref": 22
                 },
                 "collisionFamily": 1,
                 "collisionGPUData": true,
@@ -123516,7 +123516,7 @@
                 "dynamicFriction": 0.5,
                 "excludeFamilyContacts": false,
                 "generatedHulls": {
-                  "ref": 73
+                  "ref": 21
                 },
                 "generation": {
                   "maxHulls": 32,
@@ -123617,7 +123617,7 @@
                   1.2999999523162842,
                   1.2999999523162842
                 ],
-                "sleeping": true,
+                "sleeping": false,
                 "staticFriction": 0.6000000238418579,
                 "velocity": [
                   0.0,
@@ -123774,7 +123774,7 @@
             "rigidBody": {
               "desc": {
                 "authoredHulls": {
-                  "ref": 76
+                  "ref": 24
                 },
                 "collisionFamily": 1,
                 "collisionGPUData": true,
@@ -134905,7 +134905,7 @@
                 "dynamicFriction": 0.5,
                 "excludeFamilyContacts": false,
                 "generatedHulls": {
-                  "ref": 75
+                  "ref": 23
                 },
                 "generation": {
                   "maxHulls": 32,
@@ -134917,15 +134917,15 @@
                 "position": [
                   4.229427814483643,
                   4.945001125335693,
-                  -3.5017001628875732
+                  -3.5017004013061523
                 ],
                 "primitiveCollision": false,
                 "restitution": 0.15000000596046448,
                 "rotation": [
-                  -3.3527612686157227e-08,
-                  -1.2140953913331032e-05,
-                  -2.0489096641540527e-08,
-                  1.0
+                  -3.166496753692627e-08,
+                  -1.2141186743974686e-05,
+                  -2.0954757928848267e-08,
+                  1.0000001192092896
                 ],
                 "shape": 8,
                 "size": [
@@ -134993,7 +134993,7 @@
                 "position": [
                   4.229427814483643,
                   4.945001125335693,
-                  -3.5017001628875732
+                  -3.5017004013061523
                 ],
                 "restitution": 0.15000000596046448,
                 "rotationDegrees": [
@@ -135006,7 +135006,7 @@
                   1.2999999523162842,
                   1.2999999523162842
                 ],
-                "sleeping": true,
+                "sleeping": false,
                 "staticFriction": 0.6000000238418579,
                 "velocity": [
                   0.0,
@@ -135024,7 +135024,7 @@
       },
       "camera": null,
       "disableMultiSelection": false,
-      "id": 120,
+      "id": 119,
       "index": 4,
       "light": null,
       "mesh": {
@@ -135616,7 +135616,7 @@
             "rigidBody": {
               "desc": {
                 "authoredHulls": {
-                  "ref": 94
+                  "ref": 55
                 },
                 "collisionFamily": 1,
                 "collisionGPUData": true,
@@ -154184,7 +154184,7 @@
                 "dynamicFriction": 0.5,
                 "excludeFamilyContacts": false,
                 "generatedHulls": {
-                  "ref": 93
+                  "ref": 54
                 },
                 "generation": {
                   "maxHulls": 32,
@@ -154285,7 +154285,7 @@
                   1.2999999523162842,
                   1.2999999523162842
                 ],
-                "sleeping": true,
+                "sleeping": false,
                 "staticFriction": 0.6000000238418579,
                 "velocity": [
                   0.0,
@@ -154366,7 +154366,7 @@
             "rigidBody": {
               "desc": {
                 "authoredHulls": {
-                  "ref": 96
+                  "ref": 57
                 },
                 "collisionFamily": 1,
                 "collisionGPUData": true,
@@ -218655,7 +218655,7 @@
                 "dynamicFriction": 0.5,
                 "excludeFamilyContacts": true,
                 "generatedHulls": {
-                  "ref": 95
+                  "ref": 56
                 },
                 "generation": {
                   "maxHulls": 32,
@@ -218913,7 +218913,7 @@
             "rigidBody": {
               "desc": {
                 "authoredHulls": {
-                  "ref": 98
+                  "ref": 59
                 },
                 "collisionFamily": 1,
                 "collisionGPUData": true,
@@ -231491,7 +231491,7 @@
                 "dynamicFriction": 0.5,
                 "excludeFamilyContacts": false,
                 "generatedHulls": {
-                  "ref": 97
+                  "ref": 58
                 },
                 "generation": {
                   "maxHulls": 32,
@@ -231592,7 +231592,7 @@
                   1.2999999523162842,
                   1.2999999523162842
                 ],
-                "sleeping": true,
+                "sleeping": false,
                 "staticFriction": 0.6000000238418579,
                 "velocity": [
                   0.0,
@@ -231749,7 +231749,7 @@
             "rigidBody": {
               "desc": {
                 "authoredHulls": {
-                  "ref": 100
+                  "ref": 61
                 },
                 "collisionFamily": 1,
                 "collisionGPUData": true,
@@ -244272,7 +244272,7 @@
                 "dynamicFriction": 0.5,
                 "excludeFamilyContacts": false,
                 "generatedHulls": {
-                  "ref": 99
+                  "ref": 60
                 },
                 "generation": {
                   "maxHulls": 32,
@@ -244373,7 +244373,7 @@
                   1.2999999523162842,
                   1.2999999523162842
                 ],
-                "sleeping": true,
+                "sleeping": false,
                 "staticFriction": 0.6000000238418579,
                 "velocity": [
                   0.0,
@@ -244391,7 +244391,7 @@
       },
       "camera": null,
       "disableMultiSelection": false,
-      "id": 158,
+      "id": 136,
       "index": 21,
       "light": null,
       "mesh": {
@@ -244410,7 +244410,7 @@
         ],
         "groundSlab": false,
         "importedModel": {
-          "ref": 36
+          "ref": 41
         },
         "material": {
           "materialRef": 2
@@ -244753,7 +244753,7 @@
             "rigidBody": {
               "desc": {
                 "authoredHulls": {
-                  "ref": 102
+                  "ref": 73
                 },
                 "collisionFamily": 2,
                 "collisionGPUData": true,
@@ -257616,7 +257616,7 @@
                 "dynamicFriction": 0.5,
                 "excludeFamilyContacts": true,
                 "generatedHulls": {
-                  "ref": 101
+                  "ref": 72
                 },
                 "generation": {
                   "maxHulls": 32,
@@ -257874,7 +257874,7 @@
             "rigidBody": {
               "desc": {
                 "authoredHulls": {
-                  "ref": 104
+                  "ref": 75
                 },
                 "collisionFamily": 2,
                 "collisionGPUData": true,
@@ -339520,7 +339520,7 @@
                 "dynamicFriction": 0.5,
                 "excludeFamilyContacts": false,
                 "generatedHulls": {
-                  "ref": 103
+                  "ref": 74
                 },
                 "generation": {
                   "maxHulls": 32,
@@ -339531,16 +339531,16 @@
                 "isStatic": false,
                 "position": [
                   -22.29876708984375,
-                  0.24400031566619873,
-                  -4.013216972351074
+                  0.24400079250335693,
+                  -4.013216495513916
                 ],
                 "primitiveCollision": false,
                 "restitution": 0.15000000596046448,
                 "rotation": [
                   -0.5280583500862122,
-                  0.5280551314353943,
-                  -0.4702705144882202,
-                  0.4702739119529724
+                  0.5280550718307495,
+                  -0.470270574092865,
+                  0.4702739715576172
                 ],
                 "shape": 8,
                 "size": [
@@ -339607,8 +339607,8 @@
                 "mass": 1358.0008544921875,
                 "position": [
                   -22.29876708984375,
-                  0.24400031566619873,
-                  -4.013216972351074
+                  0.24400079250335693,
+                  -4.013216495513916
                 ],
                 "restitution": 0.15000000596046448,
                 "rotationDegrees": [
@@ -339621,7 +339621,7 @@
                   1.2999999523162842,
                   1.2999999523162842
                 ],
-                "sleeping": true,
+                "sleeping": false,
                 "staticFriction": 0.6000000238418579,
                 "velocity": [
                   0.0,
@@ -339702,7 +339702,7 @@
             "rigidBody": {
               "desc": {
                 "authoredHulls": {
-                  "ref": 106
+                  "ref": 77
                 },
                 "collisionFamily": 2,
                 "collisionGPUData": true,
@@ -351356,7 +351356,7 @@
                 "dynamicFriction": 0.5,
                 "excludeFamilyContacts": true,
                 "generatedHulls": {
-                  "ref": 105
+                  "ref": 76
                 },
                 "generation": {
                   "maxHulls": 32,
@@ -351367,16 +351367,16 @@
                 "isStatic": false,
                 "position": [
                   -18.44687843322754,
-                  4.839588642120361,
+                  4.8395891189575195,
                   -4.476975440979004
                 ],
                 "primitiveCollision": false,
                 "restitution": 0.15000000596046448,
                 "rotation": [
-                  3.835592906398233e-06,
-                  0.0393899567425251,
-                  3.8692785892635584e-05,
-                  0.9992239475250244
+                  3.8356511140591465e-06,
+                  0.0393899530172348,
+                  3.8693746319040656e-05,
+                  0.9992240071296692
                 ],
                 "shape": 8,
                 "size": [
@@ -351443,7 +351443,7 @@
                 "mass": 2.300921678543091,
                 "position": [
                   -18.44687843322754,
-                  4.839588642120361,
+                  4.8395891189575195,
                   -4.476975440979004
                 ],
                 "restitution": 0.15000000596046448,
@@ -351457,7 +351457,7 @@
                   1.2999999523162842,
                   1.2999999523162842
                 ],
-                "sleeping": true,
+                "sleeping": false,
                 "staticFriction": 0.6000000238418579,
                 "velocity": [
                   0.0,
@@ -351475,7 +351475,7 @@
       },
       "camera": null,
       "disableMultiSelection": false,
-      "id": 159,
+      "id": 137,
       "index": 22,
       "light": null,
       "mesh": {
@@ -351494,7 +351494,7 @@
         ],
         "groundSlab": false,
         "importedModel": {
-          "ref": 53
+          "ref": 62
         },
         "material": {
           "materialRef": 2
@@ -351748,6 +351748,444 @@
           1.2999999523162842,
           1.2999999523162842,
           1.2999999523162842
+        ]
+      }
+    },
+    {
+      "assembly": null,
+      "camera": null,
+      "disableMultiSelection": false,
+      "id": 161,
+      "index": 23,
+      "light": null,
+      "mesh": {
+        "animator": {
+          "clip": 0,
+          "loop": true,
+          "playing": true,
+          "seek": 0.0,
+          "seekSerial": 0,
+          "speed": 1.0
+        },
+        "color": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "groundSlab": false,
+        "importedModel": {
+          "ref": 78
+        },
+        "material": {
+          "materialRef": 2
+        },
+        "materialSlots": [
+          {
+            "color": [
+              0.9999999403953552,
+              0.9999999403953552,
+              0.9999999403953552
+            ],
+            "material": {
+              "materialRef": 17
+            },
+            "surface": [
+              0.25,
+              32.0
+            ]
+          },
+          {
+            "color": [
+              0.0784313753247261,
+              0.10588235408067703,
+              0.09019608050584793
+            ],
+            "material": {
+              "materialRef": 18
+            },
+            "surface": [
+              0.25,
+              32.0
+            ]
+          },
+          {
+            "color": [
+              0.0784313753247261,
+              0.10588235408067703,
+              0.09019608050584793
+            ],
+            "material": {
+              "materialRef": 18
+            },
+            "surface": [
+              0.25,
+              32.0
+            ]
+          }
+        ],
+        "model": 8,
+        "modelLabel": "Models/SpongeBobRoad/SpongeBobRoad.glb",
+        "surface": [
+          0.25,
+          32.0
+        ],
+        "terrain": null,
+        "terrainDefinition": null,
+        "terrainDimensions": [
+          0.0,
+          0.0
+        ],
+        "terrainEnabled": false,
+        "terrainLodEnabled": true,
+        "terrainLodStrength": 1.0,
+        "terrainOwner": 0,
+        "terrainSourceFile": ""
+      },
+      "name": "海绵宝宝马路",
+      "parentId": 0,
+      "persistentId": "instance:17928828147298642:161",
+      "pointLight": null,
+      "rigidBody": {
+        "desc": {
+          "authoredHulls": null,
+          "collisionFamily": 0,
+          "collisionGPUData": true,
+          "collisionIndices": [
+            0,
+            1,
+            2,
+            0,
+            2,
+            3,
+            4,
+            5,
+            6,
+            4,
+            6,
+            7,
+            8,
+            9,
+            10,
+            8,
+            10,
+            11,
+            12,
+            13,
+            14,
+            12,
+            14,
+            15,
+            16,
+            17,
+            18,
+            16,
+            18,
+            19,
+            20,
+            21,
+            22,
+            20,
+            22,
+            23
+          ],
+          "collisionMaxVertices": 64,
+          "collisionOffset": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "collisionVertices": [
+            [
+              -6.0,
+              0.0,
+              -4.0
+            ],
+            [
+              -6.0,
+              0.0,
+              4.0
+            ],
+            [
+              6.0,
+              0.0,
+              4.0
+            ],
+            [
+              6.0,
+              0.0,
+              -4.0
+            ],
+            [
+              -6.0,
+              -0.05999999865889549,
+              -4.0
+            ],
+            [
+              6.0,
+              -0.05999999865889549,
+              -4.0
+            ],
+            [
+              6.0,
+              -0.05999999865889549,
+              4.0
+            ],
+            [
+              -6.0,
+              -0.05999999865889549,
+              4.0
+            ],
+            [
+              -6.0,
+              -0.05999999865889549,
+              -4.0
+            ],
+            [
+              -6.0,
+              0.0,
+              -4.0
+            ],
+            [
+              6.0,
+              0.0,
+              -4.0
+            ],
+            [
+              6.0,
+              -0.05999999865889549,
+              -4.0
+            ],
+            [
+              -6.0,
+              -0.05999999865889549,
+              4.0
+            ],
+            [
+              6.0,
+              -0.05999999865889549,
+              4.0
+            ],
+            [
+              6.0,
+              0.0,
+              4.0
+            ],
+            [
+              -6.0,
+              0.0,
+              4.0
+            ],
+            [
+              -6.0,
+              -0.05999999865889549,
+              -4.0
+            ],
+            [
+              -6.0,
+              -0.05999999865889549,
+              4.0
+            ],
+            [
+              -6.0,
+              0.0,
+              4.0
+            ],
+            [
+              -6.0,
+              0.0,
+              -4.0
+            ],
+            [
+              6.0,
+              -0.05999999865889549,
+              -4.0
+            ],
+            [
+              6.0,
+              0.0,
+              -4.0
+            ],
+            [
+              6.0,
+              0.0,
+              4.0
+            ],
+            [
+              6.0,
+              -0.05999999865889549,
+              4.0
+            ]
+          ],
+          "createCollisionShape": true,
+          "density": 10.0,
+          "dynamicFriction": 0.5,
+          "excludeFamilyContacts": false,
+          "generatedHulls": null,
+          "generation": {
+            "maxHulls": 32,
+            "maxVertices": 64,
+            "mode": 3,
+            "quality": 1
+          },
+          "isStatic": true,
+          "position": [
+            -1.106144905090332,
+            0.07000190764665604,
+            23.057506561279297
+          ],
+          "primitiveCollision": false,
+          "restitution": 0.15000000596046448,
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "shape": 0,
+          "size": [
+            18.209270477294922,
+            1.0,
+            1.503453016281128
+          ],
+          "staticFriction": 0.6000000238418579,
+          "terrain": null,
+          "triangleCollision": false
+        },
+        "dynamicMemory": {
+          "angularDamping": 0.20000000298023224,
+          "angularVelocity": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "dynamicFriction": 0.5,
+          "isStatic": true,
+          "linearDamping": 0.0,
+          "mass": 0.0,
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "restitution": 0.15000000596046448,
+          "rotationDegrees": [
+            0.0,
+            -0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "sleeping": false,
+          "staticFriction": 0.6000000238418579,
+          "velocity": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "enabled": true,
+        "requested": {
+          "maxHulls": 32,
+          "maxVertices": 64,
+          "mode": 1,
+          "quality": 1
+        },
+        "values": {
+          "angularDamping": 0.20000000298023224,
+          "angularVelocity": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "dynamicFriction": 0.5,
+          "isStatic": true,
+          "linearDamping": 0.0,
+          "mass": 0.0,
+          "position": [
+            -1.106144905090332,
+            0.07000190764665604,
+            23.057506561279297
+          ],
+          "restitution": 0.15000000596046448,
+          "rotationDegrees": [
+            0.0,
+            -0.0,
+            0.0
+          ],
+          "scale": [
+            18.209270477294922,
+            1.0,
+            1.503453016281128
+          ],
+          "sleeping": false,
+          "staticFriction": 0.6000000238418579,
+          "velocity": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "rigidParameters": null,
+      "rigidSourceTransform": {
+        "position": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rotationDegrees": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "softBody": null,
+      "softRestState": null,
+      "softSource": null,
+      "softSourceRenderer": null,
+      "softSourceState": null,
+      "softSourceTransform": {
+        "position": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rotationDegrees": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "softState": null,
+      "spotLight": null,
+      "transform": {
+        "position": [
+          -1.106144905090332,
+          0.07000190764665604,
+          23.057506561279297
+        ],
+        "rotationDegrees": [
+          0.0,
+          -0.0,
+          0.0
+        ],
+        "scale": [
+          18.209270477294922,
+          1.0,
+          1.503453016281128
         ]
       }
     }
