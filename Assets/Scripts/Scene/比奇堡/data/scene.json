@@ -1,4 +1,5 @@
 {
+  "renderOverrides": {"skybox": true, "skyEnvironment": 1},
   "activeCamera": 1469,
   "activeLight": 1470,
   "defaults": [

@@ -371,7 +371,10 @@
         "镜头耀斑",
         "体积光",
         "雾",
-        "环境贴图"
+        "环境贴图",
+        "海绵宝宝",
+        "HDR",
+        "天空切换"
       ],
       "entry": [
         "src/Rendering/EnvironmentLighting.h",
@@ -386,17 +389,23 @@
         "UtilitiesTools/PrefilterEnvironment.py",
         "UtilitiesTools/PrefilterSheen.py",
         "src/Rendering/Effects/FogVolumeInputs.h",
-        "src/Rendering/SceneRenderer.h"
+        "src/Rendering/SceneRenderer.h",
+        "src/Rendering/HdrPanorama.h",
+        "UtilitiesTools/BuildCartoonEnvironment.py",
+        "Assets/Environments/SpongeBob"
       ],
       "test_files": [
         "AI Builder/Tests/TestEnvironmentDiffuse.py",
         "AI Builder/Tests/TestEnvironmentFilterLive.py",
         "AI Builder/Tests/FogVolumeInputsTest.cpp",
-        "AI Builder/Tests/TestFogVolumeInputs.py"
+        "AI Builder/Tests/TestFogVolumeInputs.py",
+        "AI Builder/Tests/SkyEnvironmentTest.cpp",
+        "AI Builder/Tests/TestSkyEnvironment.py",
+        "AI Builder/Tests/TestCartoonEnvironment.py"
       ],
       "ctest": [],
       "cmake_options": [],
-      "notes": "GPU 效果修改须确认真实着色器编译和缓存更新路径；资源生成脚本需要 NumPy。 漫反射过滤采用固定世界方向的立体角积分，避免随法线旋转的稀疏样本产生固定花斑。运行时先为256天空生成mip，以16x16每面的预平均辐射做1536方向余弦加权；只在天空修订变化时生成，增加天空更新时开销，不增加普通帧积分。EnvironmentFilter着色器重载使缓存失效。离线按立体角聚合完整HDR后对最多64x128方向积分；--diffuse-only原子替换既有IBL漫反射，逐字节保留镜面mip和BRDF尾部。TestEnvironmentDiffuse需NumPy，验证常量/解析线性场/高亮能量/极点连续性/尾部保留和损坏拒绝。运行时程序天空会覆盖启动IBL，不能只验证磁盘数据就声称现场修复。 环境过滤拥有独立单调修订号，源天空或过滤器变化均使光栅/光追CPU副本刷新。TestEnvironmentFilterLive在原窗口同场景临时减半漫反射并恢复原着色器字节，验证仅过滤器重载会刷新缓存；需NumPy，不启动引擎。 体积光保持原360x216上限网格、128层和每层4次积分；FogVolumeInputs按完整视口/投影/视图/位置、太阳、雾参数、级联矩阵/边界/bias、阴影纹理身份和内容修订、局部灯光GPU参数/阴影信息精确比较，仅输入相同才复用上一张体积纹理。SceneRenderer在方向光实际图集写入和点/聚光每面写入时递增修订，场景重置同样失效；不能仅按纹理ID判断不变。缓存只在成功dispatch及barrier后提交，关闭清空；TAA抖动和动态阴影会正常重算，不做近似相机量化或时间滤波。TestFogVolumeInputs在VS x64环境编译CPU回归，无窗口，覆盖231项输入/灯光/同ID阴影内容变更检查。现场静止/移动视角图像和性能需另采集，静止收益不能推断为运动收益。",
+      "notes": "GPU 效果修改须确认真实着色器编译和缓存更新路径；资源生成脚本需要 NumPy。 漫反射过滤采用固定世界方向的立体角积分，避免随法线旋转的稀疏样本产生固定花斑。运行时先为256天空生成mip，以16x16每面的预平均辐射做1536方向余弦加权；只在天空修订变化时生成，增加天空更新时开销，不增加普通帧积分。EnvironmentFilter着色器重载使缓存失效。离线按立体角聚合完整HDR后对最多64x128方向积分；--diffuse-only原子替换既有IBL漫反射，逐字节保留镜面mip和BRDF尾部。TestEnvironmentDiffuse需NumPy，验证常量/解析线性场/高亮能量/极点连续性/尾部保留和损坏拒绝。运行时程序天空会覆盖启动IBL，不能只验证磁盘数据就声称现场修复。 环境过滤拥有独立单调修订号，源天空或过滤器变化均使光栅/光追CPU副本刷新。TestEnvironmentFilterLive在原窗口同场景临时减半漫反射并恢复原着色器字节，验证仅过滤器重载会刷新缓存；需NumPy，不启动引擎。 体积光保持原360x216上限网格、128层和每层4次积分；FogVolumeInputs按完整视口/投影/视图/位置、太阳、雾参数、级联矩阵/边界/bias、阴影纹理身份和内容修订、局部灯光GPU参数/阴影信息精确比较，仅输入相同才复用上一张体积纹理。SceneRenderer在方向光实际图集写入和点/聚光每面写入时递增修订，场景重置同样失效；不能仅按纹理ID判断不变。缓存只在成功dispatch及barrier后提交，关闭清空；TAA抖动和动态阴影会正常重算，不做近似相机量化或时间滤波。TestFogVolumeInputs在VS x64环境编译CPU回归，无窗口，覆盖231项输入/灯光/同ID阴影内容变更检查。现场静止/移动视角图像和性能需另采集，静止收益不能推断为运动收益。 天空盒保留skybox布尔开关，skyEnvironment枚举0天空/1海绵宝宝，旧存档默认天空。海绵宝宝照明HDR由确认PNG转线性并以2单位上限制作为艺术照明，非实拍HDR；显示cubemap独立逆显示变换保持原图外观，防止将接近白色的沙地逆色调映射成极强照明；BuildCartoonEnvironment做球面边界处理并输出RGBE。HdrPanorama严格读取-Y/+X现代RLE，拒绝超限/截断/半浮点溢出。SkyboxRenderer按源切换单调增加修订号，EnvironmentLighting在同帧重新过滤漫反射/GGX/Charlie，光追CPU环境副本按过滤修订更新；无只换背景未换照明的独立状态。场景默认源存在renderOverrides，全球默认仍为天空。 TestSkyEnvironment在项目外临时目录编译无窗口CPU检查，覆盖HDR真实资源/经纬接缝与极点/RLE损坏/旧布尔设置兼容/枚举回存/场景覆盖；现场需要比对天空、海绵宝宝、天空回切及隐藏背景后的环境照明差异。 可见背景使用独立spongebob-sky贴图，图片中线对应世界地平线、上半球蓝到青绿渐变；下半球以中线行作为起始颜色，只对可见背景按负世界y的smoothstep在线性颜色空间渐变至深海蓝，地平线连续；上半球原图采样和花朵不变，HDR环境不变。统一采用世界方向atan(z,x)/acos(y)映射，贴图花朵沿经线朝上，极区留空减少拉伸；完整spongebob.hdr继续只用于环境照明/反射。两套资源随同一skyEnvironment切换。 TestCartoonEnvironment需要NumPy/Pillow，验证两套独立PNG/RGBE资源、线性亮度范围、接缝极点和显示色差。",
       "script_tests": [
         {
           "path": "AI Builder/Tests/TestEnvironmentDiffuse.py",
@@ -408,6 +417,14 @@
         },
         {
           "path": "AI Builder/Tests/TestFogVolumeInputs.py",
+          "kind": "manual"
+        },
+        {
+          "path": "AI Builder/Tests/TestSkyEnvironment.py",
+          "kind": "manual"
+        },
+        {
+          "path": "AI Builder/Tests/TestCartoonEnvironment.py",
           "kind": "manual"
         }
       ]

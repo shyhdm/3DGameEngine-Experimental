@@ -26,6 +26,11 @@ class LiveTests(unittest.TestCase):
         for value in (0,1,0.0,'false',None):
             with self.subTest(value=value),self.assertRaises(ValueError):live.validate_settings({'terrain_pom_shadows':value})
 
+    def test_sky_environment(self):
+        for value in ('sky','spongebob'):live.validate_settings({'sky_environment':value})
+        for value in ('unknown',0,True,None,[]):
+            with self.subTest(value=value),self.assertRaises(ValueError):live.validate_settings({'sky_environment':value})
+
     def test_gi_modes(self):
         for value in ('per_pixel','radiance_cascades'):live.validate_settings({'gi_mode':value})
         for value in ('unknown',0,True,None,[]):

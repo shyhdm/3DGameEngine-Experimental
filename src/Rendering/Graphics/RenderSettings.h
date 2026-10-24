@@ -2,6 +2,7 @@
 #include <glm/glm.hpp>
 namespace engine {
 // Main scene settings; shadow and UI passes keep their own render state.
+enum class SkyEnvironment { Sky=0, SpongeBob=1 };
 enum class LightingModel { BlinnPhong=0, CookTorranceGGX=1 };
 struct DirectionalShadowSettings {
     bool cascaded=true;float distance=4000.f;
@@ -102,6 +103,7 @@ struct RenderSettings {
     LensFlareSettings lensFlare{};
     CausticSettings caustics{};
     bool skybox=true;
+    SkyEnvironment skyEnvironment=SkyEnvironment::Sky;
     bool rayTracing=false;
     RayTracingSettings rayParameters{};
     bool wireframe=false;

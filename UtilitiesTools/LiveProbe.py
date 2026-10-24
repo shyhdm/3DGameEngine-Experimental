@@ -77,6 +77,8 @@ def validate_settings(settings):
             if type(value) is not int or value not in {1,2,4,8,16}:raise ValueError('Invalid anisotropic filtering')
         elif key=='gi_mode':
             if value not in ('per_pixel','radiance_cascades'):raise ValueError('Invalid GI mode')
+        elif key=='sky_environment':
+            if value not in ('sky','spongebob'):raise ValueError('Invalid sky environment')
         elif key=='aa':
             if value not in {'off','fxaa','smaa','taa'}:raise ValueError('Invalid AA')
         else:raise ValueError('Unsupported render setting: '+key)
