@@ -69,7 +69,7 @@ int main(int argc,char** argv)try{
     library.request(14);for(int i=0;i<600&&!rocky.pixels&&rocky.error.empty();++i){std::this_thread::sleep_for(std::chrono::milliseconds(10));library.poll();}
     check(rocky.error.empty()&&rocky.pixels&&rocky.pixels->color.size()==256*256*4&&rocky.pixels->normalRoughness.size()==256*256*4&&rocky.pixels->aoHeight.size()==256*256*2,"WIC must decode all five JPEG roles");
     std::cout<<"PASS: Rocky Sand JPEG color/normal/roughness/AO/height decode and 2m/0.077m metadata\n";
-    auto& beach=library.surfaces[15];check(beach.id=="spongebob_beach"&&beach.name=="海绵宝宝海滩地形纹理","Beach must append at stable layer 15 with explicit name");
+    auto& beach=library.surfaces[15];check(beach.id=="spongebob_beach"&&beach.name=="海绵宝宝海滩","Beach must append at stable layer 15 with explicit name");
     check(beach.hasColorMap&&beach.hasNormalMap&&beach.hasRoughnessMap&&!beach.hasHeightMap&&!beach.hasAOMap,"Beach uses exactly three authored maps");
     check(!beach.pom&&beach.heightMeters==0&&beach.normalStrength==.25f&&beach.tileMeters==4,"Cartoon sand must use weak normals and no displacement");
     library.request(15);for(int i=0;i<600&&!beach.pixels&&beach.error.empty();++i){std::this_thread::sleep_for(std::chrono::milliseconds(10));library.poll();}
@@ -94,7 +94,21 @@ int main(int argc,char** argv)try{
         }
         surface.pixels.reset();fixture.request(0);for(int i=0;i<600&&!surface.pixels&&surface.error.empty();++i){std::this_thread::sleep_for(std::chrono::milliseconds(10));fixture.poll();}
         check(surface.pixels&&surface.pixels->fromDiskCache&&surface.pixels->normalRoughness==pixels->normalRoughness&&surface.pixels->aoHeight==pixels->aoHeight,"Missing-map defaults survive disk cache");
+        if(c==0){
+            const auto config=std::filesystem::path(argv[3])/"0/Scripts/Config/TerrainTextures.lua";
+            auto save=[&](const std::string& text){std::ofstream file(config,std::ios::binary|std::ios::trunc);file<<text;file.close();const auto t=std::filesystem::last_write_time(config);std::filesystem::last_write_time(config,t+std::chrono::seconds(1));};
+            auto poll=[](){for(int i=0;i<24;++i){LiveFiles::poll();std::this_thread::sleep_for(std::chrono::milliseconds(50));}};
+            surface.tileMeters=17;surface.roughnessOffset=.12f;const auto resident=surface.pixels;const auto starts=surface.loadStarts;
+            save("return {textures={{id='fixture',name='海绵宝宝海滩',tile_meters=99}}}");poll();
+            check(surface.name=="海绵宝宝海滩","Configuration name change must refresh through LiveFiles");
+            check(surface.tileMeters==17&&surface.roughnessOffset==.12f&&surface.pixels==resident&&surface.loadStarts==starts,"Name refresh preserves edited material parameters, resident pixels and load counts");
+            save("return {textures={{id='fixture',name='partly changed'},{id='wrong',name='invalid'}}}");poll();
+            check(surface.name=="海绵宝宝海滩"&&!LiveFiles::error().empty(),"Invalid layer edits retain all previous names");
+            save("return {textures={{id='fixture',name='Recovered'}}}");poll();check(surface.name=="Recovered"&&LiveFiles::error().empty(),"Valid save recovers after a failed hot update");
+        }
+
     }
+    std::cout<<"PASS: live name refresh, retained material/GPU residency, invalid update rollback and recovery\n";
     std::cout<<"PASS: all 32 map subsets, absent manifest maps, missing ZIP entries, height opt-out, corrupt image errors and cache roundtrips\n";
     std::cout<<"PASS: asynchronous 16-bit height decode for POM\n";return 0;
 }catch(const std::exception& e){std::cerr<<"FAIL: "<<e.what()<<'\n';return 1;}

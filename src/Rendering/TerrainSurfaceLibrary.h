@@ -2,6 +2,7 @@
 #include "Rendering/TextureBundle.h"
 #include "Rendering/TerrainHeightBounds.h"
 #include "Scripting/LuaPaths.h"
+#include "Core/LiveFiles.h"
 #include <glm/glm.hpp>
 #include <future>
 #include <span>
@@ -34,6 +35,7 @@ public:
     std::filesystem::path cacheDirectory;
     std::vector<Surface> surfaces;int resolution=4096;std::string error;
     static TerrainSurfaceLibrary& instance(){static TerrainSurfaceLibrary library;return library;}
+    ~TerrainSurfaceLibrary(){LiveFiles::forget(this);}
     void initialize(const std::filesystem::path& assets){
         if(initialized_)return;
         const auto path=assets/"Scripts/Config/TerrainTextures.lua";
@@ -58,6 +60,7 @@ public:
                 surfaces.push_back(std::move(s));lua_pop(L,1);
             }
         }catch(const std::exception& e){surfaces.clear();error=e.what();}
+        if(error.empty())LiveFiles::watch(this,path,[this,path]{reloadNames(path);});
     }
     void poll(){for(auto& s:surfaces)if(s.pending.valid()&&s.pending.wait_for(std::chrono::seconds(0))==std::future_status::ready)try{s.pixels=s.pending.get();if(s.pixels->fromDiskCache)++s.diskLoads;else ++s.decodeLoads;}catch(const std::exception& e){s.error=e.what();}}
     void request(int id,bool needPixels=false){
@@ -69,6 +72,19 @@ public:
     }
 private:
     bool initialized_=false;
+    // Labels are presentation metadata. Refresh them without resetting mutable material state or GPU residency.
+    void reloadNames(const std::filesystem::path& path){
+        std::ifstream file(path,std::ios::binary);if(!file)throw std::runtime_error("Cannot read terrain texture names");const std::string code{std::istreambuf_iterator<char>(file),{}};
+        std::unique_ptr<lua_State,decltype(&lua_close)> state(luaL_newstate(),lua_close);auto* L=state.get();if(!L)throw std::runtime_error("Cannot create terrain config Lua state");
+        if(luaL_loadbuffer(L,code.data(),code.size(),"TerrainTextures.lua")||lua_pcall(L,0,1,0)||!lua_istable(L,-1))throw std::runtime_error("Invalid terrain texture configuration; previous names retained");
+        lua_getfield(L,-1,"textures");if(!lua_istable(L,-1)||lua_rawlen(L,-1)!=surfaces.size())throw std::runtime_error("Name reload requires unchanged terrain layer IDs and order");
+        std::vector<std::string> names;names.reserve(surfaces.size());
+        for(std::size_t i=0;i<surfaces.size();++i){lua_rawgeti(L,-1,i+1);if(!lua_istable(L,-1))throw std::runtime_error("Invalid terrain texture entry");
+            lua_getfield(L,-1,"id");const char* id=lua_type(L,-1)==LUA_TSTRING?lua_tostring(L,-1):nullptr;if(!id||surfaces[i].id!=id)throw std::runtime_error("Name reload requires unchanged terrain layer IDs and order");lua_pop(L,1);
+            lua_getfield(L,-1,"name");if(lua_type(L,-1)!=LUA_TSTRING)throw std::runtime_error("Invalid terrain texture name");std::size_t size=0;const char* text=lua_tolstring(L,-1,&size);names.emplace_back(text,size);lua_pop(L,2);
+        }
+        for(std::size_t i=0;i<surfaces.size();++i)surfaces[i].name.swap(names[i]);
+    }
     static bool hasMap(const TextureBundle& bundle,const nlohmann::json& maps,const std::string& prefix,const char* role){
         if(!maps.is_object())throw std::runtime_error("Terrain maps must be an object");
         const auto it=maps.find(role);return it!=maps.end()&&it->is_string()&&!it->get_ref<const std::string&>().empty()&&bundle.contains(prefix+it->get<std::string>());
