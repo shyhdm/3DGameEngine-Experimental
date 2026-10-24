@@ -1,0 +1,2098 @@
+{
+  "construction": [
+    {
+      "args": [
+        "Cube",
+        0,
+        -0.2,
+        0,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object1"
+    },
+    {
+      "args": [
+        {
+          "$object": "object1"
+        },
+        "大厅·地板"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object1"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        {
+          "$object": "object1"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object1"
+        },
+        24.8,
+        0.4,
+        40.8
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object1"
+        },
+        "material.standard",
+        {
+          "ambient": 1,
+          "color": [
+            0.78,
+            0.78,
+            0.75
+          ],
+          "metallic": 0,
+          "roughness": 0.9,
+          "specular": 0.04
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        "Cube",
+        -12.2,
+        4.5,
+        0,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object2"
+    },
+    {
+      "args": [
+        {
+          "$object": "object2"
+        },
+        "大厅·蓝色反弹墙"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object2"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        {
+          "$object": "object2"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object2"
+        },
+        0.4,
+        9,
+        40.8
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object2"
+        },
+        "material.standard",
+        {
+          "ambient": 1,
+          "color": [
+            0.12,
+            0.25,
+            0.92
+          ],
+          "metallic": 0,
+          "roughness": 0.9,
+          "specular": 0.04
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        "Cube",
+        0,
+        4.5,
+        -20.2,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object3"
+    },
+    {
+      "args": [
+        {
+          "$object": "object3"
+        },
+        "大厅·绿色后墙"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object3"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        {
+          "$object": "object3"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object3"
+        },
+        24,
+        9,
+        0.4
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object3"
+        },
+        "material.standard",
+        {
+          "ambient": 1,
+          "color": [
+            0.2,
+            0.88,
+            0.16
+          ],
+          "metallic": 0,
+          "roughness": 0.9,
+          "specular": 0.04
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        "Cube",
+        0,
+        4.5,
+        20.2,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object4"
+    },
+    {
+      "args": [
+        {
+          "$object": "object4"
+        },
+        "大厅·红色前墙"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object4"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        {
+          "$object": "object4"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object4"
+        },
+        24,
+        9,
+        0.4
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object4"
+        },
+        "material.standard",
+        {
+          "ambient": 1,
+          "color": [
+            0.68,
+            0.1,
+            0.065
+          ],
+          "metallic": 0,
+          "roughness": 0.9,
+          "specular": 0.04
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        "Cube",
+        12.2,
+        0.65,
+        0,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object5"
+    },
+    {
+      "args": [
+        {
+          "$object": "object5"
+        },
+        "侧窗·下墙"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object5"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        {
+          "$object": "object5"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object5"
+        },
+        0.4,
+        1.3,
+        40.8
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object5"
+        },
+        "material.standard",
+        {
+          "ambient": 1,
+          "color": [
+            0.78,
+            0.78,
+            0.75
+          ],
+          "metallic": 0,
+          "roughness": 0.9,
+          "specular": 0.04
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        "Cube",
+        12.2,
+        7.45,
+        0,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object6"
+    },
+    {
+      "args": [
+        {
+          "$object": "object6"
+        },
+        "侧窗·上墙"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object6"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        {
+          "$object": "object6"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object6"
+        },
+        0.4,
+        3.1,
+        40.8
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object6"
+        },
+        "material.standard",
+        {
+          "ambient": 1,
+          "color": [
+            0.78,
+            0.78,
+            0.75
+          ],
+          "metallic": 0,
+          "roughness": 0.9,
+          "specular": 0.04
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        "Cube",
+        12.2,
+        3.6,
+        -18.549999999999997,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object7"
+    },
+    {
+      "args": [
+        {
+          "$object": "object7"
+        },
+        "侧窗·窗间墙 1"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object7"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        {
+          "$object": "object7"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object7"
+        },
+        0.4,
+        4.6,
+        3.6999999999999993
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object7"
+        },
+        "material.standard",
+        {
+          "ambient": 1,
+          "color": [
+            0.78,
+            0.78,
+            0.75
+          ],
+          "metallic": 0,
+          "roughness": 0.9,
+          "specular": 0.04
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        "Cube",
+        12.2,
+        3.6,
+        -12.0,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object8"
+    },
+    {
+      "args": [
+        {
+          "$object": "object8"
+        },
+        "侧窗·窗间墙 2"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object8"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        {
+          "$object": "object8"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object8"
+        },
+        0.4,
+        4.6,
+        2.6000000000000014
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object8"
+        },
+        "material.standard",
+        {
+          "ambient": 1,
+          "color": [
+            0.78,
+            0.78,
+            0.75
+          ],
+          "metallic": 0,
+          "roughness": 0.9,
+          "specular": 0.04
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        "Cube",
+        12.2,
+        3.6,
+        -6.0,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object9"
+    },
+    {
+      "args": [
+        {
+          "$object": "object9"
+        },
+        "侧窗·窗间墙 3"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object9"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        {
+          "$object": "object9"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object9"
+        },
+        0.4,
+        4.6,
+        2.5999999999999996
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object9"
+        },
+        "material.standard",
+        {
+          "ambient": 1,
+          "color": [
+            0.78,
+            0.78,
+            0.75
+          ],
+          "metallic": 0,
+          "roughness": 0.9,
+          "specular": 0.04
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        "Cube",
+        12.2,
+        3.6,
+        0.0,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object10"
+    },
+    {
+      "args": [
+        {
+          "$object": "object10"
+        },
+        "侧窗·窗间墙 4"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object10"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        {
+          "$object": "object10"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object10"
+        },
+        0.4,
+        4.6,
+        2.6
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object10"
+        },
+        "material.standard",
+        {
+          "ambient": 1,
+          "color": [
+            0.78,
+            0.78,
+            0.75
+          ],
+          "metallic": 0,
+          "roughness": 0.9,
+          "specular": 0.04
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        "Cube",
+        12.2,
+        3.6,
+        6.0,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object11"
+    },
+    {
+      "args": [
+        {
+          "$object": "object11"
+        },
+        "侧窗·窗间墙 5"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object11"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        {
+          "$object": "object11"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object11"
+        },
+        0.4,
+        4.6,
+        2.5999999999999996
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object11"
+        },
+        "material.standard",
+        {
+          "ambient": 1,
+          "color": [
+            0.78,
+            0.78,
+            0.75
+          ],
+          "metallic": 0,
+          "roughness": 0.9,
+          "specular": 0.04
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        "Cube",
+        12.2,
+        3.6,
+        12.0,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object12"
+    },
+    {
+      "args": [
+        {
+          "$object": "object12"
+        },
+        "侧窗·窗间墙 6"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object12"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        {
+          "$object": "object12"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object12"
+        },
+        0.4,
+        4.6,
+        2.6000000000000014
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object12"
+        },
+        "material.standard",
+        {
+          "ambient": 1,
+          "color": [
+            0.78,
+            0.78,
+            0.75
+          ],
+          "metallic": 0,
+          "roughness": 0.9,
+          "specular": 0.04
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        "Cube",
+        12.2,
+        3.6,
+        18.549999999999997,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object13"
+    },
+    {
+      "args": [
+        {
+          "$object": "object13"
+        },
+        "侧窗·末端墙"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object13"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        {
+          "$object": "object13"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object13"
+        },
+        0.4,
+        4.6,
+        3.6999999999999993
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object13"
+        },
+        "material.standard",
+        {
+          "ambient": 1,
+          "color": [
+            0.78,
+            0.78,
+            0.75
+          ],
+          "metallic": 0,
+          "roughness": 0.9,
+          "specular": 0.04
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        "Cube",
+        -7.7,
+        9.2,
+        0,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object14"
+    },
+    {
+      "args": [
+        {
+          "$object": "object14"
+        },
+        "天窗·左顶板"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object14"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        {
+          "$object": "object14"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object14"
+        },
+        9.4,
+        0.4,
+        40.8
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object14"
+        },
+        "material.standard",
+        {
+          "ambient": 1,
+          "color": [
+            0.78,
+            0.78,
+            0.75
+          ],
+          "metallic": 0,
+          "roughness": 0.9,
+          "specular": 0.04
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        "Cube",
+        7.7,
+        9.2,
+        0,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object15"
+    },
+    {
+      "args": [
+        {
+          "$object": "object15"
+        },
+        "天窗·右顶板"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object15"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        {
+          "$object": "object15"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object15"
+        },
+        9.4,
+        0.4,
+        40.8
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object15"
+        },
+        "material.standard",
+        {
+          "ambient": 1,
+          "color": [
+            0.78,
+            0.78,
+            0.75
+          ],
+          "metallic": 0,
+          "roughness": 0.9,
+          "specular": 0.04
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        "Cube",
+        0,
+        9.2,
+        12.2,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object16"
+    },
+    {
+      "args": [
+        {
+          "$object": "object16"
+        },
+        "天窗·前顶板"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object16"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        {
+          "$object": "object16"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object16"
+        },
+        6,
+        0.4,
+        16.4
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object16"
+        },
+        "material.standard",
+        {
+          "ambient": 1,
+          "color": [
+            0.78,
+            0.78,
+            0.75
+          ],
+          "metallic": 0,
+          "roughness": 0.9,
+          "specular": 0.04
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        "Cube",
+        0,
+        9.2,
+        -12.2,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object17"
+    },
+    {
+      "args": [
+        {
+          "$object": "object17"
+        },
+        "天窗·后顶板"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object17"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        {
+          "$object": "object17"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object17"
+        },
+        6,
+        0.4,
+        16.4
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object17"
+        },
+        "material.standard",
+        {
+          "ambient": 1,
+          "color": [
+            0.78,
+            0.78,
+            0.75
+          ],
+          "metallic": 0,
+          "roughness": 0.9,
+          "specular": 0.04
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        "Cube",
+        -5.5,
+        4.5,
+        -15,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object18"
+    },
+    {
+      "args": [
+        {
+          "$object": "object18"
+        },
+        "柱廊·左柱 1"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object18"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        {
+          "$object": "object18"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object18"
+        },
+        0.9,
+        9,
+        0.9
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object18"
+        },
+        "material.standard",
+        {
+          "ambient": 1,
+          "color": [
+            0.78,
+            0.78,
+            0.75
+          ],
+          "metallic": 0,
+          "roughness": 0.9,
+          "specular": 0.04
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        "Cube",
+        5.5,
+        4.5,
+        -15,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object19"
+    },
+    {
+      "args": [
+        {
+          "$object": "object19"
+        },
+        "柱廊·右柱 1"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object19"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        {
+          "$object": "object19"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object19"
+        },
+        0.9,
+        9,
+        0.9
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object19"
+        },
+        "material.standard",
+        {
+          "ambient": 1,
+          "color": [
+            0.78,
+            0.78,
+            0.75
+          ],
+          "metallic": 0,
+          "roughness": 0.9,
+          "specular": 0.04
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        "Cube",
+        -5.5,
+        4.5,
+        -9,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object20"
+    },
+    {
+      "args": [
+        {
+          "$object": "object20"
+        },
+        "柱廊·左柱 2"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object20"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        {
+          "$object": "object20"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object20"
+        },
+        0.9,
+        9,
+        0.9
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object20"
+        },
+        "material.standard",
+        {
+          "ambient": 1,
+          "color": [
+            0.78,
+            0.78,
+            0.75
+          ],
+          "metallic": 0,
+          "roughness": 0.9,
+          "specular": 0.04
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        "Cube",
+        5.5,
+        4.5,
+        -9,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object21"
+    },
+    {
+      "args": [
+        {
+          "$object": "object21"
+        },
+        "柱廊·右柱 2"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object21"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        {
+          "$object": "object21"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object21"
+        },
+        0.9,
+        9,
+        0.9
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object21"
+        },
+        "material.standard",
+        {
+          "ambient": 1,
+          "color": [
+            0.78,
+            0.78,
+            0.75
+          ],
+          "metallic": 0,
+          "roughness": 0.9,
+          "specular": 0.04
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        "Cube",
+        -5.5,
+        4.5,
+        -3,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object22"
+    },
+    {
+      "args": [
+        {
+          "$object": "object22"
+        },
+        "柱廊·左柱 3"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object22"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        {
+          "$object": "object22"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object22"
+        },
+        0.9,
+        9,
+        0.9
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object22"
+        },
+        "material.standard",
+        {
+          "ambient": 1,
+          "color": [
+            0.78,
+            0.78,
+            0.75
+          ],
+          "metallic": 0,
+          "roughness": 0.9,
+          "specular": 0.04
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        "Cube",
+        5.5,
+        4.5,
+        -3,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object23"
+    },
+    {
+      "args": [
+        {
+          "$object": "object23"
+        },
+        "柱廊·右柱 3"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object23"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        {
+          "$object": "object23"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object23"
+        },
+        0.9,
+        9,
+        0.9
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object23"
+        },
+        "material.standard",
+        {
+          "ambient": 1,
+          "color": [
+            0.78,
+            0.78,
+            0.75
+          ],
+          "metallic": 0,
+          "roughness": 0.9,
+          "specular": 0.04
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        "Cube",
+        -5.5,
+        4.5,
+        3,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object24"
+    },
+    {
+      "args": [
+        {
+          "$object": "object24"
+        },
+        "柱廊·左柱 4"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object24"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        {
+          "$object": "object24"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object24"
+        },
+        0.9,
+        9,
+        0.9
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object24"
+        },
+        "material.standard",
+        {
+          "ambient": 1,
+          "color": [
+            0.78,
+            0.78,
+            0.75
+          ],
+          "metallic": 0,
+          "roughness": 0.9,
+          "specular": 0.04
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        "Cube",
+        5.5,
+        4.5,
+        3,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object25"
+    },
+    {
+      "args": [
+        {
+          "$object": "object25"
+        },
+        "柱廊·右柱 4"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object25"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        {
+          "$object": "object25"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object25"
+        },
+        0.9,
+        9,
+        0.9
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object25"
+        },
+        "material.standard",
+        {
+          "ambient": 1,
+          "color": [
+            0.78,
+            0.78,
+            0.75
+          ],
+          "metallic": 0,
+          "roughness": 0.9,
+          "specular": 0.04
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        "Cube",
+        -5.5,
+        4.5,
+        9,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object26"
+    },
+    {
+      "args": [
+        {
+          "$object": "object26"
+        },
+        "柱廊·左柱 5"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object26"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        {
+          "$object": "object26"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object26"
+        },
+        0.9,
+        9,
+        0.9
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object26"
+        },
+        "material.standard",
+        {
+          "ambient": 1,
+          "color": [
+            0.78,
+            0.78,
+            0.75
+          ],
+          "metallic": 0,
+          "roughness": 0.9,
+          "specular": 0.04
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        "Cube",
+        5.5,
+        4.5,
+        9,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object27"
+    },
+    {
+      "args": [
+        {
+          "$object": "object27"
+        },
+        "柱廊·右柱 5"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object27"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        {
+          "$object": "object27"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object27"
+        },
+        0.9,
+        9,
+        0.9
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object27"
+        },
+        "material.standard",
+        {
+          "ambient": 1,
+          "color": [
+            0.78,
+            0.78,
+            0.75
+          ],
+          "metallic": 0,
+          "roughness": 0.9,
+          "specular": 0.04
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        "Cube",
+        -5.5,
+        4.5,
+        15,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object28"
+    },
+    {
+      "args": [
+        {
+          "$object": "object28"
+        },
+        "柱廊·左柱 6"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object28"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        {
+          "$object": "object28"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object28"
+        },
+        0.9,
+        9,
+        0.9
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object28"
+        },
+        "material.standard",
+        {
+          "ambient": 1,
+          "color": [
+            0.78,
+            0.78,
+            0.75
+          ],
+          "metallic": 0,
+          "roughness": 0.9,
+          "specular": 0.04
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        "Cube",
+        5.5,
+        4.5,
+        15,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object29"
+    },
+    {
+      "args": [
+        {
+          "$object": "object29"
+        },
+        "柱廊·右柱 6"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object29"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        {
+          "$object": "object29"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object29"
+        },
+        0.9,
+        9,
+        0.9
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object29"
+        },
+        "material.standard",
+        {
+          "ambient": 1,
+          "color": [
+            0.78,
+            0.78,
+            0.75
+          ],
+          "metallic": 0,
+          "roughness": 0.9,
+          "specular": 0.04
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "camera"
+        },
+        "大厅观察相机"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "camera"
+        },
+        {
+          "far": 150,
+          "fov": 72,
+          "move_speed": 5,
+          "near": 0.03,
+          "position": [
+            0.5,
+            2.2,
+            16.5
+          ],
+          "target": [
+            1.0,
+            3.6,
+            -12
+          ]
+        }
+      ],
+      "call": "set_camera"
+    },
+    {
+      "args": [
+        {
+          "$object": "light"
+        },
+        "侧窗与天窗太阳"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "light"
+        },
+        {
+          "angular_diameter": 0.53,
+          "azimuth": 75,
+          "color": [
+            1,
+            0.97,
+            0.92
+          ],
+          "elevation": 12,
+          "intensity": 10
+        }
+      ],
+      "call": "set_light"
+    }
+  ],
+  "format": "scene-definition",
+  "sceneGroup": "Test",
+  "version": 1
+}

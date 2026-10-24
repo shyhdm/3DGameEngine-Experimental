@@ -50,6 +50,13 @@ int main()try{
     require(second.objectCount()==3,"saved object creation/deletion");Object* edited=nullptr;Object* loadedLight=nullptr;for(const auto& o:second.objects()){if(o->persistentId==stable)edited=o.get();if(o->name=="Added")loadedLight=o.get();}
     require(edited&&edited->name=="Edited"&&edited->transform().position==glm::vec3(8,9,10),"instance values after full scene restore");require(edited->meshRenderer->material.roughness==.82f,"material after full restore");require(loadedLight&&loadedLight->pointLight&&loadedLight->pointLight->intensity==24,"new instance component after full restore");require(second.camera()==second.findObject(cameraId)->camera.get(),"original Lua camera ID retained");
     const auto clean=SceneArchive::fingerprint(second);edited->name="Dirty";require(SceneArchive::fingerprint(second)!=clean,"edit changes document fingerprint");edited->name="Edited";require(SceneArchive::fingerprint(second)==clean,"undo to saved values clears fingerprint");
+    {
+        const auto entry=std::filesystem::current_path()/"data-only/Assets/Scripts/Scene/Plain/data/scene.json";
+        const nlohmann::json definition={{"format","scene-definition"},{"version",1},{"sceneGroup","Standard"},{"construction",nlohmann::json::array({{{"call","spawn"},{"args",{"Cube",1,2,3,1,false}},{"result","box"}},{{"call","set_name"},{"args",nlohmann::json::array({{{"$object","box"}},"Data box"})}}})}};
+        SceneDataFiles::write(entry,definition.dump());Fixture plain;LuaScript script(plain);require(script.load(entry),"data-only scene loads without Lua file");require(plain.objectCount()==1&&plain.objects()[0]->name=="Data box","data-only construction resolves stable references");
+        const auto saved=SceneDocumentFile::save(entry,SceneDataFiles::read(entry),SceneArchive::capture(plain));const auto document=nlohmann::json::parse(saved);require(document.at("sceneGroup")=="Standard"&&!document.contains("construction"),"normal save materializes data-only scene into compact archive");
+        require(!std::filesystem::exists(entry.parent_path().parent_path()/"main.lua"),"data-only save does not create a Lua stub");Fixture reread;LuaScript loaded(reread);require(loaded.load(entry)&&reread.objectCount()==1&&reread.objects()[0]->name=="Data box","data-only archived scene reloads without duplicate generation");
+    }
     const auto path=std::filesystem::current_path()/"lua-fixture/Assets/Scripts/Scene/Example.lua";std::filesystem::create_directories(path.parent_path());
     const std::string source="local instance\nfunction on_start() local c=scene.create_camera('Camera'); scene.set_active_camera(c); instance=scene.spawn('Cube',0,1,0,1) end\nfunction on_update(dt) local f=assert(io.open(scene.data_file('source.r16'),'rb')); f:close(); assert(not pcall(scene.data_file,'../../escape')); scene.set_name(instance,'ScriptStillWorks') end\n";SceneDataFiles::write(path,source);
     SceneDataFiles::write(SceneDataFiles::folder(path)/"source.r16",std::string("source-height-data"));
@@ -58,7 +65,7 @@ int main()try{
     const auto settingsDocument=nlohmann::json::parse(SceneDataFiles::read(SceneDataFiles::folder(path)/"settings-overrides.json"));require(settingsDocument["render"].size()==1&&settingsDocument["render"]["terrainPomShadows"]==true,"attachment contains sparse override only");
     Fixture luaSecond;LuaScript reloaded(luaSecond);require(reloaded.load(path),"saved Lua and external instance data load");require(luaSecond.renderOverrides()==luaFirst.renderOverrides(),"Lua restores scene override attachment");Object* luaCopy=nullptr;for(const auto& o:luaSecond.objects())if(o->meshRenderer)luaCopy=o.get();require(luaCopy&&luaCopy->name=="SavedInstance"&&luaCopy->meshRenderer->material.roughness==.93f,"Lua instance overrides restored");reloaded.update(.1f);require(luaCopy->name=="ScriptStillWorks","original script local object reference survives restore");
     const auto renamed=path.parent_path()/"Renamed.lua";std::filesystem::rename(path,renamed);{SceneDataFiles::Move move(path,renamed);move.commit();}reloaded.relocate(renamed);reloaded.update(.1f);require(reloaded.error().empty(),"scene-local data_file follows scene rename and rejects escape");
-    const auto terrainFolder=std::filesystem::path(__FILE__).parent_path().parent_path().parent_path()/"Assets/Data/Scenes/TerrainDemo";
+    const auto terrainFolder=std::filesystem::path(__FILE__).parent_path().parent_path().parent_path()/"Assets/Scripts/Scene/TerrainDemo/data";
     const auto manifest=nlohmann::json::parse(SceneDataFiles::read(terrainFolder/"terrain-world-main.json"));TerrainGenerator actualGenerator(manifest.at("generator"),terrainFolder);
     require(actualGenerator.resolution(manifest.at("tile_size"))==1025,"migrated TerrainDemo heightmap loads at original resolution");require(std::isfinite(actualGenerator.height(0,0)),"migrated R16 height samples are valid");
     const auto multiPath=path.parent_path()/"Multiple.lua";SceneDataFiles::write(multiPath,"function on_start() end\n");
@@ -195,7 +202,7 @@ int main()try{
 
     // Read the user's legacy archive only; publish and load a separate fixture.
     if(const auto* input=_wgetenv(L"ENGINE_SCENE_SAVE_FIXTURE")){
-        const auto legacyFile=std::filesystem::path(input);PhysicsFixture legacy;const auto old=nlohmann::json::parse(SceneDataFiles::read(legacyFile));SceneArchive::restore(legacy,old,legacyFile.parent_path());
+        const auto legacyFile=std::filesystem::path(input);const auto realAssets=SceneDataFiles::assets(legacyFile);Prefab::ensureLoaded(realAssets/"Scripts/Config/Prefabs.lua",realAssets);PhysicsFixture legacy;const auto old=nlohmann::json::parse(SceneDataFiles::read(legacyFile));SceneArchive::restore(legacy,old,legacyFile.parent_path());
         SceneArchive::CaptureCache actualCache;const auto begin=std::chrono::steady_clock::now();auto converted=SceneArchive::capture(legacy,&actualCache);
         const auto actualPath=path.parent_path()/"LegacyMigration.lua";SceneDataFiles::write(actualPath,"function on_start() end\n");auto actualSource=SceneDocumentFile::save(actualPath,SceneDataFiles::read(actualPath),converted);
         const auto actualFolder=SceneDataFiles::folder(actualPath);PhysicsFixture actual;SceneArchive::restore(actual,nlohmann::json::parse(SceneDataFiles::read(actualFolder/"scene.json")),actualFolder);

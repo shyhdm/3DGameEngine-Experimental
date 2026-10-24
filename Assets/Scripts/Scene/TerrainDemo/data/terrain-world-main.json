@@ -6,7 +6,7 @@
   "lod_scale": 4,
   "generator": {
     "type": "heightmap_r16",
-    "file": "../../Terrains/FujiMotosu.r16",
+    "file": "../../../../Data/Terrains/FujiMotosu.r16",
     "resolution": 2049,
     "size_m": 33280,
     "meters_per_unit": 0.0625,

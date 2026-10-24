@@ -1,5 +1,6 @@
 #pragma once
 #include <filesystem>
+#include <nlohmann/json.hpp>
 #include <fstream>
 #include <stdexcept>
 #include <string>
@@ -14,6 +15,7 @@ inline const char* sceneGroupName(SceneGroup group) noexcept {
 inline SceneGroup readSceneGroup(const std::filesystem::path& path) {
     std::ifstream file(path,std::ios::binary);
     if(!file)throw std::runtime_error("Cannot open scene metadata: "+path.string());
+    if(path.extension()==".json"){const auto group=nlohmann::json::parse(file).value("sceneGroup",std::string("Test"));if(group=="Test")return SceneGroup::Test;if(group=="Standard")return SceneGroup::Standard;throw std::runtime_error("Invalid scene group");}
     constexpr std::string_view field="scene_group";
     SceneGroup group=SceneGroup::Test;bool declared=false,first=true;
     const auto trim=[](std::string_view s){

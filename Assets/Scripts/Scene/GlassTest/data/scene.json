@@ -1,0 +1,3095 @@
+{
+  "construction": [
+    {
+      "args": [
+        "Cube",
+        0,
+        -0.06,
+        0,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object1"
+    },
+    {
+      "args": [
+        {
+          "$object": "object1"
+        },
+        "房间·浅色地板"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object1"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object1"
+        },
+        8.2,
+        0.12,
+        8.2
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object1"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.86,
+            0.88,
+            0.87
+          ],
+          "emissiveStrength": 0,
+          "metallic": 0,
+          "roughness": 0.9
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object1"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        {
+          "$object": "object1"
+        },
+        {
+          "dynamic_friction": 0.75,
+          "restitution": 0.05,
+          "static_friction": 0.9
+        }
+      ],
+      "call": "set_physics"
+    },
+    {
+      "args": [
+        "Cube",
+        -3.75,
+        0.002,
+        0,
+        1,
+        false
+      ],
+      "call": "spawn",
+      "result": "object2"
+    },
+    {
+      "args": [
+        {
+          "$object": "object2"
+        },
+        "地砖·纵缝 -5"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object2"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object2"
+        },
+        0.018,
+        0.004,
+        8
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object2"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.43,
+            0.48,
+            0.48
+          ],
+          "emissiveStrength": 0,
+          "metallic": 0,
+          "roughness": 0.9
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object2"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        "Cube",
+        0,
+        0.002,
+        -3.75,
+        1,
+        false
+      ],
+      "call": "spawn",
+      "result": "object3"
+    },
+    {
+      "args": [
+        {
+          "$object": "object3"
+        },
+        "地砖·横缝 -5"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object3"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object3"
+        },
+        8,
+        0.004,
+        0.018
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object3"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.43,
+            0.48,
+            0.48
+          ],
+          "emissiveStrength": 0,
+          "metallic": 0,
+          "roughness": 0.9
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object3"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        "Cube",
+        -3.0,
+        0.002,
+        0,
+        1,
+        false
+      ],
+      "call": "spawn",
+      "result": "object4"
+    },
+    {
+      "args": [
+        {
+          "$object": "object4"
+        },
+        "地砖·纵缝 -4"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object4"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object4"
+        },
+        0.018,
+        0.004,
+        8
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object4"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.43,
+            0.48,
+            0.48
+          ],
+          "emissiveStrength": 0,
+          "metallic": 0,
+          "roughness": 0.9
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object4"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        "Cube",
+        0,
+        0.002,
+        -3.0,
+        1,
+        false
+      ],
+      "call": "spawn",
+      "result": "object5"
+    },
+    {
+      "args": [
+        {
+          "$object": "object5"
+        },
+        "地砖·横缝 -4"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object5"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object5"
+        },
+        8,
+        0.004,
+        0.018
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object5"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.43,
+            0.48,
+            0.48
+          ],
+          "emissiveStrength": 0,
+          "metallic": 0,
+          "roughness": 0.9
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object5"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        "Cube",
+        -2.25,
+        0.002,
+        0,
+        1,
+        false
+      ],
+      "call": "spawn",
+      "result": "object6"
+    },
+    {
+      "args": [
+        {
+          "$object": "object6"
+        },
+        "地砖·纵缝 -3"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object6"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object6"
+        },
+        0.018,
+        0.004,
+        8
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object6"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.43,
+            0.48,
+            0.48
+          ],
+          "emissiveStrength": 0,
+          "metallic": 0,
+          "roughness": 0.9
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object6"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        "Cube",
+        0,
+        0.002,
+        -2.25,
+        1,
+        false
+      ],
+      "call": "spawn",
+      "result": "object7"
+    },
+    {
+      "args": [
+        {
+          "$object": "object7"
+        },
+        "地砖·横缝 -3"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object7"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object7"
+        },
+        8,
+        0.004,
+        0.018
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object7"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.43,
+            0.48,
+            0.48
+          ],
+          "emissiveStrength": 0,
+          "metallic": 0,
+          "roughness": 0.9
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object7"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        "Cube",
+        -1.5,
+        0.002,
+        0,
+        1,
+        false
+      ],
+      "call": "spawn",
+      "result": "object8"
+    },
+    {
+      "args": [
+        {
+          "$object": "object8"
+        },
+        "地砖·纵缝 -2"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object8"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object8"
+        },
+        0.018,
+        0.004,
+        8
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object8"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.43,
+            0.48,
+            0.48
+          ],
+          "emissiveStrength": 0,
+          "metallic": 0,
+          "roughness": 0.9
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object8"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        "Cube",
+        0,
+        0.002,
+        -1.5,
+        1,
+        false
+      ],
+      "call": "spawn",
+      "result": "object9"
+    },
+    {
+      "args": [
+        {
+          "$object": "object9"
+        },
+        "地砖·横缝 -2"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object9"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object9"
+        },
+        8,
+        0.004,
+        0.018
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object9"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.43,
+            0.48,
+            0.48
+          ],
+          "emissiveStrength": 0,
+          "metallic": 0,
+          "roughness": 0.9
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object9"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        "Cube",
+        -0.75,
+        0.002,
+        0,
+        1,
+        false
+      ],
+      "call": "spawn",
+      "result": "object10"
+    },
+    {
+      "args": [
+        {
+          "$object": "object10"
+        },
+        "地砖·纵缝 -1"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object10"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object10"
+        },
+        0.018,
+        0.004,
+        8
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object10"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.43,
+            0.48,
+            0.48
+          ],
+          "emissiveStrength": 0,
+          "metallic": 0,
+          "roughness": 0.9
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object10"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        "Cube",
+        0,
+        0.002,
+        -0.75,
+        1,
+        false
+      ],
+      "call": "spawn",
+      "result": "object11"
+    },
+    {
+      "args": [
+        {
+          "$object": "object11"
+        },
+        "地砖·横缝 -1"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object11"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object11"
+        },
+        8,
+        0.004,
+        0.018
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object11"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.43,
+            0.48,
+            0.48
+          ],
+          "emissiveStrength": 0,
+          "metallic": 0,
+          "roughness": 0.9
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object11"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        "Cube",
+        0.0,
+        0.002,
+        0,
+        1,
+        false
+      ],
+      "call": "spawn",
+      "result": "object12"
+    },
+    {
+      "args": [
+        {
+          "$object": "object12"
+        },
+        "地砖·纵缝 0"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object12"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object12"
+        },
+        0.018,
+        0.004,
+        8
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object12"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.43,
+            0.48,
+            0.48
+          ],
+          "emissiveStrength": 0,
+          "metallic": 0,
+          "roughness": 0.9
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object12"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        "Cube",
+        0,
+        0.002,
+        0.0,
+        1,
+        false
+      ],
+      "call": "spawn",
+      "result": "object13"
+    },
+    {
+      "args": [
+        {
+          "$object": "object13"
+        },
+        "地砖·横缝 0"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object13"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object13"
+        },
+        8,
+        0.004,
+        0.018
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object13"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.43,
+            0.48,
+            0.48
+          ],
+          "emissiveStrength": 0,
+          "metallic": 0,
+          "roughness": 0.9
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object13"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        "Cube",
+        0.75,
+        0.002,
+        0,
+        1,
+        false
+      ],
+      "call": "spawn",
+      "result": "object14"
+    },
+    {
+      "args": [
+        {
+          "$object": "object14"
+        },
+        "地砖·纵缝 1"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object14"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object14"
+        },
+        0.018,
+        0.004,
+        8
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object14"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.43,
+            0.48,
+            0.48
+          ],
+          "emissiveStrength": 0,
+          "metallic": 0,
+          "roughness": 0.9
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object14"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        "Cube",
+        0,
+        0.002,
+        0.75,
+        1,
+        false
+      ],
+      "call": "spawn",
+      "result": "object15"
+    },
+    {
+      "args": [
+        {
+          "$object": "object15"
+        },
+        "地砖·横缝 1"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object15"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object15"
+        },
+        8,
+        0.004,
+        0.018
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object15"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.43,
+            0.48,
+            0.48
+          ],
+          "emissiveStrength": 0,
+          "metallic": 0,
+          "roughness": 0.9
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object15"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        "Cube",
+        1.5,
+        0.002,
+        0,
+        1,
+        false
+      ],
+      "call": "spawn",
+      "result": "object16"
+    },
+    {
+      "args": [
+        {
+          "$object": "object16"
+        },
+        "地砖·纵缝 2"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object16"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object16"
+        },
+        0.018,
+        0.004,
+        8
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object16"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.43,
+            0.48,
+            0.48
+          ],
+          "emissiveStrength": 0,
+          "metallic": 0,
+          "roughness": 0.9
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object16"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        "Cube",
+        0,
+        0.002,
+        1.5,
+        1,
+        false
+      ],
+      "call": "spawn",
+      "result": "object17"
+    },
+    {
+      "args": [
+        {
+          "$object": "object17"
+        },
+        "地砖·横缝 2"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object17"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object17"
+        },
+        8,
+        0.004,
+        0.018
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object17"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.43,
+            0.48,
+            0.48
+          ],
+          "emissiveStrength": 0,
+          "metallic": 0,
+          "roughness": 0.9
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object17"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        "Cube",
+        2.25,
+        0.002,
+        0,
+        1,
+        false
+      ],
+      "call": "spawn",
+      "result": "object18"
+    },
+    {
+      "args": [
+        {
+          "$object": "object18"
+        },
+        "地砖·纵缝 3"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object18"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object18"
+        },
+        0.018,
+        0.004,
+        8
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object18"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.43,
+            0.48,
+            0.48
+          ],
+          "emissiveStrength": 0,
+          "metallic": 0,
+          "roughness": 0.9
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object18"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        "Cube",
+        0,
+        0.002,
+        2.25,
+        1,
+        false
+      ],
+      "call": "spawn",
+      "result": "object19"
+    },
+    {
+      "args": [
+        {
+          "$object": "object19"
+        },
+        "地砖·横缝 3"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object19"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object19"
+        },
+        8,
+        0.004,
+        0.018
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object19"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.43,
+            0.48,
+            0.48
+          ],
+          "emissiveStrength": 0,
+          "metallic": 0,
+          "roughness": 0.9
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object19"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        "Cube",
+        3.0,
+        0.002,
+        0,
+        1,
+        false
+      ],
+      "call": "spawn",
+      "result": "object20"
+    },
+    {
+      "args": [
+        {
+          "$object": "object20"
+        },
+        "地砖·纵缝 4"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object20"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object20"
+        },
+        0.018,
+        0.004,
+        8
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object20"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.43,
+            0.48,
+            0.48
+          ],
+          "emissiveStrength": 0,
+          "metallic": 0,
+          "roughness": 0.9
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object20"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        "Cube",
+        0,
+        0.002,
+        3.0,
+        1,
+        false
+      ],
+      "call": "spawn",
+      "result": "object21"
+    },
+    {
+      "args": [
+        {
+          "$object": "object21"
+        },
+        "地砖·横缝 4"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object21"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object21"
+        },
+        8,
+        0.004,
+        0.018
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object21"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.43,
+            0.48,
+            0.48
+          ],
+          "emissiveStrength": 0,
+          "metallic": 0,
+          "roughness": 0.9
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object21"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        "Cube",
+        3.75,
+        0.002,
+        0,
+        1,
+        false
+      ],
+      "call": "spawn",
+      "result": "object22"
+    },
+    {
+      "args": [
+        {
+          "$object": "object22"
+        },
+        "地砖·纵缝 5"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object22"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object22"
+        },
+        0.018,
+        0.004,
+        8
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object22"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.43,
+            0.48,
+            0.48
+          ],
+          "emissiveStrength": 0,
+          "metallic": 0,
+          "roughness": 0.9
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object22"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        "Cube",
+        0,
+        0.002,
+        3.75,
+        1,
+        false
+      ],
+      "call": "spawn",
+      "result": "object23"
+    },
+    {
+      "args": [
+        {
+          "$object": "object23"
+        },
+        "地砖·横缝 5"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object23"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object23"
+        },
+        8,
+        0.004,
+        0.018
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object23"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.43,
+            0.48,
+            0.48
+          ],
+          "emissiveStrength": 0,
+          "metallic": 0,
+          "roughness": 0.9
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object23"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        "Cube",
+        -4.1,
+        2.5,
+        0,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object24"
+    },
+    {
+      "args": [
+        {
+          "$object": "object24"
+        },
+        "房间·青色左墙"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object24"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object24"
+        },
+        0.2,
+        5,
+        8.4
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object24"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.02,
+            0.92,
+            0.72
+          ],
+          "emissiveStrength": 0,
+          "metallic": 0,
+          "roughness": 0.9
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object24"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        "Cube",
+        0,
+        2.5,
+        -4.1,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object25"
+    },
+    {
+      "args": [
+        {
+          "$object": "object25"
+        },
+        "房间·蓝色后墙"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object25"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object25"
+        },
+        8.2,
+        5,
+        0.2
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object25"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.035,
+            0.16,
+            0.95
+          ],
+          "emissiveStrength": 0,
+          "metallic": 0,
+          "roughness": 0.9
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object25"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        "Cube",
+        0,
+        5.1,
+        -2.6,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object26"
+    },
+    {
+      "args": [
+        {
+          "$object": "object26"
+        },
+        "房间·后段顶板"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object26"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object26"
+        },
+        8.4,
+        0.2,
+        3
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object26"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.86,
+            0.88,
+            0.87
+          ],
+          "emissiveStrength": 0,
+          "metallic": 0,
+          "roughness": 0.9
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object26"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        "Cube",
+        4.1,
+        0.25,
+        0,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object27"
+    },
+    {
+      "args": [
+        {
+          "$object": "object27"
+        },
+        "窗墙·下沿"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object27"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object27"
+        },
+        0.2,
+        0.5,
+        8.4
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object27"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.95,
+            0.035,
+            0.08
+          ],
+          "emissiveStrength": 0,
+          "metallic": 0,
+          "roughness": 0.9
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object27"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        "Cube",
+        4.1,
+        4.75,
+        0,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object28"
+    },
+    {
+      "args": [
+        {
+          "$object": "object28"
+        },
+        "窗墙·上沿"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object28"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object28"
+        },
+        0.2,
+        0.5,
+        8.4
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object28"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.95,
+            0.035,
+            0.08
+          ],
+          "emissiveStrength": 0,
+          "metallic": 0,
+          "roughness": 0.9
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object28"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        "Cube",
+        4.1,
+        2.5,
+        -3.8,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object29"
+    },
+    {
+      "args": [
+        {
+          "$object": "object29"
+        },
+        "窗墙·后沿"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object29"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object29"
+        },
+        0.2,
+        4,
+        0.8
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object29"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.95,
+            0.035,
+            0.08
+          ],
+          "emissiveStrength": 0,
+          "metallic": 0,
+          "roughness": 0.9
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object29"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        "Cube",
+        4.1,
+        2.5,
+        3.8,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object30"
+    },
+    {
+      "args": [
+        {
+          "$object": "object30"
+        },
+        "窗墙·前沿"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object30"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object30"
+        },
+        0.2,
+        4,
+        0.8
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object30"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.95,
+            0.035,
+            0.08
+          ],
+          "emissiveStrength": 0,
+          "metallic": 0,
+          "roughness": 0.9
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object30"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        "Cube",
+        4.04,
+        0.5,
+        0,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object31"
+    },
+    {
+      "args": [
+        {
+          "$object": "object31"
+        },
+        "窗框·横边 0.5"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object31"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object31"
+        },
+        0.16,
+        0.08,
+        6.8
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object31"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.36,
+            0.34,
+            0.28
+          ],
+          "emissiveStrength": 0,
+          "metallic": 0,
+          "roughness": 0.9
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object31"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        "Cube",
+        4.04,
+        4.5,
+        0,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object32"
+    },
+    {
+      "args": [
+        {
+          "$object": "object32"
+        },
+        "窗框·横边 4.5"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object32"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object32"
+        },
+        0.16,
+        0.08,
+        6.8
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object32"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.36,
+            0.34,
+            0.28
+          ],
+          "emissiveStrength": 0,
+          "metallic": 0,
+          "roughness": 0.9
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object32"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        "Cube",
+        4.04,
+        2.5,
+        -3.4,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object33"
+    },
+    {
+      "args": [
+        {
+          "$object": "object33"
+        },
+        "窗框·竖梃 -3.4"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object33"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object33"
+        },
+        0.16,
+        4,
+        0.055
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object33"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.36,
+            0.34,
+            0.28
+          ],
+          "emissiveStrength": 0,
+          "metallic": 0,
+          "roughness": 0.9
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object33"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        "Cube",
+        4.04,
+        2.5,
+        -1.7,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object34"
+    },
+    {
+      "args": [
+        {
+          "$object": "object34"
+        },
+        "窗框·竖梃 -1.7"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object34"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object34"
+        },
+        0.16,
+        4,
+        0.055
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object34"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.36,
+            0.34,
+            0.28
+          ],
+          "emissiveStrength": 0,
+          "metallic": 0,
+          "roughness": 0.9
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object34"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        "Cube",
+        4.04,
+        2.5,
+        0,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object35"
+    },
+    {
+      "args": [
+        {
+          "$object": "object35"
+        },
+        "窗框·竖梃 0"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object35"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object35"
+        },
+        0.16,
+        4,
+        0.055
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object35"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.36,
+            0.34,
+            0.28
+          ],
+          "emissiveStrength": 0,
+          "metallic": 0,
+          "roughness": 0.9
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object35"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        "Cube",
+        4.04,
+        2.5,
+        1.7,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object36"
+    },
+    {
+      "args": [
+        {
+          "$object": "object36"
+        },
+        "窗框·竖梃 1.7"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object36"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object36"
+        },
+        0.16,
+        4,
+        0.055
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object36"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.36,
+            0.34,
+            0.28
+          ],
+          "emissiveStrength": 0,
+          "metallic": 0,
+          "roughness": 0.9
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object36"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        "Cube",
+        4.04,
+        2.5,
+        3.4,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object37"
+    },
+    {
+      "args": [
+        {
+          "$object": "object37"
+        },
+        "窗框·竖梃 3.4"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object37"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object37"
+        },
+        0.16,
+        4,
+        0.055
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object37"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.36,
+            0.34,
+            0.28
+          ],
+          "emissiveStrength": 0,
+          "metallic": 0,
+          "roughness": 0.9
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object37"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        "Cube",
+        4.04,
+        2.5,
+        0,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object38"
+    },
+    {
+      "args": [
+        {
+          "$object": "object38"
+        },
+        "窗框·中横梃"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object38"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object38"
+        },
+        0.16,
+        0.055,
+        6.8
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object38"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.36,
+            0.34,
+            0.28
+          ],
+          "emissiveStrength": 0,
+          "metallic": 0,
+          "roughness": 0.9
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object38"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        "Cube",
+        -1.9,
+        0.51,
+        0.35,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object39"
+    },
+    {
+      "args": [
+        {
+          "$object": "object39"
+        },
+        "玻璃·透明方块"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object39"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object39"
+        },
+        1,
+        1,
+        1
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object39"
+        },
+        "material.glass.clear"
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object39"
+        },
+        false
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object39"
+        },
+        {
+          "angular_damping": 0.8,
+          "dynamic_friction": 0.7,
+          "linear_damping": 0.35,
+          "restitution": 0.05,
+          "static_friction": 0.85
+        }
+      ],
+      "call": "set_physics"
+    },
+    {
+      "args": [
+        "Cylinder",
+        -0.3,
+        0.51,
+        -0.8,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object40"
+    },
+    {
+      "args": [
+        {
+          "$object": "object40"
+        },
+        "玻璃·琥珀圆柱"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object40"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object40"
+        },
+        1,
+        1,
+        1
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object40"
+        },
+        "material.glass.amber"
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object40"
+        },
+        false
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object40"
+        },
+        {
+          "angular_damping": 0.8,
+          "dynamic_friction": 0.7,
+          "linear_damping": 0.35,
+          "restitution": 0.05,
+          "static_friction": 0.85
+        }
+      ],
+      "call": "set_physics"
+    },
+    {
+      "args": [
+        "Torus",
+        0.1,
+        0.86,
+        0.15,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object41"
+    },
+    {
+      "args": [
+        {
+          "$object": "object41"
+        },
+        "玻璃·色散圆环"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object41"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object41"
+        },
+        1,
+        1,
+        1
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object41"
+        },
+        "material.glass.dispersive"
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object41"
+        },
+        90,
+        0,
+        0
+      ],
+      "call": "set_rotation"
+    },
+    {
+      "args": [
+        {
+          "$object": "object41"
+        },
+        false
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object41"
+        },
+        {
+          "angular_damping": 0.8,
+          "dynamic_friction": 0.7,
+          "linear_damping": 0.35,
+          "restitution": 0.05,
+          "static_friction": 0.85
+        }
+      ],
+      "call": "set_physics"
+    },
+    {
+      "args": [
+        "Sphere",
+        2.0,
+        0.51,
+        0.55,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object42"
+    },
+    {
+      "args": [
+        {
+          "$object": "object42"
+        },
+        "玻璃·透明球"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object42"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object42"
+        },
+        1,
+        1,
+        1
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object42"
+        },
+        "material.glass.clear"
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object42"
+        },
+        false
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object42"
+        },
+        {
+          "angular_damping": 0.8,
+          "dynamic_friction": 0.7,
+          "linear_damping": 0.35,
+          "restitution": 0.05,
+          "static_friction": 0.85
+        }
+      ],
+      "call": "set_physics"
+    },
+    {
+      "args": [
+        "TriangularPrism",
+        1.65,
+        0.51,
+        -1.3,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object43"
+    },
+    {
+      "args": [
+        {
+          "$object": "object43"
+        },
+        "玻璃·色散三棱柱"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object43"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object43"
+        },
+        1,
+        1,
+        1
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object43"
+        },
+        "material.glass.dispersive"
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object43"
+        },
+        0,
+        25,
+        0
+      ],
+      "call": "set_rotation"
+    },
+    {
+      "args": [
+        {
+          "$object": "object43"
+        },
+        false
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object43"
+        },
+        {
+          "angular_damping": 0.8,
+          "dynamic_friction": 0.7,
+          "linear_damping": 0.35,
+          "restitution": 0.05,
+          "static_friction": 0.85
+        }
+      ],
+      "call": "set_physics"
+    },
+    {
+      "args": [
+        {
+          "$object": "light"
+        },
+        "窗外·日光"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "light"
+        },
+        {
+          "angular_diameter": 0.53,
+          "azimuth": 75,
+          "color": [
+            1,
+            0.98,
+            0.94
+          ],
+          "elevation": 28,
+          "intensity": 6
+        }
+      ],
+      "call": "set_light"
+    },
+    {
+      "args": [
+        {
+          "$object": "camera"
+        },
+        "玻璃房观察相机"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "camera"
+        },
+        {
+          "far": 100,
+          "fov": 48,
+          "move_speed": 3,
+          "near": 0.03,
+          "position": [
+            0.6,
+            4.2,
+            9.2
+          ],
+          "target": [
+            0,
+            0.85,
+            -0.1
+          ]
+        }
+      ],
+      "call": "set_camera"
+    }
+  ],
+  "format": "scene-definition",
+  "sceneGroup": "Test",
+  "version": 1
+}

@@ -173,7 +173,7 @@ private:
                 if(tables_&&tables_->contains("resources")&&!j.contains("value")&&!j.contains("file")&&!j.contains("assetModel")&&!j.contains("assetImage"))j=tables_->at("resources").at(std::to_string(id));
                 if constexpr(std::is_same_v<Item,TerrainGenerator>){if(j.contains("assetGenerator")){
                     if(directory_.empty())throw std::runtime_error("Terrain source assets need a scene directory.");
-                    const auto assets=directory_.parent_path().parent_path().parent_path();const auto relative=std::filesystem::u8path(j.at("assetGenerator").at("file").template get<std::string>());
+                    const auto assets=SceneDataFiles::assets(directory_);const auto relative=std::filesystem::u8path(j.at("assetGenerator").at("file").template get<std::string>());
                     if(relative.empty()||relative.is_absolute()||relative.has_root_name())throw std::runtime_error("Invalid terrain source asset.");
                     const auto resolved=std::filesystem::weakly_canonical(assets/relative).lexically_relative(std::filesystem::weakly_canonical(assets));
                     if(resolved.empty()||resolved.is_absolute()||*resolved.begin()=="..")throw std::runtime_error("Terrain source must stay within Assets.");

@@ -1,0 +1,748 @@
+{
+  "construction": [
+    {
+      "args": [
+        "Ground",
+        0,
+        0,
+        0,
+        26.8
+      ],
+      "call": "spawn",
+      "result": "object1"
+    },
+    {
+      "args": [
+        {
+          "$object": "object1"
+        },
+        "material.standard"
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "camera"
+        },
+        {
+          "far": 136.8,
+          "fov": 55,
+          "move_speed": 6,
+          "near": 0.05,
+          "position": [
+            16.416,
+            21.66,
+            22.344
+          ],
+          "target": [
+            0,
+            0.96,
+            0
+          ]
+        }
+      ],
+      "call": "set_camera"
+    },
+    {
+      "args": [
+        {
+          "$object": "light"
+        },
+        {
+          "azimuth": 21,
+          "color": [
+            1,
+            1,
+            1
+          ],
+          "elevation": 59,
+          "intensity": 3
+        }
+      ],
+      "call": "set_light"
+    },
+    {
+      "args": [
+        "ABeautifulGame",
+        -9.975,
+        0.02000018940123309,
+        -8.55,
+        3.4022470622739367,
+        false
+      ],
+      "call": "spawn",
+      "result": "object2"
+    },
+    {
+      "args": [
+        "AnisotropyBarnLamp",
+        -7.0383560447169575,
+        1.8845323214536258,
+        -9.615056306805071,
+        9.402961398582827,
+        false
+      ],
+      "call": "spawn",
+      "result": "object3"
+    },
+    {
+      "args": [
+        "CarbonFibre",
+        -4.275,
+        0.02,
+        -8.55,
+        2.4,
+        false
+      ],
+      "call": "spawn",
+      "result": "object4"
+    },
+    {
+      "args": [
+        "CarConcept",
+        -1.4248635602698954,
+        0.02013277923205213,
+        -8.681342117233715,
+        0.5507889371869751,
+        false
+      ],
+      "call": "spawn",
+      "result": "object5"
+    },
+    {
+      "args": [
+        "ChairDamaskPurplegold",
+        1.4272124120903271,
+        0.021179910932926472,
+        -8.575087037935733,
+        2.896401983607854,
+        false
+      ],
+      "call": "spawn",
+      "result": "object6"
+    },
+    {
+      "args": [
+        "ChronographWatch",
+        4.256107184582734,
+        1.1661197051526548,
+        -7.796075720449822,
+        0.3882366750734934,
+        false
+      ],
+      "call": "spawn",
+      "result": "object7"
+    },
+    {
+      "args": [
+        "CommercialRefrigerator",
+        7.161140575611393,
+        0.020000065498399014,
+        -8.562934541964374,
+        1.0988807879195408,
+        false
+      ],
+      "call": "spawn",
+      "result": "object8"
+    },
+    {
+      "args": [
+        "DiffuseTransmissionPlant",
+        10.106476968922795,
+        0.019848898788522036,
+        -8.288597395136899,
+        2.8531391416760647,
+        false
+      ],
+      "call": "spawn",
+      "result": "object9"
+    },
+    {
+      "args": [
+        "DiffuseTransmissionTeacup",
+        -9.975131377895712,
+        0.030583750064457946,
+        -5.66019860414136,
+        15.611547297011748,
+        false
+      ],
+      "call": "spawn",
+      "result": "object10"
+    },
+    {
+      "args": [
+        "DragonAttenuation",
+        -7.170025245560751,
+        0.3234834676339852,
+        -6.25291395680531,
+        0.3630015647574164,
+        false
+      ],
+      "call": "spawn",
+      "result": "object11"
+    },
+    {
+      "args": [
+        "DragonDispersion",
+        -4.320025287210255,
+        0.32195842408826253,
+        -6.252913893593543,
+        0.36300155166722997,
+        false
+      ],
+      "call": "spawn",
+      "result": "object12"
+    },
+    {
+      "args": [
+        "GlamVelvetSofa",
+        -1.4033390023450825,
+        0.019950158770702785,
+        -5.572472646925255,
+        1.0966700659129858,
+        false
+      ],
+      "call": "spawn",
+      "result": "object13"
+    },
+    {
+      "args": [
+        "GlassBrokenWindow",
+        1.4159826988053834,
+        0.01929478701232071,
+        -5.702928888312481,
+        4.64692252976846,
+        false
+      ],
+      "call": "spawn",
+      "result": "object14"
+    },
+    {
+      "args": [
+        {
+          "$object": "object14"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        "GlassHurricaneCandleHolder",
+        4.275,
+        0.02,
+        -5.699999912510732,
+        7.828407182052334,
+        false
+      ],
+      "call": "spawn",
+      "result": "object15"
+    },
+    {
+      "args": [
+        "GlassVaseFlowers",
+        6.516149192218224,
+        0.02,
+        -5.732633305630695,
+        11.045937155931654,
+        false
+      ],
+      "call": "spawn",
+      "result": "object16"
+    },
+    {
+      "args": [
+        "IridescenceAbalone",
+        9.974999807406473,
+        0.8246166979550901,
+        -5.7000001540748215,
+        10.339786250074027,
+        false
+      ],
+      "call": "spawn",
+      "result": "object17"
+    },
+    {
+      "args": [
+        "IridescenceLamp",
+        -9.975,
+        0.02,
+        -2.85,
+        5.040983365199424,
+        false
+      ],
+      "call": "spawn",
+      "result": "object18"
+    },
+    {
+      "args": [
+        "IridescentDishWithOlives",
+        -7.125000155722864,
+        0.020134866179541692,
+        -2.850000077861432,
+        5.225192247986065,
+        false
+      ],
+      "call": "spawn",
+      "result": "object19"
+    },
+    {
+      "args": [
+        "MaterialsVariantsShoe",
+        -4.287975699589817,
+        0.025220906657777032,
+        -2.889084314854174,
+        8.056962847169888,
+        false
+      ],
+      "call": "spawn",
+      "result": "object20"
+    },
+    {
+      "args": [
+        "MosquitoInAmber",
+        -1.401391618708513,
+        1.1887877991197282,
+        -2.6782787144735463,
+        24.079498134959987,
+        false
+      ],
+      "call": "spawn",
+      "result": "object21"
+    },
+    {
+      "args": [
+        "PotOfCoals",
+        1.425,
+        -0.0014799684616916275,
+        -2.85,
+        30.000000670552268,
+        false
+      ],
+      "call": "spawn",
+      "result": "object22"
+    },
+    {
+      "args": [
+        "PotOfCoalsAnimationPointer",
+        4.275,
+        -0.001480010371208422,
+        -2.85,
+        30.000000670552268,
+        false
+      ],
+      "call": "spawn",
+      "result": "object23"
+    },
+    {
+      "args": [
+        "SheenChair",
+        7.127158553605967,
+        0.02020260750349346,
+        -2.87441243694763,
+        2.903607616499529,
+        false
+      ],
+      "call": "spawn",
+      "result": "object24"
+    },
+    {
+      "args": [
+        "SheenCloth",
+        9.685478933108397,
+        0.016674691371701727,
+        -2.4234393926000792,
+        33.27367754717751,
+        false
+      ],
+      "call": "spawn",
+      "result": "object25"
+    },
+    {
+      "args": [
+        "SheenWoodLeatherSofa",
+        -9.975,
+        0.019446694815726442,
+        0.000974048210013721,
+        0.8804739814287824,
+        false
+      ],
+      "call": "spawn",
+      "result": "object26"
+    },
+    {
+      "args": [
+        "SpecularSilkPouf",
+        -7.125,
+        0.02,
+        0.0,
+        3.9341097663148483,
+        false
+      ],
+      "call": "spawn",
+      "result": "object27"
+    },
+    {
+      "args": [
+        "StainedGlassLamp",
+        -4.275002362052653,
+        0.020000010548771284,
+        -5.398977492989284e-06,
+        3.4838389068853735,
+        false
+      ],
+      "call": "spawn",
+      "result": "object28"
+    },
+    {
+      "args": [
+        "SunglassesKhronos",
+        -1.4251745366280422,
+        0.020227293535519,
+        1.135094094543569,
+        14.864155881087854,
+        false
+      ],
+      "call": "spawn",
+      "result": "object29"
+    },
+    {
+      "args": [
+        "ToyCar",
+        1.3689811279301376,
+        0.5458767180706536,
+        2.417636415890278e-07,
+        32.44896668708562,
+        false
+      ],
+      "call": "spawn",
+      "result": "object30"
+    },
+    {
+      "args": [
+        "TrafficCone",
+        4.274999699649055,
+        0.020984189976778367,
+        -0.009372691521408188,
+        1.0078105362210474,
+        false
+      ],
+      "call": "spawn",
+      "result": "object31"
+    },
+    {
+      "args": [
+        "AntiqueCamera",
+        7.233955301714565,
+        0.02026849180017041,
+        0.065805644981503,
+        0.33292378186654825,
+        false
+      ],
+      "call": "spawn",
+      "result": "object32"
+    },
+    {
+      "args": [
+        "Avocado",
+        9.975,
+        0.021821624382053786,
+        1.7768866788770844e-08,
+        38.15835087237566,
+        false
+      ],
+      "call": "spawn",
+      "result": "object33"
+    },
+    {
+      "args": [
+        "BarramundiFish",
+        -9.983918505533468,
+        0.023278263100373543,
+        2.864245585755786,
+        3.731858334902743,
+        false
+      ],
+      "call": "spawn",
+      "result": "object34"
+    },
+    {
+      "args": [
+        "BoomBox",
+        -7.125,
+        1.1837227817066671,
+        2.85,
+        119.09197971104562,
+        false
+      ],
+      "call": "spawn",
+      "result": "object35"
+    },
+    {
+      "args": [
+        "BrainStem",
+        -4.230463040367052,
+        0.020537015306449267,
+        2.8925737151006685,
+        0.9939279271816119,
+        false
+      ],
+      "call": "spawn",
+      "result": "object36"
+    },
+    {
+      "args": [
+        "CesiumMan",
+        -1.4249998575707892,
+        0.02,
+        2.810210536485735,
+        1.5930437573395553,
+        false
+      ],
+      "call": "spawn",
+      "result": "object37"
+    },
+    {
+      "args": [
+        "CesiumMilkTruck",
+        1.425,
+        0.019284360971255705,
+        2.848252622322534,
+        0.4929235082292662,
+        false
+      ],
+      "call": "spawn",
+      "result": "object38"
+    },
+    {
+      "args": [
+        "Corset",
+        4.274999768141585,
+        0.02,
+        2.8499999227138617,
+        41.49267964373924,
+        false
+      ],
+      "call": "spawn",
+      "result": "object39"
+    },
+    {
+      "args": [
+        "DamagedHelmet",
+        7.127977895292953,
+        1.1011687527345488,
+        3.074585940750548,
+        1.1999998211860923,
+        false
+      ],
+      "call": "spawn",
+      "result": "object40"
+    },
+    {
+      "args": [
+        "Duck",
+        9.780064124240509,
+        -0.12400965353906189,
+        2.9036843361019913,
+        1.4503403779492663,
+        false
+      ],
+      "call": "spawn",
+      "result": "object41"
+    },
+    {
+      "args": [
+        "FlightHelmet",
+        -9.906786315042245,
+        0.0200718110822019,
+        5.652263956031425,
+        3.351852963253318,
+        false
+      ],
+      "call": "spawn",
+      "result": "object42"
+    },
+    {
+      "args": [
+        "Fox",
+        -7.125,
+        0.021888493475053727,
+        5.8665213673715515,
+        1.5511906550988657,
+        false
+      ],
+      "call": "spawn",
+      "result": "object43"
+    },
+    {
+      "args": [
+        "IridescenceSuzanne",
+        -4.275,
+        0.28920966192882985,
+        5.693889803654991,
+        0.2773966856562997,
+        false
+      ],
+      "call": "spawn",
+      "result": "object44"
+    },
+    {
+      "args": [
+        "Lantern",
+        -1.7825238161063823,
+        0.002800565644719602,
+        5.7,
+        0.09351540835613543,
+        false
+      ],
+      "call": "spawn",
+      "result": "object45"
+    },
+    {
+      "args": [
+        "LightsPunctualLamp",
+        1.1011238029274635,
+        0.005753325191460504,
+        5.701436220550073,
+        1.287855819999824,
+        false
+      ],
+      "call": "spawn",
+      "result": "object46"
+    },
+    {
+      "args": [
+        "MandarinOrange",
+        4.352158545221292,
+        1.1354045218635833,
+        5.222059827358773,
+        138.27977563197746,
+        false
+      ],
+      "call": "spawn",
+      "result": "object47"
+    },
+    {
+      "args": [
+        "PlaysetLightTest",
+        7.124832703747384,
+        0.02,
+        5.700130417965568,
+        1.803833782858388,
+        false
+      ],
+      "call": "spawn",
+      "result": "object48"
+    },
+    {
+      "args": [
+        {
+          "$object": "object48"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        "RiggedFigure",
+        9.975,
+        0.02,
+        5.646982477733353,
+        1.6552638082811455,
+        false
+      ],
+      "call": "spawn",
+      "result": "object49"
+    },
+    {
+      "args": [
+        "RiggedSimple",
+        -9.975000054718096,
+        1.22,
+        8.55,
+        0.26229066419639646,
+        false
+      ],
+      "call": "spawn",
+      "result": "object50"
+    },
+    {
+      "args": [
+        "ScatteringSkull",
+        -7.124999631177319,
+        0.019999473110455544,
+        8.549999789244183,
+        7.071791756391565,
+        false
+      ],
+      "call": "spawn",
+      "result": "object51"
+    },
+    {
+      "args": [
+        "SciFiHelmet",
+        -4.275,
+        1.219999950966838,
+        8.550000392265297,
+        0.8226399511662394,
+        false
+      ],
+      "call": "spawn",
+      "result": "object52"
+    },
+    {
+      "args": [
+        "USDShaderBallForGltf",
+        -1.4249088253016802,
+        0.020000134387068737,
+        8.55009117469832,
+        26.89507881226086,
+        false
+      ],
+      "call": "spawn",
+      "result": "object53"
+    },
+    {
+      "args": [
+        "VirtualCity",
+        1.425,
+        0.03783570990818096,
+        8.52975084160382,
+        0.014190152211338054,
+        false
+      ],
+      "call": "spawn",
+      "result": "object54"
+    },
+    {
+      "args": [
+        {
+          "$object": "object54"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        "WaterBottle",
+        4.275,
+        1.22,
+        8.55,
+        9.215150351776114,
+        false
+      ],
+      "call": "spawn",
+      "result": "object55"
+    },
+    {
+      "args": [],
+      "call": "remove_point_lights"
+    }
+  ],
+  "format": "scene-definition",
+  "sceneGroup": "Test",
+  "version": 1
+}

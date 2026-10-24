@@ -1,0 +1,498 @@
+{
+  "construction": [
+    {
+      "args": [
+        {
+          "$object": "camera"
+        },
+        {
+          "far": 150,
+          "fov": 60,
+          "move_speed": 6,
+          "near": 0.05,
+          "position": [
+            9,
+            4.5,
+            11
+          ],
+          "target": [
+            0,
+            1,
+            0
+          ]
+        }
+      ],
+      "call": "set_camera"
+    },
+    {
+      "args": [
+        {
+          "$object": "light"
+        },
+        {
+          "azimuth": 25,
+          "color": [
+            1,
+            1,
+            1
+          ],
+          "elevation": 55,
+          "intensity": 3
+        }
+      ],
+      "call": "set_light"
+    },
+    {
+      "args": [
+        "Ground",
+        0,
+        0,
+        0,
+        15
+      ],
+      "call": "spawn",
+      "result": "object1"
+    },
+    {
+      "args": [
+        {
+          "$object": "object1"
+        },
+        "测试地面"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object1"
+        },
+        "material.standard"
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        "Cube",
+        0,
+        1.5,
+        0,
+        1,
+        10
+      ],
+      "call": "spawn_soft",
+      "result": "object2"
+    },
+    {
+      "args": [
+        {
+          "$object": "object2"
+        },
+        "软体正方体 01"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        "Cube",
+        0,
+        2.75,
+        0,
+        1,
+        10
+      ],
+      "call": "spawn_soft",
+      "result": "object3"
+    },
+    {
+      "args": [
+        {
+          "$object": "object3"
+        },
+        "软体正方体 02"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        "Cube",
+        0,
+        4.0,
+        0,
+        1,
+        10
+      ],
+      "call": "spawn_soft",
+      "result": "object4"
+    },
+    {
+      "args": [
+        {
+          "$object": "object4"
+        },
+        "软体正方体 03"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        "Cube",
+        0,
+        5.25,
+        0,
+        1,
+        10
+      ],
+      "call": "spawn_soft",
+      "result": "object5"
+    },
+    {
+      "args": [
+        {
+          "$object": "object5"
+        },
+        "软体正方体 04"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        "Cube",
+        0,
+        6.5,
+        0,
+        1,
+        10
+      ],
+      "call": "spawn_soft",
+      "result": "object6"
+    },
+    {
+      "args": [
+        {
+          "$object": "object6"
+        },
+        "软体正方体 05"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        "Cube",
+        0,
+        7.75,
+        0,
+        1,
+        10
+      ],
+      "call": "spawn_soft",
+      "result": "object7"
+    },
+    {
+      "args": [
+        {
+          "$object": "object7"
+        },
+        "软体正方体 06"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        "Cube",
+        0,
+        9.0,
+        0,
+        1,
+        10
+      ],
+      "call": "spawn_soft",
+      "result": "object8"
+    },
+    {
+      "args": [
+        {
+          "$object": "object8"
+        },
+        "软体正方体 07"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        "Cube",
+        0,
+        10.25,
+        0,
+        1,
+        10
+      ],
+      "call": "spawn_soft",
+      "result": "object9"
+    },
+    {
+      "args": [
+        {
+          "$object": "object9"
+        },
+        "软体正方体 08"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        "Cube",
+        0,
+        11.5,
+        0,
+        1,
+        10
+      ],
+      "call": "spawn_soft",
+      "result": "object10"
+    },
+    {
+      "args": [
+        {
+          "$object": "object10"
+        },
+        "软体正方体 09"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        "Cube",
+        0,
+        12.75,
+        0,
+        1,
+        10
+      ],
+      "call": "spawn_soft",
+      "result": "object11"
+    },
+    {
+      "args": [
+        {
+          "$object": "object11"
+        },
+        "软体正方体 10"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        "Cube",
+        0,
+        14.0,
+        0,
+        1,
+        10
+      ],
+      "call": "spawn_soft",
+      "result": "object12"
+    },
+    {
+      "args": [
+        {
+          "$object": "object12"
+        },
+        "软体正方体 11"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        "Cube",
+        0,
+        15.25,
+        0,
+        1,
+        10
+      ],
+      "call": "spawn_soft",
+      "result": "object13"
+    },
+    {
+      "args": [
+        {
+          "$object": "object13"
+        },
+        "软体正方体 12"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        "Cube",
+        0,
+        16.5,
+        0,
+        1,
+        10
+      ],
+      "call": "spawn_soft",
+      "result": "object14"
+    },
+    {
+      "args": [
+        {
+          "$object": "object14"
+        },
+        "软体正方体 13"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        "Cube",
+        0,
+        17.75,
+        0,
+        1,
+        10
+      ],
+      "call": "spawn_soft",
+      "result": "object15"
+    },
+    {
+      "args": [
+        {
+          "$object": "object15"
+        },
+        "软体正方体 14"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        "Cube",
+        0,
+        19.0,
+        0,
+        1,
+        10
+      ],
+      "call": "spawn_soft",
+      "result": "object16"
+    },
+    {
+      "args": [
+        {
+          "$object": "object16"
+        },
+        "软体正方体 15"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        "Cube",
+        0,
+        20.25,
+        0,
+        1,
+        10
+      ],
+      "call": "spawn_soft",
+      "result": "object17"
+    },
+    {
+      "args": [
+        {
+          "$object": "object17"
+        },
+        "软体正方体 16"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        "Cube",
+        0,
+        21.5,
+        0,
+        1,
+        10
+      ],
+      "call": "spawn_soft",
+      "result": "object18"
+    },
+    {
+      "args": [
+        {
+          "$object": "object18"
+        },
+        "软体正方体 17"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        "Cube",
+        0,
+        22.75,
+        0,
+        1,
+        10
+      ],
+      "call": "spawn_soft",
+      "result": "object19"
+    },
+    {
+      "args": [
+        {
+          "$object": "object19"
+        },
+        "软体正方体 18"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        "Cube",
+        0,
+        24.0,
+        0,
+        1,
+        10
+      ],
+      "call": "spawn_soft",
+      "result": "object20"
+    },
+    {
+      "args": [
+        {
+          "$object": "object20"
+        },
+        "软体正方体 19"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        "Cube",
+        0,
+        25.25,
+        0,
+        1,
+        10
+      ],
+      "call": "spawn_soft",
+      "result": "object21"
+    },
+    {
+      "args": [
+        {
+          "$object": "object21"
+        },
+        "软体正方体 20"
+      ],
+      "call": "set_name"
+    }
+  ],
+  "format": "scene-definition",
+  "sceneGroup": "Test",
+  "version": 1
+}

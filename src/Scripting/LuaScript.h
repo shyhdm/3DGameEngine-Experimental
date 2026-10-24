@@ -2,6 +2,7 @@
 #include "Scripting/SceneBindings.h"
 #include "Editor/SceneArchive.h"
 #include "Scripting/LuaPaths.h"
+#include "Scripting/SceneDefinition.h"
 #include <lua.hpp>
 #include <fstream>
 #include <iterator>
@@ -21,7 +22,9 @@ public:
         stop(); error_.clear();
         std::ifstream file(path,std::ios::binary);
         if(!file) { error_="Cannot open Lua script."; return false; }
-        const std::string source{std::istreambuf_iterator<char>(file),std::istreambuf_iterator<char>()};
+        std::string source{std::istreambuf_iterator<char>(file),std::istreambuf_iterator<char>()};
+        const bool document=path.extension()==".json";nlohmann::json data;
+        if(document)try{data=nlohmann::json::parse(source);source.clear();if(data.contains("behavior")){if(data.at("behavior")!="main.lua")throw std::runtime_error("Scene behavior must be main.lua");source=SceneDataFiles::read(SceneDataFiles::home(path)/"main.lua");}}catch(const std::exception& e){error_=e.what();return false;}
         state_=luaL_newstate();
         if(!state_) { error_="Cannot create Lua state."; return false; }
         luaL_openlibs(state_);LuaPaths::configure(state_,path);
@@ -31,10 +34,15 @@ public:
         scene_.setRenderOverrides(nlohmann::json::object());
         SceneArchive::resetSurfaceDefaults();
         running_=true;
-        call("on_start",0,false);
+        if(!document)call("on_start",0,false);
         if(!running_)return false;
         try{
             SceneArchive::identify(scene_);
+            if(document){
+                const auto directory=SceneDataFiles::folder(path);SceneDataFiles::check(directory,SceneDataFiles::root(path));
+                if(data.value("format",std::string{})=="scene-definition"){SceneDefinition::apply(state_,data,directory);SceneArchive::identify(scene_);}else SceneArchive::restore(scene_,data,directory);
+                call("on_start",0,false);
+            }else{
             lua_getglobal(state_,"scene_instances");
             if(!lua_isnil(state_,-1)){
                 if(!lua_istable(state_,-1))throw std::runtime_error("scene_instances must be a table.");
@@ -44,6 +52,7 @@ public:
                 SceneArchive::restore(scene_,nlohmann::json::parse(SceneDataFiles::read(directory/"scene.json")),directory);lua_pop(state_,1);
             }
             lua_pop(state_,1);
+            }
             const auto settingsPath=SceneDataFiles::folder(path)/"settings-overrides.json";
             if(std::filesystem::exists(settingsPath)){
                 SceneDataFiles::check(settingsPath,SceneDataFiles::root(path));const auto settings=nlohmann::json::parse(SceneDataFiles::read(settingsPath));

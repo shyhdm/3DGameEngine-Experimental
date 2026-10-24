@@ -8287,5 +8287,6 @@
       "tile": 9.800000190734863
     }
   ],
-  "version": 1
+  "version": 1,
+  "sceneGroup": "Test"
 }

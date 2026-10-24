@@ -217,8 +217,8 @@ static void localHeightfieldTests() {
 }
 
 static void terrainDemoTests() {
-    const auto path=std::filesystem::path(__FILE__).parent_path().parent_path().parent_path()/"Assets/Scripts/Scene/TerrainDemo.lua";
-    const auto assets=path.parent_path().parent_path().parent_path();
+    const auto path=std::filesystem::path(__FILE__).parent_path().parent_path().parent_path()/"Assets/Scripts/Scene/TerrainDemo/data/scene.json";
+    const auto assets=LuaPaths::scripts(path).parent_path();
     MaterialLibrary::replace(MaterialLibrary::read(assets/"Scripts/Config/Materials.lua",assets));
     const auto game=LuaGameConfig::load(assets/"Scripts/Config/Game.lua");
     check(std::any_of(game.scenes.begin(),game.scenes.end(),[&](const auto& entry){return entry.name=="TerrainDemo"&&std::filesystem::equivalent(entry.script,path);}),"Config folder resolves scene paths relative to Scripts");
@@ -537,7 +537,7 @@ static void globalTerrainEditTests(const nlohmann::json& settings) {
     check(area==std::uint64_t(3)*1024*1024&&globalSeamError(world)<.02f,"Removed regions remain holes in the global quadtree");
 }
 static nlohmann::json terrainRegressionManifest(const std::filesystem::path& assets) {
-    auto manifest=nlohmann::json::parse(std::ifstream(assets/"Data/Scenes/TerrainDemo/terrain-world-main.json"));
+    auto manifest=nlohmann::json::parse(std::ifstream(assets/"Scripts/Scene/TerrainDemo/data/terrain-world-main.json"));
     manifest["generator"]=nlohmann::json::parse(R"({"type":"rolling_hills","seed":29417,"sample_spacing":1.25,"layers":[{"wavelength":800,"amplitude":24},{"wavelength":160,"amplitude":10},{"wavelength":40,"amplitude":4},{"wavelength":12,"amplitude":1},{"wavelength":4,"amplitude":0.2}]})");return manifest;
 }
 static void hugeTerrainTests(const std::filesystem::path& directory) {
@@ -790,13 +790,13 @@ static void unifiedTerrainTests() {
     check(luaTerrain&&luaTerrain->meshRenderer->terrainLodEnabled,"Lua terrain re-enabling defaults to LOD");
     runLua(L,"assert(scene.set_terrain(g,{lod=false}))");check(!luaTerrain->meshRenderer->terrainLodEnabled,"Lua explicit LOD override remains available");
     lua_close(L);
-    check(scene.loadScript(assets/"Scripts/Scene/Default.lua"),"Default scene loads through the unified Ground factory");
+    check(scene.loadScript(assets/"Scripts/Scene/Default/data/scene.json"),"Default scene loads through the unified Ground factory");
     Object* defaultGround=nullptr;for(const auto& object:scene.objects())if(object->meshRenderer&&object->meshRenderer->groundSlab)defaultGround=object.get();
     check(defaultGround&&!defaultGround->meshRenderer->terrainEnabled&&scene.terrainStreamingStatistics().tiles==0,"Default scene retains ordinary ground until terrain is explicitly enabled");
     scene.configureTerrain(*defaultGround,std::make_shared<TerrainData>(),true);
     check(defaultGround->terrainSize()==glm::vec2(200),"Explicitly enabling terrain preserves default ground dimensions");
     const auto defaults=*defaultGround->meshRenderer->terrainDefinition;const auto defaultMaterial=defaultGround->meshRenderer->material;
-    check(scene.loadScript(assets/"Scripts/Scene/TerrainDemo.lua"),"Demo scene loads through the unified Ground factory");
+    check(scene.loadScript(assets/"Scripts/Scene/TerrainDemo/data/scene.json"),"Demo scene loads through the unified Ground factory");
     Object* demo=nullptr;for(const auto& object:scene.objects())if(object->meshRenderer&&object->meshRenderer->terrainOwner==object->id())demo=object.get();
     check(demo&&demo->terrainSize()==glm::vec2(33280)&&demo->meshRenderer->material==defaultMaterial,"Demo uses the same Ground prefab material at a larger terrain size");
     const auto& definition=*demo->meshRenderer->terrainDefinition;
@@ -924,7 +924,7 @@ static void standardSceneGpuTests() {
 }
 
 static void importedTerrainTests(const std::filesystem::path& directory) {
-    const auto assets=std::filesystem::path(__FILE__).parent_path().parent_path().parent_path()/"Assets";const auto folder=assets/"Data/Scenes/TerrainDemo";
+    const auto assets=std::filesystem::path(__FILE__).parent_path().parent_path().parent_path()/"Assets";const auto folder=assets/"Scripts/Scene/TerrainDemo/data";
     const auto manifest=nlohmann::json::parse(std::ifstream(folder/"terrain-world-main.json"));const auto config=manifest.at("generator");TerrainGenerator generator(config,folder);
     auto baseConfig=config;baseConfig.erase("detail");TerrainGenerator base(baseConfig,folder);float smallest=1e9f,largest=-1e9f;
     for(int z=-40;z<=40;++z)for(int x=-40;x<=40;++x){const float delta=generator.height(x*1.25,z*1.25)-base.height(x*1.25,z*1.25);check(std::abs(delta)<=6.51f,"Added roughness stays within its meter-scale envelope");smallest=std::min(smallest,delta);largest=std::max(largest,delta);}
@@ -935,7 +935,7 @@ static void importedTerrainTests(const std::filesystem::path& directory) {
     auto a=generator.generate(-1,0,1280,65),b=generator.generate(0,0,1280,65);for(int i=0;i<65;++i)check(a->heights[a->index(64,i)]==b->heights[b->index(0,i)],"Imported heightmap tile boundaries agree");
     auto invalid=config;invalid["resolution"]=2048;bool rejected=false;try{TerrainGenerator broken(invalid,folder);}catch(const std::exception&){rejected=true;}check(rejected,"Incorrect heightmap byte count is rejected");
     WindowConfig windowConfig;windowConfig.visible=false;windowConfig.width=1280;windowConfig.height=720;Window window(windowConfig);ImGuiSystem ui(window);
-    StandardScene scene(ShaderAssets::lighting(assets/"Shaders"),assets/"Scripts/Scene/TerrainDemo.lua",true);scene.onEnter();check(scene.scriptError().empty(),"Imported terrain Lua demo loads");
+    StandardScene scene(ShaderAssets::lighting(assets/"Shaders"),assets/"Scripts/Scene/TerrainDemo/data/scene.json",true);scene.onEnter();check(scene.scriptError().empty(),"Imported terrain Lua demo loads");
     check(scene.camera()->position.x==0&&scene.camera()->position.z==0&&approx(scene.camera()->position.y,generator.height(0,0)+2,.01f),"Demo camera returns to its original horizontal origin at two meters above the roughened terrain");
     const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(60);do{scene.update(0);check(scene.terrainStreamingStatistics().error.empty(),"Imported terrain streams successfully");std::this_thread::sleep_for(std::chrono::milliseconds(1));}while(scene.terrainStreamingStatistics().pending&&std::chrono::steady_clock::now()<deadline);
     check(!scene.terrainStreamingStatistics().pending,"Imported terrain streaming completes");
@@ -979,7 +979,7 @@ static void terrainBenchmark(bool huge,const std::filesystem::path& directory) {
 static void worldLodPreview(const std::filesystem::path& directory) {
     WindowConfig config;config.visible=false;config.width=1280;config.height=720;Window window(config);ImGuiSystem ui(window);
     const auto assets=std::filesystem::path(__FILE__).parent_path().parent_path().parent_path()/"Assets";
-    StandardScene scene(ShaderAssets::lighting(assets/"Shaders"),assets/"Scripts/Scene/TerrainDemo.lua",false);scene.onEnter();
+    StandardScene scene(ShaderAssets::lighting(assets/"Shaders"),assets/"Scripts/Scene/TerrainDemo/data/scene.json",false);scene.onEnter();
     auto settings=scene.renderSettings();settings.wireframe=true;settings.rayTracing=false;scene.setRenderSettings(settings);
     for(int altitude:{100,4000,20000}) {
         scene.camera()->position={0,float(altitude),float(altitude)*.5f};scene.camera()->lookAt({0,0,0});
@@ -996,7 +996,7 @@ static void worldLodPreview(const std::filesystem::path& directory) {
 static void terrainResizeBenchmark() {
     WindowConfig config;config.visible=false;config.width=320;config.height=240;Window window(config);ImGuiSystem ui(window);
     const auto assets=std::filesystem::path(__FILE__).parent_path().parent_path().parent_path()/"Assets";
-    StandardScene scene(ShaderAssets::lighting(assets/"Shaders"),assets/"Scripts/Scene/TerrainDemo.lua",false);scene.onEnter();
+    StandardScene scene(ShaderAssets::lighting(assets/"Shaders"),assets/"Scripts/Scene/TerrainDemo/data/scene.json",false);scene.onEnter();
     Object* root=nullptr;for(const auto& object:scene.objects())if(object->meshRenderer&&object->meshRenderer->terrainOwner==object->id())root=object.get();
     check(root,"Resize benchmark terrain root exists");scene.selectObject(root);EditorHistory history;
     scene.terrainWorldLod()->prepare({0,2,0});std::vector<double> times;
@@ -1016,7 +1016,7 @@ static void terrainResizeBenchmark() {
 static void terrainResizeFrameBenchmark(bool gpu=false,float extent=33280) {
     WindowConfig config;config.visible=false;config.width=1280;config.height=720;Window window(config);ImGuiSystem ui(window);
     const auto assets=std::filesystem::path(__FILE__).parent_path().parent_path().parent_path()/"Assets";
-    StandardScene scene(ShaderAssets::lighting(assets/"Shaders"),assets/"Scripts/Scene/TerrainDemo.lua",gpu);scene.onEnter();
+    StandardScene scene(ShaderAssets::lighting(assets/"Shaders"),assets/"Scripts/Scene/TerrainDemo/data/scene.json",gpu);scene.onEnter();
     const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(60);
     do{scene.update(0);std::this_thread::sleep_for(std::chrono::milliseconds(1));}while(scene.terrainStreamingStatistics().pending&&std::chrono::steady_clock::now()<deadline);
     Object* root=nullptr;for(const auto& object:scene.objects())if(object->meshRenderer&&object->meshRenderer->terrainOwner==object->id())root=object.get();check(root,"Full-frame benchmark root exists");
@@ -1088,7 +1088,7 @@ static void terrainBatchSceneTests() {
         check(deferredMesh->indices().data()==fixedIndices&&deferred.statistics().textureSamples==0&&approx(deferredMesh->vertices()[16*33+16].position.y,9.5f),"Brush updates refresh heights while preserving fixed topology storage and deferring fallback uploads");graphics.DrawMesh(*deferredMesh,material,matrix,vp,"Shadow");check(glGetError()==GL_NO_ERROR,"Deferred terrain textures remain valid after brush edits and fallback drawing");
         std::cout<<"PASS: batched shadow depth, static buffer reuse and one-texel terrain updates"<<std::endl;
     }
-    StandardScene scene(ShaderAssets::lighting(assets/"Shaders"),assets/"Scripts/Scene/TerrainDemo.lua",false);scene.onEnter();
+    StandardScene scene(ShaderAssets::lighting(assets/"Shaders"),assets/"Scripts/Scene/TerrainDemo/data/scene.json",false);scene.onEnter();
     const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(60);
     do{scene.update(0);std::this_thread::sleep_for(std::chrono::milliseconds(1));}while(scene.terrainStreamingStatistics().pending&&std::chrono::steady_clock::now()<deadline);
     auto settings=scene.renderSettings();settings.volumetricFog.enabled=false;settings.bloom.enabled=false;settings.lensFlare.enabled=false;settings.rayTracing=false;settings.skybox=false;scene.setRenderSettings(settings);
@@ -1124,7 +1124,7 @@ static void terrainBatchSceneTests() {
 static void terrainIdleBenchmark() {
     WindowConfig config;config.visible=false;config.width=1280;config.height=720;Window window(config);ImGuiSystem ui(window);
     const auto assets=std::filesystem::path(__FILE__).parent_path().parent_path().parent_path()/"Assets";
-    StandardScene scene(ShaderAssets::lighting(assets/"Shaders"),assets/"Scripts/Scene/TerrainDemo.lua",false);scene.onEnter();
+    StandardScene scene(ShaderAssets::lighting(assets/"Shaders"),assets/"Scripts/Scene/TerrainDemo/data/scene.json",false);scene.onEnter();
     const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(60);
     do{scene.update(0);std::this_thread::sleep_for(std::chrono::milliseconds(1));}while(scene.terrainStreamingStatistics().pending&&std::chrono::steady_clock::now()<deadline);
     Object* root=nullptr;for(const auto& object:scene.objects())if(object->meshRenderer&&object->meshRenderer->terrainOwner==object->id())root=object.get();check(root,"Idle benchmark terrain exists");
@@ -1150,7 +1150,7 @@ static void terrainIdleBenchmark() {
 static void terrainBrushFrameBenchmark(bool interaction=false,bool gpu=false) {
     WindowConfig config;config.visible=false;config.width=1280;config.height=720;Window window(config);ImGuiSystem ui(window);
     const auto assets=std::filesystem::path(__FILE__).parent_path().parent_path().parent_path()/"Assets";
-    StandardScene scene(ShaderAssets::lighting(assets/"Shaders"),assets/"Scripts/Scene/TerrainDemo.lua",gpu);scene.onEnter();
+    StandardScene scene(ShaderAssets::lighting(assets/"Shaders"),assets/"Scripts/Scene/TerrainDemo/data/scene.json",gpu);scene.onEnter();
     const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(60);
     do{scene.update(0);std::this_thread::sleep_for(std::chrono::milliseconds(1));}while(scene.terrainStreamingStatistics().pending&&std::chrono::steady_clock::now()<deadline);
     Object* root=nullptr;for(const auto& object:scene.objects())if(object->meshRenderer&&object->meshRenderer->terrainOwner==object->id())root=object.get();check(root,"Brush benchmark root exists");scene.selectObject(root);

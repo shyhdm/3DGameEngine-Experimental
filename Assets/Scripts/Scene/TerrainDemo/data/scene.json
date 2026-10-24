@@ -1,0 +1,118 @@
+{
+  "construction": [
+    {
+      "args": [
+        {
+          "$object": "camera"
+        }
+      ],
+      "call": "set_active_camera"
+    },
+    {
+      "args": [
+        {
+          "$object": "light"
+        }
+      ],
+      "call": "set_active_light"
+    },
+    {
+      "args": [
+        {
+          "$object": "light"
+        },
+        {
+          "azimuth": 35,
+          "color": [
+            1,
+            0.92,
+            0.78
+          ],
+          "elevation": 28,
+          "intensity": 3
+        }
+      ],
+      "call": "set_light"
+    },
+    {
+      "args": [
+        "Ground",
+        0,
+        0,
+        0,
+        1,
+        {
+          "terrain": {
+            "world": {
+              "$data": "terrain-world-main.json"
+            }
+          }
+        }
+      ],
+      "call": "spawn",
+      "result": "object1"
+    },
+    {
+      "args": [
+        {
+          "$object": "object1"
+        },
+        "terrain:main"
+      ],
+      "call": "set_instance_id"
+    },
+    {
+      "args": [
+        {
+          "$object": "camera"
+        },
+        {
+          "far": 70000,
+          "fov": 65,
+          "move_speed": 12,
+          "near": 0.1,
+          "position": [
+            0,
+            {
+              "$add": [
+                {
+                  "$height": [
+                    {
+                      "$object": "object1"
+                    },
+                    0.5,
+                    0.5
+                  ]
+                },
+                2
+              ]
+            },
+            0
+          ],
+          "target": [
+            0,
+            {
+              "$add": [
+                {
+                  "$height": [
+                    {
+                      "$object": "object1"
+                    },
+                    0.5,
+                    0.5
+                  ]
+                },
+                2
+              ]
+            },
+            -40
+          ]
+        }
+      ],
+      "call": "set_camera"
+    }
+  ],
+  "format": "scene-definition",
+  "sceneGroup": "Test",
+  "version": 1
+}

@@ -35,15 +35,14 @@ int main(int argc,char** argv)try {
     write("scene_group = 'Standard'\n");require(LuaGameConfig::load(config).scenes[0].group==SceneGroup::Standard);
     write("function on_start() end\n");require(LuaGameConfig::load(config).scenes[0].group==SceneGroup::Test);
     const auto actual=LuaGameConfig::load(std::filesystem::path(argv[2])/"Scripts/Config/Game.lua");
-    require(actual.scenes.size()==10);
+    require(actual.scenes.size()==11);
     std::unique_ptr<lua_State,decltype(&lua_close)> state(luaL_newstate(),lua_close);
     require(bool(state));
     for(const auto& entry:actual.scenes){
-        require(entry.group==SceneGroup::Test);
-        require(luaL_loadfile(state.get(),entry.script.string().c_str())==LUA_OK);
-        lua_pop(state.get(),1);
+        require(entry.group==(entry.name=="比奇堡"?SceneGroup::Standard:SceneGroup::Test));
+        require(entry.script.extension()==".json");const auto document=nlohmann::json::parse(std::ifstream(entry.script));require(document.contains("objects")||document.contains("construction"));
     }
     require(actual.startup=="Default");
-    std::cout<<"PASS: "<<checks<<" scene assignment/config/syntax checks; actual 10 scene registrations all Test; no window\n";
+    std::cout<<"PASS: "<<checks<<" scene assignment/config/syntax checks; actual 11 data scene registrations; no window\n";
     return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

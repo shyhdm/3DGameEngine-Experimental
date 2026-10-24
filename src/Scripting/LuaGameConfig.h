@@ -43,9 +43,9 @@ struct LuaGameConfig {
         for(std::size_t i=1;i<=count;++i){
             lua_rawgeti(L,-1,static_cast<lua_Integer>(i));
             if(!lua_istable(L,-1))throw std::runtime_error("Each scene entry must be a table.");
-            auto name=stringField("name");const auto relative=LuaPaths::path(stringField("script"));
-            if(relative.is_absolute()||relative.has_root_name()||relative.extension()!=".lua")
-                throw std::runtime_error("Scene scripts must be relative .lua paths.");
+            auto name=stringField("name");lua_getfield(L,-1,"file");const bool dataFile=lua_type(L,-1)==LUA_TSTRING;lua_pop(L,1);const auto relative=LuaPaths::path(stringField(dataFile?"file":"script"));
+            if(relative.is_absolute()||relative.has_root_name()||(relative.extension()!=".lua"&&relative.extension()!=".json"))
+                throw std::runtime_error("Scene entries must be relative .json or .lua paths.");
             for(const auto& part:relative)if(part=="..")throw std::runtime_error("Scene script cannot leave the scripts directory.");
             auto script=LuaPaths::scripts(path)/relative;
             if(!std::filesystem::is_regular_file(script))throw std::runtime_error("Scene script not found: "+script.string());

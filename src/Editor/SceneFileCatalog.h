@@ -89,7 +89,7 @@ class SceneFileCatalog {
                     if(t[j].text!="{")throw std::runtime_error("不支持编辑计算生成的场景列表。");
                     Entry entry{};entry.first=j;entry.last=closeBrace(t,j);bool name=false,path=false;
                     for(std::size_t k=j+1;k<entry.last;){
-                        if(k+2<entry.last&&t[k+1].text=="="&&(t[k].text=="name"||t[k].text=="script")){
+                        if(k+2<entry.last&&t[k+1].text=="="&&(t[k].text=="name"||(t[k].text=="script"||t[k].text=="file"))){
                             if(t[k].text=="name"){if(name)throw std::runtime_error("重复场景名称字段。");entry.name=literal(t[k+2]);entry.nameToken=k+2;name=true;}
                             else{if(path)throw std::runtime_error("重复场景路径字段。");literal(t[k+2]);entry.scriptToken=k+2;path=true;}k+=3;
                         }else if(t[k].text=="{")k=closeBrace(t,k)+1;else ++k;
@@ -154,7 +154,7 @@ public:
     struct Change {std::string before,after;std::map<Path,FileChange> files;std::set<Path> beforeFolders,afterFolders;};
     Document capture()const {
         Document d;d.config=read(config_);for(const auto& e:LuaGameConfig::load(config_).scenes){
-            d.files[managed(e)]=read(e.script);const auto data=SceneDataFiles::folder(e.script);SceneDataFiles::check(data,SceneDataFiles::root(e.script));
+            d.files[managed(e)]=read(e.script);const auto data=e.script.extension()==".json"?SceneDataFiles::home(e.script):SceneDataFiles::folder(e.script);SceneDataFiles::check(data,SceneDataFiles::root(e.script));
             if(std::filesystem::is_directory(data)){d.folders.insert(data);for(const auto& f:std::filesystem::recursive_directory_iterator(data)){SceneDataFiles::check(f.path(),SceneDataFiles::root(e.script));if(f.is_directory())d.folders.insert(f.path());else if(f.is_regular_file())d.files[f.path()]=read(f.path());}}
         }return d;
     }
@@ -194,25 +194,28 @@ public:
         return name;
     }
     std::string suggestedName()const{
-        const auto s=snapshot();for(int n=1;n<10000;++n){const std::string name="新场景"+(n==1?std::string{}:std::to_string(n));bool used=false;for(const auto& e:s.game.scenes)used|=lower(e.name)==lower(name);if(!used&&!std::filesystem::exists(folder()/fromUtf8(name+".lua")))return name;}throw std::runtime_error("请手动输入新场景名称。");
+        const auto s=snapshot();for(int n=1;n<10000;++n){const std::string name="新场景"+(n==1?std::string{}:std::to_string(n));bool used=false;for(const auto& e:s.game.scenes)used|=lower(e.name)==lower(name);if(!used&&!std::filesystem::exists(folder()/fromUtf8(name+".lua"))&&!std::filesystem::exists(folder()/fromUtf8(name)))return name;}throw std::runtime_error("请手动输入新场景名称。");
     }
     std::string create(std::string name,SceneGroup group){
         Lock lock(config_);const auto s=snapshot();name=normalizeName(std::move(name));uniqueName(s,name);
-        const auto target=folder()/fromUtf8(name+".lua"),temp=folder()/fromUtf8(".scene-create-"+unique()+".tmp");
-        if(std::filesystem::exists(target))throw std::runtime_error("同名场景文件已存在。");
-        const std::string content="scene_group = "+quote(sceneGroupName(group))+"\n\nfunction on_start()\n    scene.set_camera(scene.camera(), {position = {0, 3, 8}, target = {0, 0, 0}, fov = 60})\nend\n\nfunction on_update(dt)\nend\n";
-        const auto close=s.layout.close;const auto& tokens=s.layout.tokens;
-        const bool comma=close>0&&tokens[close-1].text!="{"&&tokens[close-1].text!=","&&tokens[close-1].text!=";";
-        std::vector<Edit> edits{{tokens[close].begin,tokens[close].begin,(comma?",":"")+std::string("\n        {name = ")+quote(name)+", script = "+quote(utf8(target.lexically_relative(LuaPaths::scripts(config_))))+"},\n    "}};
+        const auto home=folder()/fromUtf8(name),target=home/"data/scene.json";if(std::filesystem::exists(home)||std::filesystem::exists(folder()/fromUtf8(name+".lua")))throw std::runtime_error("同名场景已存在。");
+        const nlohmann::json definition={{"format","scene-definition"},{"version",1},{"sceneGroup",sceneGroupName(group)},{"construction",nlohmann::json::array({{{"call","set_camera"},{"args",nlohmann::json::array({{{"$object","camera"}},{{"position",{0,3,8}},{"target",{0,0,0}},{"fov",60}}})}}})}};
+        const auto close=s.layout.close;const auto& tokens=s.layout.tokens;const bool comma=close>0&&tokens[close-1].text!="{"&&tokens[close-1].text!=","&&tokens[close-1].text!=";";
+        std::vector<Edit> edits{{tokens[close].begin,tokens[close].begin,(comma?",":"")+std::string("\n        {name = ")+quote(name)+", file = "+quote(utf8(target.lexically_relative(LuaPaths::scripts(config_))))+"},\n    "}};
         if(s.game.scenes.empty())edits.push_back(replaceToken(s.layout,s.layout.startup,quote(name)));
-        const auto source=patched(s.source,std::move(edits));bool created=false;
-        const auto data=SceneDataFiles::folder(target);SceneDataFiles::check(data,SceneDataFiles::root(target));if(std::filesystem::exists(data))throw std::runtime_error("同名场景数据文件夹已存在。");
-        try{std::filesystem::create_directories(data);write(temp,content);std::filesystem::copy_file(temp,target);created=true;ConfigWrite cfg(config_,s.source);cfg.publish(source);cfg.commit();cleanup(temp);}
-        catch(...){cleanup(temp);if(created&&read(target)==content)cleanup(target);if(std::filesystem::is_directory(data)&&std::filesystem::is_empty(data))std::filesystem::remove(data);throw;}
+        const auto source=patched(s.source,std::move(edits));SceneDataFiles::check(home,SceneDataFiles::root(target));
+        try{std::filesystem::create_directories(target.parent_path());write(target,definition.dump(2));ConfigWrite cfg(config_,s.source);cfg.publish(source);cfg.commit();}
+        catch(...){cleanup(target);if(std::filesystem::is_directory(target.parent_path())&&std::filesystem::is_empty(target.parent_path()))std::filesystem::remove(target.parent_path());if(std::filesystem::is_directory(home)&&std::filesystem::is_empty(home))std::filesystem::remove(home);throw;}
         return name;
     }
     std::string rename(const std::string& oldName,std::string name,const std::string& current){
         Lock lock(config_);const auto s=snapshot();const auto i=index(s,oldName);unshared(s,i);name=normalizeName(std::move(name));uniqueName(s,name,oldName);
+        if(s.game.scenes[i].script.extension()==".json"){
+            const auto old=managed(s.game.scenes[i]),target=folder()/fromUtf8(name)/"data/scene.json";const auto& entry=s.layout.entries[i];
+            std::vector<Edit> edits{replaceToken(s.layout,entry.nameToken,quote(name)),replaceToken(s.layout,entry.scriptToken,quote(utf8(target.lexically_relative(LuaPaths::scripts(config_)))))};
+            if(s.game.startup==oldName)edits.push_back(replaceToken(s.layout,s.layout.startup,quote(name)));
+            SceneDataFiles::Move move(old,target);ConfigWrite cfg(config_,s.source);cfg.publish(patched(s.source,std::move(edits)));cfg.commit();move.commit();return current==oldName?name:current;
+        }
         const auto old=managed(s.game.scenes[i]),target=old.parent_path()/fromUtf8(name+".lua");
         if(std::filesystem::exists(target)&&!std::filesystem::equivalent(old,target))throw std::runtime_error("同名场景文件已存在。");
         const auto& entry=s.layout.entries[i];std::vector<Edit> edits{replaceToken(s.layout,entry.nameToken,quote(name)),replaceToken(s.layout,entry.scriptToken,quote(utf8(target.lexically_relative(LuaPaths::scripts(config_)))))};
@@ -233,7 +236,9 @@ public:
         std::string startup=s.game.startup;
         if(startup==name){startup.clear();for(const auto& entry:s.game.scenes)if(entry.name!=name){startup=entry.name;break;}}
         std::vector<Edit> edits{{begin,end,""}};if(startup!=s.game.startup)edits.push_back(replaceToken(s.layout,s.layout.startup,quote(startup)));
-        const auto source=patched(s.source,std::move(edits));const auto stage=old.parent_path()/fromUtf8(".scene-delete-"+unique()+".tmp");const auto time=std::filesystem::last_write_time(old);bool removed=false;
+        const auto source=patched(s.source,std::move(edits));
+        if(old.extension()==".json"){SceneDataFiles::Move move(old,old,true);ConfigWrite cfg(config_,s.source);cfg.publish(source);move.commit();cfg.commit();return current==name?startup:current;}
+        const auto stage=old.parent_path()/fromUtf8(".scene-delete-"+unique()+".tmp");const auto time=std::filesystem::last_write_time(old);bool removed=false;
         SceneDataFiles::Move dataMove(old,old,true);
         try{std::filesystem::copy_file(old,stage);if(!std::filesystem::remove(old))throw std::runtime_error("场景文件已变化，请重试。");removed=true;ConfigWrite cfg(config_,s.source);cfg.publish(source);dataMove.commit();std::filesystem::remove(stage);cfg.commit();}
         catch(...){if(removed&&std::filesystem::exists(stage)&&!std::filesystem::exists(old)){std::filesystem::copy_file(stage,old);std::filesystem::last_write_time(old,time);}cleanup(stage);throw;}

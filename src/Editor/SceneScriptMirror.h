@@ -24,7 +24,7 @@ class SceneScriptMirror {
     }
     static bool contained(const Path& p,const Path& root){const auto relative=p.lexically_relative(root);return !relative.empty()&&!relative.is_absolute()&&*relative.begin()!="..";}
     Path target(const Path& relative)const{
-        if(relative.is_absolute()||relative.has_root_name()||relative.extension()!=".lua"||relative.begin()==relative.end()||*relative.begin()!="Scene")throw std::runtime_error("Invalid scene mirror manifest.");
+        if(relative.is_absolute()||relative.has_root_name()||relative.begin()==relative.end()||*relative.begin()!="Scene")throw std::runtime_error("Invalid scene mirror manifest.");
         for(const auto& part:relative)if(part=="..")throw std::runtime_error("Invalid scene mirror path.");
         const auto p=destination_/relative;
         if(std::filesystem::is_symlink(p)||!contained(std::filesystem::weakly_canonical(p.parent_path()),destination_))throw std::runtime_error("Scene mirror cannot leave the deployment directory.");

@@ -6,6 +6,7 @@
 #include "Editor/SceneScriptMirror.h"
 #include <iostream>
 #include <array>
+#include <source_location>
 
 using namespace engine;
 namespace fs=std::filesystem;
@@ -40,7 +41,7 @@ int main(int argc,char** argv)try{
     write(scenes/"Original.lua",original);write(scenes/"Other.lua","scene_group = 'Test'\n");
     write(config,"-- preserve this comment\nreturn {\n custom = {value = 'keep-me', nested = {answer = 42}},\n startup = 'Alias',\n scenes = {\n {name = 'Alias', script = 'Scene/Original.lua', extra = {note = 'keep-entry'}}, -- preserve entry comment\n {name = 'Other', script = 'Scene/Other.lua'}\n }\n}\n");
     SceneFileCatalog files(config);int checks=0;
-    const auto check=[&](bool b){++checks;if(!b)throw std::runtime_error("Scene file test failed: "+std::to_string(checks));};
+    const auto check=[&](bool b,const std::source_location where=std::source_location::current()){++checks;if(!b)throw std::runtime_error("Scene file test failed: "+std::to_string(checks)+" at line "+std::to_string(where.line()));};
     const auto rejected=[&](auto action){const auto before=read(config);bool error=false;try{action();}catch(const std::exception&){error=true;}check(error);check(read(config)==before);};
 #ifdef _WIN32
     // Match the live engine: CMake passes "assets", the real folder is "Assets".
@@ -51,7 +52,7 @@ int main(int argc,char** argv)try{
     write(caseConfig,"return {startup='Alias',scenes={{name='Alias',script='Scene/Original.lua'}}}");
     SceneFileCatalog caseFiles(caseConfig);
     check(caseFiles.create("Created",SceneGroup::Test)=="Created");
-    check(LuaGameConfig::load(caseConfig).scenes.back().script.filename()=="Created.lua");
+    check(LuaGameConfig::load(caseConfig).scenes.back().script.filename()=="scene.json");
     check(read(caseConfig).find("../")==std::string::npos);
     check(caseFiles.rename("Alias","Renamed","Alias")=="Renamed");
     check(fs::exists(caseScenes/"Renamed.lua")&&!fs::exists(caseScenes/"Original.lua"));
@@ -64,7 +65,7 @@ int main(int argc,char** argv)try{
     check(files.suggestedName()=="新场景2");
     auto game=LuaGameConfig::load(config);check(game.scenes.size()==3&&game.startup=="Alias");
     check(game.scenes.back().name=="新场景"&&game.scenes.back().group==SceneGroup::Standard);
-    check(fs::exists(scenes/path("新场景.lua")));
+    check(fs::exists(scenes/path("新场景/data/scene.json")));
     check(read(config).find("preserve this comment")!=std::string::npos);
     check(read(config).find("keep-me")!=std::string::npos&&read(config).find("keep-entry")!=std::string::npos);
     check(read(config).find("preserve entry comment")!=std::string::npos);
@@ -87,7 +88,7 @@ int main(int argc,char** argv)try{
     check(files.create("恢复场景.lua",SceneGroup::Test)=="恢复场景");
     game=LuaGameConfig::load(config);check(game.scenes.size()==1&&game.startup=="恢复场景"&&game.scenes.front().group==SceneGroup::Test);
     std::unique_ptr<lua_State,decltype(&lua_close)> state(luaL_newstate(),lua_close);
-    const auto body=read(game.scenes.front().script);check(luaL_loadbuffer(state.get(),body.data(),body.size(),"new-scene")==LUA_OK);
+    const auto body=read(game.scenes.front().script);check(nlohmann::json::parse(body).at("format")=="scene-definition");
     fs::create_directory(path(config.string()+".scene-edit.lock"));rejected([&]{files.create("Blocked",SceneGroup::Test);});fs::remove(path(config.string()+".scene-edit.lock"));
     // A source-config expression fails only after the file has been staged.
     // Both the original filename/content and the original config must recover.
@@ -108,15 +109,19 @@ int main(int argc,char** argv)try{
     check(read(scenes/path("O'Brien.lua"))==original);
     const auto beforeCreate=files.capture();files.create("UndoCreate",SceneGroup::Standard);const auto created=files.capture();
     const auto createChange=SceneFileCatalog::difference(beforeCreate,created);
-    files.restore(createChange,false);check(!fs::exists(scenes/"UndoCreate.lua"));check(read(config)==beforeCreate.config);
-    files.restore(createChange,true);check(read(config)==created.config&&fs::exists(scenes/"UndoCreate.lua"));
-    const auto createText=read(scenes/"UndoCreate.lua");files.erase("UndoCreate","UndoCreate");const auto deleted=files.capture();
+    files.restore(createChange,false);check(!fs::exists(scenes/"UndoCreate/data/scene.json"));check(read(config)==beforeCreate.config);
+    files.restore(createChange,true);check(read(config)==created.config&&fs::exists(scenes/"UndoCreate/data/scene.json"));
+    const auto createText=read(scenes/"UndoCreate/data/scene.json");files.erase("UndoCreate","UndoCreate");const auto deleted=files.capture();
     const auto deleteChange=SceneFileCatalog::difference(created,deleted);
-    files.restore(deleteChange,false);check(read(scenes/"UndoCreate.lua")==createText&&read(config)==created.config);
-    write(scenes/"UndoCreate.lua","external content");rejected([&]{files.restore(deleteChange,true);});check(read(scenes/"UndoCreate.lua")=="external content");
-    write(scenes/"UndoCreate.lua",createText);files.restore(deleteChange,true);check(!fs::exists(scenes/"UndoCreate.lua"));
-    write(config,read(config)+"-- external edit\n");rejected([&]{files.restore(deleteChange,false);});check(!fs::exists(scenes/"UndoCreate.lua"));
+    files.restore(deleteChange,false);check(read(scenes/"UndoCreate/data/scene.json")==createText&&read(config)==created.config);
+    write(scenes/"UndoCreate/data/scene.json","external content");rejected([&]{files.restore(deleteChange,true);});check(read(scenes/"UndoCreate/data/scene.json")=="external content");
+    write(scenes/"UndoCreate/data/scene.json",createText);files.restore(deleteChange,true);check(!fs::exists(scenes/"UndoCreate/data/scene.json"));
+    write(config,read(config)+"-- external edit\n");rejected([&]{files.restore(deleteChange,false);});check(!fs::exists(scenes/"UndoCreate/data/scene.json"));
     for(const auto& e:fs::directory_iterator(scenes))check(e.path().filename().string().find(".scene-")==std::string::npos);
+    files.create("BehaviorScene",SceneGroup::Standard);const auto behavior=scenes/"BehaviorScene/main.lua";SceneDataFiles::write(behavior,"function on_update(dt) end\n");
+    const auto behaviorBefore=files.capture();files.rename("BehaviorScene","BehaviorRenamed","");const auto behaviorAfter=files.capture();
+    check(fs::exists(scenes/"BehaviorRenamed/data/scene.json")&&read(scenes/"BehaviorRenamed/main.lua")=="function on_update(dt) end\n"&&!fs::exists(scenes/"BehaviorScene"));
+    const auto behaviorChange=SceneFileCatalog::difference(behaviorBefore,behaviorAfter);files.restore(behaviorChange,false);check(fs::exists(behavior)&&!fs::exists(scenes/"BehaviorRenamed"));files.restore(behaviorChange,true);files.erase("BehaviorRenamed","");check(!fs::exists(scenes/"BehaviorRenamed"));
     // Source edits and undo/redo must immediately update only managed deployment copies.
     const auto mirrorSource=root/"mirror-source/Scripts",mirrorDest=root/"mirror-bin/assets/Scripts";
     fs::create_directories(mirrorSource/"Scene");fs::create_directories(mirrorSource/"Config");
@@ -132,9 +137,9 @@ int main(int argc,char** argv)try{
     check(read(mirrorDest/"Config/Game.lua")==read(mirrorConfig));
     const auto unchangedTime=fs::last_write_time(mirrorDest/"Scene/Other.lua");mirror.sync();check(fs::last_write_time(mirrorDest/"Scene/Other.lua")==unchangedTime);
     SceneFileCatalog mirrorFiles(mirrorConfig);mirrorFiles.create("中文新建",SceneGroup::Standard);mirror.sync();
-    const auto deployedNew=mirrorDest/"Scene"/path("中文新建.lua");check(fs::exists(deployedNew));
+    const auto deployedNew=mirrorDest/"Scene"/path("中文新建/data/scene.json");check(fs::exists(deployedNew));
     const auto beforeErase=mirrorFiles.capture();mirrorFiles.erase("中文新建","Current");const auto eraseChange=SceneFileCatalog::difference(beforeErase,mirrorFiles.capture());mirror.sync();check(!fs::exists(deployedNew));
-    mirrorFiles.restore(eraseChange,false);mirror.sync();check(read(deployedNew)==read(mirrorSource/"Scene"/path("中文新建.lua")));
+    mirrorFiles.restore(eraseChange,false);mirror.sync();check(read(deployedNew)==read(mirrorSource/"Scene"/path("中文新建/data/scene.json")));
     mirrorFiles.restore(eraseChange,true);mirror.sync();check(!fs::exists(deployedNew));
     const auto beforeRename=mirrorFiles.capture();mirrorFiles.rename("Current","Renamed","Current");const auto renameChange=SceneFileCatalog::difference(beforeRename,mirrorFiles.capture());mirror.sync();
     check(!fs::exists(mirrorDest/"Scene/Current.lua")&&read(mirrorDest/"Scene/Renamed.lua")==original);

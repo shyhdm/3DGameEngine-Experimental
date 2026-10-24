@@ -29,7 +29,9 @@ public:
     static std::string save(const std::filesystem::path& path,const std::string& expected,const std::string& json){return save(path,expected,nlohmann::json::parse(json));}
     static std::string save(const std::filesystem::path& path,const std::string& expected,nlohmann::json data){
         const auto source=read(path);if(source!=expected)throw std::runtime_error("Scene Lua changed on disk. Reload or merge it before saving; the external edit was preserved.");
-        const auto output=compose(source,{});auto* L=luaL_newstate();if(!L)throw std::runtime_error("Cannot validate scene Lua.");const int status=luaL_loadbuffer(L,output.data(),output.size(),"scene-save");const std::string error=status?lua_tostring(L,-1):"";lua_close(L);if(status)throw std::runtime_error(error);
+        const bool document=path.extension()==".json";
+        if(document){const auto previous=nlohmann::json::parse(source);for(const char* field:{"sceneGroup","behavior"})if(previous.contains(field))data[field]=previous.at(field);}
+        const auto output=document?source:compose(source,{});auto* L=luaL_newstate();if(!L)throw std::runtime_error("Cannot validate scene Lua.");const int status=document?0:luaL_loadbuffer(L,output.data(),output.size(),"scene-save");const std::string error=status?lua_tostring(L,-1):"";lua_close(L);if(status)throw std::runtime_error(error);
         const auto folder=SceneDataFiles::folder(path),base=SceneDataFiles::root(path);
         SceneDataFiles::check(folder,base);std::filesystem::create_directories(base);
         const auto next=base/std::filesystem::u8path(".save-"+SceneDataFiles::unique()),backup=base/std::filesystem::u8path(".backup-"+SceneDataFiles::unique());
@@ -105,7 +107,7 @@ public:
                 }
             }
             SceneDataFiles::write(next/"scene.json",data.dump(2));
-            {std::ofstream file(temporary,std::ios::binary|std::ios::trunc);file.write(output.data(),std::streamsize(output.size()));file.flush();if(!file)throw std::runtime_error("Cannot write scene Lua; original file was preserved.");}
+            if(!document){std::ofstream file(temporary,std::ios::binary|std::ios::trunc);file.write(output.data(),std::streamsize(output.size()));file.flush();if(!file)throw std::runtime_error("Cannot write scene Lua; original file was preserved.");}
             if(read(path)!=expected)throw std::runtime_error("Scene Lua changed during save; original file was preserved.");
             // Keep the scene directory identity so editor directory watchers remain attached.
             std::filesystem::create_directories(folder);
@@ -126,11 +128,13 @@ public:
             for(const auto& relative:owned)if(std::filesystem::is_regular_file(folder/relative)&&std::find(staged.begin(),staged.end(),relative)==staged.end()){
                 remember(relative);std::filesystem::remove(folder/relative);
             }
+if(!document){
 #ifdef _WIN32
             if(!MoveFileExW(temporary.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH))throw std::runtime_error("Cannot replace scene Lua; original file was preserved.");
 #else
             std::filesystem::rename(temporary,path);
 #endif
+            }
         }catch(...){
             std::error_code ec;std::filesystem::remove(temporary,ec);
             for(auto it=changedFiles.rbegin();it!=changedFiles.rend();++it){
@@ -143,7 +147,7 @@ public:
         }
         if(std::filesystem::exists(next))SceneDataFiles::removeTree(next,base);
         if(std::filesystem::exists(backup))SceneDataFiles::removeTree(backup,base);
-        return output;
+        return document?read(path):output;
     }
 };
 }

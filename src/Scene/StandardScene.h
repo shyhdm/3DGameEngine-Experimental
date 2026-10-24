@@ -16,7 +16,7 @@
 #include "Physics/SoftBody/SoftContactRecovery.h"
 
 namespace engine {
-// 通用可运行场景：默认相机和灯光，场景内容及游戏逻辑由 Lua 创建。
+// 通用可运行场景：默认相机和灯光，场景数据负责内容，可选 Lua 负责行为。
 class StandardScene : public Scene {
 public:
     explicit StandardScene(const std::filesystem::path& shaderPath,const std::filesystem::path& scriptPath={},bool useGpu=true,std::shared_ptr<SceneRenderResources> resources={})
@@ -238,6 +238,7 @@ public:
     void relocateScript(const std::filesystem::path& path) override {
         if(scriptPath_.lexically_normal()==path.lexically_normal())return;
         LiveFiles::relocate(this,SceneDataFiles::folder(scriptPath_)/"scene.json",SceneDataFiles::folder(path)/"scene.json");LiveFiles::relocate(this,SceneDataFiles::folder(scriptPath_)/"settings-overrides.json",SceneDataFiles::folder(path)/"settings-overrides.json");
+        if(scriptPath_.extension()==".json")LiveFiles::relocate(this,SceneDataFiles::home(scriptPath_)/"main.lua",SceneDataFiles::home(path)/"main.lua");
         LiveFiles::relocate(this,scriptPath_,path);scriptPath_=path;script_.relocate(path);
     }
     std::uint64_t documentRevision()const override{return sceneFileRevision_;}
@@ -253,7 +254,7 @@ public:
         // Soft-body capture in the legacy codec touches live GPU/physics state.
         // Keep that path synchronous until it has a separate immutable codec.
         for(const auto& o:objects_)if(o->softBody||o->softSource||o->assembly)return false;
-        if(scriptPath_.empty())throw std::runtime_error("This scene has no Lua file.");
+        if(scriptPath_.empty())throw std::runtime_error("This scene has no document entry.");
         auto snapshot=SceneArchive::prepare(*this,sceneCaptureCache_);
         const auto script=scriptPath_;auto source=sceneFileContent_,expectedData=sceneDataContent_,expectedSettings=sceneSettingsContent_;
         sceneSaveJob_.start([this,script,source=std::move(source),expectedData=std::move(expectedData),expectedSettings=std::move(expectedSettings),snapshot=std::move(snapshot)]()mutable{
@@ -266,7 +267,7 @@ public:
     }
     void saveDocument()override{
         if(sceneSaveJob_.active())finishDocumentSave(true);
-        if(scriptPath_.empty())throw std::runtime_error("This scene has no Lua file.");
+        if(scriptPath_.empty())throw std::runtime_error("This scene has no document entry.");
         const auto dataPath=SceneDataFiles::folder(scriptPath_)/"scene.json";
         const auto existing=std::filesystem::exists(dataPath)?SceneDataFiles::read(dataPath):std::string{};
         if(existing!=sceneDataContent_)throw std::runtime_error("Scene instance data changed on disk. Reload or merge before saving.");
@@ -288,8 +289,9 @@ public:
                 if(sceneSaveJob_.active())return;
                 // Compile first: a half-written or invalid save must not clear the scene.
                 auto* L=luaL_newstate();if(!L)throw std::runtime_error("Cannot validate Lua script");
-                const int result=luaL_loadfile(L,scriptPath_.string().c_str());std::string error=result==LUA_OK?"":lua_tostring(L,-1);lua_close(L);
+                const int result=scriptPath_.extension()==".json"?0:luaL_loadfile(L,scriptPath_.string().c_str());std::string error=result==LUA_OK?"":lua_tostring(L,-1);lua_close(L);
                 if(!error.empty())throw std::runtime_error(error);
+                if(scriptPath_.extension()==".json")(void)nlohmann::json::parse(SceneDataFiles::read(scriptPath_));
                 const auto settingsPath=SceneDataFiles::folder(scriptPath_)/"settings-overrides.json";
                 if(std::filesystem::exists(settingsPath)){
                     SceneDataFiles::check(settingsPath,SceneDataFiles::root(scriptPath_));const auto settings=nlohmann::json::parse(SceneDataFiles::read(settingsPath));
@@ -300,6 +302,7 @@ public:
                 if(!loadScript({}))throw std::runtime_error(script_.error());
             };
             LiveFiles::watch(this,scriptPath_,reload);
+            if(scriptPath_.extension()==".json")LiveFiles::watch(this,SceneDataFiles::home(scriptPath_)/"main.lua",reload);
             if(!script_.load(scriptPath_))return false;
             sceneCaptureCache_={};sceneFileContent_=SceneDocumentFile::read(scriptPath_);
             const auto dataPath=SceneDataFiles::folder(scriptPath_)/"scene.json";sceneDataContent_=std::filesystem::exists(dataPath)?SceneDataFiles::read(dataPath):std::string{};++sceneFileRevision_;

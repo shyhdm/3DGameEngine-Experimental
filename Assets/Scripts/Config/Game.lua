@@ -1,36 +1,18 @@
--- Register scenes here; each script owns its content, configuration and callbacks.
+-- 全局场景目录：指定启动场景，并关联各场景的数据入口。
+-- 场景内容保存在 data/ 中，可选行为脚本位于场景文件夹根目录。
 return {
     startup = "Default",
     scenes = {
-        {name = "Default", script = "Scene/Default.lua"},
-        {name = "TerrainDemo", script = "Scene/TerrainDemo.lua"},
-        {name = "POMTest", script = "Scene/POMTest.lua"},
-        {name = "Examples", script = "Scene/Examples.lua"},
-        {name = "GITestRoom", script = "Scene/GITestRoom.lua"},
-        {name = "GIWallRoom", script = "Scene/GIWallRoom.lua"},
-        {name = "GlassTest", script = "Scene/GlassTest.lua"},
-        {name = "Castle", script = "Scene/GlobalIllumination.lua"},
-        {name = "RayTracingTest", script = "Scene/RayTracing.lua"},
-        {name = "SoftPenetrationTest", script = "Scene/SoftPenetrationTest.lua"},
-    
-        
-    
-        
-    
-        
-    
-        
-    
-        
-    
-        
-    
-        
-    
-        
-    
-        
-    
-        {name = "比奇堡", script = "Scene/比奇堡.lua"},
+        {name = "Default", file = "Scene/Default/data/scene.json"},
+        {name = "TerrainDemo", file = "Scene/TerrainDemo/data/scene.json"},
+        {name = "POMTest", file = "Scene/POMTest/data/scene.json"},
+        {name = "Examples", file = "Scene/Examples/data/scene.json"},
+        {name = "GITestRoom", file = "Scene/GITestRoom/data/scene.json"},
+        {name = "GIWallRoom", file = "Scene/GIWallRoom/data/scene.json"},
+        {name = "GlassTest", file = "Scene/GlassTest/data/scene.json"},
+        {name = "Castle", file = "Scene/GlobalIllumination/data/scene.json"},
+        {name = "RayTracingTest", file = "Scene/RayTracing/data/scene.json"},
+        {name = "SoftPenetrationTest", file = "Scene/SoftPenetrationTest/data/scene.json"},
+        {name = "比奇堡", file = "Scene/比奇堡/data/scene.json"},
     },
 }

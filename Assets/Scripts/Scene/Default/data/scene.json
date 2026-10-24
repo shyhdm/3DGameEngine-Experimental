@@ -2048,5 +2048,6 @@
       "tile": 2.0
     }
   ],
-  "version": 1
+  "version": 1,
+  "sceneGroup": "Test"
 }

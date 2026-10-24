@@ -69,7 +69,7 @@ class ScenePanel final {
         const auto* viewport=ImGui::GetMainViewport();
         ImGui::SetNextWindowPos({viewport->Pos.x+viewport->Size.x*.5f,viewport->Pos.y+viewport->Size.y*.5f},ImGuiCond_Appearing,{.5f,.5f});
         if(!ImGui::BeginPopupModal(title,nullptr,ImGuiWindowFlags_AlwaysAutoResize))return;
-        ImGui::Text("确定删除场景“%s”及其 Lua 文件？",selected_.c_str());
+        ImGui::Text("确定删除场景“%s”及其场景文件夹？",selected_.c_str());
         if(!error_.empty()){ImGui::PushTextWrapPos(ImGui::GetCursorPosX()+380*ImGui::GetStyle().FontScaleDpi);ImGui::TextColored(ImVec4(1,.45f,.35f,1),"%s",error_.c_str());ImGui::PopTextWrapPos();}
         const bool deleteClicked=ImGui::Button("删除");ImGui::SetItemDefaultFocus();ImGui::SameLine();
         const bool cancelClicked=ImGui::Button("取消");

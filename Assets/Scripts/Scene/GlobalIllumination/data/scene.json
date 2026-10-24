@@ -1,0 +1,273 @@
+{
+  "construction": [
+    {
+      "args": [
+        "SponzaGI",
+        0,
+        0,
+        0,
+        1,
+        false
+      ],
+      "call": "spawn",
+      "result": "object1"
+    },
+    {
+      "args": [
+        {
+          "$object": "object1"
+        },
+        "全局光照·Sponza 大厅"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object1"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        {
+          "$object": "object1"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        "Cube",
+        -0.5053,
+        -0.172,
+        -0.2811,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object2"
+    },
+    {
+      "args": [
+        {
+          "$object": "object2"
+        },
+        "城堡·一层地面碰撞盒"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object2"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        {
+          "$object": "object2"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object2"
+        },
+        21.8457,
+        0.3,
+        9.7468
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object2"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "emissiveStrength": 0,
+          "metallic": 0,
+          "roughness": 0.95
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        "城堡·西墙碰撞盒",
+        -11.42815,
+        3.8280000000000003,
+        -0.2811,
+        0.3,
+        8,
+        10.046800000000001
+      ],
+      "call": "create_box_collider",
+      "result": "object3"
+    },
+    {
+      "args": [
+        "城堡·东墙碰撞盒",
+        10.41755,
+        3.8280000000000003,
+        -0.2811,
+        0.3,
+        8,
+        10.046800000000001
+      ],
+      "call": "create_box_collider",
+      "result": "object4"
+    },
+    {
+      "args": [
+        "城堡·北墙碰撞盒",
+        -0.5053,
+        3.8280000000000003,
+        -5.1545000000000005,
+        22.1457,
+        8,
+        0.3
+      ],
+      "call": "create_box_collider",
+      "result": "object5"
+    },
+    {
+      "args": [
+        "城堡·南墙碰撞盒",
+        -0.5053,
+        3.8280000000000003,
+        4.5923,
+        22.1457,
+        8,
+        0.3
+      ],
+      "call": "create_box_collider",
+      "result": "object6"
+    },
+    {
+      "args": [
+        "Cube",
+        0,
+        0.478,
+        0,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object7"
+    },
+    {
+      "args": [
+        {
+          "$object": "object7"
+        },
+        "城堡·红色自发光正方体"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object7"
+        },
+        false
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object7"
+        },
+        "material.standard",
+        {
+          "color": [
+            1,
+            0,
+            0
+          ],
+          "emissiveColor": [
+            1,
+            0,
+            0
+          ],
+          "emissiveStrength": 5,
+          "metallic": 0,
+          "roughness": 0.6
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "camera"
+        },
+        {
+          "far": 100,
+          "fov": 65,
+          "move_speed": 4,
+          "near": 0.03,
+          "position": [
+            7,
+            1.8,
+            0
+          ],
+          "target": [
+            -7,
+            2.8,
+            0
+          ]
+        }
+      ],
+      "call": "set_camera"
+    },
+    {
+      "args": [
+        {
+          "$object": "light"
+        },
+        "中庭太阳"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "light"
+        },
+        {
+          "angular_diameter": 0.53,
+          "azimuth": 35,
+          "color": [
+            1,
+            0.97,
+            0.92
+          ],
+          "elevation": 72,
+          "intensity": 10
+        }
+      ],
+      "call": "set_light"
+    }
+  ],
+  "format": "scene-definition",
+  "sceneGroup": "Test",
+  "version": 1
+}

@@ -1,0 +1,3952 @@
+{
+  "construction": [
+    {
+      "args": [
+        {
+          "$object": "camera"
+        },
+        {
+          "far": 100,
+          "fov": 48,
+          "move_speed": 4,
+          "near": 0.05,
+          "position": [
+            0,
+            11,
+            17
+          ],
+          "target": [
+            0,
+            1.1,
+            0
+          ]
+        }
+      ],
+      "call": "set_camera"
+    },
+    {
+      "args": [
+        {
+          "$object": "light"
+        },
+        {
+          "color": [
+            1,
+            1,
+            1
+          ],
+          "intensity": 0
+        }
+      ],
+      "call": "set_light"
+    },
+    {
+      "args": [
+        "Plane",
+        0,
+        0,
+        0,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object1"
+    },
+    {
+      "args": [
+        {
+          "$object": "object1"
+        },
+        "Floor"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object1"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object1"
+        },
+        "material.standard",
+        {
+          "ambient": 1,
+          "color": [
+            0.75,
+            0.75,
+            0.75
+          ],
+          "diffuse": 0.8,
+          "metallic": 0,
+          "roughness": 0.9,
+          "shininess": 8,
+          "specular": 0
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object1"
+        },
+        12,
+        1,
+        10
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object1"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        "Plane",
+        0,
+        3,
+        -5,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object2"
+    },
+    {
+      "args": [
+        {
+          "$object": "object2"
+        },
+        "BackWall"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object2"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object2"
+        },
+        "material.standard",
+        {
+          "ambient": 1,
+          "color": [
+            0.75,
+            0.75,
+            0.75
+          ],
+          "diffuse": 0.8,
+          "metallic": 0,
+          "roughness": 0.9,
+          "shininess": 8,
+          "specular": 0
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object2"
+        },
+        90,
+        0,
+        0
+      ],
+      "call": "set_rotation"
+    },
+    {
+      "args": [
+        {
+          "$object": "object2"
+        },
+        12,
+        1,
+        6
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object2"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        "Plane",
+        -6,
+        3,
+        0,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object3"
+    },
+    {
+      "args": [
+        {
+          "$object": "object3"
+        },
+        "RedWall"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object3"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object3"
+        },
+        "material.standard",
+        {
+          "ambient": 1,
+          "color": [
+            0.65,
+            0.035,
+            0.025
+          ],
+          "diffuse": 0.8,
+          "metallic": 0,
+          "roughness": 0.9,
+          "shininess": 8,
+          "specular": 0
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object3"
+        },
+        0,
+        0,
+        -90
+      ],
+      "call": "set_rotation"
+    },
+    {
+      "args": [
+        {
+          "$object": "object3"
+        },
+        6,
+        1,
+        10
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object3"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        "Plane",
+        6,
+        3,
+        0,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object4"
+    },
+    {
+      "args": [
+        {
+          "$object": "object4"
+        },
+        "GreenWall"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object4"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object4"
+        },
+        "material.standard",
+        {
+          "ambient": 1,
+          "color": [
+            0.03,
+            0.55,
+            0.08
+          ],
+          "diffuse": 0.8,
+          "metallic": 0,
+          "roughness": 0.9,
+          "shininess": 8,
+          "specular": 0
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object4"
+        },
+        0,
+        0,
+        90
+      ],
+      "call": "set_rotation"
+    },
+    {
+      "args": [
+        {
+          "$object": "object4"
+        },
+        6,
+        1,
+        10
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object4"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        "Plane",
+        0,
+        6,
+        0,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object5"
+    },
+    {
+      "args": [
+        {
+          "$object": "object5"
+        },
+        "Ceiling"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object5"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object5"
+        },
+        "material.standard",
+        {
+          "ambient": 1,
+          "color": [
+            0.75,
+            0.75,
+            0.75
+          ],
+          "diffuse": 0.8,
+          "metallic": 0,
+          "roughness": 0.9,
+          "shininess": 8,
+          "specular": 0
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object5"
+        },
+        0,
+        0,
+        180
+      ],
+      "call": "set_rotation"
+    },
+    {
+      "args": [
+        {
+          "$object": "object5"
+        },
+        12,
+        1,
+        10
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        {
+          "$object": "object5"
+        },
+        true
+      ],
+      "call": "set_multi_selection_disabled"
+    },
+    {
+      "args": [
+        "Cube",
+        -4.5,
+        0.1,
+        -3.1,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object6"
+    },
+    {
+      "args": [
+        {
+          "$object": "object6"
+        },
+        "反射·镜面·底座"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object6"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object6"
+        },
+        "material.standard",
+        {
+          "ambient": 1,
+          "color": [
+            0.15,
+            0.17,
+            0.19
+          ],
+          "diffuse": 0.8,
+          "metallic": 0,
+          "roughness": 0.9,
+          "shininess": 8,
+          "specular": 0
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object6"
+        },
+        1.75,
+        0.2,
+        1.75
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        "Sphere",
+        -4.5,
+        0.925,
+        -3.1,
+        1.45,
+        true
+      ],
+      "call": "spawn",
+      "result": "object7"
+    },
+    {
+      "args": [
+        {
+          "$object": "object7"
+        },
+        "反射·镜面"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object7"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object7"
+        },
+        "material.metal.mirror"
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        "Cube",
+        -2.25,
+        0.1,
+        -3.1,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object8"
+    },
+    {
+      "args": [
+        {
+          "$object": "object8"
+        },
+        "反射·粗糙金属·底座"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object8"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object8"
+        },
+        "material.standard",
+        {
+          "ambient": 1,
+          "color": [
+            0.15,
+            0.17,
+            0.19
+          ],
+          "diffuse": 0.8,
+          "metallic": 0,
+          "roughness": 0.9,
+          "shininess": 8,
+          "specular": 0
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object8"
+        },
+        1.75,
+        0.2,
+        1.75
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        "Sphere",
+        -2.25,
+        0.925,
+        -3.1,
+        1.45,
+        true
+      ],
+      "call": "spawn",
+      "result": "object9"
+    },
+    {
+      "args": [
+        {
+          "$object": "object9"
+        },
+        "反射·粗糙金属"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object9"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object9"
+        },
+        "material.metal.rough"
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        "Cube",
+        0.0,
+        0.1,
+        -3.1,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object10"
+    },
+    {
+      "args": [
+        {
+          "$object": "object10"
+        },
+        "反射·抛光铝·底座"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object10"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object10"
+        },
+        "material.standard",
+        {
+          "ambient": 1,
+          "color": [
+            0.15,
+            0.17,
+            0.19
+          ],
+          "diffuse": 0.8,
+          "metallic": 0,
+          "roughness": 0.9,
+          "shininess": 8,
+          "specular": 0
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object10"
+        },
+        1.75,
+        0.2,
+        1.75
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        "Sphere",
+        0.0,
+        0.925,
+        -3.1,
+        1.45,
+        true
+      ],
+      "call": "spawn",
+      "result": "object11"
+    },
+    {
+      "args": [
+        {
+          "$object": "object11"
+        },
+        "反射·抛光铝"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object11"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object11"
+        },
+        "material.metal.aluminum"
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        "Cube",
+        2.25,
+        0.1,
+        -3.1,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object12"
+    },
+    {
+      "args": [
+        {
+          "$object": "object12"
+        },
+        "反射·黄金·底座"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object12"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object12"
+        },
+        "material.standard",
+        {
+          "ambient": 1,
+          "color": [
+            0.15,
+            0.17,
+            0.19
+          ],
+          "diffuse": 0.8,
+          "metallic": 0,
+          "roughness": 0.9,
+          "shininess": 8,
+          "specular": 0
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object12"
+        },
+        1.75,
+        0.2,
+        1.75
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        "Sphere",
+        2.25,
+        0.925,
+        -3.1,
+        1.45,
+        true
+      ],
+      "call": "spawn",
+      "result": "object13"
+    },
+    {
+      "args": [
+        {
+          "$object": "object13"
+        },
+        "反射·黄金"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object13"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object13"
+        },
+        "material.metal.gold"
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        "Cube",
+        4.5,
+        0.1,
+        -3.1,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object14"
+    },
+    {
+      "args": [
+        {
+          "$object": "object14"
+        },
+        "反射·拉丝黄金·底座"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object14"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object14"
+        },
+        "material.standard",
+        {
+          "ambient": 1,
+          "color": [
+            0.15,
+            0.17,
+            0.19
+          ],
+          "diffuse": 0.8,
+          "metallic": 0,
+          "roughness": 0.9,
+          "shininess": 8,
+          "specular": 0
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object14"
+        },
+        1.75,
+        0.2,
+        1.75
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        "Sphere",
+        4.5,
+        0.925,
+        -3.1,
+        1.45,
+        true
+      ],
+      "call": "spawn",
+      "result": "object15"
+    },
+    {
+      "args": [
+        {
+          "$object": "object15"
+        },
+        "反射·拉丝黄金"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object15"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object15"
+        },
+        "material.metal.brushedgold"
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        "Cube",
+        -4.5,
+        0.1,
+        -1.05,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object16"
+    },
+    {
+      "args": [
+        {
+          "$object": "object16"
+        },
+        "表面·哑光塑料·底座"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object16"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object16"
+        },
+        "material.standard",
+        {
+          "ambient": 1,
+          "color": [
+            0.15,
+            0.17,
+            0.19
+          ],
+          "diffuse": 0.8,
+          "metallic": 0,
+          "roughness": 0.9,
+          "shininess": 8,
+          "specular": 0
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object16"
+        },
+        1.75,
+        0.2,
+        1.75
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        "Sphere",
+        -4.5,
+        0.925,
+        -1.05,
+        1.45,
+        true
+      ],
+      "call": "spawn",
+      "result": "object17"
+    },
+    {
+      "args": [
+        {
+          "$object": "object17"
+        },
+        "表面·哑光塑料"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object17"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object17"
+        },
+        "material.plastic.matte"
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        "Cube",
+        -2.25,
+        0.1,
+        -1.05,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object18"
+    },
+    {
+      "args": [
+        {
+          "$object": "object18"
+        },
+        "表面·清漆对照红·底座"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object18"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object18"
+        },
+        "material.standard",
+        {
+          "ambient": 1,
+          "color": [
+            0.15,
+            0.17,
+            0.19
+          ],
+          "diffuse": 0.8,
+          "metallic": 0,
+          "roughness": 0.9,
+          "shininess": 8,
+          "specular": 0
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object18"
+        },
+        1.75,
+        0.2,
+        1.75
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        "Sphere",
+        -2.25,
+        0.925,
+        -1.05,
+        1.45,
+        true
+      ],
+      "call": "spawn",
+      "result": "object19"
+    },
+    {
+      "args": [
+        {
+          "$object": "object19"
+        },
+        "表面·清漆对照红"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object19"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object19"
+        },
+        "material.paint.red.base"
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        "Cube",
+        0.0,
+        0.1,
+        -1.05,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object20"
+    },
+    {
+      "args": [
+        {
+          "$object": "object20"
+        },
+        "表面·车漆红·底座"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object20"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object20"
+        },
+        "material.standard",
+        {
+          "ambient": 1,
+          "color": [
+            0.15,
+            0.17,
+            0.19
+          ],
+          "diffuse": 0.8,
+          "metallic": 0,
+          "roughness": 0.9,
+          "shininess": 8,
+          "specular": 0
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object20"
+        },
+        1.75,
+        0.2,
+        1.75
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        "Sphere",
+        0.0,
+        0.925,
+        -1.05,
+        1.45,
+        true
+      ],
+      "call": "spawn",
+      "result": "object21"
+    },
+    {
+      "args": [
+        {
+          "$object": "object21"
+        },
+        "表面·车漆红"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object21"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object21"
+        },
+        "material.paint.red.coated"
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        "Cube",
+        2.25,
+        0.1,
+        -1.05,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object22"
+    },
+    {
+      "args": [
+        {
+          "$object": "object22"
+        },
+        "表面·釉面陶瓷·底座"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object22"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object22"
+        },
+        "material.standard",
+        {
+          "ambient": 1,
+          "color": [
+            0.15,
+            0.17,
+            0.19
+          ],
+          "diffuse": 0.8,
+          "metallic": 0,
+          "roughness": 0.9,
+          "shininess": 8,
+          "specular": 0
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object22"
+        },
+        1.75,
+        0.2,
+        1.75
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        "Sphere",
+        2.25,
+        0.925,
+        -1.05,
+        1.45,
+        true
+      ],
+      "call": "spawn",
+      "result": "object23"
+    },
+    {
+      "args": [
+        {
+          "$object": "object23"
+        },
+        "表面·釉面陶瓷"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object23"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object23"
+        },
+        "material.ceramic.glazed"
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        "Cube",
+        4.5,
+        0.1,
+        -1.05,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object24"
+    },
+    {
+      "args": [
+        {
+          "$object": "object24"
+        },
+        "表面·紫色丝绒·底座"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object24"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object24"
+        },
+        "material.standard",
+        {
+          "ambient": 1,
+          "color": [
+            0.15,
+            0.17,
+            0.19
+          ],
+          "diffuse": 0.8,
+          "metallic": 0,
+          "roughness": 0.9,
+          "shininess": 8,
+          "specular": 0
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object24"
+        },
+        1.75,
+        0.2,
+        1.75
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        "Sphere",
+        4.5,
+        0.925,
+        -1.05,
+        1.45,
+        true
+      ],
+      "call": "spawn",
+      "result": "object25"
+    },
+    {
+      "args": [
+        {
+          "$object": "object25"
+        },
+        "表面·紫色丝绒"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object25"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object25"
+        },
+        "material.fabric.velvet"
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        "Cube",
+        -4.5,
+        0.1,
+        1.05,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object26"
+    },
+    {
+      "args": [
+        {
+          "$object": "object26"
+        },
+        "玻璃·透明·底座"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object26"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object26"
+        },
+        "material.standard",
+        {
+          "ambient": 1,
+          "color": [
+            0.15,
+            0.17,
+            0.19
+          ],
+          "diffuse": 0.8,
+          "metallic": 0,
+          "roughness": 0.9,
+          "shininess": 8,
+          "specular": 0
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object26"
+        },
+        1.75,
+        0.2,
+        1.75
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        "Sphere",
+        -4.5,
+        0.925,
+        1.05,
+        1.45,
+        true
+      ],
+      "call": "spawn",
+      "result": "object27"
+    },
+    {
+      "args": [
+        {
+          "$object": "object27"
+        },
+        "玻璃·透明"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object27"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object27"
+        },
+        "material.glass.clear"
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        "Cube",
+        -4.5,
+        0.9,
+        0.10000000000000009,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object28"
+    },
+    {
+      "args": [
+        {
+          "$object": "object28"
+        },
+        "玻璃·透明·棋盘参照"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object28"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object28"
+        },
+        "material.checkerboard",
+        {
+          "roughness": 0.9,
+          "specular": 0
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object28"
+        },
+        1.6,
+        1.3,
+        0.08
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        "Cube",
+        -4.95,
+        0.9,
+        0.17000000000000004,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object29"
+    },
+    {
+      "args": [
+        {
+          "$object": "object29"
+        },
+        "玻璃·透明·红色参照"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object29"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object29"
+        },
+        "material.standard",
+        {
+          "ambient": 1,
+          "color": [
+            0.7,
+            0.03,
+            0.02
+          ],
+          "diffuse": 0.8,
+          "metallic": 0,
+          "roughness": 0.9,
+          "shininess": 8,
+          "specular": 0
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object29"
+        },
+        0.18,
+        1.3,
+        0.05
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        "Cube",
+        -4.05,
+        0.9,
+        0.17000000000000004,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object30"
+    },
+    {
+      "args": [
+        {
+          "$object": "object30"
+        },
+        "玻璃·透明·蓝色参照"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object30"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object30"
+        },
+        "material.standard",
+        {
+          "ambient": 1,
+          "color": [
+            0.025,
+            0.1,
+            0.7
+          ],
+          "diffuse": 0.8,
+          "metallic": 0,
+          "roughness": 0.9,
+          "shininess": 8,
+          "specular": 0
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object30"
+        },
+        0.18,
+        1.3,
+        0.05
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        "Cube",
+        -2.25,
+        0.1,
+        1.05,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object31"
+    },
+    {
+      "args": [
+        {
+          "$object": "object31"
+        },
+        "玻璃·琥珀吸收·底座"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object31"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object31"
+        },
+        "material.standard",
+        {
+          "ambient": 1,
+          "color": [
+            0.15,
+            0.17,
+            0.19
+          ],
+          "diffuse": 0.8,
+          "metallic": 0,
+          "roughness": 0.9,
+          "shininess": 8,
+          "specular": 0
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object31"
+        },
+        1.75,
+        0.2,
+        1.75
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        "Sphere",
+        -2.25,
+        0.925,
+        1.05,
+        1.45,
+        true
+      ],
+      "call": "spawn",
+      "result": "object32"
+    },
+    {
+      "args": [
+        {
+          "$object": "object32"
+        },
+        "玻璃·琥珀吸收"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object32"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object32"
+        },
+        "material.glass.amber"
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        "Cube",
+        -2.25,
+        0.9,
+        0.10000000000000009,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object33"
+    },
+    {
+      "args": [
+        {
+          "$object": "object33"
+        },
+        "玻璃·琥珀吸收·棋盘参照"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object33"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object33"
+        },
+        "material.checkerboard",
+        {
+          "roughness": 0.9,
+          "specular": 0
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object33"
+        },
+        1.6,
+        1.3,
+        0.08
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        "Cube",
+        -2.7,
+        0.9,
+        0.17000000000000004,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object34"
+    },
+    {
+      "args": [
+        {
+          "$object": "object34"
+        },
+        "玻璃·琥珀吸收·红色参照"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object34"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object34"
+        },
+        "material.standard",
+        {
+          "ambient": 1,
+          "color": [
+            0.7,
+            0.03,
+            0.02
+          ],
+          "diffuse": 0.8,
+          "metallic": 0,
+          "roughness": 0.9,
+          "shininess": 8,
+          "specular": 0
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object34"
+        },
+        0.18,
+        1.3,
+        0.05
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        "Cube",
+        -1.8,
+        0.9,
+        0.17000000000000004,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object35"
+    },
+    {
+      "args": [
+        {
+          "$object": "object35"
+        },
+        "玻璃·琥珀吸收·蓝色参照"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object35"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object35"
+        },
+        "material.standard",
+        {
+          "ambient": 1,
+          "color": [
+            0.025,
+            0.1,
+            0.7
+          ],
+          "diffuse": 0.8,
+          "metallic": 0,
+          "roughness": 0.9,
+          "shininess": 8,
+          "specular": 0
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object35"
+        },
+        0.18,
+        1.3,
+        0.05
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        "Cube",
+        0.0,
+        0.1,
+        1.05,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object36"
+    },
+    {
+      "args": [
+        {
+          "$object": "object36"
+        },
+        "玻璃·色散·底座"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object36"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object36"
+        },
+        "material.standard",
+        {
+          "ambient": 1,
+          "color": [
+            0.15,
+            0.17,
+            0.19
+          ],
+          "diffuse": 0.8,
+          "metallic": 0,
+          "roughness": 0.9,
+          "shininess": 8,
+          "specular": 0
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object36"
+        },
+        1.75,
+        0.2,
+        1.75
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        "Sphere",
+        0.0,
+        0.925,
+        1.05,
+        1.45,
+        true
+      ],
+      "call": "spawn",
+      "result": "object37"
+    },
+    {
+      "args": [
+        {
+          "$object": "object37"
+        },
+        "玻璃·色散"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object37"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object37"
+        },
+        "material.glass.dispersive"
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        "Cube",
+        0.0,
+        0.9,
+        0.10000000000000009,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object38"
+    },
+    {
+      "args": [
+        {
+          "$object": "object38"
+        },
+        "玻璃·色散·棋盘参照"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object38"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object38"
+        },
+        "material.checkerboard",
+        {
+          "roughness": 0.9,
+          "specular": 0
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object38"
+        },
+        1.6,
+        1.3,
+        0.08
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        "Cube",
+        -0.45,
+        0.9,
+        0.17000000000000004,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object39"
+    },
+    {
+      "args": [
+        {
+          "$object": "object39"
+        },
+        "玻璃·色散·红色参照"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object39"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object39"
+        },
+        "material.standard",
+        {
+          "ambient": 1,
+          "color": [
+            0.7,
+            0.03,
+            0.02
+          ],
+          "diffuse": 0.8,
+          "metallic": 0,
+          "roughness": 0.9,
+          "shininess": 8,
+          "specular": 0
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object39"
+        },
+        0.18,
+        1.3,
+        0.05
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        "Cube",
+        0.45,
+        0.9,
+        0.17000000000000004,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object40"
+    },
+    {
+      "args": [
+        {
+          "$object": "object40"
+        },
+        "玻璃·色散·蓝色参照"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object40"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object40"
+        },
+        "material.standard",
+        {
+          "ambient": 1,
+          "color": [
+            0.025,
+            0.1,
+            0.7
+          ],
+          "diffuse": 0.8,
+          "metallic": 0,
+          "roughness": 0.9,
+          "shininess": 8,
+          "specular": 0
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object40"
+        },
+        0.18,
+        1.3,
+        0.05
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        "Cube",
+        2.25,
+        0.1,
+        1.05,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object41"
+    },
+    {
+      "args": [
+        {
+          "$object": "object41"
+        },
+        "玻璃·粗糙对照·底座"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object41"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object41"
+        },
+        "material.standard",
+        {
+          "ambient": 1,
+          "color": [
+            0.15,
+            0.17,
+            0.19
+          ],
+          "diffuse": 0.8,
+          "metallic": 0,
+          "roughness": 0.9,
+          "shininess": 8,
+          "specular": 0
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object41"
+        },
+        1.75,
+        0.2,
+        1.75
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        "Sphere",
+        2.25,
+        0.925,
+        1.05,
+        1.45,
+        true
+      ],
+      "call": "spawn",
+      "result": "object42"
+    },
+    {
+      "args": [
+        {
+          "$object": "object42"
+        },
+        "玻璃·粗糙对照"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object42"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object42"
+        },
+        "material.glass.clear",
+        {
+          "roughness": 0.35
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        "Cube",
+        2.25,
+        0.9,
+        0.10000000000000009,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object43"
+    },
+    {
+      "args": [
+        {
+          "$object": "object43"
+        },
+        "玻璃·粗糙对照·棋盘参照"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object43"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object43"
+        },
+        "material.checkerboard",
+        {
+          "roughness": 0.9,
+          "specular": 0
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object43"
+        },
+        1.6,
+        1.3,
+        0.08
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        "Cube",
+        1.8,
+        0.9,
+        0.17000000000000004,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object44"
+    },
+    {
+      "args": [
+        {
+          "$object": "object44"
+        },
+        "玻璃·粗糙对照·红色参照"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object44"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object44"
+        },
+        "material.standard",
+        {
+          "ambient": 1,
+          "color": [
+            0.7,
+            0.03,
+            0.02
+          ],
+          "diffuse": 0.8,
+          "metallic": 0,
+          "roughness": 0.9,
+          "shininess": 8,
+          "specular": 0
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object44"
+        },
+        0.18,
+        1.3,
+        0.05
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        "Cube",
+        2.7,
+        0.9,
+        0.17000000000000004,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object45"
+    },
+    {
+      "args": [
+        {
+          "$object": "object45"
+        },
+        "玻璃·粗糙对照·蓝色参照"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object45"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object45"
+        },
+        "material.standard",
+        {
+          "ambient": 1,
+          "color": [
+            0.025,
+            0.1,
+            0.7
+          ],
+          "diffuse": 0.8,
+          "metallic": 0,
+          "roughness": 0.9,
+          "shininess": 8,
+          "specular": 0
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object45"
+        },
+        0.18,
+        1.3,
+        0.05
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        "Cube",
+        4.5,
+        0.1,
+        1.05,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object46"
+    },
+    {
+      "args": [
+        {
+          "$object": "object46"
+        },
+        "透明·混合·底座"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object46"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object46"
+        },
+        "material.standard",
+        {
+          "ambient": 1,
+          "color": [
+            0.15,
+            0.17,
+            0.19
+          ],
+          "diffuse": 0.8,
+          "metallic": 0,
+          "roughness": 0.9,
+          "shininess": 8,
+          "specular": 0
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object46"
+        },
+        1.75,
+        0.2,
+        1.75
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        "Sphere",
+        4.5,
+        0.925,
+        1.05,
+        1.45,
+        true
+      ],
+      "call": "spawn",
+      "result": "object47"
+    },
+    {
+      "args": [
+        {
+          "$object": "object47"
+        },
+        "透明·混合"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object47"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object47"
+        },
+        "material.alpha.blended"
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        "Cube",
+        4.5,
+        0.9,
+        0.10000000000000009,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object48"
+    },
+    {
+      "args": [
+        {
+          "$object": "object48"
+        },
+        "透明·混合·棋盘参照"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object48"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object48"
+        },
+        "material.checkerboard",
+        {
+          "roughness": 0.9,
+          "specular": 0
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object48"
+        },
+        1.6,
+        1.3,
+        0.08
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        "Cube",
+        4.05,
+        0.9,
+        0.17000000000000004,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object49"
+    },
+    {
+      "args": [
+        {
+          "$object": "object49"
+        },
+        "透明·混合·红色参照"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object49"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object49"
+        },
+        "material.standard",
+        {
+          "ambient": 1,
+          "color": [
+            0.7,
+            0.03,
+            0.02
+          ],
+          "diffuse": 0.8,
+          "metallic": 0,
+          "roughness": 0.9,
+          "shininess": 8,
+          "specular": 0
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object49"
+        },
+        0.18,
+        1.3,
+        0.05
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        "Cube",
+        4.95,
+        0.9,
+        0.17000000000000004,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object50"
+    },
+    {
+      "args": [
+        {
+          "$object": "object50"
+        },
+        "透明·混合·蓝色参照"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object50"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object50"
+        },
+        "material.standard",
+        {
+          "ambient": 1,
+          "color": [
+            0.025,
+            0.1,
+            0.7
+          ],
+          "diffuse": 0.8,
+          "metallic": 0,
+          "roughness": 0.9,
+          "shininess": 8,
+          "specular": 0
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object50"
+        },
+        0.18,
+        1.3,
+        0.05
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        "Cube",
+        -4.5,
+        0.1,
+        3.1,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object51"
+    },
+    {
+      "args": [
+        {
+          "$object": "object51"
+        },
+        "高级·虹彩·底座"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object51"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object51"
+        },
+        "material.standard",
+        {
+          "ambient": 1,
+          "color": [
+            0.15,
+            0.17,
+            0.19
+          ],
+          "diffuse": 0.8,
+          "metallic": 0,
+          "roughness": 0.9,
+          "shininess": 8,
+          "specular": 0
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object51"
+        },
+        1.75,
+        0.2,
+        1.75
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        "Sphere",
+        -4.5,
+        0.925,
+        3.1,
+        1.45,
+        true
+      ],
+      "call": "spawn",
+      "result": "object52"
+    },
+    {
+      "args": [
+        {
+          "$object": "object52"
+        },
+        "高级·虹彩"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object52"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object52"
+        },
+        "material.metal.iridescent"
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        "Cube",
+        -2.25,
+        0.1,
+        3.1,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object53"
+    },
+    {
+      "args": [
+        {
+          "$object": "object53"
+        },
+        "高级·回归反射·底座"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object53"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object53"
+        },
+        "material.standard",
+        {
+          "ambient": 1,
+          "color": [
+            0.15,
+            0.17,
+            0.19
+          ],
+          "diffuse": 0.8,
+          "metallic": 0,
+          "roughness": 0.9,
+          "shininess": 8,
+          "specular": 0
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object53"
+        },
+        1.75,
+        0.2,
+        1.75
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        "Sphere",
+        -2.25,
+        0.925,
+        3.1,
+        1.45,
+        true
+      ],
+      "call": "spawn",
+      "result": "object54"
+    },
+    {
+      "args": [
+        {
+          "$object": "object54"
+        },
+        "高级·回归反射"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object54"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object54"
+        },
+        "material.reflective.retro"
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        "Cube",
+        0.0,
+        0.1,
+        3.1,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object55"
+    },
+    {
+      "args": [
+        {
+          "$object": "object55"
+        },
+        "高级·薄片透光·底座"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object55"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object55"
+        },
+        "material.standard",
+        {
+          "ambient": 1,
+          "color": [
+            0.15,
+            0.17,
+            0.19
+          ],
+          "diffuse": 0.8,
+          "metallic": 0,
+          "roughness": 0.9,
+          "shininess": 8,
+          "specular": 0
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object55"
+        },
+        1.75,
+        0.2,
+        1.75
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        "Plane",
+        0.0,
+        0.925,
+        3.1,
+        1.45,
+        true
+      ],
+      "call": "spawn",
+      "result": "object56"
+    },
+    {
+      "args": [
+        {
+          "$object": "object56"
+        },
+        "高级·薄片透光"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object56"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object56"
+        },
+        "material.translucent.leaf"
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object56"
+        },
+        90,
+        0,
+        0
+      ],
+      "call": "set_rotation"
+    },
+    {
+      "args": [
+        "Cube",
+        2.25,
+        0.1,
+        3.1,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object57"
+    },
+    {
+      "args": [
+        {
+          "$object": "object57"
+        },
+        "高级·散射玉石·底座"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object57"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object57"
+        },
+        "material.standard",
+        {
+          "ambient": 1,
+          "color": [
+            0.15,
+            0.17,
+            0.19
+          ],
+          "diffuse": 0.8,
+          "metallic": 0,
+          "roughness": 0.9,
+          "shininess": 8,
+          "specular": 0
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object57"
+        },
+        1.75,
+        0.2,
+        1.75
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        "Sphere",
+        2.25,
+        0.925,
+        3.1,
+        1.45,
+        true
+      ],
+      "call": "spawn",
+      "result": "object58"
+    },
+    {
+      "args": [
+        {
+          "$object": "object58"
+        },
+        "高级·散射玉石"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object58"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object58"
+        },
+        "material.volume.jade"
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        "Cube",
+        4.5,
+        0.1,
+        3.1,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object59"
+    },
+    {
+      "args": [
+        {
+          "$object": "object59"
+        },
+        "对照·无光照·底座"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object59"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object59"
+        },
+        "material.standard",
+        {
+          "ambient": 1,
+          "color": [
+            0.15,
+            0.17,
+            0.19
+          ],
+          "diffuse": 0.8,
+          "metallic": 0,
+          "roughness": 0.9,
+          "shininess": 8,
+          "specular": 0
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object59"
+        },
+        1.75,
+        0.2,
+        1.75
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        "Sphere",
+        4.5,
+        0.925,
+        3.1,
+        1.45,
+        true
+      ],
+      "call": "spawn",
+      "result": "object60"
+    },
+    {
+      "args": [
+        {
+          "$object": "object60"
+        },
+        "对照·无光照"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object60"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object60"
+        },
+        "material.unlit.white"
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        "Cube",
+        0,
+        0.75,
+        -4.35,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object61"
+    },
+    {
+      "args": [
+        {
+          "$object": "object61"
+        },
+        "Suzanne·底座"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object61"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object61"
+        },
+        "material.standard",
+        {
+          "ambient": 1,
+          "color": [
+            0.15,
+            0.17,
+            0.19
+          ],
+          "diffuse": 0.8,
+          "metallic": 0,
+          "roughness": 0.9,
+          "shininess": 8,
+          "specular": 0
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object61"
+        },
+        1.7,
+        1.5,
+        1
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        "Suzanne",
+        0,
+        2.3,
+        -4.25,
+        1.6,
+        true
+      ],
+      "call": "spawn",
+      "result": "object62"
+    },
+    {
+      "args": [
+        {
+          "$object": "object62"
+        },
+        "Suzanne"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object62"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object62"
+        },
+        "material.metal.mirror"
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        "Cube",
+        -5.85,
+        1.3,
+        2,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object63"
+    },
+    {
+      "args": [
+        {
+          "$object": "object63"
+        },
+        "多次反射·左镜"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object63"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object63"
+        },
+        "material.metal.mirror"
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object63"
+        },
+        0.08,
+        2.2,
+        1.8
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        "Cube",
+        5.85,
+        1.3,
+        2,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object64"
+    },
+    {
+      "args": [
+        {
+          "$object": "object64"
+        },
+        "多次反射·右镜"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object64"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object64"
+        },
+        "material.metal.mirror"
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object64"
+        },
+        0.08,
+        2.2,
+        1.8
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        "Cube",
+        -5.35,
+        0.35,
+        -4.25,
+        0.7,
+        true
+      ],
+      "call": "spawn",
+      "result": "object65"
+    },
+    {
+      "args": [
+        {
+          "$object": "object65"
+        },
+        "间接光·红墙白块"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object65"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object65"
+        },
+        "material.standard",
+        {
+          "ambient": 1,
+          "color": [
+            0.85,
+            0.85,
+            0.85
+          ],
+          "diffuse": 0.8,
+          "metallic": 0,
+          "roughness": 0.9,
+          "shininess": 8,
+          "specular": 0
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        "Cube",
+        5.35,
+        0.35,
+        -4.25,
+        0.7,
+        true
+      ],
+      "call": "spawn",
+      "result": "object66"
+    },
+    {
+      "args": [
+        {
+          "$object": "object66"
+        },
+        "间接光·绿墙白块"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object66"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object66"
+        },
+        "material.standard",
+        {
+          "ambient": 1,
+          "color": [
+            0.85,
+            0.85,
+            0.85
+          ],
+          "diffuse": 0.8,
+          "metallic": 0,
+          "roughness": 0.9,
+          "shininess": 8,
+          "specular": 0
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        "Cube",
+        -5.2,
+        0.9,
+        0.1,
+        0.7,
+        true
+      ],
+      "call": "spawn",
+      "result": "object67"
+    },
+    {
+      "args": [
+        {
+          "$object": "object67"
+        },
+        "阴影·悬空块"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object67"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object67"
+        },
+        "material.standard",
+        {
+          "ambient": 1,
+          "color": [
+            0.75,
+            0.75,
+            0.75
+          ],
+          "diffuse": 0.8,
+          "metallic": 0,
+          "roughness": 0.9,
+          "shininess": 8,
+          "specular": 0
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        "Cube",
+        3.0,
+        2.2,
+        -4.4,
+        1,
+        true
+      ],
+      "call": "spawn",
+      "result": "object68"
+    },
+    {
+      "args": [
+        {
+          "$object": "object68"
+        },
+        "自发光·暖色"
+      ],
+      "call": "set_name"
+    },
+    {
+      "args": [
+        {
+          "$object": "object68"
+        },
+        true
+      ],
+      "call": "set_static"
+    },
+    {
+      "args": [
+        {
+          "$object": "object68"
+        },
+        "material.standard",
+        {
+          "color": [
+            1,
+            0.7,
+            0.35
+          ],
+          "emissiveColor": [
+            1,
+            0.5,
+            0.12
+          ],
+          "emissiveStrength": 5,
+          "metallic": 0,
+          "roughness": 0.6
+        }
+      ],
+      "call": "set_material"
+    },
+    {
+      "args": [
+        {
+          "$object": "object68"
+        },
+        0.85,
+        0.5,
+        0.5
+      ],
+      "call": "set_scale"
+    },
+    {
+      "args": [
+        "主光·软阴影"
+      ],
+      "call": "create_point_light",
+      "result": "object69"
+    },
+    {
+      "args": [
+        {
+          "$object": "object69"
+        },
+        -2,
+        4.8,
+        1
+      ],
+      "call": "set_position"
+    },
+    {
+      "args": [
+        {
+          "$object": "object69"
+        },
+        {
+          "color": [
+            1,
+            0.95,
+            0.88
+          ],
+          "enabled": true,
+          "intensity": 110,
+          "radius": 0.45,
+          "range": 18
+        }
+      ],
+      "call": "set_light"
+    },
+    {
+      "args": [
+        "补光·冷色"
+      ],
+      "call": "create_point_light",
+      "result": "object70"
+    },
+    {
+      "args": [
+        {
+          "$object": "object70"
+        },
+        3.8,
+        3.2,
+        -2.8
+      ],
+      "call": "set_position"
+    },
+    {
+      "args": [
+        {
+          "$object": "object70"
+        },
+        {
+          "color": [
+            0.7,
+            0.85,
+            1
+          ],
+          "enabled": true,
+          "intensity": 35,
+          "radius": 0.15,
+          "range": 14
+        }
+      ],
+      "call": "set_light"
+    },
+    {
+      "args": [
+        "聚光·猴子"
+      ],
+      "call": "create_spot_light",
+      "result": "object71"
+    },
+    {
+      "args": [
+        {
+          "$object": "object71"
+        },
+        0,
+        5,
+        -3.7
+      ],
+      "call": "set_position"
+    },
+    {
+      "args": [
+        {
+          "$object": "object71"
+        },
+        -90,
+        0,
+        0
+      ],
+      "call": "set_rotation"
+    },
+    {
+      "args": [
+        {
+          "$object": "object71"
+        },
+        {
+          "color": [
+            1,
+            0.9,
+            0.75
+          ],
+          "enabled": true,
+          "inner_angle": 15,
+          "intensity": 25,
+          "outer_angle": 30,
+          "radius": 0.2,
+          "range": 8
+        }
+      ],
+      "call": "set_light"
+    }
+  ],
+  "format": "scene-definition",
+  "sceneGroup": "Test",
+  "version": 1
+}
