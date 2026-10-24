@@ -1,5 +1,6 @@
 #pragma once
 #include "Rendering/Material.h"
+#include "Scene/RoadModel.h"
 #include "Rendering/TerrainMesh.h"
 #include "Rendering/TerrainLod.h"
 #include "Animation/SkeletalAnimation.h"
@@ -26,6 +27,17 @@ struct MeshRenderer {
     std::filesystem::path terrainSourceFile;
     std::shared_ptr<const ModelData> importedModel;
     std::vector<MaterialSlot> materialSlots; // Instance-owned; imported resources remain shared and immutable.
+    // Derived geometry is per instance, never written back to the shared imported resource.
+    std::shared_ptr<const ModelData> roadSource,roadDerived;
+    glm::vec3 roadScale{0};
+    void updateRoad(glm::vec3 scale) {
+        if(importedModel!=roadDerived){roadSource.reset();roadDerived.reset();roadScale=glm::vec3(0);}
+        const auto source=roadSource?roadSource:importedModel;
+        const auto road=RoadModel::read(source.get());if(!road)return;
+        if(roadDerived&&roadScale==scale)return;
+        auto derived=road->scaled(*source,scale);
+        roadSource=source;roadDerived=std::move(derived);importedModel=roadDerived;roadScale=scale;
+    }
     bool groundSlab=false;
     bool terrainEnabled=false,terrainLodEnabled=true,terrainResizeHidden=false;
     float terrainLodStrength=1;

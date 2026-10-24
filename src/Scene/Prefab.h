@@ -35,7 +35,8 @@ struct Prefab {
     std::string parameterModel;
     void initializeParameters() {
         if(parameterModel!=modelName)physics.collision.mode=imported?CollisionMode::SingleConvex:CollisionMode::Primitive;
-        if(imported)collision=BodyShape::ConvexMesh;
+        if(imported)collision=RoadModel::read(imported.get())?BodyShape::Box:BodyShape::ConvexMesh;
+        if(RoadModel::read(imported.get()))physics.collision.mode=CollisionMode::Primitive;
         if(!imported||imported->parts.empty()){nodePhysics.clear();materialSlots.clear();parameterModel=modelName;return;}
         if(parameterModel==modelName&&nodePhysics.size()==imported->nodes.size()&&materialSlots.size()==imported->parts.size())return;
         parameterModel=modelName;nodePhysics.clear();materialSlots.clear();
@@ -44,6 +45,7 @@ struct Prefab {
             p.isStatic=isStatic&&!hinge&&PrefabAssembly::fixedParentName(node).empty();
             p.collision.mode=node.collisionHulls.empty()?CollisionMode::SingleConvex:CollisionMode::Authored;
             if(hinge){p.lowerDegrees=hinge->lowerDegrees;p.upperDegrees=hinge->upperDegrees;}
+            if(RoadModel::read(imported.get()))p.collision.mode=CollisionMode::Primitive;
             nodePhysics.push_back(p);
         }
         for(const auto& part:imported->parts)materialSlots.push_back({part.material,part.color,surface});
@@ -70,6 +72,7 @@ struct Prefab {
             if(!groundSlab&&model==ModelType::Plane)for(auto& vertex:primitive.vertices)vertex.position.y=vertex.position.y*.04f-.02f;
             data=&primitive;
         }
+        if(RoadModel::read(imported.get()))data=imported->parts.front().mesh.get();
         points.clear();points.reserve(data->vertices.size());
         for(const auto& vertex:data->vertices)points.push_back(transform*vertex.position);
         indices=data->indices;
@@ -111,6 +114,7 @@ struct Prefab {
                 }
             }
         }
+        if(RoadModel::read(imported.get())){desc.shape=BodyShape::Box;desc.generation.mode=CollisionMode::Primitive;desc.primitiveCollision=false;}
         Object object(world,desc,model,color,name);
         object.meshRenderer->groundSlab=groundSlab; object.meshRenderer->importedModel=imported;
         object.setMultiSelectionDisabled(disableMultiSelection);
@@ -119,6 +123,7 @@ struct Prefab {
             object.meshRenderer->materialSlots=materialSlots;
             if(materialSlots.empty())for(const auto& part:imported->parts)object.meshRenderer->materialSlots.push_back({part.material,part.color,surface});
         }
+        object.meshRenderer->updateRoad(scale);
         if(!assembly)bodyPhysics.apply(*object.body);
         if(assembly)object.assembly=std::make_unique<PrefabAssembly>(world,*object.body,*imported,scale,density,nodePhysics);
         if(imported)for(const auto& source:imported->lights) {

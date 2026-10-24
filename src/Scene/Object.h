@@ -73,6 +73,7 @@ public:
         }
         if(light) {light->elevation=-value.rotationDegrees.x;light->azimuth=value.rotationDegrees.y;}
         transform_=value;
+        if(meshRenderer)meshRenderer->updateRoad(value.scale);
     }
     void setTerrain(std::shared_ptr<const TerrainData> data,bool enabled,std::span<const physx::PxHeightFieldSample> prepared={},std::shared_ptr<const HeightFieldCollision::Prepared> cooked={}) {
         if(!meshRenderer||!meshRenderer->groundSlab||!body)throw std::logic_error("Terrain requires a ground object.");

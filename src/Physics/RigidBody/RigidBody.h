@@ -73,7 +73,13 @@ private:
                 state_->collisions->Attach(*actor_,BodyShape::ConvexMesh,size_,*material,desc.collisionVertices,desc.collisionMaxVertices,desc.collisionGPUData);
             else if(desc.triangleCollision)
                 state_->collisions->AttachTriangles(*actor_,size_,*material,desc.collisionVertices,desc.collisionIndices,desc.collisionGPUData);
-            else state_->collisions->Attach(*actor_,desc.shape,size_,*material,desc.collisionVertices,desc.collisionMaxVertices,desc.collisionGPUData);
+            else if(desc.shape==BodyShape::Box&&!desc.primitiveCollision&&!desc.collisionVertices.empty()) {
+                glm::vec3 lo(std::numeric_limits<float>::max()),hi(-std::numeric_limits<float>::max());
+                for(auto point:desc.collisionVertices){lo=glm::min(lo,point);hi=glm::max(hi,point);}
+                state_->collisions->Attach(*actor_,BodyShape::Box,size_*(hi-lo),*material);
+                PxShape* shape=nullptr;actor_->getShapes(&shape,1);const auto center=(lo+hi)*.5f*size_;
+                shape->setLocalPose(PxTransform(PxVec3(center.x,center.y,center.z)));
+            } else state_->collisions->Attach(*actor_,desc.shape,size_,*material,desc.collisionVertices,desc.collisionMaxVertices,desc.collisionGPUData);
         }
         if(desc.collisionOffset!=glm::vec3(0))for(PxU32 i=0;i<actor_->getNbShapes();++i){PxShape* shape=nullptr;actor_->getShapes(&shape,1,i);auto local=shape->getLocalPose();local.p+=PxVec3(desc.collisionOffset.x*size_.x,desc.collisionOffset.y*size_.y,desc.collisionOffset.z*size_.z);shape->setLocalPose(local);}
         if(desc.collisionFamily) {

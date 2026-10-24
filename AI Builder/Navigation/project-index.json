@@ -810,7 +810,14 @@
         "src/Imgui/ModeToolbar.h",
         "src/Core/Application.h",
         "src/Imgui/AITakeoverOverlay.h",
-        "src/Rendering/TerrainTextureMapping.h"
+        "src/Rendering/TerrainTextureMapping.h",
+        "UtilitiesTools/BuildCartoonRoad.py",
+        "Assets/Models/SpongeBobRoad",
+        "src/Scene/RoadModel.h",
+        "src/Scene/Components.h",
+        "src/Scene/Object.h",
+        "src/Editor/SceneArchiveCodec.h",
+        "src/Physics/RigidBody/RigidBody.h"
       ],
       "test_files": [
         "AI Builder/Tests/PrefabLivePreviewTest.cpp",
@@ -819,7 +826,11 @@
         "AI Builder/Tests/TerrainSurfaceHistoryTest.cpp",
         "AI Builder/Tests/TestTerrainSurfaceHistory.py",
         "AI Builder/Tests/TerrainCheckerTilingTest.cpp",
-        "AI Builder/Tests/TestTerrainCheckerTiling.py"
+        "AI Builder/Tests/TestTerrainCheckerTiling.py",
+        "AI Builder/Tests/CartoonRoadModelTest.cpp",
+        "AI Builder/Tests/TestCartoonRoadModel.py",
+        "AI Builder/Tests/RoadPrefabScaleTest.cpp",
+        "AI Builder/Tests/TestRoadPrefabScale.py"
       ],
       "ctest": [
         "Editor.PrefabLivePreview",
@@ -828,7 +839,7 @@
       "cmake_options": [
         "ENGINE_BUILD_SOFTBODY_TESTS"
       ],
-      "notes": "数据修改与面板展示属于不同边界；更新源网格可能重建实例，不能承诺保留软体变形。 TAA 选中描边在抗锯齿完成后以无抖动投影直接合成，不进入历史帧；仅 TAA 且存在选中/放置网格时补绘无抖动 AODepth 作为遮挡深度，保留材质裁剪和地形 POM 深度。现场描边回归需要当前窗口已有可见选中物体，不自行创建测试窗口。 地形纹理材质GUI的尺寸、凹凸幅度、粗糙度倍率/偏移、法线强度和POM开关通过TerrainSurfaceHistory捕获前后值，逐字段记录到EditorHistory共享时间线，连续拖动复用既有active-ID合并规则。恢复按稳定材质ID查找，不保存Surface指针或复制异步纹理资源；只恢复变化字段，避免覆盖其他参数。修改、撤销和重做均由逐帧材质uniform及既有阴影参数缓存键生效，不写场景/Lua，不更改固定累计64步。TestTerrainSurfaceHistory在项目外编译真实EditorHistory/TerrainPanel并使用纯CPU ImGui上下文，无引擎窗口，覆盖六项控制、undo/redo、拖动合并、分离操作、重做分支、材质重排/扩容及字段隔离；使用已有Release Ninja依赖且不配置或构建引擎。 默认右侧Debug/Hierarchy/Properties/Prefabs及Scene停靠列宽312逻辑像素，保持45%视口宽度上限及原上下分割；MouseTools自动适应内容且默认最小宽192逻辑像素，首次定位紧贴停靠列左侧。两者按FontScaleDpi缩放，初始化后保留用户对停靠布局的调整。 EditorHistory.record忽略前后相同的标量/枚举，DebugPanel只在POM阴影开关实际改变时记录，防止每帧空记录挤掉场景文件撤销及清除重做。TerrainSurfaceHistoryTest以真实临时场景文件重命名、新建和删除，在每项撤销和重做前各经过160帧同值记录，使用shortcuts的原生撤销/重做命令验证文件名及startup恢复。场景Lua名称允许用户重命名，实际路径以Game.lua为准，索引关联场景目录以避免文件名失效。 ModeToolbar在主视口顶部居中始终绘制编辑模式/测试模式/游玩模式/导演模式四个横排按钮，采用黑色半透明矩形底与铅笔/烧瓶/播放/场记板矢量图标；编辑/测试模式切换、保存及未保存保护由scene-document条目负责；游玩和导演暂未启用。绘制位于F1编辑器可见性和错误分支之外；四个按钮仅显示20逻辑像素图标，按钮为35×32逻辑像素，外框四周留4逻辑像素边距；整体160×40逻辑像素（原192×48尺寸的5/6），紧贴主视口顶部居中，名称通过悬停提示显示。资源条位于场景/分辨率/三角形/FPS信息的第二行，与第一行左对齐，保留独立底色、统一字号及2逻辑像素行间隔；详细诊断紧随资源条，保留左上角起点及原诊断行距，不为模式工具栏预留高度。AI托管提示按工具栏底部偏移。尺寸按FontScaleDpi缩放，图标不依赖外部字体或贴图。 预制件预览的Ground本体也通过terrainMaterialTiling解析棋盘格，光栅各通道和硬件光追Entry使用同一有效平铺值；预览辅助地面使用terrainPlaneTiling按实际米制宽长换算0..1 UV重复数，取代随模型参考尺寸变化的6次重复。调整模型大小或切换材质不改变棋盘格米制密度；27项CPU回归含辅助地面与场景地面密度等价，预览窗口视觉未由CPU测试替代。",
+      "notes": "数据修改与面板展示属于不同边界；更新源网格可能重建实例，不能承诺保留软体变形。 TAA 选中描边在抗锯齿完成后以无抖动投影直接合成，不进入历史帧；仅 TAA 且存在选中/放置网格时补绘无抖动 AODepth 作为遮挡深度，保留材质裁剪和地形 POM 深度。现场描边回归需要当前窗口已有可见选中物体，不自行创建测试窗口。 地形纹理材质GUI的尺寸、凹凸幅度、粗糙度倍率/偏移、法线强度和POM开关通过TerrainSurfaceHistory捕获前后值，逐字段记录到EditorHistory共享时间线，连续拖动复用既有active-ID合并规则。恢复按稳定材质ID查找，不保存Surface指针或复制异步纹理资源；只恢复变化字段，避免覆盖其他参数。修改、撤销和重做均由逐帧材质uniform及既有阴影参数缓存键生效，不写场景/Lua，不更改固定累计64步。TestTerrainSurfaceHistory在项目外编译真实EditorHistory/TerrainPanel并使用纯CPU ImGui上下文，无引擎窗口，覆盖六项控制、undo/redo、拖动合并、分离操作、重做分支、材质重排/扩容及字段隔离；使用已有Release Ninja依赖且不配置或构建引擎。 默认右侧Debug/Hierarchy/Properties/Prefabs及Scene停靠列宽312逻辑像素，保持45%视口宽度上限及原上下分割；MouseTools自动适应内容且默认最小宽192逻辑像素，首次定位紧贴停靠列左侧。两者按FontScaleDpi缩放，初始化后保留用户对停靠布局的调整。 EditorHistory.record忽略前后相同的标量/枚举，DebugPanel只在POM阴影开关实际改变时记录，防止每帧空记录挤掉场景文件撤销及清除重做。TerrainSurfaceHistoryTest以真实临时场景文件重命名、新建和删除，在每项撤销和重做前各经过160帧同值记录，使用shortcuts的原生撤销/重做命令验证文件名及startup恢复。场景Lua名称允许用户重命名，实际路径以Game.lua为准，索引关联场景目录以避免文件名失效。 ModeToolbar在主视口顶部居中始终绘制编辑模式/测试模式/游玩模式/导演模式四个横排按钮，采用黑色半透明矩形底与铅笔/烧瓶/播放/场记板矢量图标；编辑/测试模式切换、保存及未保存保护由scene-document条目负责；游玩和导演暂未启用。绘制位于F1编辑器可见性和错误分支之外；四个按钮仅显示20逻辑像素图标，按钮为35×32逻辑像素，外框四周留4逻辑像素边距；整体160×40逻辑像素（原192×48尺寸的5/6），紧贴主视口顶部居中，名称通过悬停提示显示。资源条位于场景/分辨率/三角形/FPS信息的第二行，与第一行左对齐，保留独立底色、统一字号及2逻辑像素行间隔；详细诊断紧随资源条，保留左上角起点及原诊断行距，不为模式工具栏预留高度。AI托管提示按工具栏底部偏移。尺寸按FontScaleDpi缩放，图标不依赖外部字体或贴图。 预制件预览的Ground本体也通过terrainMaterialTiling解析棋盘格，光栅各通道和硬件光追Entry使用同一有效平铺值；预览辅助地面使用terrainPlaneTiling按实际米制宽长换算0..1 UV重复数，取代随模型参考尺寸变化的6次重复。调整模型大小或切换材质不改变棋盘格米制密度；27项CPU回归含辅助地面与场景地面密度等价，预览窗口视觉未由CPU测试替代。 海绵宝宝马路SpongeBobRoad.glb为单个模型/节点，3个简单长方体：12×8米、厚6厘米道路主体，两个长12米、截面12×14厘米的黑色长方体以道路两条长边为中心放置，顶面高于路面4厘米、底面低于道路底面4厘米，包住道路两侧；整体外宽8.12米；共72个面分离顶点、36个三角形，无分段细分、波浪轮廓、浅色路肩或车道线。主体用内嵌灰绿手绘砂点PNG，重复周期由2米改为8米以将砂点视觉放大4倍；黑边为独立哑光黑材质；长度沿X轴，路面Y=0。BuildCartoonRoad.py可重建。保持原预制件名称与资源路径。TestCartoonRoadModel使用生产GlbImporter无窗口验证三块各12三角形、24顶点、完整面朝向、12×8米外框及黑色边条和贴图；不代替实际场景碰撞/地形贴合测试。 道路节点engine_road元数据启用专用缩放：主体UV按X/Z缩放倍率增加重复，边条中心随宽度移动而横向世界宽度固定12厘米；每个实例派生72顶点/36三角形模型，不修改共享源，同时供光栅、光追、选择与预览使用。道路碰撞输入只取主体，使用按源顶点包围盒拟合的单个PhysX原生Box，边条无碰撞。普通基础盒保留单位尺寸。SceneArchiveCodec只保存原始模型资源引用及已有transform，恢复时由EditorState重建派生几何，避免累计UV和重复保存网格。TestRoadPrefabScale在项目外无窗口编译生产代码，覆盖轴向/组合/缩小/重复缩放、碰撞尺寸与偏移、实例隔离、快照和实际场景归档恢复、普通预制件隔离。",
       "script_tests": [
         {
           "path": "AI Builder/Tests/TestSelectionOutlineLive.py",
@@ -840,6 +851,14 @@
         },
         {
           "path": "AI Builder/Tests/TestTerrainCheckerTiling.py",
+          "kind": "manual"
+        },
+        {
+          "path": "AI Builder/Tests/TestCartoonRoadModel.py",
+          "kind": "manual"
+        },
+        {
+          "path": "AI Builder/Tests/TestRoadPrefabScale.py",
           "kind": "manual"
         }
       ]

@@ -82,6 +82,13 @@ return {
     },
 
     {
+        name = "海绵宝宝马路",
+        model = "Models/SpongeBobRoad/SpongeBobRoad.glb", collision = "Box",
+        static = true, density = 10, color = {1, 1, 1}, material = "material.standard",
+        maxVertices = 64,
+    },
+
+    {
         group = "Example Models",
         prefabs = {
             {

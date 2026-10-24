@@ -150,6 +150,7 @@ public:
             }
             if(!s->assembly->anchor)next->assembly->rebuildJoints();
         }
+        if(next->meshRenderer)next->meshRenderer->updateRoad(next->transform().scale);
         // End interaction before releasing any actors referenced by the editor.
         scene.selectObject(nullptr);
         Object* restored=nullptr;

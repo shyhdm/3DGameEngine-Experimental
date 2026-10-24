@@ -44,6 +44,8 @@ public:
     void setModel(const Prefab& prefab) {
         if(reflections_)reflections_->resetHistory();rayFailed_=false;caustics_.reset();causticFailed_=false;
         auto data=prefab.imported?*prefab.imported:ModelBuilder::Create(prefab.model);
+        if(const auto road=RoadModel::read(prefab.imported.get()))data=*road->scaled(*prefab.imported,prefab.initialScale);
+        roadPreviewScale_=prefab.initialScale;
         parts_=data.parts;animationPose_=data.animation?std::make_shared<AnimationPose>(prefab.imported):nullptr;animationSettings_={};collisionPreview_.reset();
         tickAnimation(0);
         glm::vec3 low{std::numeric_limits<float>::max()},high{-std::numeric_limits<float>::max()};
@@ -71,7 +73,7 @@ public:
     AnimationPose* animationPose(){return animationPose_.get();}
     AnimatorSettings& animationSettings(){return animationSettings_;}
     GLuint render(const Prefab& prefab,int width,int height,float yaw,float pitch,float zoom,LightingModel lighting=LightingModel::CookTorranceGGX,float exposureEV=0.76f,float environmentStrength=0.60f,bool showGround=true,bool wireframe=false,bool showCollision=false,bool allowCollisionChanges=true,bool collisionOnly=false,bool rayTracing=false,const RayTracingSettings& rayParameters={},const CausticSettings& causticSettings={},const BloomSettings& bloomSettings={false}) {
-        if(!mesh_) setModel(prefab);
+        if(!mesh_||(RoadModel::read(prefab.imported.get())&&roadPreviewScale_!=prefab.initialScale))setModel(prefab);
         collisionPreview_.update(prefab,allowCollisionChanges);
         updatePhysicsMesh(prefab);
         const bool pbr=lighting==LightingModel::CookTorranceGGX;
@@ -205,6 +207,7 @@ private:
     BloomEffect bloom_;
     bool causticFailed_=false;
     ScatterThickness scatterThickness_;
+    glm::vec3 roadPreviewScale_{0};
     std::vector<ImportedPart> parts_;
     ModelLibrary models_;
     void drawModel(const Prefab& prefab,const glm::mat4& vp,const std::string& pass,const DrawStyle& style) {
