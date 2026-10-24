@@ -107,7 +107,7 @@ public:
         materialTextures_.apply(material_,prefab.material,prefab.color,pbr_);
         const auto floorSize=groundSize();
         const auto floorModel=glm::scale(glm::translate(glm::mat4{1},glm::vec3{center_.x,referenceBottom_,center_.z}),glm::vec3{floorSize.x,1,floorSize.y});
-        DrawStyle objectStyle;objectStyle.textureTiling=prefab.material.tiling;objectStyle.specularStrength=prefab.surface.x;objectStyle.shininess=prefab.surface.y;
+        DrawStyle objectStyle;objectStyle.textureTiling=terrainMaterialTiling(prefab.groundSlab&&!prefab.imported,prefab.material.id,prefab.material.tiling);objectStyle.specularStrength=prefab.surface.x;objectStyle.shininess=prefab.surface.y;
         DrawStyle groundStyle{groundTiling(),.03f,8.f};
         const bool onlyCollision=showCollision&&collisionOnly;
         if(!wireframe&&!onlyCollision) {auto scope=shadow_.bind();
@@ -133,7 +133,8 @@ public:
                     entries.push_back({&mesh,matrix,color,settings.metallic,settings.roughness,&settings,base,RayReflections::materialMaps(settings,materialTextures_),surface});
                 };
                 const auto model=glm::scale(glm::translate(glm::mat4{1},previewOffset()),prefab.initialScale);
-                if(parts_.empty())add(*mesh_,model,prefab.material,prefab.color,prefab.surface);
+                auto objectSettings=prefab.material;objectSettings.tiling=objectStyle.textureTiling;
+                if(parts_.empty())add(*mesh_,model,objectSettings,prefab.color,prefab.surface);
                 else for(std::size_t i=0;i<parts_.size();++i){
                     const auto& part=parts_[i];const auto* slot=i<prefab.materialSlots.size()?&prefab.materialSlots[i]:nullptr;
                     add(models_.Get(part.mesh),model*part.transform,slot?slot->material:part.material,(slot?slot->color:part.color)*prefab.color,slot?slot->surface:prefab.surface);
@@ -276,7 +277,7 @@ private:
         const float margin=std::max(referenceRadius_*.5f,std::max(dimensions_.x,dimensions_.z)*.25f);
         return glm::max(glm::vec2(referenceGroundSize()),glm::vec2(dimensions_.x,dimensions_.z)+2.f*margin);
     }
-    glm::vec2 groundTiling() const {return 6.f*groundSize()/referenceGroundSize();}
+    glm::vec2 groundTiling() const {return terrainPlaneTiling(groundSize());}
     float previewDistance(float aspect,float yaw,float pitch,float zoom) const {
         const glm::vec3 orbit{std::cos(pitch)*std::sin(yaw),std::sin(pitch),std::cos(pitch)*std::cos(yaw)};
         const glm::vec3 up{-std::sin(pitch)*std::sin(yaw),std::cos(pitch),-std::sin(pitch)*std::cos(yaw)};

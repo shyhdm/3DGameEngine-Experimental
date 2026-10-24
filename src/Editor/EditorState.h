@@ -94,14 +94,14 @@ public:
         std::optional<Assembly> assembly;
         Json key;
     };
-    static ObjectData object(const Object& o,std::size_t index=0) {
+    static ObjectData object(const Object& o,std::size_t index=0,bool buildKey=true) {
         ObjectData r;r.parentId=o.parentId_;r.id=o.id();r.index=index;r.name=o.name;r.persistentId=o.persistentId;r.transform=o.transform_;r.disableMultiSelection=o.disableMultiSelection_;
         Json mesh=nullptr,camera=nullptr,light=nullptr,parts=Json::array();
         if(o.meshRenderer) {
-            r.mesh=*o.meshRenderer;r.mesh->animationPose.reset();r.mesh->groundGpu.reset();r.mesh->terrainGpu.reset();r.mesh->terrainLodGpu.reset();r.mesh->terrainGpuSource.reset();const auto& m=*r.mesh;Json slots=Json::array();for(const auto& s:m.materialSlots)slots.push_back(slot(s));
-            mesh=Json::array({int(m.model),vector(m.color),vector(m.surface),material(m.material),m.modelLabel,reinterpret_cast<std::uintptr_t>(m.importedModel.get()),slots,m.groundSlab,m.terrainEnabled,m.terrainLodEnabled,m.terrainOwner,Json::array({m.terrainDimensions.x,m.terrainDimensions.y}),reinterpret_cast<std::uintptr_t>(m.terrain.get()),Json::array({m.animator.clip,m.animator.playing,m.animator.loop,m.animator.speed,m.animator.seek,m.animator.seekSerial})});
+            r.mesh=*o.meshRenderer;r.mesh->animationPose.reset();r.mesh->groundGpu.reset();r.mesh->terrainGpu.reset();r.mesh->terrainLodGpu.reset();r.mesh->terrainGpuSource.reset();const auto& m=*r.mesh;if(buildKey){Json slots=Json::array();for(const auto& s:m.materialSlots)slots.push_back(slot(s));
+            mesh=Json::array({int(m.model),vector(m.color),vector(m.surface),material(m.material),m.modelLabel,reinterpret_cast<std::uintptr_t>(m.importedModel.get()),slots,m.groundSlab,m.terrainEnabled,m.terrainLodEnabled,m.terrainOwner,Json::array({m.terrainDimensions.x,m.terrainDimensions.y}),reinterpret_cast<std::uintptr_t>(m.terrain.get()),Json::array({m.animator.clip,m.animator.playing,m.animator.loop,m.animator.speed,m.animator.seek,m.animator.seekSerial})});}
         }
-        if(o.meshRenderer){mesh.push_back(reinterpret_cast<std::uintptr_t>(o.meshRenderer->terrainDefinition.get()));mesh.push_back(o.meshRenderer->terrainLodStrength);}
+        if(buildKey&&o.meshRenderer){mesh.push_back(reinterpret_cast<std::uintptr_t>(o.meshRenderer->terrainDefinition.get()));mesh.push_back(o.meshRenderer->terrainLodStrength);}
         if(o.camera){r.camera=*o.camera;const auto& c=*r.camera;camera=Json::array({vector(c.position),c.yaw,c.pitch,c.fieldOfView,c.nearPlane,c.farPlane,c.moveSpeed,c.fastMultiplier,c.mouseSensitivity});}
         if(o.light){r.light=*o.light;const auto& l=*r.light;light=Json::array({l.azimuth,l.elevation,vector(l.color),l.intensity,l.angularDiameter});}
         Json point=nullptr,spot=nullptr;
@@ -120,6 +120,7 @@ public:
                 parts.push_back(Json::array({p.node,p.name,p.fixedParent,matrix(p.meshTransform),r.assembly->parts.back().rigidBody.key,hinge(joint),matrix(p.restTransform),hinge(p.restHinge),p.soft,p.softCache?p.softCache->GetMass():0,p.softCache?p.softCache->GetBaseStiffness():0,p.softCache?vector(p.softCache->GetPosition()):Json(nullptr),p.softCache?vector(p.softCache->GetRotation()):Json(nullptr),p.softCache?vector(p.softCache->GetScaleXYZ()):Json(nullptr),p.softCache?p.softCache->IsStatic():false,p.softCache?p.softCache->GetActor().getLinearDamping():0,p.softCache?p.softCache->GetPhysicalMaterial().getDynamicFriction():0,p.softCache?p.softCache->GetPhysicalMaterial().getPoissons():0,p.softCache?p.softCache->GetPhysicalMaterial().getElasticityDamping():0,p.softCache?saved.softState->hingeLimits:std::vector<std::pair<float,float>>{}}));
             }
         }
+        if(!buildKey)return r;
         r.key=Json::array({reinterpret_cast<std::uintptr_t>(r.softBody.get()),r.softBody?r.softBody->GetMass():0,r.softBody?r.softBody->IsStatic():false,r.softBody?r.softBody->GetBaseStiffness():0,r.softBody?r.softBody->GetPhysicalMaterial().getPoissons():0,r.softBody?r.softBody->GetActor().getLinearDamping():0,r.softBody?r.softBody->GetPhysicalMaterial().getDynamicFriction():0,r.softBody?r.softBody->GetPhysicalMaterial().getElasticityDamping():0,r.disableMultiSelection,r.parentId,r.name,vector(r.transform.position),vector(r.transform.rotationDegrees),vector(r.transform.scale),mesh,camera,light,point,spot,r.rigidBody?r.rigidBody->key:Json(nullptr),parts});
         if(r.softState)r.key.push_back(r.softState->hingeLimits);if(r.softSourceState)r.key.push_back(r.softSourceState->hingeLimits);
         return r;

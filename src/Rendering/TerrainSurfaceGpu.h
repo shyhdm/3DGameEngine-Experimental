@@ -103,7 +103,7 @@ public:
             for(int c=0;c<3;++c){gl::ActiveTexture(gl::Texture0+40+c);glBindTexture(0x8C1A,c==0?color_:c==1?normal_:height_);gl::BindSampler(40+c,0);}
             gl::ActiveTexture(gl::Texture0+44);glBindTexture(0x8C1A,bounds_);gl::BindSampler(44,0);shader.setInt("terrainHeightBounds",44);
             shader.setInt("terrainSurfaceColor",40);shader.setInt("terrainSurfaceNormalRoughness",41);shader.setInt("terrainSurfaceAoHeight",42);
-            for(int id=0;id<16;++id){glm::vec4 meta(-1,1,0,0);if(id<int(library.surfaces.size())){const auto& s=library.surfaces[id];meta={float(slots_[id]),s.tileMeters,s.heightMeters,s.pom?1.f:0.f};}shader.setVector4("terrainSurfaceInfo["+std::to_string(id)+"]",meta);glm::vec4 material(1,0,1,0);if(id<int(library.surfaces.size())){const auto& s=library.surfaces[id];material={s.roughnessScale,s.roughnessOffset,s.effectiveNormalStrength(),0};}shader.setVector4("terrainSurfaceMaterial["+std::to_string(id)+"]",material);}
+            for(int id=0;id<16;++id){glm::vec4 meta(-1,1,0,0);if(id<int(library.surfaces.size())){const auto& s=library.surfaces[id];meta={float(slots_[id]),s.tileMeters,s.heightMeters,s.pomEnabled()?1.f:0.f};}shader.setVector4("terrainSurfaceInfo["+std::to_string(id)+"]",meta);glm::vec4 material(1,0,1,0);if(id<int(library.surfaces.size())){const auto& s=library.surfaces[id];material={s.roughnessScale,s.roughnessOffset,s.effectiveNormalStrength(),0};}shader.setVector4("terrainSurfaceMaterial["+std::to_string(id)+"]",material);}
         }
         gl::ActiveTexture(active);
     }

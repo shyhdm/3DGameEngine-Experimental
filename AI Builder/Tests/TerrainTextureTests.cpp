@@ -8,11 +8,11 @@
 using namespace engine;
 static void check(bool value,const char* message){if(!value)throw std::runtime_error(message);}
 int main(int argc,char** argv)try{
-    check(argc==3,"Usage: tests <assets> <configuration assets>");
+    check(argc==4,"Usage: tests <assets> <configuration assets> <optional map fixtures>");
     const std::filesystem::path assets=argv[1];auto& library=TerrainSurfaceLibrary::instance();library.initialize(argv[2]);
-    check(library.error.empty()&&library.surfaces.size()==15,"All 15 Lua material entries must load");
+    check(library.error.empty()&&library.surfaces.size()==16,"All 16 Lua material entries must load");
     {
-        auto& selected=library.surfaces[14];const auto& neighbor=library.surfaces[13];
+        auto& selected=library.surfaces[14];const auto& neighbor=library.surfaces[13];const auto neighborNormal=neighbor.normalStrength,neighborRoughness=neighbor.roughnessScale,neighborOffset=neighbor.roughnessOffset;
         check(selected.roughnessScale==1&&selected.roughnessOffset==0&&selected.normalStrength==1,"Lua material defaults preserve authored maps");
         selected.pom=true;selected.heightMeters*=2;check(std::abs(selected.effectiveNormalStrength()-2)<1e-5f,"Height doubles normal slopes");
         selected.tileMeters*=2;check(std::abs(selected.effectiveNormalStrength()-1)<1e-5f,"Proportional height and tiling preserve slopes");
@@ -21,7 +21,7 @@ int main(int argc,char** argv)try{
         selected.pom=true;selected.tileMeters=.1f;selected.normalStrength=4;check(selected.effectiveNormalStrength()==16,"Extreme slope remains finite and bounded");
         selected.normalStrength=0;check(selected.effectiveNormalStrength()==0,"Manual zero remains flat while POM is enabled");selected.normalStrength=1;
         TerrainSurfaceLibrary::Surface noHeight;noHeight.pom=true;noHeight.referenceHeightMeters=0;check(noHeight.effectiveNormalStrength()==1,"Zero reference height remains finite");
-        check(neighbor.normalStrength==1&&neighbor.roughnessScale==1&&neighbor.roughnessOffset==0,"Editing one layer preserves neighboring materials");
+        check(neighbor.normalStrength==neighborNormal&&neighbor.roughnessScale==neighborRoughness&&neighbor.roughnessOffset==neighborOffset,"Editing one layer preserves neighboring materials");
         selected.tileMeters=selected.referenceTileMeters;selected.heightMeters=selected.referenceHeightMeters;selected.pom=false;selected.normalStrength=1;
         auto valid=nlohmann::json::array({{{"name","Ground"},{"terrain",{{"layer",14},{"position",{0,0,0}},{"radius",2},{"roughness_scale",.2},{"roughness_offset",-.1},{"normal_strength",2},{"tile_meters",4}}}}});probe::materials(valid);
         auto invalid=valid;invalid[0]["terrain"]["normal_strength"]=5;bool rejected=false;try{probe::materials(invalid);}catch(const std::invalid_argument&){rejected=true;}check(rejected,"Probe rejects material values beyond UI bounds");
@@ -41,7 +41,7 @@ int main(int argc,char** argv)try{
         std::cout<<"PASS: conservative height min/max pyramid at every mip, 256-cell reduction, AO exclusion and invalid input\n";
     }
     for(auto& s:library.surfaces){s.file=assets/"Textures/terrain"/(s.id+".tex");TextureBundle bundle(s.file);auto m=bundle.manifest();check(m.at("assets")[0].at("id")==s.id,"Bundle ID must match Lua");for(const auto& [role,file]:m.at("assets")[0].at("maps").items()){auto bytes=bundle.bytes(m.at("assets")[0].at("path").get<std::string>()+"/"+file.get<std::string>());check(bytes.size()>8&&((bytes[0]==137&&bytes[1]==80)||(bytes[0]==255&&bytes[1]==216)),"All map entries must contain PNG or JPEG image data");}}
-    std::cout<<"PASS: 15 bundles, 79 maps (PNG/JPEG), CRC and Lua references\n";
+    std::cout<<"PASS: 16 bundles, all map roles (PNG/JPEG), CRC and Lua references\n";
     auto edit=nlohmann::json::array({{{"name","Ground"},{"terrain",{{"layer",13},{"position",{0,0,0}},{"radius",12},{"pom",true}}}}});probe::materials(edit);edit[0]["terrain"]["layer"]=16;bool rejected=false;try{probe::materials(edit);}catch(const std::invalid_argument&){rejected=true;}check(rejected,"Probe must reject invalid texture layers");
     TerrainData data(33);data.markGenerated();auto original=data;TerrainBrush brush;brush.tool=TerrainTool::Texture;brush.texture=13;brush.radius=4;brush.strength=4;
     check(data.brush({0,.5f,0},{32,1,32},brush,.5f),"Texture brush must modify weights");auto center=data.index(16,16);
@@ -69,5 +69,32 @@ int main(int argc,char** argv)try{
     library.request(14);for(int i=0;i<600&&!rocky.pixels&&rocky.error.empty();++i){std::this_thread::sleep_for(std::chrono::milliseconds(10));library.poll();}
     check(rocky.error.empty()&&rocky.pixels&&rocky.pixels->color.size()==256*256*4&&rocky.pixels->normalRoughness.size()==256*256*4&&rocky.pixels->aoHeight.size()==256*256*2,"WIC must decode all five JPEG roles");
     std::cout<<"PASS: Rocky Sand JPEG color/normal/roughness/AO/height decode and 2m/0.077m metadata\n";
+    auto& beach=library.surfaces[15];check(beach.id=="spongebob_beach"&&beach.name=="海绵宝宝海滩地形纹理","Beach must append at stable layer 15 with explicit name");
+    check(beach.hasColorMap&&beach.hasNormalMap&&beach.hasRoughnessMap&&!beach.hasHeightMap&&!beach.hasAOMap,"Beach uses exactly three authored maps");
+    check(!beach.pom&&beach.heightMeters==0&&beach.normalStrength==.25f&&beach.tileMeters==4,"Cartoon sand must use weak normals and no displacement");
+    library.request(15);for(int i=0;i<600&&!beach.pixels&&beach.error.empty();++i){std::this_thread::sleep_for(std::chrono::milliseconds(10));library.poll();}
+    check(beach.error.empty()&&beach.pixels&&beach.pixels->normalRoughness.size()==256*256*4,"Beach PNG maps must decode through engine WIC loader");
+    double roughness=0;for(std::size_t i=0;i<256*256;++i){roughness+=beach.pixels->normalRoughness[i*4+3];check(beach.pixels->normalRoughness[i*4+2]>128,"Beach normals point toward positive Z");check(beach.pixels->aoHeight[i*2]==65535&&beach.pixels->aoHeight[i*2+1]==beach.pixels->aoHeight[1]&&std::abs(int(beach.pixels->aoHeight[i*2+1])-32768)<=257,"Compatibility AO and height remain neutral");}
+    check(roughness/(256*256)>200,"Beach roughness stays matte");
+    std::cout<<"PASS: SpongeBob beach stable layer, PNG decode, matte roughness, weak normals and neutral compatibility channels\n";
+    for(int c=0;c<36;++c){
+        TerrainSurfaceLibrary fixture;fixture.initialize(std::filesystem::path(argv[3])/std::to_string(c));check(fixture.error.empty()&&fixture.surfaces.size()==1,"Optional-map fixture initializes");
+        auto& surface=fixture.surfaces[0];const int mask=c<32?c:(c==32||c==33)?0:31;const bool height=(mask&16)&&c!=34;
+        check(surface.hasColorMap==bool(mask&1)&&surface.hasNormalMap==bool(mask&2)&&surface.hasRoughnessMap==bool(mask&4)&&surface.hasAOMap==bool(mask&8)&&surface.hasHeightMap==height,"Capabilities follow actual ZIP members and authored height metadata");
+        surface.pom=true;check(surface.pomEnabled()==height,"Saved/manual POM cannot enable absent height");
+        fixture.request(0);for(int i=0;i<600&&!surface.pixels&&surface.error.empty();++i){std::this_thread::sleep_for(std::chrono::milliseconds(10));fixture.poll();}
+        if(c==35){check(!surface.error.empty()&&!surface.pixels,"Present but corrupt map must report an error");continue;}
+        check(surface.error.empty()&&surface.pixels,"All missing-map combinations must decode");const auto pixels=surface.pixels;
+        for(std::size_t i=0;i<256*256;++i){
+            check(pixels->color[i*4]==((mask&1)?80:255),"Missing color defaults to white");
+            check(pixels->normalRoughness[i*4]==128&&pixels->normalRoughness[i*4+1]==128&&pixels->normalRoughness[i*4+2]==255,"Missing normal stays flat");
+            check(pixels->normalRoughness[i*4+3]==((mask&4)?128:255),"Missing roughness stays rough");
+            check(std::abs(int(pixels->aoHeight[i*2])-((mask&8)?200*257:65535))<=257,"Missing AO does not darken");
+            check(std::abs(int(pixels->aoHeight[i*2+1])-(height?192*257:32768))<=257,"Missing height remains flat");
+        }
+        surface.pixels.reset();fixture.request(0);for(int i=0;i<600&&!surface.pixels&&surface.error.empty();++i){std::this_thread::sleep_for(std::chrono::milliseconds(10));fixture.poll();}
+        check(surface.pixels&&surface.pixels->fromDiskCache&&surface.pixels->normalRoughness==pixels->normalRoughness&&surface.pixels->aoHeight==pixels->aoHeight,"Missing-map defaults survive disk cache");
+    }
+    std::cout<<"PASS: all 32 map subsets, absent manifest maps, missing ZIP entries, height opt-out, corrupt image errors and cache roundtrips\n";
     std::cout<<"PASS: asynchronous 16-bit height decode for POM\n";return 0;
 }catch(const std::exception& e){std::cerr<<"FAIL: "<<e.what()<<'\n';return 1;}

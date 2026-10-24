@@ -20,6 +20,16 @@ public:
             std::ifstream input(path,std::ios::binary);std::vector<unsigned char> bytes(count*2);
             if(!input.read(reinterpret_cast<char*>(bytes.data()),std::streamsize(bytes.size())))throw std::runtime_error("Cannot read terrain heightmap.");
             mapHeights_.resize(count);for(std::size_t i=0;i<count;++i){const double h=(unsigned(bytes[i*2])|(unsigned(bytes[i*2+1])<<8))*unit+offset;if(!std::isfinite(h)||std::abs(h)>10000)throw std::invalid_argument("Invalid terrain heightmap elevation.");mapHeights_[i]=float(h);}
+            // Preserve a portable source recipe when the heightmap belongs to Assets.
+            // Procedural previews and scene saves then reference R16 instead of
+            // serializing millions of already-derived float samples.
+            for(auto base=std::filesystem::absolute(directory);!base.empty();){
+                if(std::filesystem::is_directory(base/"Scripts")&&std::filesystem::is_directory(base/"Data")){
+                    const auto relative=std::filesystem::weakly_canonical(path).lexically_relative(std::filesystem::weakly_canonical(base));
+                    if(!relative.empty()&&!relative.is_absolute()&&*relative.begin()!=".."){assetConfig_=json;const auto text=relative.generic_u8string();assetConfig_["file"]=std::string(reinterpret_cast<const char*>(text.data()),text.size());}break;
+                }
+                const auto parent=base.parent_path();if(parent==base)break;base=parent;
+            }
             if(json.contains("detail")) {
                 const auto& detail=json.at("detail");const auto& seed=detail.at("seed");if(!seed.is_number_integer()||seed.get<double>()<0||seed.get<double>()>UINT32_MAX)throw std::invalid_argument("Invalid terrain detail seed.");seed_=seed.get<std::uint32_t>();
                 const auto& layers=detail.at("layers");if(!layers.is_array()||layers.empty()||layers.size()>12)throw std::invalid_argument("Invalid terrain detail layers.");double amplitude=0;
@@ -58,6 +68,7 @@ public:
         data->markGenerated();return data;
     }
 private:
+    nlohmann::json assetConfig_;
     int mapResolution_=0;double mapSize_=0;std::vector<float> mapHeights_;
     struct Layer{double wavelength,amplitude;};
     std::uint32_t seed_=0;double spacing_=1.25,origin_=0;std::vector<Layer> layers_;

@@ -18,5 +18,6 @@ return {
         { id = "brown_mud_03", name = "棕色泥地 03", file = "Textures/terrain/brown_mud_03.tex", tile_meters = 2, height_meters = 0.04, pom = false, roughness_scale = 1, roughness_offset = 0, normal_strength = 1 },
         { id = "Grass004", name = "翠绿草地 004", file = "Textures/terrain/Grass004.tex", tile_meters = 10.70, height_meters = 0.04, pom = false, roughness_scale = 2.00, roughness_offset = 0.28, normal_strength = 1 },
         { id = "rocky_sand", name = "碎石沙地", file = "Textures/terrain/rocky_sand.tex", tile_meters = 2, height_meters = 0.077, pom = false, roughness_scale = 1, roughness_offset = 0, normal_strength = 1 },
+        { id = "spongebob_beach", name = "海绵宝宝海滩地形纹理", file = "Textures/terrain/spongebob_beach.tex", tile_meters = 4, height_meters = 0, pom = false, roughness_scale = 1, roughness_offset = 0.04, normal_strength = 0.25 },
     }
 }

@@ -10,7 +10,7 @@ int main(int argc,char** argv){try{
     const auto path=dir/"Assets/Scripts/Scene/Example.lua",config=dir/"Assets/Scripts/Config/Game.lua";
     const std::string original="scene_group=\"Test\"\nlocal value=7\nfunction on_start() value=value+1 end\nfunction on_update(dt) end\n";
     SceneDataFiles::write(path,original);SceneDataFiles::write(config,"return {startup='Example',scenes={{name='Example',script='Scene/Example.lua'}}}");
-    nlohmann::json resource;resource["version"]=1;resource["renderOverrides"]={{"terrainPomShadows",true}};resource["objects"]=nlohmann::json::array();resource["objects"].push_back({{"name","物体"},{"model",{{"ref",1},{"value",{{"vertices",{1,2,3}}}}}}});
+    nlohmann::json resource;resource["version"]=1;resource["renderOverrides"]={{"terrainPomShadows",true}};resource["objects"]=nlohmann::json::array();resource["objects"].push_back({{"name","物体"},{"model",{{"ref",1},{"value",{{"vertices",std::vector<int>(8192,7)}}}}}});
     const auto terrainSource=SceneDataFiles::folder(path)/"source.r16";const std::string terrainBytes("\0\1\2\xff",4);SceneDataFiles::write(terrainSource,terrainBytes);
 #ifdef _WIN32
     HANDLE directory=CreateFileW(SceneDataFiles::folder(path).c_str(),FILE_LIST_DIRECTORY,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS|FILE_FLAG_OVERLAPPED,nullptr);
@@ -30,7 +30,7 @@ int main(int argc,char** argv){try{
 #endif
     require(fs::exists(SceneDataFiles::folder(path)/"settings-overrides.json"),"separate settings attachment created");require(saved.starts_with(original),"user Lua preserved");require(saved.find("file = \"scene.json\"")!=saved.npos,"Lua references scene data");
     const auto folder=SceneDataFiles::folder(path);auto data=nlohmann::json::parse(SceneDataFiles::read(folder/"scene.json"));require(data["objects"][0]["name"]=="物体","UTF-8 instance name");
-    require(fs::exists(folder/"resource-1.cbor"),"large data externalized");const auto bytes=SceneDataFiles::read(folder/"resource-1.cbor");require(nlohmann::json::from_cbor(bytes.begin(),bytes.end())["vertices"].size()==3,"CBOR resource roundtrip");
+    require(fs::exists(folder/"resource-1.cbor"),"large data externalized");const auto bytes=SceneDataFiles::read(folder/"resource-1.cbor");require(nlohmann::json::from_cbor(bytes.begin(),bytes.end())["vertices"].size()==8192,"CBOR resource roundtrip");
     for(const auto& entry:fs::directory_iterator(folder))require(!entry.is_directory(),"scene save creates no child directories");
     const auto second=SceneDocumentFile::save(path,saved,resource.dump());require(second==saved,"repeated save replaces generated assignment");require(SceneDataFiles::read(terrainSource)==terrainBytes,"scene save preserves source terrain data");
     auto inheritedOnly=resource;inheritedOnly["renderOverrides"]=nlohmann::json::object();SceneDocumentFile::save(path,second,inheritedOnly.dump());

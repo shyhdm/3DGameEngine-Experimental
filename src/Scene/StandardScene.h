@@ -4,6 +4,7 @@
 #include "Scene/Prefab.h"
 #include "Scripting/LuaScript.h"
 #include "Editor/SceneDocumentFile.h"
+#include "Editor/SceneDocumentSaveJob.h"
 #include "Rendering/SceneRenderer.h"
 #include "Editor/BoxSelection.h"
 #include "Editor/SceneInteraction.h"
@@ -28,7 +29,7 @@ public:
     }
     void setRenderResources(const std::shared_ptr<SceneRenderResources>& resources) override {renderer_.setRenderResources(resources);}
     void releaseRenderSceneResources() override {renderer_.resetRayTracingScene();}
-    ~StandardScene() override { LiveFiles::forget(this);onExit();objects_.clear(); }
+    ~StandardScene() override { sceneSaveJob_.wait();LiveFiles::forget(this);onExit();objects_.clear(); }
     void onEnter() override { if(!loadScript({}))throw std::runtime_error(scriptError()); }
     void onExit() noexcept override {
         terrainInteraction_.clear();terrainEditor().editing=false;placement_.cancel();interaction_.clear();launcher_.reset();script_.stop();Scene::selectObject(nullptr);terrainStreaming_.clear();
@@ -241,25 +242,50 @@ public:
     }
     std::uint64_t documentRevision()const override{return sceneFileRevision_;}
     std::string documentFingerprint()override{return SceneArchive::fingerprint(*this);}
+    bool documentSavePending()const override{return sceneSaveJob_.active();}
+    bool finishDocumentSave(bool wait=false)override{
+        const auto completed=sceneSaveJob_.finish(wait);if(!completed)return false;
+        sceneFileContent_=completed->source;sceneDataContent_=completed->data;sceneSettingsContent_=completed->settings;
+        LiveFiles::accept(this,SceneDataFiles::folder(scriptPath_)/"settings-overrides.json");LiveFiles::accept(this,scriptPath_);LiveFiles::accept(this,SceneDataFiles::folder(scriptPath_)/"scene.json");return true;
+    }
+    bool beginDocumentSave()override{
+        if(sceneSaveJob_.active())return true;
+        // Soft-body capture in the legacy codec touches live GPU/physics state.
+        // Keep that path synchronous until it has a separate immutable codec.
+        for(const auto& o:objects_)if(o->softBody||o->softSource||o->assembly)return false;
+        if(scriptPath_.empty())throw std::runtime_error("This scene has no Lua file.");
+        auto snapshot=SceneArchive::prepare(*this,sceneCaptureCache_);
+        const auto script=scriptPath_;auto source=sceneFileContent_,expectedData=sceneDataContent_,expectedSettings=sceneSettingsContent_;
+        sceneSaveJob_.start([this,script,source=std::move(source),expectedData=std::move(expectedData),expectedSettings=std::move(expectedSettings),snapshot=std::move(snapshot)]()mutable{
+            const auto folder=SceneDataFiles::folder(script),dataPath=folder/"scene.json",settingsPath=folder/"settings-overrides.json";
+            if((std::filesystem::exists(dataPath)?SceneDataFiles::read(dataPath):std::string{})!=expectedData)throw std::runtime_error("Scene instance data changed on disk. Reload or merge before saving.");
+            if((std::filesystem::exists(settingsPath)?SceneDataFiles::read(settingsPath):std::string{})!=expectedSettings)throw std::runtime_error("Scene settings changed on disk. Reload or merge before saving.");
+            auto data=SceneArchive::encodePrepared(std::move(snapshot),sceneCaptureCache_);SceneDocumentSaveJob::Result result;
+            result.source=SceneDocumentFile::save(script,source,std::move(data));result.data=SceneDataFiles::read(dataPath);result.settings=std::filesystem::exists(settingsPath)?SceneDataFiles::read(settingsPath):std::string{};return result;
+        });return true;
+    }
     void saveDocument()override{
+        if(sceneSaveJob_.active())finishDocumentSave(true);
         if(scriptPath_.empty())throw std::runtime_error("This scene has no Lua file.");
         const auto dataPath=SceneDataFiles::folder(scriptPath_)/"scene.json";
         const auto existing=std::filesystem::exists(dataPath)?SceneDataFiles::read(dataPath):std::string{};
         if(existing!=sceneDataContent_)throw std::runtime_error("Scene instance data changed on disk. Reload or merge before saving.");
         const auto settingsPath=SceneDataFiles::folder(scriptPath_)/"settings-overrides.json";
         if((std::filesystem::exists(settingsPath)?SceneDataFiles::read(settingsPath):std::string{})!=sceneSettingsContent_)throw std::runtime_error("Scene settings changed on disk. Reload or merge before saving.");
-        const auto data=SceneArchive::capture(*this);
-        sceneFileContent_=SceneDocumentFile::save(scriptPath_,sceneFileContent_,data.dump());
+        auto data=SceneArchive::capture(*this,&sceneCaptureCache_);
+        sceneFileContent_=SceneDocumentFile::save(scriptPath_,sceneFileContent_,std::move(data));
         sceneDataContent_=SceneDataFiles::read(dataPath);
         sceneSettingsContent_=std::filesystem::exists(settingsPath)?SceneDataFiles::read(settingsPath):std::string{};
         LiveFiles::accept(this,settingsPath);
         LiveFiles::accept(this,scriptPath_);LiveFiles::accept(this,SceneDataFiles::folder(scriptPath_)/"scene.json");
     }
     bool loadScript(const std::filesystem::path& path) override {
+        if(sceneSaveJob_.active())finishDocumentSave(true);
         if(!path.empty())scriptPath_=path;
         clearContents();softFailureSaved_=false;ensureDefaults();renderer_.resetRayTracingScene();
         if(!scriptPath_.empty()) {
             const auto reload=[this]{
+                if(sceneSaveJob_.active())return;
                 // Compile first: a half-written or invalid save must not clear the scene.
                 auto* L=luaL_newstate();if(!L)throw std::runtime_error("Cannot validate Lua script");
                 const int result=luaL_loadfile(L,scriptPath_.string().c_str());std::string error=result==LUA_OK?"":lua_tostring(L,-1);lua_close(L);
@@ -275,7 +301,7 @@ public:
             };
             LiveFiles::watch(this,scriptPath_,reload);
             if(!script_.load(scriptPath_))return false;
-            sceneFileContent_=SceneDocumentFile::read(scriptPath_);
+            sceneCaptureCache_={};sceneFileContent_=SceneDocumentFile::read(scriptPath_);
             const auto dataPath=SceneDataFiles::folder(scriptPath_)/"scene.json";sceneDataContent_=std::filesystem::exists(dataPath)?SceneDataFiles::read(dataPath):std::string{};++sceneFileRevision_;
             const auto settingsPath=SceneDataFiles::folder(scriptPath_)/"settings-overrides.json";sceneSettingsContent_=std::filesystem::exists(settingsPath)?SceneDataFiles::read(settingsPath):std::string{};
             LiveFiles::watch(this,settingsPath,reload);
@@ -345,6 +371,8 @@ private:
     bool physicsPaused_=false;
     std::string launchError_;
     std::filesystem::path scriptPath_;
+    SceneArchive::CaptureCache sceneCaptureCache_;
+    SceneDocumentSaveJob sceneSaveJob_;
     std::string sceneFileContent_,sceneDataContent_,sceneSettingsContent_;
     std::uint64_t sceneFileRevision_=0;
     void watchPrefabAssets(){

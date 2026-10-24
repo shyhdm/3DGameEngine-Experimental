@@ -1,0 +1,24 @@
+{
+  "type": "heightmap_r16",
+  "file": "Data/Terrains/Beechburg-boundary.r16",
+  "resolution": 2049,
+  "size_m": 34560.0,
+  "meters_per_unit": 0.01,
+  "height_offset": 0,
+  "sample_spacing": 1.25,
+  "authoring": {
+    "kind": "boundary_hills",
+    "version": 2,
+    "seed": 7921,
+    "width": 33280.0,
+    "length": 33280.0,
+    "center": [
+      640.0,
+      640.0
+    ],
+    "inner_band_m": 2100,
+    "rows": 3,
+    "hill_count": 384,
+    "peak_height_m": 547.8
+  }
+}

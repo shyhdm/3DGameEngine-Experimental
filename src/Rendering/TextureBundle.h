@@ -36,6 +36,7 @@ public:
             require(e.size==compressed&&e.size<=512ull*1024*1024&&e.offset<size&&name.find("..") == std::string::npos&&name.front()!='/'&&name.find('\\')==std::string::npos);require(entries_.emplace(name,e).second);
         }
     }
+    bool contains(const std::string& name)const{return entries_.contains(name);}
     std::vector<unsigned char> bytes(const std::string& name)const{
         const auto e=entries_.at(name);std::ifstream f(file_,std::ios::binary);f.seekg(e.offset);unsigned char h[30];read(f,h,30);require(number(h,4)==0x04034b50&&number(h+8,2)==0);f.seekg(number(h+26,2)+number(h+28,2),std::ios::cur);std::vector<unsigned char> result(std::size_t(e.size));read(f,result.data(),result.size());
         static const auto table=[] {std::array<std::uint32_t,256> t{};for(std::uint32_t i=0;i<256;++i){auto c=i;for(int k=0;k<8;++k)c=(c>>1)^((c&1)?0xedb88320u:0);t[i]=c;}return t;}();

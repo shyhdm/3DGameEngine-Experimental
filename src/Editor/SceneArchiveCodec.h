@@ -4,6 +4,7 @@
 #include "Editor/SceneDataFiles.h"
 #include <unordered_map>
 #include <typeindex>
+#include <set>
 
 namespace engine {
 namespace document_detail {
@@ -63,12 +64,43 @@ template<class T,glm::qualifier Q> struct Glm<glm::qua<T,Q>>:std::true_type{stat
 class SceneArchiveCodec final {
 public:
     using Json=nlohmann::json;
-    explicit SceneArchiveCodec(PhysicsWorld* world=nullptr,std::filesystem::path directory={}):world_(world),directory_(std::move(directory)){}
+    explicit SceneArchiveCodec(PhysicsWorld* world=nullptr,std::filesystem::path directory={},const Json* tables=nullptr,bool tableEncoding=false):world_(world),tables_(tables),tableEncoding_(tableEncoding),directory_(std::move(directory)){}
+    void setAssets(std::vector<Prefab> assets){assets_=std::move(assets);}
+    void beginCapture(){for(const auto* pointer:volatileResources_)encoded_.erase(pointer);volatileResources_.clear();}
+    void generatedTile(std::shared_ptr<const TerrainData> data,std::shared_ptr<const TerrainDefinition> definition,int x,int z){recipes_.insert_or_assign(data.get(),Recipe{std::move(definition),x,z});}
+    void exportTables(Json& document){
+        Json resources=Json::object(),materials=Json::object();
+        const auto visit=[&](auto&& self,const Json& value)->void{
+            if(value.is_object()){
+                if(value.contains("ref")){const auto id=std::to_string(value.at("ref").get<std::size_t>());if(!resources.contains(id)){resources[id]=resources_.at(id);self(self,resources.at(id));}}
+                if(value.contains("materialRef")){const auto id=std::to_string(value.at("materialRef").get<std::size_t>());if(!materials.contains(id)){materials[id]=materials_.at(id);self(self,materials.at(id));}}
+            }
+            if(value.is_object()||value.is_array())for(const auto& child:value)self(self,child);
+        };
+        visit(visit,document.at("objects"));document["version"]=2;document["resources"]=resources;document["materials"]=materials;
+        resources_=std::move(resources);materials_=std::move(materials);
+        std::erase_if(encoded_,[&](const auto& item){return !resources_.contains(std::to_string(item.second));});
+        std::erase_if(owners_,[&](const auto& item){return !resources_.contains(std::to_string(item.first));});
+        std::erase_if(recipes_,[&](const auto& item){return !encoded_.contains(item.first);});
+        std::erase_if(terrainVersions_,[&](const auto& item){return !encoded_.contains(item.first);});
+    }
     template<class T> Json encode(const T& value){Json j;transfer(const_cast<T&>(value),j,false);return j;}
     template<class T> T decode(const Json& input){T result{};auto j=input;transfer(result,j,true);return result;}
 private:
+    struct Recipe {std::shared_ptr<const TerrainDefinition> definition;int x,z;};
+    std::optional<std::vector<Prefab>> assets_;
     PhysicsWorld* world_;
+    const Json* tables_=nullptr;
+    bool tableEncoding_=false;
+    std::size_t nextResource_=0;
+    std::set<const void*> volatileResources_;
+    std::unordered_map<const void*,std::array<std::uint64_t,3>> terrainVersions_;
+    Json resources_=Json::object(),materials_=Json::object();
+    std::unordered_map<std::size_t,std::shared_ptr<const void>> owners_;
+    std::unordered_map<const TerrainData*,Recipe> recipes_;
     std::filesystem::path directory_;
+    std::vector<MaterialSettings> encodedMaterials_;
+    std::unordered_map<std::size_t,MaterialSettings> decodedMaterials_;
     std::unordered_map<const void*,std::size_t> encoded_;
     std::unordered_map<std::size_t,std::pair<std::type_index,std::shared_ptr<void>>> decoded_;
     template<class T> void transfer(T& value,Json& j,bool read){
@@ -78,27 +110,82 @@ private:
         else if constexpr(std::is_arithmetic_v<T>||std::is_same_v<T,std::string>){if(read){value=j.get<T>();if constexpr(std::is_floating_point_v<T>)if(!std::isfinite(value))throw std::runtime_error("Non-finite saved scene property.");}else{if constexpr(std::is_floating_point_v<T>)if(!std::isfinite(value))throw std::runtime_error("Cannot save a non-finite scene property.");j=value;}}
         else if constexpr(std::is_enum_v<T>){int v=static_cast<int>(value);transfer(v,j,read);if(read)value=static_cast<T>(v);}
         else if constexpr(Glm<T>::value){if(!read)j=Json::array();else if(j.size()!=Glm<T>::count)throw std::runtime_error("Invalid scene vector.");for(int i=0;i<Glm<T>::count;++i){if(!read)j.push_back(nullptr);transfer(value[i],j.at(i),read);}}
+        else if constexpr(std::is_same_v<T,MaterialSettings>){
+            if(!read){
+                const auto found=std::find(encodedMaterials_.begin(),encodedMaterials_.end(),value);
+                const auto id=std::size_t(found-encodedMaterials_.begin())+1;j={{"materialRef",id}};
+                if(found!=encodedMaterials_.end()){
+                    if(!tableEncoding_||materials_.contains(std::to_string(id)))return;
+                    j["value"]=Json::object();Fields<T>::visit(value,[&](const char* name,auto& member){transfer(member,j["value"][name],false);});materials_[std::to_string(id)]=std::move(j["value"]);j.erase("value");return;
+                }
+                encodedMaterials_.push_back(value);j["value"]=Json::object();
+                Fields<T>::visit(value,[&](const char* name,auto& member){transfer(member,j["value"][name],false);});
+                if(tableEncoding_){materials_[std::to_string(id)]=std::move(j["value"]);j.erase("value");}
+            }else if(j.contains("materialRef")){
+                const auto id=j.at("materialRef").get<std::size_t>();
+                if(!j.contains("value")&&!decodedMaterials_.contains(id)&&tables_&&tables_->contains("materials"))j["value"]=tables_->at("materials").at(std::to_string(id));
+                if(j.contains("value")){
+                    if(!id||decodedMaterials_.contains(id))throw std::runtime_error("Duplicate scene material reference.");
+                    Fields<T>::visit(value,[&](const char* name,auto& member){transfer(member,j.at("value").at(name),true);});decodedMaterials_.emplace(id,value);
+                }else{const auto found=decodedMaterials_.find(id);if(found==decodedMaterials_.end())throw std::runtime_error("Missing scene material reference.");value=found->second;}
+            }else Fields<T>::visit(value,[&](const char* name,auto& member){transfer(member,j.at(name),true);}); // Legacy inline materials.
+        }
         else if constexpr(Optional<T>::value){if(read){if(j.is_null())value.reset();else{value.emplace();transfer(*value,j,true);}}else if(value)transfer(*value,j,false);else j=nullptr;}
         else if constexpr(Shared<T>::value){
             using Item=typename Shared<T>::Item;
             if(!read){
                 if(!value){j=nullptr;return;}
-                const auto [it,added]=encoded_.try_emplace(value.get(),encoded_.size()+1);j={{"ref",it->second}};if(!added)return;
-                if constexpr(std::is_same_v<Item,ModelData>){for(const auto& prefab:Prefab::all())if(prefab.imported.get()==value.get()){j["assetModel"]=prefab.templateId;return;}}
+                if(tableEncoding_){
+                    if constexpr(std::is_same_v<Item,SoftBody>)volatileResources_.insert(value.get());
+                    if constexpr(std::is_same_v<Item,TerrainData>){
+                        const std::array<std::uint64_t,3> revision={value->heights.revision(),value->colors.revision(),value->surfaces.revision()};
+                        if(const auto previous=terrainVersions_.find(value.get());previous!=terrainVersions_.end()&&previous->second!=revision)encoded_.erase(value.get());
+                        terrainVersions_[value.get()]=revision;
+                    }
+                }
+                const auto [it,added]=encoded_.try_emplace(value.get(),nextResource_+1);const auto id=it->second;j={{"ref",id}};if(!added)return;++nextResource_;
+                const auto finish=[&]{if(tableEncoding_){resources_[std::to_string(id)]=j;owners_[id]=value;j={{"ref",id}};}};
+                if constexpr(std::is_same_v<Item,ModelData>){for(const auto& prefab:(assets_?*assets_:Prefab::all()))if(prefab.imported.get()==value.get()){j["assetModel"]=prefab.templateId;finish();return;}}
                 if constexpr(std::is_same_v<Item,std::vector<std::uint8_t>>){
-                    for(const auto& prefab:Prefab::all()){
+                    for(const auto& prefab:(assets_?*assets_:Prefab::all())){
                         const auto match=[&](const MaterialSettings& material,int slot){for(std::size_t map=0;map<materialMapCount;++map)if(material.images[map].get()==value.get()){j["assetImage"]={prefab.templateId,slot,map};return true;}return false;};
-                        if(match(prefab.material,-1))return;for(std::size_t i=0;i<prefab.materialSlots.size();++i)if(match(prefab.materialSlots[i].material,int(i)))return;
+                        if(match(prefab.material,-1)){finish();return;}for(std::size_t i=0;i<prefab.materialSlots.size();++i)if(match(prefab.materialSlots[i].material,int(i))){finish();return;}
+                    }
+                }
+                if constexpr(std::is_same_v<Item,TerrainGenerator>){if(tableEncoding_&&!value->assetConfig_.is_null()){j["assetGenerator"]=value->assetConfig_;finish();return;}}
+                if constexpr(std::is_same_v<Item,TerrainData>){
+                    if(tableEncoding_)if(const auto recipe=recipes_.find(value.get());recipe!=recipes_.end()){
+                        auto definition=recipe->second.definition;transfer(definition,j["generatedTerrain"]["definition"],false);
+                        j["generatedTerrain"]["x"]=recipe->second.x;j["generatedTerrain"]["z"]=recipe->second.z;j["generatedTerrain"]["previewResolution"]=std::min(value->resolution,65);
+                        Fields<TerrainData>::visit(const_cast<TerrainData&>(*value),[&](const char* name,auto& member){if(std::string_view(name)!="resolution"&&std::string_view(name)!="heights"&&std::string_view(name)!="colors"&&std::string_view(name)!="surfaces"&&std::string_view(name)!="surfaceMask")transfer(member,j["generatedTerrain"]["settings"][name],false);});
+                        finish();return;
                     }
                 }
                 if constexpr(std::is_same_v<Item,SoftBody>){
                     auto& b=*value;auto state=b.capture();j["value"]={{"resolution",b.archiveResolution_},{"scale",b.archiveScale_}};
                     auto position=b.GetPosition();transfer(position,j["value"]["position"],false);transfer(b.type_,j["value"]["type"],false);transfer(b.imported_,j["value"]["model"],false);transfer(state,j["value"]["state"],false);
                 }else transfer(const_cast<Item&>(*value),j["value"],false);
+                finish();
             }else{
                 if(j.is_null()){value.reset();return;}
                 const auto id=j.at("ref").get<std::size_t>();
                 if(auto it=decoded_.find(id);it!=decoded_.end()){if(it->second.first!=std::type_index(typeid(Item)))throw std::runtime_error("Invalid scene resource reference type.");value=std::static_pointer_cast<Item>(it->second.second);return;}
+                if(tables_&&tables_->contains("resources")&&!j.contains("value")&&!j.contains("file")&&!j.contains("assetModel")&&!j.contains("assetImage"))j=tables_->at("resources").at(std::to_string(id));
+                if constexpr(std::is_same_v<Item,TerrainGenerator>){if(j.contains("assetGenerator")){
+                    if(directory_.empty())throw std::runtime_error("Terrain source assets need a scene directory.");
+                    const auto assets=directory_.parent_path().parent_path().parent_path();const auto relative=std::filesystem::u8path(j.at("assetGenerator").at("file").template get<std::string>());
+                    if(relative.empty()||relative.is_absolute()||relative.has_root_name())throw std::runtime_error("Invalid terrain source asset.");
+                    const auto resolved=std::filesystem::weakly_canonical(assets/relative).lexically_relative(std::filesystem::weakly_canonical(assets));
+                    if(resolved.empty()||resolved.is_absolute()||*resolved.begin()=="..")throw std::runtime_error("Terrain source must stay within Assets.");
+                    auto result=std::make_shared<TerrainGenerator>(j.at("assetGenerator"),assets);decoded_.emplace(id,std::make_pair(std::type_index(typeid(Item)),result));value=std::move(result);return;
+                }}
+                if constexpr(std::is_same_v<Item,TerrainData>){if(j.contains("generatedTerrain")){
+                    auto& recipe=j.at("generatedTerrain");std::shared_ptr<const TerrainDefinition> definition;transfer(definition,recipe.at("definition"),true);
+                    const int resolution=recipe.at("previewResolution");if(!definition||resolution<17||resolution>65)throw std::runtime_error("Invalid generated terrain recipe.");
+                    auto result=definition->generate(recipe.at("x"),recipe.at("z"),resolution);
+                    Fields<TerrainData>::visit(*result,[&](const char* name,auto& member){if(std::string_view(name)!="resolution"&&std::string_view(name)!="heights"&&std::string_view(name)!="colors"&&std::string_view(name)!="surfaces"&&std::string_view(name)!="surfaceMask")transfer(member,recipe.at("settings").at(name),true);});result->markGenerated();
+                    decoded_.emplace(id,std::make_pair(std::type_index(typeid(Item)),result));value=std::move(result);return;
+                }}
                 if constexpr(std::is_same_v<Item,ModelData>){if(j.contains("assetModel")){for(const auto& prefab:Prefab::all())if(prefab.templateId==j.at("assetModel").get<std::string>()&&prefab.imported){auto result=std::const_pointer_cast<ModelData>(prefab.imported);decoded_.emplace(id,std::make_pair(std::type_index(typeid(Item)),result));value=result;return;}throw std::runtime_error("Saved scene model asset is missing.");}}
                 if constexpr(std::is_same_v<Item,std::vector<std::uint8_t>>){if(j.contains("assetImage")){const auto& asset=j.at("assetImage");for(const auto& prefab:Prefab::all())if(prefab.templateId==asset.at(0).get<std::string>()){
                     const int slot=asset.at(1);const auto& material=slot<0?prefab.material:prefab.materialSlots.at(std::size_t(slot)).material;const auto image=material.images.at(asset.at(2).get<std::size_t>());if(!image)throw std::runtime_error("Saved image asset is missing.");auto result=std::const_pointer_cast<std::vector<std::uint8_t>>(image);decoded_.emplace(id,std::make_pair(std::type_index(typeid(Item)),result));value=result;return;

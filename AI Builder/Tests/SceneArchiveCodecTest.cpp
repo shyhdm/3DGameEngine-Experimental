@@ -2,6 +2,8 @@
 #include "Editor/SceneDocumentTitle.h"
 #include "Scripting/LuaScript.h"
 #include "Editor/SceneDocumentFile.h"
+#include "Editor/SceneDocumentSaveJob.h"
+#include <thread>
 #include "Imgui/ModeToolbar.h"
 #include <imgui_internal.h>
 #include <iostream>
@@ -106,6 +108,9 @@ int main()try{
     toolbarDirty=true;settle(EditorMode::Edit);require(toolbarState.saveProgress==1,"new edit extends save again");
     frame(EditorMode::Edit,{-100,-100},false);require(click(EditorMode::Edit,{toolbar->Pos.x+20,toolbar->Pos.y+20}).save,"dirty save remains available until successful save");
     toolbarDirty=false;settle(EditorMode::Test);require(toolbar->Pos.x==origin.x&&toolbar->Pos.y==origin.y,"leaving edit retains toolbar anchor");
+    for(int i=0;i<20;++i){ImGui::NewFrame();drawModeToolbar(EditorMode::Edit,false,toolbarState,true);ImGui::Render();}
+    require(toolbarState.saveProgress==1,"save button remains visible during background save even without new edits");
+    ImGui::NewFrame();const auto busyAction=drawModeToolbar(EditorMode::Edit,true,toolbarState,true);ImGui::Render();require(!busyAction.save,"pending save cannot enqueue a duplicate toolbar write");
     ImGui::DestroyContext();
     PhysicsFixture physicsFirst;auto& rigid=physicsFirst.createObject("Rigid");RigidBodyDesc desc;desc.position={2,3,4};desc.size={1,2,3};desc.staticFriction=.71f;desc.dynamicFriction=.52f;desc.restitution=.34f;rigid.body=std::make_unique<RigidBody>(physicsFirst.world,desc);rigid.body->SetMass(6.25f);rigid.body->SetDamping(.12f,.23f);rigid.body->SetVelocity({1,2,3});rigid.body->SetAngularVelocity({.1f,.2f,.3f});
     auto& ground=physicsFirst.createObject("Ground");RigidBodyDesc groundDesc;groundDesc.isStatic=true;groundDesc.size={8,1,8};ground.body=std::make_unique<RigidBody>(physicsFirst.world,groundDesc);ground.meshRenderer=std::make_unique<MeshRenderer>();ground.meshRenderer->groundSlab=true;ground.setTerrain(terrain,true);SceneArchive::identify(physicsFirst);const auto physicsData=SceneArchive::capture(physicsFirst);PhysicsFixture physicsSecond;SceneArchive::restore(physicsSecond,physicsData);Object* savedRigid=nullptr;Object* savedGround=nullptr;for(const auto& o:physicsSecond.objects()){if(o->name=="Rigid")savedRigid=o.get();if(o->name=="Ground")savedGround=o.get();}
@@ -121,5 +126,85 @@ int main()try{
     auto* restoredFalling=runningCopy.objects()[0].get();const auto restoredAtSave=restoredFalling->body->GetProperties();
     require(glm::length(restoredAtSave.position-atSave.position)<.00001f,"running scene restores exact saved live rigid pose instead of original spawn pose");
     require(glm::length(restoredAtSave.velocity-atSave.velocity)<.00001f,"running scene restores saved live velocity");
+
+    // Large terrains retain authored data while unchanged instances bypass encoding.
+    Fixture huge;auto& worldRoot=huge.createObject("Ground");worldRoot.meshRenderer=std::make_unique<MeshRenderer>();
+    auto definition=std::make_shared<TerrainDefinition>();definition->seed=std::make_shared<TerrainData>(17);
+    Transform rootTransform;rootTransform.position={640,0,640};worldRoot.setTransform(rootTransform);
+    worldRoot.meshRenderer->terrainDefinition=definition;worldRoot.meshRenderer->terrain=definition->seed;
+    worldRoot.meshRenderer->terrainEnabled=true;worldRoot.meshRenderer->terrainOwner=worldRoot.id();worldRoot.meshRenderer->terrainDimensions={33280,33280};
+    std::vector<Object*> tiles;
+    for(int z=-13;z<=13;++z)for(int x=-13;x<=13;++x){
+        auto& tile=huge.createObject("Terrain "+std::to_string(x)+", "+std::to_string(z));tile.meshRenderer=std::make_unique<MeshRenderer>();
+        auto& mesh=*tile.meshRenderer;mesh.terrainEnabled=true;mesh.terrainOwner=worldRoot.id();mesh.terrain=definition->generate(x,z,17);
+        Transform transform;transform.position={(x+.5f)*1280,0,(z+.5f)*1280};transform.scale={1280,1,1280};tile.setTransform(transform);tiles.push_back(&tile);
+    }
+    SceneArchive::CaptureCache cache;
+    auto full=SceneArchive::capture(huge,&cache);require(cache.rebuilt==730,"first save captures all logical instances");
+    auto unchanged=SceneArchive::capture(huge,&cache);require(cache.rebuilt==0&&full==unchanged,"unchanged save reuses every encoded instance");
+    auto editedData=std::make_shared<TerrainData>(*tiles[400]->meshRenderer->terrain);editedData->heights[0]=7.5f;editedData->surfaces[3][2]=.75f;editedData->surfaceMask=4;tiles[400]->meshRenderer->terrain=editedData;tiles[400]->meshRenderer->material.roughness=.87f;
+    auto incremental=SceneArchive::capture(huge,&cache);require(cache.rebuilt==1,"editing one terrain tile only reencodes that tile");
+    int recipes=0;for(const auto& r:incremental["resources"])recipes+=r.contains("generatedTerrain");require(recipes==728,"only unmodified generated terrain uses recipes");
+    const auto largePath=path.parent_path()/"LargeTerrain.lua";SceneDataFiles::write(largePath,"function on_start() end\n");
+    const auto beginSave=std::chrono::steady_clock::now();auto largeSource=SceneDocumentFile::save(largePath,SceneDataFiles::read(largePath),incremental);
+    const auto duration=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-beginSave).count();
+    const auto largeFolder=SceneDataFiles::folder(largePath);std::size_t fileCount=0,totalBytes=0;for(const auto& entry:std::filesystem::directory_iterator(largeFolder)){++fileCount;totalBytes+=entry.file_size();}
+    require(fileCount<=4,"large generated world uses bounded scene and terrain files");
+    auto compact=nlohmann::json::parse(SceneDataFiles::read(largeFolder/"scene.json"));require(compact["version"]==2&&compact["objects"].size()==1,"managed tiles live in their owning terrain attachment");
+    Fixture hugeLoaded;SceneArchive::restore(hugeLoaded,compact,largeFolder);require(hugeLoaded.objectCount()==730,"all managed tiles restored");
+    const auto& loadedEdit=*hugeLoaded.objects()[401]->meshRenderer;
+    require(loadedEdit.terrain->heights[0]==7.5f&&loadedEdit.terrain->surfaces[3][2]==.75f&&loadedEdit.material.roughness==.87f,"edited height, layer weights and independent material survive incremental save");
+    require(hugeLoaded.objects()[1]->meshRenderer->terrain->isGenerated(),"untouched tile regenerates from definition");
+    auto repeat=SceneArchive::capture(huge,&cache);require(cache.rebuilt==0,"repeat after edited save reuses all objects");
+    const auto sceneTime=std::filesystem::last_write_time(largeFolder/"scene.json");const auto terrainName=compact["objects"][0]["terrainFile"].get<std::string>();const auto terrainTime=std::filesystem::last_write_time(largeFolder/terrainName);
+    SceneDocumentFile::save(largePath,largeSource,std::move(repeat));require(std::filesystem::last_write_time(largeFolder/"scene.json")==sceneTime&&std::filesystem::last_write_time(largeFolder/terrainName)==terrainTime,"unchanged save does not publish scene or terrain data");
+    editedData->heights[0]=11.f;auto inPlace=SceneArchive::capture(huge,&cache);require(cache.rebuilt==1,"in-place terrain revision invalidates object cache");Fixture inPlaceCopy;SceneArchive::restore(inPlaceCopy,inPlace);require(inPlaceCopy.objects()[401]->meshRenderer->terrain->heights[0]==11.f,"in-place edits invalidate resource cache too");
+    tiles[400]->meshRenderer->terrain=definition->generate(9,1,17);tiles[400]->meshRenderer->material.roughness=.30f;
+    auto reverted=SceneArchive::capture(huge,&cache);require(cache.rebuilt==1,"restoring original tile parameters reencodes one instance");Fixture revertedCopy;SceneArchive::restore(revertedCopy,reverted);require(revertedCopy.objectCount()==730,"reselecting a pruned material or terrain resource remains loadable");
+    std::cout<<"Large terrain: 729 tiles, "<<fileCount<<" files, "<<totalBytes<<" bytes, first publish "<<duration<<" ms; unchanged/one-tile encodes 0/1\n";
+
+    const auto prepareBegin=std::chrono::steady_clock::now();auto prepared=SceneArchive::prepare(huge,cache);const auto prepareMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-prepareBegin).count();
+    SceneDocumentSaveJob job;job.start([snapshot=std::move(prepared),&cache,largePath,largeSource,largeFolder]()mutable{
+        auto data=SceneArchive::encodePrepared(std::move(snapshot),cache);SceneDocumentSaveJob::Result result;result.source=SceneDocumentFile::save(largePath,largeSource,std::move(data));result.data=SceneDataFiles::read(largeFolder/"scene.json");return result;
+    });
+    tiles[399]->name="Edited while save is running";
+    std::optional<SceneDocumentSaveJob::Result> backgroundResult;
+    for(int spin=0;spin<10000&&!backgroundResult;++spin){backgroundResult=job.finish();if(!backgroundResult)std::this_thread::sleep_for(std::chrono::milliseconds(1));}
+    require(backgroundResult.has_value()&&!job.active(),"background save completes and releases pending state");
+    Fixture backgroundLoaded;SceneArchive::restore(backgroundLoaded,nlohmann::json::parse(backgroundResult->data),largeFolder);
+    require(backgroundLoaded.objects()[400]->name!="Edited while save is running","background save uses captured state while later edits remain unsaved");
+    job.start([]()->SceneDocumentSaveJob::Result{throw std::runtime_error("fixture save failure");});bool failed=false;try{job.finish(true);}catch(...){failed=true;}require(failed&&!job.active(),"background write failure is surfaced and permits retry");
+    std::cout<<"Large terrain main-thread snapshot: "<<prepareMs<<" ms; encoding and disk publish run on worker\n";
+    Fixture curved;auto& curvedRoot=curved.createObject("Curved root");curvedRoot.meshRenderer=std::make_unique<MeshRenderer>();auto curvedDefinition=std::make_shared<TerrainDefinition>();
+    curvedDefinition->generator=std::make_shared<TerrainGenerator>(nlohmann::json{{"type","rolling_hills"},{"seed",7921},{"sample_spacing",1.25},{"layers",nlohmann::json::array({{{"wavelength",60},{"amplitude",5}}})}},std::filesystem::path{});
+    curvedRoot.meshRenderer->terrainDefinition=curvedDefinition;curvedRoot.meshRenderer->terrainOwner=curvedRoot.id();curvedRoot.meshRenderer->terrainEnabled=true;
+    Transform curvePose;curvePose.position={91,2,-43};curvePose.rotationDegrees={0,37,0};curvedRoot.setTransform(curvePose);
+    for(auto coordinate:{glm::ivec2(-3,7),glm::ivec2(0,0),glm::ivec2(5,-2)}){
+        auto& tile=curved.createObject("Curve tile");tile.meshRenderer=std::make_unique<MeshRenderer>();tile.meshRenderer->terrainOwner=curvedRoot.id();tile.meshRenderer->terrainEnabled=true;tile.meshRenderer->terrain=curvedDefinition->generate(coordinate.x,coordinate.y,65);
+        const auto matrix=curvedRoot.matrix()*glm::translate(glm::mat4(1),glm::vec3((coordinate.x+.5f-curvedDefinition->center.x)*1280,0,(coordinate.y+.5f-curvedDefinition->center.y)*1280))*glm::scale(glm::mat4(1),glm::vec3(1280,1,1280));tile.setTransform(Object::fromMatrix(matrix));
+    }
+    SceneArchive::CaptureCache curveCache;auto curveData=SceneArchive::capture(curved,&curveCache);Fixture curveCopy;SceneArchive::restore(curveCopy,curveData);
+    for(std::size_t i=1;i<curved.objectCount();++i)for(int sample:{0,32,4224})require(std::abs(curveCopy.objects()[i]->meshRenderer->terrain->heights[sample]-curved.objects()[i]->meshRenderer->terrain->heights[sample])<.0001f,"generated recipe preserves nonflat coordinates under translated rotated root");
+
+
+    Fixture demo;auto& demoRoot=demo.createObject("TerrainDemo");demoRoot.meshRenderer=std::make_unique<MeshRenderer>();auto demoDefinition=std::make_shared<TerrainDefinition>();demoDefinition->generator=std::make_shared<TerrainGenerator>(manifest.at("generator"),terrainFolder);demoDefinition->center={0,0};demoRoot.meshRenderer->terrainDefinition=demoDefinition;demoRoot.meshRenderer->terrainOwner=demoRoot.id();demoRoot.meshRenderer->terrainEnabled=true;
+    for(auto coordinate:{glm::ivec2(-13,-13),glm::ivec2(0,0),glm::ivec2(12,12)}){auto& tile=demo.createObject("Heightmap tile");tile.meshRenderer=std::make_unique<MeshRenderer>();tile.meshRenderer->terrainEnabled=true;tile.meshRenderer->terrainOwner=demoRoot.id();tile.meshRenderer->terrain=demoDefinition->generate(coordinate.x,coordinate.y,65);Transform pose;pose.position={(coordinate.x+.5f)*1280,0,(coordinate.y+.5f)*1280};pose.scale={1280,1,1280};tile.setTransform(pose);}
+    SceneArchive::CaptureCache demoCache;const auto demoData=SceneArchive::capture(demo,&demoCache);int heightmapSources=0;for(const auto& resource:demoData.at("resources"))heightmapSources+=resource.contains("assetGenerator");require(heightmapSources==1,"TerrainDemo references one R16 source instead of embedding all float heights");require(demoData.dump().size()<100000,"heightmap recipe archive size is independent of R16 sample count");
+    Fixture demoCopy;SceneArchive::restore(demoCopy,demoData,terrainFolder);for(std::size_t i=1;i<demo.objectCount();++i)for(int sample:{0,32,4224})require(std::abs(demoCopy.objects()[i]->meshRenderer->terrain->heights[sample]-demo.objects()[i]->meshRenderer->terrain->heights[sample])<.0001f,"TerrainDemo source heightmap and detailed noise regenerate correctly");
+    auto escapedSource=demoData;for(auto& resource:escapedSource["resources"])if(resource.contains("assetGenerator"))resource["assetGenerator"]["file"]="../../outside.r16";bool sourceEscape=false;try{Fixture invalid;SceneArchive::restore(invalid,escapedSource,terrainFolder);}catch(...){sourceEscape=true;}require(sourceEscape,"terrain source path escape rejected");
+
+    // Read the user's legacy archive only; publish and load a separate fixture.
+    if(const auto* input=_wgetenv(L"ENGINE_SCENE_SAVE_FIXTURE")){
+        const auto legacyFile=std::filesystem::path(input);PhysicsFixture legacy;const auto old=nlohmann::json::parse(SceneDataFiles::read(legacyFile));SceneArchive::restore(legacy,old,legacyFile.parent_path());
+        SceneArchive::CaptureCache actualCache;const auto begin=std::chrono::steady_clock::now();auto converted=SceneArchive::capture(legacy,&actualCache);
+        const auto actualPath=path.parent_path()/"LegacyMigration.lua";SceneDataFiles::write(actualPath,"function on_start() end\n");auto actualSource=SceneDocumentFile::save(actualPath,SceneDataFiles::read(actualPath),converted);
+        const auto actualFolder=SceneDataFiles::folder(actualPath);PhysicsFixture actual;SceneArchive::restore(actual,nlohmann::json::parse(SceneDataFiles::read(actualFolder/"scene.json")),actualFolder);
+        require(actual.objectCount()==legacy.objectCount(),"real legacy scene retains every instance");
+        for(std::size_t i=0;i<actual.objectCount();++i){const auto& a=*actual.objects()[i];const auto& b=*legacy.objects()[i];require(a.name==b.name&&a.persistentId==b.persistentId,"real scene instance identities preserved");require(glm::length(a.transform().position-b.transform().position)<.0001f&&glm::length(a.transform().scale-b.transform().scale)<.0001f&&glm::length(a.transform().rotationDegrees-b.transform().rotationDegrees)<.001f,"real scene transforms preserved");if(a.meshRenderer){require(a.meshRenderer->material==b.meshRenderer->material,"real scene materials preserved");if(a.meshRenderer->terrain&&!b.meshRenderer->terrain->isGenerated())require(a.meshRenderer->terrain->heights==b.meshRenderer->terrain->heights&&a.meshRenderer->terrain->surfaces==b.meshRenderer->terrain->surfaces,"real authored terrain samples preserved");}}
+        std::size_t actualFiles=0,actualBytes=0;for(const auto& entry:std::filesystem::directory_iterator(actualFolder)){++actualFiles;actualBytes+=entry.file_size();}
+        const auto nextBegin=std::chrono::steady_clock::now();auto actualPrepared=SceneArchive::prepare(legacy,actualCache);const auto actualSnapshotMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-nextBegin).count();auto next=SceneArchive::encodePrepared(std::move(actualPrepared),actualCache);SceneDocumentFile::save(actualPath,actualSource,std::move(next));
+        std::cout<<"Real legacy copy: "<<legacy.objectCount()<<" objects, "<<actualFiles<<" files, "<<actualBytes<<" bytes; main-thread snapshot "<<actualSnapshotMs<<" ms; unchanged capture+save "<<std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-nextBegin).count()<<" ms\n";
+    }
+
     std::cout<<"Scene codec: "<<count<<" checks passed\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

@@ -131,7 +131,6 @@ public:
             try {
                 std::string error=hostError_;if(error.empty())error=LiveFiles::error();if(error.empty())error=frameError_;
                 if(error.empty()&&scenes_.current())error=scenes_.current()->scriptError();
-                bool editorUiVisible=false;
                 if(error.empty()) {
                 if(!(probe_&&probe_->active())&&ImGui::IsKeyPressed(ImGuiKey_F1,false)) showDebug_=!showDebug_;
                 editorUiVisible=showDebug_&&!(probe_&&probe_->active());
@@ -191,8 +190,8 @@ public:
                     ImGui::PopTextWrapPos();ImGui::End();ImGui::PopStyleColor();
                 }
                 refreshDocument();
-                if(queuedSave&&mode_==EditorMode::Edit)saveSceneDocument();
-                const auto modeToolbar=editorUiVisible?drawModeToolbar(mode_,documentDirty_,modeToolbarState_):ModeToolbarAction{};
+                if(queuedSave&&mode_==EditorMode::Edit)saveSceneDocument(true);
+                const auto modeToolbar=editorUiVisible?drawModeToolbar(mode_,documentDirty_,modeToolbarState_,scenes_.current()&&scenes_.current()->documentSavePending()):ModeToolbarAction{};
                 if(modeToolbar.save)saveRequested_=true;
                 if(modeToolbar.mode>=0&&!(probe_&&probe_->active())){
                     const auto next=static_cast<EditorMode>(modeToolbar.mode);
@@ -265,7 +264,8 @@ private:
     ModeToolbarState modeToolbarState_;
     bool documentDirty_=false,saveRequested_=false,documentPrompt_=false,deferredHostReload_=false,closeRequested_=false;
     std::uint64_t documentIdentity_=0,documentRevision_=0;
-    std::string savedDocumentFingerprint_;
+    std::string savedDocumentFingerprint_,pendingDocumentFingerprint_;
+    std::uint64_t pendingDocumentIdentity_=0;
     std::chrono::steady_clock::time_point documentCheck_{};
 #ifdef _WIN32
     SceneDocumentTitle documentTitle_;
@@ -297,6 +297,7 @@ private:
 #endif
     }
     void refreshDocument(bool force=false){
+        pollSceneDocumentSave();
         auto* scene=scenes_.current();if(mode_!=EditorMode::Edit||!scene){documentDirty_=false;documentIdentity_=0;updateDocumentTitle(documentDirty_);return;}
         const auto now=std::chrono::steady_clock::now();
         if(documentIdentity_!=scene->editorIdentity()||documentRevision_!=scene->documentRevision()){
@@ -316,16 +317,30 @@ private:
         if(current!=title)SetWindowTextW(hwnd,title.c_str());
 #endif
     }
-    bool saveSceneDocument(){
-        auto* scene=scenes_.current();if(mode_!=EditorMode::Edit||!scene)return false;
-        try{scene->saveDocument();syncSceneMirror();savedDocumentFingerprint_=scene->documentFingerprint();documentDirty_=false;documentIdentity_=scene->editorIdentity();updateDocumentTitle(documentDirty_);return true;}
-        catch(const std::exception& e){
+    void reportSceneSaveError(const std::exception& e){
 #ifdef _WIN32
             const auto decoded=ErrorText::decode(e.what());const int n=MultiByteToWideChar(CP_UTF8,0,decoded.data(),int(decoded.size()),nullptr,0);std::wstring text(n,L'\0');MultiByteToWideChar(CP_UTF8,0,decoded.data(),int(decoded.size()),text.data(),n);
             centeredMessageBox(documentWindow_,text.c_str(),L"场景保存失败",MB_OK|MB_ICONERROR|MB_APPLMODAL);
 #else
             frameError_=e.what();
 #endif
+    }
+    void pollSceneDocumentSave(){
+        auto* scene=scenes_.current();if(!pendingDocumentIdentity_)return;
+        if(!scene||scene->editorIdentity()!=pendingDocumentIdentity_){pendingDocumentIdentity_=0;return;}
+        try{if(!scene->finishDocumentSave())return;savedDocumentFingerprint_=pendingDocumentFingerprint_;pendingDocumentIdentity_=0;syncSceneMirror();documentDirty_=scene->documentFingerprint()!=savedDocumentFingerprint_;updateDocumentTitle(documentDirty_);}
+        catch(const std::exception& e){pendingDocumentIdentity_=0;documentDirty_=true;reportSceneSaveError(e);}
+    }
+    bool saveSceneDocument(bool background=false){
+        auto* scene=scenes_.current();if(mode_!=EditorMode::Edit||!scene)return false;
+        try{
+            if(background&&scene->documentSavePending())return true;
+            if(!background&&scene->documentSavePending()){scene->finishDocumentSave(true);savedDocumentFingerprint_=pendingDocumentFingerprint_;pendingDocumentIdentity_=0;syncSceneMirror();}
+            const auto fingerprint=scene->documentFingerprint();
+            if(background&&scene->beginDocumentSave()){pendingDocumentIdentity_=scene->editorIdentity();pendingDocumentFingerprint_=fingerprint;return true;}
+            scene->saveDocument();syncSceneMirror();savedDocumentFingerprint_=scene->documentFingerprint();documentDirty_=false;documentIdentity_=scene->editorIdentity();updateDocumentTitle(documentDirty_);return true;
+        }
+        catch(const std::exception& e){reportSceneSaveError(e);
             return false;
         }
     }

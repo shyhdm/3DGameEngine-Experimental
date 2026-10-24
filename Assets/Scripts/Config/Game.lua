@@ -30,5 +30,7 @@ return {
         
     
         
+    
+        {name = "比奇堡", script = "Scene/比奇堡.lua"},
     },
 }

@@ -644,7 +644,7 @@ private:
                 const auto* slot=part&&index<renderer.materialSlots.size()?&renderer.materialSlots[index]:nullptr;
                 const auto& settings=slot?slot->material:part?part->material:renderer.material;
                 const auto color=part?(slot?slot->color:part->color)*renderer.color:renderer.color;
-                auto drawStyle=style;drawStyle.textureTiling=settings.tiling;
+                auto drawStyle=style;drawStyle.textureTiling=terrainMaterialTiling(renderer.groundSlab&&!part,settings.id,settings.tiling);
                 drawStyle.specularStrength=slot?slot->surface.x:renderer.surface.x;drawStyle.shininess=slot?slot->surface.y:renderer.surface.y;
                 const std::string_view name=batched?std::string_view("StaticBatch"):part&&data&&part->node<data->nodes.size()?std::string_view(data->nodes[part->node].name):std::string_view(renderer.modelLabel);
                 const bool moving=dynamicShadow(item,mesh,part)||&item==preview||(settings.alphaMode==1&&settings.mappings[0].animation);

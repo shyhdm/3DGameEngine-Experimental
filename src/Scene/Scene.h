@@ -422,6 +422,9 @@ public:
     std::function<bool()> documentLeaveGuard;
     virtual std::uint64_t documentRevision()const{return 0;}
     virtual std::string documentFingerprint(){return {};}
+    virtual bool beginDocumentSave(){return false;}
+    virtual bool documentSavePending()const{return false;}
+    virtual bool finishDocumentSave(bool=false){return false;}
     virtual void saveDocument(){throw std::runtime_error("This scene has no Lua document.");}
     void setEditing(bool value)noexcept{editing_=value;}
     bool editing()const noexcept{return editing_;}

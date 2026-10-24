@@ -7,7 +7,7 @@ namespace engine {
 enum class EditorMode {Edit,Test,Play,Director};
 struct ModeToolbarAction {float bottom=0;int mode=-1;bool save=false;};
 struct ModeToolbarState {float saveProgress=0;};
-inline ModeToolbarAction drawModeToolbar(EditorMode mode,bool dirty,ModeToolbarState& state){
+inline ModeToolbarAction drawModeToolbar(EditorMode mode,bool dirty,ModeToolbarState& state,bool saving=false){
     ModeToolbarAction action;
     const auto* viewport=ImGui::GetMainViewport();
     const float dpi=ImGui::GetStyle().FontScaleDpi;
@@ -16,7 +16,7 @@ inline ModeToolbarAction drawModeToolbar(EditorMode mode,bool dirty,ModeToolbarS
     const float iconSize=20*dpi,gap=4*dpi,padding=4*dpi;
     const float buttonWidth=35*dpi,buttonHeight=32*dpi;
     const bool editing=mode==EditorMode::Edit;
-    const bool showSave=editing&&dirty;
+    const bool showSave=editing&&(dirty||saving);
     const float step=std::max(0.f,ImGui::GetIO().DeltaTime)/.18f;
     state.saveProgress=showSave?std::min(1.f,state.saveProgress+step):std::max(0.f,state.saveProgress-step);
     const float eased=state.saveProgress*state.saveProgress*(3-2*state.saveProgress);
@@ -43,10 +43,10 @@ inline ModeToolbarAction drawModeToolbar(EditorMode mode,bool dirty,ModeToolbarS
         const auto p=start;
         ImGui::PushClipRect(start,{modeStart.x-gap,start.y+buttonHeight},true);
         ImGui::PushStyleVar(ImGuiStyleVar_Alpha,ImGui::GetStyle().Alpha*eased);
-        ImGui::BeginDisabled(!showSave);
+        ImGui::BeginDisabled(!showSave||saving);
         action.save=ImGui::Button("##SaveScene",{buttonWidth,buttonHeight});
         ImGui::EndDisabled();
-        if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))ImGui::SetTooltip("保存场景 (Ctrl+S)");
+        if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))ImGui::SetTooltip("%s",saving?"正在保存场景…":"保存场景 (Ctrl+S)");
         auto* d=ImGui::GetWindowDrawList();const float x=p.x+(saveWidth-14*dpi)*.5f,y=p.y+(buttonHeight-16*dpi)*.5f;const auto color=IM_COL32(235,239,244,int(255*eased));
         d->AddRect({x,y},{x+14*dpi,y+16*dpi},color,1*dpi,0,1.4f*dpi);d->AddRect({x+3*dpi,y},{x+10*dpi,y+6*dpi},color);d->AddRect({x+3*dpi,y+10*dpi},{x+11*dpi,y+16*dpi},color);
         ImGui::PopStyleVar();ImGui::PopClipRect();
