@@ -143,7 +143,8 @@
     "Assets/Scripts/Scene/SoftPenetrationTest/data/scene.json": "350124fd73bfe39c47f99a3750118ed26878d7d82b8f1311293886da5778a0d6",
     "Assets/Scripts/Scene/TerrainDemo/data/scene.json": "95375d14fab92c35e0a067c44b2d186d25545eb8dfd81c1931e65c95a11e6178",
     "Assets/Scripts/Scene/TerrainDemo/data/terrain-world-main.json": "e179505817652daa9fc222708b9a079a05906d61de38978587fe409a40f56e14",
-    "Assets/Scripts/Scene/比奇堡/data/scene.json": "0da323b412ee0ea9cc7bf26371fc7370b2f80f5b66f6a85021f69740a02da7f2",
+    "Assets/Scripts/Scene/比奇堡/data/Beechburg-5000.json": "6ceeaa03b8125aa55de578c9a76b9a1c5b7a3263e375bebd19fdbe4642f4f973",
+    "Assets/Scripts/Scene/比奇堡/data/scene.json": "ffffa7b1a95d248ec621b49e33d8e7faffcbe0b9e5aa0834ec23319f29b3faa5",
     "Assets/Shaders/Environment/EnvironmentFilter.glsl": "4f4174a9cd6a736532663117e785dd06aca81ac80909ab0ab99486bc57333d3d",
     "Assets/Shaders/Environment/Skybox.glsl": "e9752a3a7c16a62dc6368eb6e0efecde764db07675afb571e03eb8fa755bc00a",
     "Assets/Shaders/Environment/VolumetricFog.comp": "e1705aa9d4440344fb5e9aac65bc55d2b1052b1f96d72f7cf6bb75841c7cb88e",
@@ -416,7 +417,7 @@
     "vcpkg.json": "f2ea76fc9ffd973f58f7a73cdfc377602ff3e379bdc7db16b443c1f90d84ba7e"
   },
   "documents": {
-    "AI Builder/Navigation/project-index.json": "4570bac3412c40df210175b9855fe38bd5294c7e03a8b1b06ea473229f616822",
+    "AI Builder/Navigation/project-index.json": "b4093a234f5e545d71c2d5023768a6552e181945f35f9c15e8d9ee56471a265e",
     "AI Builder/README.md": "774720b5de992d6a95e0ca6b30f5bd444fade4afef86b538e92c8c74c8670fe6",
     "AI Builder/Workflows/Build-and-Reload.md": "f43ef6edcecefb9d48e8ed80a0b6e76942fcaecf2fe2a165bd30d5c8decce195"
   },

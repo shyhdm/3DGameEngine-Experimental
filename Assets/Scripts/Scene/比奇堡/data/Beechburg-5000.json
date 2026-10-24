@@ -1,0 +1,26 @@
+{
+  "type": "heightmap_r16",
+  "file": "Scripts/Scene/比奇堡/data/Beechburg-5000.r16",
+  "resolution": 2049,
+  "size_m": 5000.0,
+  "meters_per_unit": 0.02,
+  "height_offset": 0,
+  "sample_spacing": 1.220703125,
+  "authoring": {
+    "kind": "boundary_hills",
+    "version": 6,
+    "seed": 7921,
+    "width": 5000.0,
+    "length": 5000.0,
+    "center": [
+      0,
+      0
+    ],
+    "inner_band_m": 900,
+    "rows": 3,
+    "hill_count": 288,
+    "peak_height_m": 150.0,
+    "peaks_per_side_per_row": 24,
+    "along_radius_scale": 0.4166666666666667
+  }
+}

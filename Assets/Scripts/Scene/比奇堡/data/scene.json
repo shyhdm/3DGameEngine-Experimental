@@ -15,13 +15,13 @@
         "mouseSensitivity": 0.11999999731779099,
         "moveSpeed": 22.600000381469727,
         "nearPlane": 0.10000000149011612,
-        "pitch": -20.55647850036621,
+        "pitch": -7.476480484008789,
         "position": [
-          2.154113292694092,
-          4.343292713165283,
-          13.984599113464355
+          4.219053268432617,
+          7.766351699829102,
+          10.042247772216797
         ],
-        "yaw": -66.00094604492188
+        "yaw": -105.48106384277344
       },
       "disableMultiSelection": false,
       "id": 1469,
@@ -180,7 +180,7 @@
       "assembly": null,
       "camera": null,
       "disableMultiSelection": false,
-      "id": 1471,
+      "id": 2203,
       "index": 2,
       "light": null,
       "mesh": {
@@ -210,18 +210,24 @@
           8.0
         ],
         "terrainDimensions": [
-          33280.0,
-          33280.0
+          5000.0,
+          5000.0
         ],
         "terrainEnabled": true,
         "terrainLodEnabled": true,
         "terrainLodStrength": 1.0,
-        "terrainOwner": 1471,
-        "terrainSourceFile": ""
+        "terrainOwner": 2203,
+        "terrainSourceFile": "",
+        "terrain": {
+          "ref": 751
+        },
+        "terrainDefinition": {
+          "ref": 750
+        }
       },
       "name": "Ground",
       "parentId": 0,
-      "persistentId": "instance:17928294454548041:704",
+      "persistentId": "instance:beechburg-5000:ground",
       "pointLight": null,
       "rigidBody": {
         "desc": {
@@ -549,7 +555,6 @@
       },
       "softState": null,
       "spotLight": null,
-      "terrainFile": "terrain-instance-696e7374616e63653a31373932383239343435343534383034313a373034.cbor",
       "transform": {
         "position": [
           0.0,
@@ -566,7 +571,8 @@
           1.0,
           1.0
         ]
-      }
+      },
+      "terrainFile": "terrain-beechburg-5000.cbor"
     },
     {
       "assembly": null,
@@ -135613,7 +135619,7 @@
       "pom": false,
       "roughnessOffset": 1.0,
       "roughnessScale": 2.0,
-      "tile": 11.15999984741211
+      "tile": 11.16
     }
   ],
   "version": 2,
