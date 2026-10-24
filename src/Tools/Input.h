@@ -51,6 +51,7 @@ public:
 
     // Call once immediately before polling window events.
     void beginFrame() noexcept {
+        shortcutInputBlocked_=false;
         keysPressed_.fill(false);
         keysReleased_.fill(false);
         keysRepeated_.fill(false);
@@ -65,26 +66,34 @@ public:
     void consumeKeyUntilRelease(int key) noexcept {
         if(validKey(key)&&keysDown_[key])keysConsumed_[key]=true;
     }
+    // ImGui keeps receiving raw events. Scene input is exclusive while a shortcut is held.
+    void reserveEditorShortcuts(bool uiModifier=false) noexcept {
+        const bool modifier=uiModifier||keysDown_[GLFW_KEY_LEFT_CONTROL]||keysDown_[GLFW_KEY_RIGHT_CONTROL]||keysDown_[GLFW_KEY_LEFT_SUPER]||keysDown_[GLFW_KEY_RIGHT_SUPER];
+        for(int key=GLFW_KEY_SPACE;key<GLFW_KEY_LEFT_SHIFT;++key){
+            if(modifier&&keysDown_[key])keysConsumed_[key]=true;
+            shortcutInputBlocked_|=keysConsumed_[key]!=0;
+        }
+    }
     [[nodiscard]] bool keyDown(int key) const noexcept {
-        return focused() && validKey(key) && !keysConsumed_[key] && keysDown_[key];
+        return !shortcutInputBlocked_ && focused() && validKey(key) && !keysConsumed_[key] && keysDown_[key];
     }
     [[nodiscard]] bool keyPressed(int key) const noexcept {
-        return focused() && validKey(key) && !keysConsumed_[key] && keysPressed_[key];
+        return !shortcutInputBlocked_ && focused() && validKey(key) && !keysConsumed_[key] && keysPressed_[key];
     }
     [[nodiscard]] bool keyReleased(int key) const noexcept {
-        return validKey(key) && keysReleased_[key];
+        return !shortcutInputBlocked_ && validKey(key) && keysReleased_[key];
     }
     [[nodiscard]] bool keyRepeated(int key) const noexcept {
-        return focused() && validKey(key) && !keysConsumed_[key] && keysRepeated_[key];
+        return !shortcutInputBlocked_ && focused() && validKey(key) && !keysConsumed_[key] && keysRepeated_[key];
     }
     [[nodiscard]] bool mouseDown(int button) const noexcept {
-        return focused() && validMouseButton(button) && mouseButtonsDown_[button];
+        return !shortcutInputBlocked_ && focused() && validMouseButton(button) && mouseButtonsDown_[button];
     }
     [[nodiscard]] bool mousePressed(int button) const noexcept {
-        return focused() && validMouseButton(button) && mouseButtonsPressed_[button];
+        return !shortcutInputBlocked_ && focused() && validMouseButton(button) && mouseButtonsPressed_[button];
     }
     [[nodiscard]] bool mouseReleased(int button) const noexcept {
-        return validMouseButton(button) && mouseButtonsReleased_[button];
+        return !shortcutInputBlocked_ && validMouseButton(button) && mouseButtonsReleased_[button];
     }
     [[nodiscard]] bool focused() const {
         return glfwGetWindowAttrib(window_.nativeHandle(),GLFW_FOCUSED)!=0;
@@ -93,8 +102,8 @@ public:
         return window_.focusRevision();
     }
     [[nodiscard]] Vector2 mousePosition() const noexcept { return mousePosition_; }
-    [[nodiscard]] Vector2 mouseDelta() const noexcept { return mouseDelta_; }
-    [[nodiscard]] Vector2 scrollDelta() const noexcept { return scrollDelta_; }
+    [[nodiscard]] Vector2 mouseDelta() const noexcept { return shortcutInputBlocked_?Vector2{}:mouseDelta_; }
+    [[nodiscard]] Vector2 scrollDelta() const noexcept { return shortcutInputBlocked_?Vector2{}:scrollDelta_; }
     [[nodiscard]] const std::u32string& textInput() const noexcept { return textInput_; }
     void cursorPosition(double& x,double& y) const noexcept {
         x=mousePosition_.x;
@@ -169,7 +178,7 @@ private:
     Vector2 mousePosition_{},mouseDelta_{},scrollDelta_{};
     std::u32string textInput_;
     std::unordered_map<std::string,std::vector<Binding>> actions_;
-    bool cursorCaptured_=false,cursorSampled_=false;
+    bool cursorCaptured_=false,cursorSampled_=false,shortcutInputBlocked_=false;
     GLFWkeyfun previousKeyCallback_=nullptr;
     GLFWmousebuttonfun previousMouseButtonCallback_=nullptr;
     GLFWcursorposfun previousCursorPositionCallback_=nullptr;
@@ -189,12 +198,15 @@ private:
     static void keyCallback(GLFWwindow* window,int key,int scancode,int action,int modifiers) {
         auto* input=instance(window);
         if (input && validKey(key)) {
-            if(key==GLFW_KEY_S&&(modifiers&GLFW_MOD_CONTROL)&&!(modifiers&GLFW_MOD_ALT)&&action!=GLFW_RELEASE)input->keysConsumed_[key]=true;
+            if(key>=GLFW_KEY_SPACE&&key<GLFW_KEY_LEFT_SHIFT&&(modifiers&(GLFW_MOD_CONTROL|GLFW_MOD_SUPER))&&action!=GLFW_RELEASE){
+                input->keysConsumed_[key]=true;input->shortcutInputBlocked_=true;
+            }
             if (action==GLFW_PRESS) {
                 if (!input->keysDown_[key]) input->keysPressed_[key]=true;
                 input->keysDown_[key]=true;
             } else if (action==GLFW_RELEASE) {
                 input->keysDown_[key]=false;
+                input->shortcutInputBlocked_|=input->keysConsumed_[key]!=0;
                 input->keysConsumed_[key]=false;
                 input->keysReleased_[key]=true;
             } else if (action==GLFW_REPEAT) {

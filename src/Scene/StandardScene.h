@@ -11,6 +11,7 @@
 #include "Editor/TerrainInteraction.h"
 #include "Editor/SceneObjectGizmos.h"
 #include "Editor/PrefabPlacement.h"
+#include "Editor/ObjectDuplicator.h"
 #include "Physics/DebugTools/PhysicsLauncher.h"
 #include <fstream>
 #include "Physics/SoftBody/SoftContactRecovery.h"
@@ -44,6 +45,8 @@ public:
         Scene::setPhysicsType(source,soft,node);
         for(const auto& object:objects_)object->forEachSoftBody([&](SoftBody& body){body.SetSimulationSettings(settings_.softIterations,settings_.softSelfCollision);});
     }
+    std::string physicsLaunchStatus()const override{return launcher_.status();}
+    PhysicsSettings physicsSettings()const override {auto result=settings_;result.error=launcher_.error();return result;}
     void configurePhysics(PhysicsSettings& settings) override {
         if(settings.useGpu!=physics_->UsesGpu()) {
             try {
@@ -115,7 +118,7 @@ public:
         const bool placing=payload&&payload->IsDataType("ENGINE_PREFAB");
         const bool terrainMode=terrainInteraction_.handleInput(input,mouseBlocked||placing);
         script_.setInput(input,mouseBlocked||terrainMode,ImGui::GetCurrentContext()&&ImGui::GetIO().WantCaptureKeyboard);
-        launcher_.handleInput(*this,settings_,input,mouseBlocked||placing||terrainMode);
+        launcher_.handleInput(*this,settings_,input,mouseBlocked||placing||terrainInteraction_.active());
         interaction_.handleInput(input,mouseBlocked||placing||terrainMode,*physics_);
     }
     void update(float dt) override {
@@ -148,7 +151,8 @@ public:
             const auto bounds=object->softBody->GetBounds();
             const auto extent=glm::length(bounds.second-bounds.first);
             if(!softFailureSaved_&&(!std::isfinite(extent)||extent>6.f*object->softBody->GetScale()))saveSoftDiagnostics("extreme soft-body bounds");
-            if(!std::isfinite(p.x)||!std::isfinite(p.y)||!std::isfinite(p.z)||p.y < -30||glm::dot(p,p)>10000)invalid.push_back(object->id());
+            // Large/high-elevation scenes use the same lifetime rules as rigid bodies.
+            if(!std::isfinite(p.x)||!std::isfinite(p.y)||!std::isfinite(p.z))invalid.push_back(object->id());
         }
         for(auto id:invalid)destroyObject(id);
     }
@@ -227,6 +231,10 @@ public:
     bool destroyObject(Object::Id id) override {
         auto* object=findObject(id);if(!object)return false;
         if(terrainEditor().target==id)terrainInteraction_.clear();interaction_.forget(*object);return Scene::destroyObject(id);
+    }
+    bool duplicateSelection()override {
+        if(manipulatingObject())return false;
+        return ObjectDuplicator::duplicateSelected(*this);
     }
     void cancelPrefabPreview() noexcept override { placement_.cancel(); }
     bool previewPrefab(std::string_view name,float x,float y,int w,int h) override { return placement_.preview(*physics_,name,x,y,w,h); }

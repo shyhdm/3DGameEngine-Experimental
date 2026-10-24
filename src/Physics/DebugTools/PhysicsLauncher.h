@@ -11,20 +11,23 @@ public:
     void reset() noexcept { middleWasDown_=true;firing_=false; }
     void handleInput(Scene& scene,const PhysicsSettings& settings,const Input& input,bool blocked) {
         const auto revision=input.focusRevision();
-        if(revision!=focusRevision_||!input.focused()||blocked||!scene.camera()){
-            focusRevision_=revision;reset();return;
+        status_=blocked?"editor-blocked":!input.focused()?"unfocused":!scene.camera()?"no-camera":!settings.middleLaunch?"disabled":input.mouseDown(GLFW_MOUSE_BUTTON_MIDDLE)?"middle-down":"ready";
+        if(revision!=focusRevision_){focusRevision_=revision;reset();}
+        if(!input.focused()||blocked||!scene.camera()){
+            reset();return;
         }
         const bool down=input.mouseDown(GLFW_MOUSE_BUTTON_MIDDLE);
         if(!settings.middleLaunch){reset();return;}
         if(down){
             const double now=glfwGetTime();
-            if(now>=nextShot_&&(!middleWasDown_||firing_)){
+            if(now>=nextShot_&&(input.mousePressed(GLFW_MOUSE_BUTTON_MIDDLE)||!middleWasDown_||firing_)){
                 fire(scene,settings);
             }
         } else firing_=false;
         middleWasDown_=down;
     }
     const std::string& error()const noexcept{return error_;}
+    const std::string& status()const noexcept{return status_;}
     bool fire(Scene& scene,const PhysicsSettings& settings) {
         try {
             error_.clear();
@@ -68,7 +71,7 @@ private:
         return true;
     }
 private:
-    std::string error_;
+    std::string error_,status_;
     bool middleWasDown_=true,firing_=false;
     unsigned focusRevision_=0;
     double nextShot_=0;

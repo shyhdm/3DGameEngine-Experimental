@@ -237,6 +237,8 @@ public:
         return result;
     }
     virtual void configurePhysics(PhysicsSettings&) {}
+    virtual PhysicsSettings physicsSettings()const{return {};}
+    virtual std::string physicsLaunchStatus()const{return {};}
     virtual void loadTerrainWorld(const std::filesystem::path&,Object::Id=0){throw std::logic_error("Terrain streaming is unavailable in this scene.");}
     virtual void configureTerrain(Object& object,std::shared_ptr<const TerrainData> data,bool enabled){object.setTerrain(std::move(data),enabled);}
     virtual TerrainStreamingStatistics terrainStreamingStatistics()const{return {};}
@@ -396,6 +398,7 @@ public:
         }
         auto& result=addObject(std::move(object));selectObject(&result);return result;
     }
+    virtual bool duplicateSelection(){return false;}
     virtual void cancelPrefabPreview() noexcept {}
     virtual bool previewPrefab(std::string_view,float,float,int,int) { return false; }
     virtual bool dropPrefab(std::string_view,float,float,int,int) { return false; }

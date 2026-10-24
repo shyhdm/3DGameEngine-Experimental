@@ -17,6 +17,7 @@ public:
     void draw(Scene*) {
         const auto& prefabs=Prefab::all();
         ImGui::Text("%s %zu",EditorPresentation::text("presentation/PrefabPanel/title","Prefabs:").c_str(),prefabs.size());
+        if(!copyError_.empty())ImGui::TextWrapped("%s",copyError_.c_str());
         ImGui::Separator();
         ImGui::SetNextItemWidth(-FLT_MIN);
         if(ImGui::InputTextWithHint("##PrefabSearch",EditorPresentation::text("presentation/PrefabPanel/searchHint","搜索").c_str(),filter_.InputBuf,IM_ARRAYSIZE(filter_.InputBuf)))filter_.Build();
@@ -63,6 +64,11 @@ public:
     }
     // Called after all editor windows: the scene is the uncovered main viewport.
     void drop(Scene* scene) {
+        const auto& io=ImGui::GetIO();
+        const bool popup=ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopupId|ImGuiPopupFlags_AnyPopupLevel);
+        if(scene&&!scene->manipulatingObject()&&!io.AppFocusLost&&!io.WantTextInput&&ImGui::GetActiveID()==0&&!popup&&io.KeyCtrl&&!io.KeyShift&&!io.KeyAlt&&!io.KeySuper&&ImGui::IsKeyPressed(ImGuiKey_D,false)){
+            try{copyError_.clear();scene->duplicateSelection();}catch(const std::exception& e){copyError_=e.what();}
+        }
         const auto* payload=ImGui::GetDragDropPayload();
         if(!payload || !payload->IsDataType("ENGINE_PREFAB")) { if(scene) scene->cancelPrefabPreview(); return; }
         if(!scene) return;
@@ -84,6 +90,7 @@ public:
         } catch(const std::exception& e) { scene->cancelPrefabPreview(); std::fprintf(stderr,"Prefab placement: %s\n",e.what()); }
     }
 private:
+    std::string copyError_;
     PrefabPreview preview_;
     std::string selected_;
     ImGuiTextFilter filter_;

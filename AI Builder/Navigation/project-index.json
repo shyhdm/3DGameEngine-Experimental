@@ -801,7 +801,10 @@
         "预置件",
         "prefab",
         "预览",
-        "gizmo"
+        "gizmo",
+        "Ctrl+D",
+        "复制对象",
+        "duplicate"
       ],
       "entry": [
         "src/Editor/SceneInteraction.h",
@@ -829,7 +832,11 @@
         "src/Scene/Components.h",
         "src/Scene/Object.h",
         "src/Editor/SceneArchiveCodec.h",
-        "src/Physics/RigidBody/RigidBody.h"
+        "src/Physics/RigidBody/RigidBody.h",
+        "src/Editor/ObjectDuplicator.h",
+        "src/Imgui/PrefabPanel.h",
+        "src/Scene/StandardScene.h",
+        "src/Tools/Input.h"
       ],
       "test_files": [
         "AI Builder/Tests/PrefabLivePreviewTest.cpp",
@@ -842,7 +849,12 @@
         "AI Builder/Tests/CartoonRoadModelTest.cpp",
         "AI Builder/Tests/TestCartoonRoadModel.py",
         "AI Builder/Tests/RoadPrefabScaleTest.cpp",
-        "AI Builder/Tests/TestRoadPrefabScale.py"
+        "AI Builder/Tests/TestRoadPrefabScale.py",
+        "AI Builder/Tests/ObjectDuplicateTest.cpp",
+        "AI Builder/Tests/TestObjectDuplicate.py",
+        "AI Builder/Tests/ShortcutInputTest.cpp",
+        "AI Builder/Tests/ShortcutInputStub/Core/Window.h",
+        "AI Builder/Tests/TestShortcutInput.py"
       ],
       "ctest": [
         "Editor.PrefabLivePreview",
@@ -851,7 +863,7 @@
       "cmake_options": [
         "ENGINE_BUILD_SOFTBODY_TESTS"
       ],
-      "notes": "数据修改与面板展示属于不同边界；更新源网格可能重建实例，不能承诺保留软体变形。 TAA 选中描边在抗锯齿完成后以无抖动投影直接合成，不进入历史帧；仅 TAA 且存在选中/放置网格时补绘无抖动 AODepth 作为遮挡深度，保留材质裁剪和地形 POM 深度。现场描边回归需要当前窗口已有可见选中物体，不自行创建测试窗口。 地形纹理材质GUI的尺寸、凹凸幅度、粗糙度倍率/偏移、法线强度和POM开关通过TerrainSurfaceHistory捕获前后值，逐字段记录到EditorHistory共享时间线，连续拖动复用既有active-ID合并规则。恢复按稳定材质ID查找，不保存Surface指针或复制异步纹理资源；只恢复变化字段，避免覆盖其他参数。修改、撤销和重做均由逐帧材质uniform及既有阴影参数缓存键生效，不写场景/Lua，不更改固定累计64步。TestTerrainSurfaceHistory在项目外编译真实EditorHistory/TerrainPanel并使用纯CPU ImGui上下文，无引擎窗口，覆盖六项控制、undo/redo、拖动合并、分离操作、重做分支、材质重排/扩容及字段隔离；使用已有Release Ninja依赖且不配置或构建引擎。 默认右侧Debug/Hierarchy/Properties/Prefabs及Scene停靠列宽312逻辑像素，保持45%视口宽度上限及原上下分割；MouseTools自动适应内容且默认最小宽192逻辑像素，首次定位紧贴停靠列左侧。两者按FontScaleDpi缩放，初始化后保留用户对停靠布局的调整。 EditorHistory.record忽略前后相同的标量/枚举，DebugPanel只在POM阴影开关实际改变时记录，防止每帧空记录挤掉场景文件撤销及清除重做。TerrainSurfaceHistoryTest以真实临时场景文件重命名、新建和删除，在每项撤销和重做前各经过160帧同值记录，使用shortcuts的原生撤销/重做命令验证文件名及startup恢复。场景Lua名称允许用户重命名，实际路径以Game.lua为准，索引关联场景目录以避免文件名失效。 ModeToolbar在主视口顶部居中始终绘制编辑模式/测试模式/游玩模式/导演模式四个横排按钮，采用黑色半透明矩形底与铅笔/烧瓶/播放/场记板矢量图标；编辑/测试模式切换、保存及未保存保护由scene-document条目负责；游玩和导演暂未启用。绘制位于F1编辑器可见性和错误分支之外；四个按钮仅显示20逻辑像素图标，按钮为35×32逻辑像素，外框四周留4逻辑像素边距；整体160×40逻辑像素（原192×48尺寸的5/6），紧贴主视口顶部居中，名称通过悬停提示显示。资源条位于场景/分辨率/三角形/FPS信息的第二行，与第一行左对齐，保留独立底色、统一字号及2逻辑像素行间隔；详细诊断紧随资源条，保留左上角起点及原诊断行距，不为模式工具栏预留高度。AI托管提示按工具栏底部偏移。尺寸按FontScaleDpi缩放，图标不依赖外部字体或贴图。 预制件预览的Ground本体也通过terrainMaterialTiling解析棋盘格，光栅各通道和硬件光追Entry使用同一有效平铺值；预览辅助地面使用terrainPlaneTiling按实际米制宽长换算0..1 UV重复数，取代随模型参考尺寸变化的6次重复。调整模型大小或切换材质不改变棋盘格米制密度；27项CPU回归含辅助地面与场景地面密度等价，预览窗口视觉未由CPU测试替代。 海绵宝宝马路SpongeBobRoad.glb为单个模型/节点，3个简单长方体：12×8米、厚6厘米道路主体，两个长12米、截面12×14厘米的黑色长方体以道路两条长边为中心放置，顶面高于路面4厘米、底面低于道路底面4厘米，包住道路两侧；整体外宽8.12米；共72个面分离顶点、36个三角形，无分段细分、波浪轮廓、浅色路肩或车道线。主体用内嵌灰绿手绘砂点PNG，重复周期由2米改为8米以将砂点视觉放大4倍；黑边为独立哑光黑材质；长度沿X轴，路面Y=0。BuildCartoonRoad.py可重建。保持原预制件名称与资源路径。TestCartoonRoadModel使用生产GlbImporter无窗口验证三块各12三角形、24顶点、完整面朝向、12×8米外框及黑色边条和贴图；不代替实际场景碰撞/地形贴合测试。 道路节点engine_road元数据启用专用缩放：主体UV按X/Z缩放倍率增加重复，边条中心随宽度移动而横向世界宽度固定12厘米；每个实例派生72顶点/36三角形模型，不修改共享源，同时供光栅、光追、选择与预览使用。道路碰撞输入只取主体，使用按源顶点包围盒拟合的单个PhysX原生Box，边条无碰撞。普通基础盒保留单位尺寸。SceneArchiveCodec只保存原始模型资源引用及已有transform，恢复时由EditorState重建派生几何，避免累计UV和重复保存网格。TestRoadPrefabScale在项目外无窗口编译生产代码，覆盖轴向/组合/缩小/重复缩放、碰撞尺寸与偏移、实例隔离、快照和实际场景归档恢复、普通预制件隔离。",
+      "notes": "数据修改与面板展示属于不同边界；更新源网格可能重建实例，不能承诺保留软体变形。 TAA 选中描边在抗锯齿完成后以无抖动投影直接合成，不进入历史帧；仅 TAA 且存在选中/放置网格时补绘无抖动 AODepth 作为遮挡深度，保留材质裁剪和地形 POM 深度。现场描边回归需要当前窗口已有可见选中物体，不自行创建测试窗口。 地形纹理材质GUI的尺寸、凹凸幅度、粗糙度倍率/偏移、法线强度和POM开关通过TerrainSurfaceHistory捕获前后值，逐字段记录到EditorHistory共享时间线，连续拖动复用既有active-ID合并规则。恢复按稳定材质ID查找，不保存Surface指针或复制异步纹理资源；只恢复变化字段，避免覆盖其他参数。修改、撤销和重做均由逐帧材质uniform及既有阴影参数缓存键生效，不写场景/Lua，不更改固定累计64步。TestTerrainSurfaceHistory在项目外编译真实EditorHistory/TerrainPanel并使用纯CPU ImGui上下文，无引擎窗口，覆盖六项控制、undo/redo、拖动合并、分离操作、重做分支、材质重排/扩容及字段隔离；使用已有Release Ninja依赖且不配置或构建引擎。 默认右侧Debug/Hierarchy/Properties/Prefabs及Scene停靠列宽312逻辑像素，保持45%视口宽度上限及原上下分割；MouseTools自动适应内容且默认最小宽192逻辑像素，首次定位紧贴停靠列左侧。两者按FontScaleDpi缩放，初始化后保留用户对停靠布局的调整。 EditorHistory.record忽略前后相同的标量/枚举，DebugPanel只在POM阴影开关实际改变时记录，防止每帧空记录挤掉场景文件撤销及清除重做。TerrainSurfaceHistoryTest以真实临时场景文件重命名、新建和删除，在每项撤销和重做前各经过160帧同值记录，使用shortcuts的原生撤销/重做命令验证文件名及startup恢复。场景Lua名称允许用户重命名，实际路径以Game.lua为准，索引关联场景目录以避免文件名失效。 ModeToolbar在主视口顶部居中始终绘制编辑模式/测试模式/游玩模式/导演模式四个横排按钮，采用黑色半透明矩形底与铅笔/烧瓶/播放/场记板矢量图标；编辑/测试模式切换、保存及未保存保护由scene-document条目负责；游玩和导演暂未启用。绘制位于F1编辑器可见性和错误分支之外；四个按钮仅显示20逻辑像素图标，按钮为35×32逻辑像素，外框四周留4逻辑像素边距；整体160×40逻辑像素（原192×48尺寸的5/6），紧贴主视口顶部居中，名称通过悬停提示显示。资源条位于场景/分辨率/三角形/FPS信息的第二行，与第一行左对齐，保留独立底色、统一字号及2逻辑像素行间隔；详细诊断紧随资源条，保留左上角起点及原诊断行距，不为模式工具栏预留高度。AI托管提示按工具栏底部偏移。尺寸按FontScaleDpi缩放，图标不依赖外部字体或贴图。 预制件预览的Ground本体也通过terrainMaterialTiling解析棋盘格，光栅各通道和硬件光追Entry使用同一有效平铺值；预览辅助地面使用terrainPlaneTiling按实际米制宽长换算0..1 UV重复数，取代随模型参考尺寸变化的6次重复。调整模型大小或切换材质不改变棋盘格米制密度；27项CPU回归含辅助地面与场景地面密度等价，预览窗口视觉未由CPU测试替代。 海绵宝宝马路SpongeBobRoad.glb为单个模型/节点，3个简单长方体：12×8米、厚6厘米道路主体，两个长12米、截面12×14厘米的黑色长方体以道路两条长边为中心放置，顶面高于路面4厘米、底面低于道路底面4厘米，包住道路两侧；整体外宽8.12米；共72个面分离顶点、36个三角形，无分段细分、波浪轮廓、浅色路肩或车道线。主体用内嵌灰绿手绘砂点PNG，重复周期由2米改为8米以将砂点视觉放大4倍；黑边为独立哑光黑材质；长度沿X轴，路面Y=0。BuildCartoonRoad.py可重建。保持原预制件名称与资源路径。TestCartoonRoadModel使用生产GlbImporter无窗口验证三块各12三角形、24顶点、完整面朝向、12×8米外框及黑色边条和贴图；不代替实际场景碰撞/地形贴合测试。 道路节点engine_road元数据启用专用缩放：主体UV按X/Z缩放倍率增加重复，边条中心随宽度移动而横向世界宽度固定12厘米；每个实例派生72顶点/36三角形模型，不修改共享源，同时供光栅、光追、选择与预览使用。道路碰撞输入只取主体，使用按源顶点包围盒拟合的单个PhysX原生Box，边条无碰撞。普通基础盒保留单位尺寸。SceneArchiveCodec只保存原始模型资源引用及已有transform，恢复时由EditorState重建派生几何，避免累计UV和重复保存网格。TestRoadPrefabScale在项目外无窗口编译生产代码，覆盖轴向/组合/缩小/重复缩放、碰撞尺寸与偏移、实例隔离、快照和实际场景归档恢复、普通预制件隔离。 Ctrl+D立即复制当前活动选中对象，无预览、无鼠标确认。静态或混合状态父对象原位复制，不调用穿插修正，完整保持位置/旋转/尺寸/材质/碰撞；仅父对象聚合状态全部为动态时，先以整体世界碰撞尺寸在附近寻找无穿插位置，再复用PlacementCollision的放置收尾，最后启用物理，避免在原位激活重叠动态actor。源对象及障碍物不为副本让位，新动态副本清除刚体瞬时速度。ObjectDuplicator使用独立运行ID/持久ID/原生actor与碰撞族，材质槽独立、不可变模型/贴图共享；保留道路缩放行为与普通子对象/灯光/关节。刚体使用EditorState值快照，软体走编解码以创建独立actor。现有EditorHistory自动记录生成和子对象，支持撤销重做；输入框/活动控件/弹窗/拖动中不触发，按键不自动重复。流式地形根/内部块不作为普通对象复制；当前实现处理活动选中对象，未实现多选批量复制。ObjectDuplicateTest在CPU PhysX与CPU ImGui运行真实快捷键，验证静态原位、动态避让、已有对象不动、输入屏蔽、撤销重做、道路/子灯光/装配体独立性；GPU软体需现场验证。EditorState实例化与软体装配体重绑定分开，既有恢复仍先释放旧装配体再重绑。 输入层统一保留Ctrl/Super与非修饰键的组合键，ImGui照常处理快捷键；场景键盘、鼠标按下/拖动增量和滚轮在组合键期间被屏蔽，参与组合的字母键消费到松开，先松Ctrl不会恢复成移动。只按Ctrl仍保留场景选择修饰操作。 ShortcutInputTest使用事件替身运行真实Input与SceneCamera，覆盖Ctrl+D/S/Z、鼠标/滚轮屏蔽、先松Ctrl、按键恢复、Ctrl单独选择修饰及反向按键顺序，无需引擎窗口。 Ctrl+D复制保留源对象原名，不添加副本后缀或编号；重复同名对象通过独立运行ID/持久ID区分。 复制位置策略与面板physicsStaticState一致：1静态/-1圆点混合/-2无物理均原位，0全部动态才避让；不更改子部件自身静态/动态属性。CPU回归覆盖静态父对象含动态子对象的圆点状态原位复制。",
       "script_tests": [
         {
           "path": "AI Builder/Tests/TestSelectionOutlineLive.py",
@@ -871,6 +883,10 @@
         },
         {
           "path": "AI Builder/Tests/TestRoadPrefabScale.py",
+          "kind": "manual"
+        },
+        {
+          "path": "AI Builder/Tests/TestObjectDuplicate.py",
           "kind": "manual"
         }
       ]
@@ -900,7 +916,9 @@
         "src/Physics/Joints/HingeJoint.h",
         "cmake/PhysX.cmake",
         "cmake/ConvexDecomposition.cmake",
-        "src/Physics/RigidBody/CollisionLibrary.h"
+        "src/Physics/RigidBody/CollisionLibrary.h",
+        "src/Physics/DebugTools/PhysicsLauncher.h",
+        "src/Scene/StandardScene.h"
       ],
       "test_files": [
         "AI Builder/Tests/SoftBodyPortTest.cpp",
@@ -911,7 +929,11 @@
         "AI Builder/Tests/SoftRigidAssemblyCollisionTest.cpp",
         "AI Builder/Tests/SoftAssemblyDynamicDragTest.cpp",
         "AI Builder/Tests/StaticImportedSoftImpactTest.cpp",
-        "AI Builder/Tests/BenchmarkSoftBodies.cpp"
+        "AI Builder/Tests/BenchmarkSoftBodies.cpp",
+        "AI Builder/Tests/SoftTerrainCollisionTest.cpp",
+        "AI Builder/Tests/TestSoftTerrainCollision.py",
+        "AI Builder/Tests/PhysicsLaunchInputTest.cpp",
+        "AI Builder/Tests/TestPhysicsLaunchInput.py"
       ],
       "ctest": [
         "Physics.SoftBody",
@@ -926,7 +948,7 @@
       "cmake_options": [
         "ENGINE_BUILD_SOFTBODY_TESTS"
       ],
-      "notes": "软体测试可能依赖 CUDA/PhysX GPU；切换物理 CPU/GPU 模式会重建物理场景。 地形完整分块保留HeightField；裁剪区域用基础渲染采样的紧凑三角网格保持非均匀边缘格子，不随视觉LOD重建。颜色/纹理无高度或范围变化时保留现有形状。"
+      "notes": "软体测试可能依赖 CUDA/PhysX GPU；切换物理 CPU/GPU 模式会重建物理场景。 地形完整分块保留HeightField；CPU裁剪区域用基础渲染采样的紧凑三角网格保持非均匀边缘格子；GPU裁剪区域按非均匀边格和128格上限拆为精确高度场，供GPU软体碰撞，不随视觉LOD重建。颜色/纹理无高度或范围变化时保留现有形状。 地形接触修改/刚体CCD标记仅用于非软体接触，GPU FEM不走CPU接触修改，否则软体无地形求解响应。软体启用预测CCD以改善高速碰撞。PhysicsLauncher接受启用后/焦点恢复时新发生的首个中键点击，仍屏蔽UI点击和从UI拖出的持续按住；地形编辑模式空闲时允许中键发射，实际笔刷笔划和预制件放置仍阻挡。SoftTerrainCollisionTest无需GL/窗口，在真实GPU PhysX中验证高度场、裁剪边界射线、1300米高程、20/100米每秒冲击及持续6秒落地；PhysicsLaunchInputTest使用输入事件替身和CPU场景计数验证真实发射器路由，不代表现场GPU渲染验证。 StandardScene软体生命周期与刚体一致，仅清理非有限坐标；移除旧调试用p.y<-30和世界原点半径100米的自动销毁，避免TerrainDemo约1300米高程及大型/负坐标世界刚生成软体即被删除。长帧短点击改动已按用户要求撤回，不将其作为本次现场问题原因。"
     },
     {
       "id": "diagnostics",
@@ -1098,7 +1120,7 @@
           "kind": "manual"
         }
       ],
-      "notes": "排查与复测默认复用用户当前窗口，先live-status/live-inspect再live；普通实验不另开后台或隐藏引擎。仅窗口生命周期/故障隔离等确需独立进程的测试例外，并说明原因；仅排查不写回原始项目文件。接口未覆盖须如实说明，不等于任意函数或面板均可调用。协议2：inspect只读现场，run按配置修改渲染参数/命名对象材质/相机路线。AI接管时顶部与蓝色渐变边框可见，可结束托管；成功、取消、失败均解除，干净截图排除提示层。SSR、AO及相机路线共用机制。无comparison仅captured，不等于正确；配置断言通过也不自动证明根因。场景切换可能重建对象，不能恢复完整物理状态。 现场 objects 支持临时 terrain 编辑：layer、position、radius、pom；按变体与结束时恢复原始地形数据及POM，不保存资源。 临时terrain编辑支持height_meters（0..2），结束与变体切换时恢复原幅度；inspect的terrain_textures可读取POM状态与幅度。 inspect提供纹理load_starts/decode_loads/disk_loads/last_load_ms和terrain_gpu_uploads，用于证明复用且未重复解码或上传。 现场settings支持anisotropic_filtering=1/2/4/8/16；每阶段返回requested/effective/terrain_actual和GPU上传计数，验证切换后真实采样参数且无重复上传。 terrain临时编辑新增tile_meters、roughness_scale、roughness_offset、normal_strength，客户端和引擎同范围校验；备份并逐阶段/结束恢复全部参数，未指定POM保留原开关。inspect输出上述参数及effective_normal_strength，便于验证幅度联动和无重复GPU上传。 法线联动现为POM固有行为，实验协议不再接受独立联动开关；法线联动状态由pom与实际effective_normal_strength表达。 live-inspect地形geometry提供基础顶点/三角形、实际碰撞三角形/高度场样本及本地渲染表面三角形计数；渲染CPU求值预算上限20万拓扑三角形，超限时不返回渲染计数，世界LOD路径不等同于本地网格计数。 inspect.terrain_height_bounds显式读回GPU驻留高度范围，返回layers/levels/mismatched_levels；保留原纹理绑定和pack布局/PBO，不加入逐帧路径。 settings.terrain_pom_shadows为布尔开关；inspect.settings返回实际值，并通过scene_default_pom_shadows返回场景加载默认。显式切换测试场景时采用目标场景的此默认值，再应用profile和variant覆盖；当前场景测试保留当前选择。 inspect返回terrain_texture_resolution和terrain_streaming的tiles/detailed/pending/error；采集变体结果增加实际draw_calls、terrain_batch_draws、terrain_patch_instances和scene_triangles，便于大面积地形纹理与批处理复测。"
+      "notes": "排查与复测默认复用用户当前窗口，先live-status/live-inspect再live；普通实验不另开后台或隐藏引擎。仅窗口生命周期/故障隔离等确需独立进程的测试例外，并说明原因；仅排查不写回原始项目文件。接口未覆盖须如实说明，不等于任意函数或面板均可调用。协议2：inspect只读现场，run按配置修改渲染参数/命名对象材质/相机路线。AI接管时顶部与蓝色渐变边框可见，可结束托管；成功、取消、失败均解除，干净截图排除提示层。SSR、AO及相机路线共用机制。无comparison仅captured，不等于正确；配置断言通过也不自动证明根因。场景切换可能重建对象，不能恢复完整物理状态。 现场 objects 支持临时 terrain 编辑：layer、position、radius、pom；按变体与结束时恢复原始地形数据及POM，不保存资源。 临时terrain编辑支持height_meters（0..2），结束与变体切换时恢复原幅度；inspect的terrain_textures可读取POM状态与幅度。 inspect提供纹理load_starts/decode_loads/disk_loads/last_load_ms和terrain_gpu_uploads，用于证明复用且未重复解码或上传。 现场settings支持anisotropic_filtering=1/2/4/8/16；每阶段返回requested/effective/terrain_actual和GPU上传计数，验证切换后真实采样参数且无重复上传。 terrain临时编辑新增tile_meters、roughness_scale、roughness_offset、normal_strength，客户端和引擎同范围校验；备份并逐阶段/结束恢复全部参数，未指定POM保留原开关。inspect输出上述参数及effective_normal_strength，便于验证幅度联动和无重复GPU上传。 法线联动现为POM固有行为，实验协议不再接受独立联动开关；法线联动状态由pom与实际effective_normal_strength表达。 live-inspect地形geometry提供基础顶点/三角形、实际碰撞三角形/高度场样本及本地渲染表面三角形计数；渲染CPU求值预算上限20万拓扑三角形，超限时不返回渲染计数，世界LOD路径不等同于本地网格计数。 inspect.terrain_height_bounds显式读回GPU驻留高度范围，返回layers/levels/mismatched_levels；保留原纹理绑定和pack布局/PBO，不加入逐帧路径。 settings.terrain_pom_shadows为布尔开关；inspect.settings返回实际值，并通过scene_default_pom_shadows返回场景加载默认。显式切换测试场景时采用目标场景的此默认值，再应用profile和variant覆盖；当前场景测试保留当前选择。 inspect返回terrain_texture_resolution和terrain_streaming的tiles/detailed/pending/error；采集变体结果增加实际draw_calls、terrain_batch_draws、terrain_patch_instances和scene_triangles，便于大面积地形纹理与批处理复测。 live-inspect增加physics只读信息：GPU模式、发射启用/类型/模型/速度/大小/精度、发射器错误/输入路由状态、地形编辑状态和暂停状态。"
     },
     {
       "id": "scene-document",

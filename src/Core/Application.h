@@ -126,6 +126,7 @@ public:
                 input_.consumeKeyUntilRelease(GLFW_KEY_S);
                 if(mode_==EditorMode::Edit)saveRequested_=true;
             }
+            input_.reserveEditorShortcuts(ImGui::GetIO().KeyCtrl||ImGui::GetIO().KeySuper);
             ObjectPanels::beginSoftScaleFrame();
             bool editorUiVisible=false;
             try {

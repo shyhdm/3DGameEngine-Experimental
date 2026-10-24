@@ -16,6 +16,7 @@ class Object final {
     friend class EditorState;
     friend class Scene;
     friend struct Prefab;
+    friend class ObjectDuplicator;
 public:
     using Id=std::uint64_t;
     explicit Object(std::string label="Object"):name(std::move(label)),persistentId("instance:"+std::to_string(std::chrono::system_clock::now().time_since_epoch().count())+":"+std::to_string(id_)) {}

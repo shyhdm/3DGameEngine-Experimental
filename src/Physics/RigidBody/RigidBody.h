@@ -202,6 +202,7 @@ public:
         try {auto hulls=collisionJob_.get();collisionJob_={};applyCollision(requestedCollision_,std::move(hulls));}
         catch(const std::exception& e){collisionJob_={};collisionError_=e.what();}
     }
+    std::uint64_t collisionFamily()const noexcept{return sourceDesc_.collisionFamily;}
     BodyShape collisionShape() const {return sourceDesc_.shape;}
     void SetCollisionShape(BodyShape shape) {
         if(!hasPrimitiveCollision()||sourceDesc_.generation.mode!=CollisionMode::Primitive)throw std::logic_error("Base shape is unavailable.");

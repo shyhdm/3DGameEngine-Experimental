@@ -108,9 +108,14 @@ inline physx::PxFilterFlags Filter(physx::PxFilterObjectAttributes a,physx::PxFi
         flags=physx::PxPairFlag::eTRIGGER_DEFAULT;
     else {
         flags=physx::PxPairFlag::eCONTACT_DEFAULT;
-        if(fa.word3==HeightFieldCollision::filterTag||fb.word3==HeightFieldCollision::filterTag)flags|=physx::PxPairFlag::eMODIFY_CONTACTS;
-        if(physx::PxGetFilterObjectType(a)!=physx::PxFilterObjectType::eDEFORMABLE_VOLUME&&
-           physx::PxGetFilterObjectType(b)!=physx::PxFilterObjectType::eDEFORMABLE_VOLUME)flags|=physx::PxPairFlag::eDETECT_CCD_CONTACT;
+        const bool deformable=physx::PxGetFilterObjectType(a)==physx::PxFilterObjectType::eDEFORMABLE_VOLUME||
+                              physx::PxGetFilterObjectType(b)==physx::PxFilterObjectType::eDEFORMABLE_VOLUME;
+        // Contact modification routes rigid terrain pairs to the CPU. GPU-only
+        // FEM contacts must stay on the GPU or the terrain pair has no solver response.
+        if(!deformable){
+            if(fa.word3==HeightFieldCollision::filterTag||fb.word3==HeightFieldCollision::filterTag)flags|=physx::PxPairFlag::eMODIFY_CONTACTS;
+            flags|=physx::PxPairFlag::eDETECT_CCD_CONTACT;
+        }
     }
     return physx::PxFilterFlag::eDEFAULT;
 }

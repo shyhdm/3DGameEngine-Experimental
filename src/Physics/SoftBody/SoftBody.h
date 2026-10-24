@@ -51,6 +51,7 @@ public:
                 PxTetrahedronMeshGeometry(cooked->getCollisionMesh()),&material,1,true,PxShapeFlag::eSIMULATION_SHAPE|PxShapeFlag::eVISUALIZATION)));
             if(!actor_->attachShape(*shape)||!actor_->attachSimulationMesh(*cooked->getSimulationMesh(),*cooked->getDeformableVolumeAuxData()))
                 throw std::runtime_error("Cannot attach PhysX soft-body meshes.");
+            actor_->setDeformableBodyFlag(PxDeformableBodyFlag::eENABLE_SPECULATIVE_CCD,true);
             actor_->setMaxLinearVelocity(std::max(20.f,glm::length(velocity)*1.25f));actor_->setMaxDepenetrationVelocity(10.f);
             PxDeformableVolumeExt::allocateAndInitializeHostMirror(*actor_,cuda_,simulation_,velocity_,collision_,rest_);
             if(!simulation_||!velocity_||!collision_||!rest_)throw std::runtime_error("Cannot allocate soft-body host mirrors.");

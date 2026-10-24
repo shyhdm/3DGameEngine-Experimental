@@ -125,8 +125,8 @@ public:
         if(r.softState)r.key.push_back(r.softState->hingeLimits);if(r.softSourceState)r.key.push_back(r.softSourceState->hingeLimits);
         return r;
     }
-    static void restoreObject(Scene& scene,Object::Id id,const std::optional<ObjectData>& s) {
-        if(!s){scene.destroyObject(id);return;}
+    static std::unique_ptr<Object> instantiateObject(Scene& scene,const ObjectData& data,Object::Id restoredId=0) {
+        const auto* s=&data;const auto id=restoredId?restoredId:data.id;
         auto next=std::make_unique<Object>(s->name);next->persistentId=s->persistentId;next->id_=id;next->parentId_=s->parentId;next->transform_=s->transform;next->disableMultiSelection_=s->disableMultiSelection;
         auto* world=scene.editorPhysicsWorld();if(!world&&s->assembly)world=s->assembly->world;
         if(s->mesh){next->meshRenderer=std::make_unique<MeshRenderer>(*s->mesh);
@@ -151,6 +151,16 @@ public:
             if(!s->assembly->anchor)next->assembly->rebuildJoints();
         }
         if(next->meshRenderer)next->meshRenderer->updateRoad(next->transform().scale);
+        return next;
+    }
+    static void restoreSoftAssembly(Object& object,const ObjectData& data) {
+        const auto* s=&data;
+        if(s->assembly&&s->assembly->anchor){auto& assembly=*object.assembly;assembly.softAnchor_=s->assembly->anchor;assembly.softAnchor_->restore(*s->assembly->anchorState);
+            for(std::size_t i=0;i<s->assembly->parts.size();++i){const auto& saved=s->assembly->parts[i];auto& part=assembly.parts_[i];part.softCache=saved.softCache;part.softRest=saved.softRest;part.soft=saved.soft;if(part.softCache)part.softCache->restore(*saved.softState);}assembly.rebindSoftCaches();}
+    }
+    static void restoreObject(Scene& scene,Object::Id id,const std::optional<ObjectData>& s) {
+        if(!s){scene.destroyObject(id);return;}
+        auto next=instantiateObject(scene,*s,id);
         // End interaction before releasing any actors referenced by the editor.
         scene.selectObject(nullptr);
         Object* restored=nullptr;
@@ -160,8 +170,7 @@ public:
         } else {
             const auto pos=std::min(s->index,scene.objects_.size());restored=next.get();scene.objects_.insert(scene.objects_.begin()+pos,std::move(next));
         }
-        if(s->assembly&&s->assembly->anchor){auto& assembly=*restored->assembly;assembly.softAnchor_=s->assembly->anchor;assembly.softAnchor_->restore(*s->assembly->anchorState);
-            for(std::size_t i=0;i<s->assembly->parts.size();++i){const auto& saved=s->assembly->parts[i];auto& part=assembly.parts_[i];part.softCache=saved.softCache;part.softRest=saved.softRest;part.soft=saved.soft;if(part.softCache)part.softCache->restore(*saved.softState);}assembly.rebindSoftCaches();}
+        restoreSoftAssembly(*restored,*s);
         scene.resolveParents();if(restored->softSource){restored->softSource->SetSceneEnabled(false);restored->softSource->SetRigidReplacement(restored->body.get(),true);}restored->setSceneEnabled(true);
     }
     struct SceneData {std::vector<Scene::SelectionItem> selectionItems;std::vector<Object::Id> selectedIds;std::map<Object::Id,ObjectData> objects;Object::Id selected=0,activeCamera=0,activeLight=0;std::size_t node=Scene::noNode;std::pair<Object::Id,Object::Id> defaults;};

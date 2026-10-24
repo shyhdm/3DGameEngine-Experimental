@@ -92,15 +92,19 @@ public:
         const auto y=glm::cross(z,x);
         return glm::normalize(glm::quat_cast(glm::mat3(x,y,z)));
     }
+    static std::uint64_t newCollisionFamily(std::uint64_t minimum=0) {
+        static std::uint64_t next=0;
+        next=std::max(next,minimum);
+        if(next==std::numeric_limits<std::uint64_t>::max())throw std::overflow_error("Collision family IDs exhausted.");
+        return ++next;
+    }
     static RigidBodyDesc rootDescription(RigidBodyDesc desc) {
         desc.createCollisionShape=false;
         return desc;
     }
     PrefabAssembly(PhysicsWorld& world,RigidBody& root,const ModelData& model,glm::vec3 scale,float density,const std::vector<PrefabPhysics>& settings={}):world_(world),root_(root),previous_(root.GetActor()->getGlobalPose()) {
         using namespace physx;
-        static std::uint64_t nextFamily=0;
-        if(nextFamily==std::numeric_limits<std::uint64_t>::max())throw std::overflow_error("Collision family IDs exhausted.");
-        const auto family=++nextFamily;
+        const auto family=newCollisionFamily();
         for(std::size_t i=0;i<model.nodes.size();++i) {
             const auto& node=model.nodes[i];const auto hinge=hingeDescription(node,scale);
             const auto q=hinge?nodeRotation(node):glm::quat(1,0,0,0);const auto origin=glm::vec3(node.transform[3])*scale;

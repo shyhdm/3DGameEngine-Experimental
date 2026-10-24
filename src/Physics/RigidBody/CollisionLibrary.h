@@ -92,6 +92,7 @@ public:
         using namespace physx;
         if(!actor.is<PxRigidStatic>())throw std::invalid_argument("Terrain heightfield requires a static actor.");
         if(terrain.visibleBounds!=glm::vec4(-.5f,-.5f,.5f,.5f)) {
+            if(tiled){AttachCroppedHeightFields(actor,scale,material,terrain);return;}
             // Cropped edge cells are not uniformly spaced. A heightfield would
             // squeeze the entire tile resolution into the cropped area.
             HeightFieldCollision::quantization(terrain,scale.y); // retain input validation
@@ -115,6 +116,28 @@ public:
         Add(actor,geometry,material,PxTransform(PxVec3(origin.x*scale.x,(.5f+field.offset())*scale.y,origin.y*scale.z)));
         PxShape* shape=nullptr;actor.getShapes(&shape,1,actor.getNbShapes()-1);
         shape->setSimulationFilterData(PxFilterData(0,0,0,HeightFieldCollision::filterTag));
+        }
+    }
+    // A clipped grid has short boundary cells and uniformly spaced interior cells.
+    // Split at those boundaries instead of stretching a single heightfield or using
+    // a thin GPU triangle mesh, which fast deformable volumes can pass through.
+    void AttachCroppedHeightFields(physx::PxRigidActor& actor,glm::vec3 scale,physx::PxMaterial& material,const TerrainData& terrain){
+        using namespace physx;
+        const auto encoding=HeightFieldCollision::quantization(terrain,scale.y);const auto region=terrain.baseGridRegion();
+        const auto cuts=[](int first,int last){std::vector<int> result{first};if(first+1<last)result.push_back(first+1);for(int i=first+129;i<last-1;i+=128)result.push_back(i);if(last-1>first)result.push_back(last-1);result.push_back(last);std::sort(result.begin(),result.end());result.erase(std::unique(result.begin(),result.end()),result.end());return result;};
+        const auto xs=cuts(region.x,region.z),zs=cuts(region.y,region.w);
+        for(std::size_t xi=1;xi<xs.size();++xi)for(std::size_t zi=1;zi<zs.size();++zi){
+            const int x0=xs[xi-1],x1=xs[xi],z0=zs[zi-1],z1=zs[zi],rows=x1-x0+1,columns=z1-z0+1;
+            const auto origin=terrain.position(x0,z0),end=terrain.position(x1,z1);
+            const float dx=(end.x-origin.x)*scale.x/(rows-1),dz=(end.z-origin.z)*scale.z/(columns-1);
+            if(dx<=0||dz<=0)continue;
+            std::vector<PxHeightFieldSample> samples(std::size_t(rows)*columns);
+            for(int x=x0;x<=x1;++x)for(int z=z0;z<=z1;++z){auto& sample=samples[std::size_t(x-x0)*columns+z-z0];sample.height=PxI16(std::clamp(std::round((terrain.position(x,z).y-.5f-encoding.x)/encoding.y),-32767.f,32767.f));sample.materialIndex0=sample.materialIndex1=0;sample.clearTessFlag();}
+            PxHeightFieldDesc desc;desc.nbRows=rows;desc.nbColumns=columns;desc.format=PxHeightFieldFormat::eS16_TM;desc.samples.data=samples.data();desc.samples.stride=sizeof(PxHeightFieldSample);
+            auto* field=PxCreateHeightField(desc,physics.getPhysicsInsertionCallback());if(!field)throw std::runtime_error("Cannot create clipped terrain heightfield.");
+            const PxHeightFieldGeometry geometry(field,PxMeshGeometryFlag::eDOUBLE_SIDED,encoding.y*scale.y,dx,dz);
+            try{if(!geometry.isValid())throw std::invalid_argument("Terrain scale is below PhysX heightfield limits.");Add(actor,geometry,material,PxTransform(PxVec3(origin.x*scale.x,(.5f+encoding.x)*scale.y,origin.z*scale.z)));}catch(...){field->release();throw;}field->release();
+            PxShape* shape=nullptr;actor.getShapes(&shape,1,actor.getNbShapes()-1);shape->setSimulationFilterData(PxFilterData(0,0,0,HeightFieldCollision::filterTag));
         }
     }
     void AttachTriangles(physx::PxRigidActor& actor,glm::vec3 scale,physx::PxMaterial& material,
