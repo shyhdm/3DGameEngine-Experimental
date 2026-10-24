@@ -8,6 +8,8 @@
 #include "Rendering/RayTracing/RayTextureImage.h"
 #include "Diagnostics/RayTracingDiagnostics.h"
 #include "Rendering/RayTracing/RayGeometrySlots.h"
+#include "Rendering/RayTracing/RayTerrainRevision.h"
+#include "Rendering/RayTracing/RayTerrainWeightImage.h"
 #include "Rendering/Graphics/RenderCommon.h"
 #include "Rendering/MaterialLibrary.h"
 #include "Rendering/TerrainSurfaceGpu.h"
@@ -262,7 +264,7 @@ public:
             for(const auto& [key,g]:geometry_)if(g.gpuSoft){const auto* mesh=reinterpret_cast<const Mesh*>(key.first);soft.push_back({g.root,g.revision,mesh->geometryRevision(),mesh->gpuPositions(),uint32_t(mesh->vertexCount()),mesh->gpuFrame(),mesh->indices(),g.triangleOrder});}
             hardware_->SetSoftBodies(soft);
             std::vector<HardwareRayTracing::TerrainEntry> terrain;
-            for(const auto& [key,g]:geometry_)if(g.gpuTerrain){const auto* mesh=reinterpret_cast<const Mesh*>(key.first);terrain.push_back({g.root,g.terrainIdentity,g.revision,mesh->poseRevision(),mesh->terrainDraw(),mesh->indices(),g.triangleOrder,glm::vec4(g.material.tiling*g.material.mappings[0].scale,g.material.mappings[0].offset),glm::vec2(std::cos(g.material.mappings[0].rotation),std::sin(g.material.mappings[0].rotation))});}
+            for(const auto& [key,g]:geometry_)if(g.gpuTerrain){const auto* mesh=reinterpret_cast<const Mesh*>(key.first);terrain.push_back({g.root,g.terrainIdentity,g.revision,rayTerrainPoseRevision(*mesh),mesh->terrainDraw(),mesh->indices(),g.triangleOrder,glm::vec4(g.material.tiling*g.material.mappings[0].scale,g.material.mappings[0].offset),glm::vec2(std::cos(g.material.mappings[0].rotation),std::sin(g.material.mappings[0].rotation))});}
             hardware_->SetTerrains(terrain);
             hardware_->SetEmitterSampling(neeGiActive_&&gpuEmitters_,texels_[1].z,texels_[1].w);
             // Inputs may retire the shared texture when the GI layout changes.
@@ -612,14 +614,14 @@ private:
 #endif
     }
     void pruneMaterialCache(const std::vector<Entry>& entries){
-        std::map<GLuint,const Texture*> active;
+        std::map<std::uint64_t,const Texture*> active;
         for(const auto& e:entries){
             if(!e.settings)continue;auto maps=e.maps;if(!maps[0])maps[0]=e.baseTexture;
-            for(std::size_t i=0;i<materialMapCount;++i)if(maps[i])active.emplace(maps[i]->id(),maps[i]);
-            if(e.baseTexture)active.emplace(e.baseTexture->id(),e.baseTexture);
+            for(std::size_t i=0;i<materialMapCount;++i)if(maps[i])active.emplace(maps[i]->identity(),maps[i]);
+            if(e.baseTexture)active.emplace(e.baseTexture->identity(),e.baseTexture);
         }
-        for(const auto& [key,surface]:terrainSurfaces_){for(const auto& weight:surface.weights)if(weight)active.emplace(weight->id(),weight.get());}
-        if(terrainSurfaceGpu_)for(const auto& [key,surface]:terrainSurfaces_)for(int id=0;id<16;++id)if(surface.data->surfaceMask&(1u<<id))for(int c=0;c<3;++c)if(const auto* t=terrainSurfaceGpu_->rayTexture(id,c))active.emplace(t->id(),t);
+        for(const auto& [key,surface]:terrainSurfaces_){for(const auto& weight:surface.weights)if(weight)active.emplace(weight->identity(),weight.get());}
+        if(terrainSurfaceGpu_)for(const auto& [key,surface]:terrainSurfaces_)for(int id=0;id<16;++id)if(surface.data->surfaceMask&(1u<<id))for(int c=0;c<3;++c)if(const auto* t=terrainSurfaceGpu_->rayTexture(id,c))active.emplace(t->identity(),t);
         GLint maximum=0;glGetIntegerv(0x8C2B,&maximum);
         textureTableLimit_=std::min(RayTextureBudget::addressLimit,std::size_t(std::max(maximum,0)));
 #if defined(ENGINE_VULKAN_RT)
@@ -639,7 +641,8 @@ private:
 #endif
         const int fixed=rayParameters_.textureResolution>0?std::clamp(rayParameters_.textureResolution,1,1024):0;
         const int maximumSize=direct?(fixed?fixed:1024):std::min(fixed?fixed:1024,RayTextureBudget::maximumSize(dimensions,textureTableLimit_-staticTexels_-records-reserve));
-        bool stale=maximumSize!=textureMaximumSize_||direct!=sampledTexturesActive_||std::any_of(terrainSurfaces_.begin(),terrainSurfaces_.end(),[](const auto& item){return item.second.weightsChanged;});sampledTexturesActive_=direct;
+        // New/edited terrain weights append stable texture/material records; they do not invalidate every BLAS.
+        bool stale=maximumSize!=textureMaximumSize_||direct!=sampledTexturesActive_;sampledTexturesActive_=direct;
         textureMaximumSize_=maximumSize;
         std::size_t pending=0;
         for(const auto& [id,texture]:active)if(!textureOffsets_.contains(id))pending+=direct?1:RayTextureBudget::packedSize(texture->width(),texture->height(),maximumSize);
@@ -647,7 +650,7 @@ private:
         stale|=pending>0&&texels_.size()+pending+records>textureTableLimit_-reserve;
         stale|=materials_.size()>std::max(std::size_t(128),entries.size()*4);
         // Compact retired records only after substantial churn, not on a texture edit.
-        stale|=textureOffsets_.size()>std::max(std::size_t(128),active.size()*4);
+        stale|=RayTextureBudget::compactTextures(textureOffsets_.size(),active.size(),sampledTextures_.size(),pending,direct);
         if(stale)resetMaterialCache();
     }
     // Each task owns one mesh's CPU cache and all of its material variants.
@@ -676,7 +679,7 @@ private:
         for(const auto& entry:entries){
             const auto* mesh=entry.mesh;
             if(!mesh->terrainDraw()||!visited.insert(mesh).second)continue;
-            const auto address=reinterpret_cast<std::uintptr_t>(mesh),revision=mesh->geometryRevision();
+            const auto address=reinterpret_cast<std::uintptr_t>(mesh),revision=rayTerrainTopologyRevision(*mesh);
             bool cached=false;
             for(auto it=geometry_.lower_bound({address,0});it!=geometry_.end()&&it->first.first==address;++it)
                 if(it->second.gpuTerrain&&it->second.revision==revision&&!it->second.nodes.empty()){cached=true;break;}
@@ -719,7 +722,7 @@ private:
             verifiedGeometry.insert_or_assign(key,identity);auto& g=geometry_[key];
             const bool gpuTerrain=hardwareSelected_&&e.mesh->terrainDraw();
             const bool gpuSoft=e.mesh->gpuDeformed()&&(hardwareSelected_||GpuCompute::supported());
-            const auto geometryRevision=gpuSoft?e.mesh->gpuTopologyRevision():e.mesh->geometryRevision();
+            const auto geometryRevision=gpuTerrain?rayTerrainTopologyRevision(*e.mesh):gpuSoft?e.mesh->gpuTopologyRevision():e.mesh->geometryRevision();
             if(gpuTerrain&&!g.revision)if(auto cached=terrainGeometryCache_.take(key,geometryRevision)){
                 g=std::move(*cached);g.packedDirty=true;dirty=layoutDirty=true;
                 // Vertex color/legacy surface values are baked into packed data.
@@ -734,7 +737,7 @@ private:
             }
             if(g.gpuTerrain!=gpuTerrain)g.revision=0;
             if(gpuTerrain&&g.revision==geometryRevision&&!g.nodes.empty()){
-                gpuPoseChanged_|=g.pose!=e.mesh->poseRevision();g.pose=e.mesh->poseRevision();g.gpuPose=true;
+                gpuPoseChanged_|=g.pose!=rayTerrainPoseRevision(*e.mesh);g.pose=rayTerrainPoseRevision(*e.mesh);g.gpuPose=true;
                 const auto [low,high]=e.mesh->worldBounds(glm::mat4(1));g.bounds.low=low;g.bounds.high=high;
                 if(!g.material.renderEquivalent(m)){g.material=m;g.emissiveTriangles.clear();if(glm::dot(linear(m.emissiveColor)*m.emissiveStrength,glm::vec3(.2126f,.7152f,.0722f))>0)for(uint32_t t=0;t<g.packed.size()/16;++t)g.emissiveTriangles.push_back(t);}
                 continue;
@@ -830,7 +833,7 @@ private:
             }
 #endif
             if(gpuSoft){const auto [low,high]=e.mesh->worldBounds(glm::mat4(1));g.bounds.low=low;g.bounds.high=high;g.pose=e.mesh->geometryRevision();g.gpuPose=true;gpuPoseChanged_=true;}
-            if(gpuTerrain){const auto [low,high]=e.mesh->worldBounds(glm::mat4(1));g.bounds.low=low;g.bounds.high=high;g.gpuPose=true;gpuPoseChanged_=true;g.cpuPose=e.mesh->poseRevision();}
+            if(gpuTerrain){g.pose=rayTerrainPoseRevision(*e.mesh);const auto [low,high]=e.mesh->worldBounds(glm::mat4(1));g.bounds.low=low;g.bounds.high=high;g.gpuPose=true;gpuPoseChanged_=true;g.cpuPose=e.mesh->poseRevision();}
             layoutDirty|=previousNodes!=g.nodes.size()||previousPacked!=g.packed.size();
             std::vector<Triangle>().swap(g.triangles);
 
@@ -889,7 +892,7 @@ private:
         upload(2,instances_);upload(3,top_);softwareInstancesDirty_=false;
     }
     int texture(const Texture* source,const MaterialMapping& mapping){
-        if(!source)return -1;auto key=source->id();if(auto it=textureOffsets_.find(key);it!=textureOffsets_.end())return it->second;
+        if(!source)return -1;auto key=source->identity();if(auto it=textureOffsets_.find(key);it!=textureOffsets_.end())return it->second;
         int level=0,width=source->width(),height=source->height();while(width>textureMaximumSize_||height>textureMaximumSize_){++level;width=std::max(1,width/2);height=std::max(1,height/2);}
         const auto required=sampledTexturesActive_?1:RayTextureBudget::packedSize(width,height,textureMaximumSize_);
         if(texels_.size()+required>textureTableLimit_)throw std::runtime_error("Active ray texture table exceeds addressing limits");
@@ -1092,7 +1095,7 @@ private:
     void uploadTextures(){GLint maximum=0;glGetIntegerv(0x8C2B,&maximum);if(texels_.size()>std::size_t(maximum))throw std::runtime_error("Ray textures exceed buffer limits");gl::BindBuffer(0x8C2A,buffers_[4]);gl::BufferData(0x8C2A,texels_.size()*sizeof(glm::uvec4),texels_.data(),gl::StaticDraw);gl::ActiveTexture(gl::Texture0+4);glBindTexture(0x8C2A,bufferTextures_[4]);gl::TexBuffer(0x8C2A,0x8D70,buffers_[4]);}
     bool sampledTexturesActive_=false,sampledTexturesDirty_=true;std::vector<RayTextureImage> sampledTextures_;
     int textureMaximumSize_=1024;std::size_t textureTableLimit_=RayTextureBudget::addressLimit;
-    std::vector<glm::uvec4> texels_=std::vector<glm::uvec4>(96,glm::uvec4(0));std::map<GLuint,int> textureOffsets_;bool texturesDirty_=true;
+    std::vector<glm::uvec4> texels_=std::vector<glm::uvec4>(96,glm::uvec4(0));std::map<std::uint64_t,int> textureOffsets_;bool texturesDirty_=true;
     struct KeyLess{bool operator()(const std::pair<std::uintptr_t,int>& a,const std::pair<std::uintptr_t,int>& b)const{return a<b;}};
     bool temporalReset_=true;
     bool nrdDiffuseActive_=false,nrdSpecularActive_=false,nrdTransmissionActive_=false,nrdCameraValid_=false;std::string nrdError_;glm::mat4 nrdView_{1},nrdProjection_{1};glm::vec2 nrdJitter_{0};std::span<const glm::vec4> motionRecords_{};

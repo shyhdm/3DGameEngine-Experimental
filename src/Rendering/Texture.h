@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include "Rendering/OpenGL.h"
 #include "Rendering/TextureFiltering.h"
 #include "Core/LiveFiles.h"
@@ -108,7 +109,7 @@ public:
         if (size!=rgba.size()) throw std::invalid_argument("Texture needs exactly width * height * 4 RGBA bytes.");
         Texture replacement; replacement.width_=width; replacement.height_=height;
         GLint binding=0,alignment=0; glGetIntegerv(GL_TEXTURE_BINDING_2D,&binding); glGetIntegerv(GL_UNPACK_ALIGNMENT,&alignment);
-        glGenTextures(1,&replacement.id_); glBindTexture(GL_TEXTURE_2D,replacement.id_); glPixelStorei(GL_UNPACK_ALIGNMENT,1);
+        glGenTextures(1,&replacement.id_); replacement.identity_=++nextIdentity_; glBindTexture(GL_TEXTURE_2D,replacement.id_); glPixelStorei(GL_UNPACK_ALIGNMENT,1);
         glTexImage2D(GL_TEXTURE_2D,0,options.srgb?gl::Srgb8Alpha8:gl::Rgba8,width,height,0,GL_RGBA,GL_UNSIGNED_BYTE,rgba.data());
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,options.repeat?GL_REPEAT:gl::ClampToEdge);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,options.repeat?GL_REPEAT:gl::ClampToEdge);
@@ -131,6 +132,7 @@ public:
         if(filterLevel_!=TextureFiltering::requested()){TextureFiltering::applyBound(GL_TEXTURE_2D,filterEligible_);filterLevel_=TextureFiltering::requested();}
     }
     [[nodiscard]] GLuint id() const noexcept { return id_; }
+    [[nodiscard]] std::uint64_t identity() const noexcept {return identity_;}
     [[nodiscard]] int width() const noexcept { return width_; }
     [[nodiscard]] int height() const noexcept { return height_; }
     static Texture checkerboard(int size=64) {
@@ -148,9 +150,11 @@ private:
     std::filesystem::path file_;TextureOptions options_;
     void watchFile(){if(!file_.empty())LiveFiles::watch(this,file_,[this]{load(file_,options_);});}
     bool filterEligible_=false;mutable int filterLevel_=-1;
+    inline static std::atomic<std::uint64_t> nextIdentity_{0};
+    std::uint64_t identity_=0;
     GLuint id_=0;
     int width_=0,height_=0;
     void release() noexcept { if (id_) glDeleteTextures(1,&id_); id_=0; width_=height_=0; }
-    void swap(Texture& other) noexcept { std::swap(id_,other.id_); std::swap(width_,other.width_); std::swap(height_,other.height_);std::swap(filterEligible_,other.filterEligible_);std::swap(filterLevel_,other.filterLevel_); }
+    void swap(Texture& other) noexcept { std::swap(id_,other.id_);std::swap(identity_,other.identity_); std::swap(width_,other.width_); std::swap(height_,other.height_);std::swap(filterEligible_,other.filterEligible_);std::swap(filterLevel_,other.filterLevel_); }
 };
 } // namespace engine

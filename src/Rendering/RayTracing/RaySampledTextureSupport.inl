@@ -2,7 +2,7 @@
     static constexpr uint32_t RaySamplerCount=18;
     bool sampledTexturesSupported_=false;
     struct SampledImage {VkImage image=VK_NULL_HANDLE;VkDeviceMemory memory=VK_NULL_HANDLE;VkImageView view=VK_NULL_HANDLE;int width=0,height=0,levels=0;};
-    std::map<uint32_t,SampledImage> sampledImages_;
+    std::map<uint64_t,SampledImage> sampledImages_;
     SampledImage whiteImage_;
     std::array<VkSampler,RaySamplerCount> raySamplers_{};
     void ReleaseSampledImage(SampledImage& image){if(image.view)vkDestroyImageView(device_,image.view,nullptr);if(image.image)vkDestroyImage(device_,image.image,nullptr);if(image.memory)vkFreeMemory(device_,image.memory,nullptr);image={};}
@@ -37,7 +37,7 @@
     }
     void UpdateSampledTextures(const std::vector<RayTextureImage>& sources){
         if(!sampledTexturesSupported_)return;
-        if(sources.size()>SampledTextureCapacity)throw std::runtime_error("Too many sampled ray textures");Wait();std::set<uint32_t> active;
+        if(sources.size()>SampledTextureCapacity)throw std::runtime_error("Too many sampled ray textures");Wait();std::set<uint64_t> active;
         std::array<VkDescriptorImageInfo,SampledTextureCapacity> images{};
         for(auto& descriptor:images){descriptor.imageView=whiteImage_.view;descriptor.imageLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;}
         for(std::size_t index=0;index<sources.size();++index){const auto& source=sources[index];active.insert(source.source);auto& image=sampledImages_[source.source];if(!image.image||image.width!=source.width||image.height!=source.height||image.levels!=source.levels){ReleaseSampledImage(image);image=UploadSampledImage(source);}images[index].imageView=image.view;}

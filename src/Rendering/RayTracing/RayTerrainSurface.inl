@@ -8,6 +8,7 @@
         bool weightsChanged=true;
     };
     std::map<std::uint64_t,RayTerrainSurface> terrainSurfaces_;
+    std::map<std::array<std::uint8_t,4>,std::weak_ptr<Texture>> uniformTerrainWeights_;
     std::shared_ptr<TerrainSurfaceGpu> terrainSurfaceGpu_;
     bool terrainPomActive_=false;
     void prepareTerrainSurfaces(const std::vector<Entry>& entries){
@@ -25,13 +26,18 @@
                 for(int plane=0;plane<4;++plane){
                     for(std::size_t i=0;i<data.surfaces.size();++i)for(int c=0;c<4;++c)pixels[i*4+c]=std::uint8_t(std::clamp(data.surfaces[i][plane*4+c],0.f,1.f)*255+.5f);
                     // Replace the GL identity; the ray table notices it and invalidates history.
-                    cached.weights[plane]=std::make_shared<Texture>(size,size,pixels,options);
+                    if(const auto uniform=uniformTerrainWeight(pixels)){
+                        auto& shared=uniformTerrainWeights_[*uniform];auto texture=shared.lock();
+                        if(!texture){texture=std::make_shared<Texture>(1,1,*uniform,options);shared=texture;}
+                        cached.weights[plane]=std::move(texture);
+                    }else cached.weights[plane]=std::make_shared<Texture>(size,size,pixels,options);
                 }
                 cached.weightsChanged=true;
             }
             cached.data=draw->data;
         }
         for(auto it=terrainSurfaces_.begin();it!=terrainSurfaces_.end();)if(!retained.contains(it->first))it=terrainSurfaces_.erase(it);else ++it;
+        std::erase_if(uniformTerrainWeights_,[](const auto& entry){return entry.second.expired();});
     }
     int terrainSurfaceMaterial(const Entry& entry){
         const auto* draw=entry.mesh->terrainDraw();if(!draw||!draw->data->surfaceMask)return -1;

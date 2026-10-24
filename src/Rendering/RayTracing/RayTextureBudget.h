@@ -9,6 +9,9 @@ namespace engine {
 // Material records encode addresses as floats: keep integers exactly representable.
 struct RayTextureBudget {
     static constexpr std::size_t addressLimit=1u<<24;
+    static bool compactTextures(std::size_t cached,std::size_t active,std::size_t sampled,std::size_t pending,bool direct){
+        return cached>std::max(std::size_t(128),active*4)||(direct&&sampled+pending>1024);
+    }
     static std::size_t packedSize(int width,int height,int maximum) {
         while(width>maximum||height>maximum){width=std::max(1,width/2);height=std::max(1,height/2);}
         std::size_t count=0;
