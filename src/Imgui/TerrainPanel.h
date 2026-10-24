@@ -18,7 +18,7 @@ public:
         const auto pendingId=ImGui::GetID("ResolutionPending"),activeId=ImGui::GetID("ResolutionActive"),frameId=ImGui::GetID("ResolutionFrame"),ownerId=ImGui::GetID("ResolutionOwner");
         const bool continuing=storage->GetBool(activeId)&&storage->GetInt(frameId,-2)==ImGui::GetFrameCount()-1&&storage->GetVoidPtr(ownerId)==&object;
         int value=continuing?storage->GetInt(pendingId,current):current;
-        const bool changed=ImGui::SliderInt(EditorPresentation::label("presentation/TerrainPanel/text/分辨率","分辨率").c_str(),&value,EditorPresentation::number("presentation/TerrainPanel/SliderInt/分辨率/minimum/1",17),EditorPresentation::number("presentation/TerrainPanel/SliderInt/分辨率/maximum/1",1025),"%d",ImGuiSliderFlags_AlwaysClamp);
+        const bool changed=ImGui::SliderInt(EditorPresentation::label("presentation/TerrainPanel/text/分辨率","分辨率").c_str(),&value,EditorPresentation::number("presentation/TerrainPanel/SliderInt/分辨率/minimum/1",17),EditorPresentation::number("presentation/TerrainPanel/SliderInt/分辨率/maximum/1",TerrainMaximumResolution),"%d",ImGuiSliderFlags_AlwaysClamp);
         const bool active=ImGui::IsItemActive();
         const bool commit=ImGui::IsItemDeactivatedAfterEdit()||(changed&&!active);
         storage->SetInt(pendingId,value);storage->SetBool(activeId,active);storage->SetInt(frameId,ImGui::GetFrameCount());storage->SetVoidPtr(ownerId,&object);

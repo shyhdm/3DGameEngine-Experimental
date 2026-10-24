@@ -14,7 +14,7 @@
 {"presentation/TerrainPanel/SliderFloat/LOD 强度/minimum/1",nullptr,float(.25f)},
 {"presentation/TerrainPanel/SliderFloat/边缘硬度/maximum/1",nullptr,float(.99f)},
 {"presentation/TerrainPanel/SliderFloat/边缘硬度/minimum/1",nullptr,float(0)},
-{"presentation/TerrainPanel/SliderInt/分辨率/maximum/1",nullptr,float(1025)},
+{"presentation/TerrainPanel/SliderInt/分辨率/maximum/1",nullptr,float(engine::TerrainMaximumResolution)},
 {"presentation/TerrainPanel/SliderInt/分辨率/minimum/1",nullptr,float(17)},
 {"presentation/TerrainPanel/text/LOD 强度","LOD 强度",0.f},
 {"presentation/TerrainPanel/text/Shift + 左键：反向抬高/降低，擦除颜色\\nCtrl + 左键：取样压平高度","Shift + 左键：反向抬高/降低，擦除颜色\nCtrl + 左键：取样压平高度",0.f},

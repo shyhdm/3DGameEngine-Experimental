@@ -1,6 +1,7 @@
 #pragma once
 #include <glm/glm.hpp>
 #include "Scene/TerrainSamples.h"
+#include "Scene/TerrainResolutionLimits.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -42,7 +43,7 @@ struct TerrainData {
         return result;
     }
     explicit TerrainData(int size=129):resolution(size) {
-        if(size<17||size>1025)throw std::invalid_argument("Terrain resolution must be between 17 and 1025.");
+        if(size<TerrainMinimumResolution||size>TerrainMaximumResolution)throw std::invalid_argument("Terrain resolution must be between "+std::to_string(TerrainMinimumResolution)+" and "+std::to_string(TerrainMaximumResolution)+".");
         heights.resize(std::size_t(size)*size);colors.resize(heights.size(),glm::vec3(1));surfaces.resize(heights.size());
     }
     std::size_t index(int x,int z)const{return std::size_t(z)*resolution+x;}
@@ -115,7 +116,7 @@ struct TerrainData {
         for(int axis=0;axis<2;++axis)if(!std::isfinite(before[axis])||!std::isfinite(after[axis])||before[axis]<=0||after[axis]<=0)throw std::invalid_argument("Invalid terrain dimensions.");
         const auto ratio=after/before;
         const double cells=std::ceil(double(resolution-1)*std::max(ratio.x,ratio.y)*.5)*2;
-        if(cells>1024)throw std::invalid_argument("单块地形尺寸超出采样容量，请使用分块地形扩展范围。");
+        if(cells>TerrainMaximumIntervals)throw std::invalid_argument("单块地形尺寸超出采样容量，请使用分块地形扩展范围。");
         TerrainData result(std::max(17,int(cells)+1));result.surfaceMask=surfaceMask;result.skirtDepth=skirtDepth;result.lodRangeScale=lodRangeScale;result.lodMorphStart=lodMorphStart;
         for(int z=0;z<result.resolution;++z)for(int x=0;x<result.resolution;++x) {
             const auto p=glm::vec2(float(x),float(z))/float(result.resolution-1)-.5f;

@@ -133,7 +133,7 @@ private:
             lua_getfield(L,table,"resolution");requestedResolution=!lua_isnil(L,-1);lua_pop(L,1);
             lua_getfield(L,table,"lod");if(!lua_isnil(L,-1)){if(!lua_isboolean(L,-1))throw std::invalid_argument("lod must be boolean.");lod=lua_toboolean(L,-1)!=0;}lua_pop(L,1);
             lua_getfield(L,table,"enabled");if(!lua_isnil(L,-1)){if(!lua_isboolean(L,-1))throw std::invalid_argument("enabled must be boolean.");enabled=lua_toboolean(L,-1)!=0;}lua_pop(L,1);
-            const float requested=numberField(L,"resolution",float(resolution),17,1025,table);
+            const float requested=numberField(L,"resolution",float(resolution),TerrainMinimumResolution,TerrainMaximumResolution,table);
             if(std::floor(requested)!=requested)throw std::invalid_argument("Terrain resolution must be an integer.");resolution=int(requested);
             lua_getfield(L,table,"height");setHeight=!lua_isnil(L,-1);lua_pop(L,1);
             height=numberField(L,"height",0,-10000,10000,table);
@@ -226,7 +226,7 @@ private:
         const auto data=nlohmann::json::parse(input);
         if(!data.is_object()||data.at("version")!=1)throw std::invalid_argument("Unsupported terrain JSON version.");
         const auto& size=data.at("resolution");
-        if(!size.is_number_integer()||size<17||size>1025)throw std::invalid_argument("Invalid terrain JSON resolution.");
+        if(!size.is_number_integer()||size<TerrainMinimumResolution||size>TerrainMaximumResolution)throw std::invalid_argument("Invalid terrain JSON resolution.");
         const int resolution=size.get<int>();const auto count=std::size_t(resolution)*resolution;
         const auto& heights=data.at("heights");
         if(!heights.is_array()||heights.size()!=count)throw std::invalid_argument("Invalid terrain JSON height count.");

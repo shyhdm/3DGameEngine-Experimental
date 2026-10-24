@@ -51,7 +51,7 @@ public:
     double spacing()const noexcept{return spacing_;}
     int resolution(float tileSize)const {
         const double cells=double(tileSize)/spacing_;const int rounded=int(std::round(cells));
-        if(rounded<32||rounded>1024||std::abs(cells-rounded)>1e-6||(rounded&(rounded-1)))throw std::invalid_argument("Terrain tile size must contain 32 to 1024 power-of-two sample intervals.");
+        if(rounded<32||rounded>TerrainMaximumIntervals||std::abs(cells-rounded)>1e-6||(rounded&(rounded-1)))throw std::invalid_argument("Terrain tile size must contain 32 to 2048 power-of-two sample intervals.");
         return rounded+1;
     }
     float height(double x,double z)const {

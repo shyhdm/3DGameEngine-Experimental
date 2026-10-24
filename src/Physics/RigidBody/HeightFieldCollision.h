@@ -67,7 +67,7 @@ public:
     static constexpr physx::PxU32 filterTag=0x54455252u;
     static glm::vec2 quantization(const TerrainData& terrain,float verticalScale) {
         using namespace physx;
-        if(terrain.resolution<17||terrain.resolution>1025||terrain.heights.size()!=std::size_t(terrain.resolution)*terrain.resolution||!std::isfinite(verticalScale)||verticalScale<=0)throw std::invalid_argument("Invalid terrain heightfield.");
+        if(terrain.resolution<TerrainMinimumResolution||terrain.resolution>TerrainMaximumResolution||terrain.heights.size()!=std::size_t(terrain.resolution)*terrain.resolution||!std::isfinite(verticalScale)||verticalScale<=0)throw std::invalid_argument("Invalid terrain heightfield.");
         float low=terrain.heights.front(),high=low;
         for(float h:terrain.heights){if(!std::isfinite(h)||std::abs(h)>10000)throw std::invalid_argument("Invalid terrain height.");low=std::min(low,h);high=std::max(high,h);}
         return {(low+high)*.5f,std::max({(high-low)/32766.f,.001f/verticalScale,2*PX_MIN_HEIGHTFIELD_Y_SCALE/verticalScale})};
@@ -75,7 +75,7 @@ public:
     HeightFieldCollision(physx::PxPhysics& physics,const TerrainData& terrain,float verticalScale,glm::ivec4 region=glm::ivec4(-1),glm::vec2 encoding=glm::vec2(0),std::span<const physx::PxU8> cooked={}) {
         using namespace physx;
         const auto count=std::size_t(terrain.resolution)*terrain.resolution;
-        if(terrain.resolution<17||terrain.resolution>1025||terrain.heights.size()!=count||!std::isfinite(verticalScale)||verticalScale<=0)
+        if(terrain.resolution<TerrainMinimumResolution||terrain.resolution>TerrainMaximumResolution||terrain.heights.size()!=count||!std::isfinite(verticalScale)||verticalScale<=0)
             throw std::invalid_argument("Invalid terrain heightfield.");
         if(region.x<0)region={0,0,terrain.resolution-1,terrain.resolution-1};
         if(region.x<0||region.y<0||region.z>=terrain.resolution||region.w>=terrain.resolution||region.z<=region.x||region.w<=region.y)throw std::invalid_argument("Invalid terrain collision region.");
@@ -92,7 +92,7 @@ public:
         field_=PxCreateHeightField(desc,physics.getPhysicsInsertionCallback());
         if(!field_)throw std::runtime_error("Cannot create terrain heightfield.");
     }
-    static bool resample(const TerrainData& terrain,float step,float offset,std::vector<physx::PxHeightFieldSample>& samples,glm::ivec4 region={0,0,1024,1024}) {
+    static bool resample(const TerrainData& terrain,float step,float offset,std::vector<physx::PxHeightFieldSample>& samples,glm::ivec4 region={0,0,TerrainMaximumIntervals,TerrainMaximumIntervals}) {
         using namespace physx;const int n=terrain.resolution;
         region=glm::clamp(region,glm::ivec4(0),glm::ivec4(n-1));const int columns=region.w-region.y+1;
         samples.resize(std::size_t(region.z-region.x+1)*columns);
@@ -121,7 +121,7 @@ public:
         if(terrain.visibleBounds!=glm::vec4(-.5f,-.5f,.5f,.5f))return false;
         const int n=terrain.resolution;
         if(n!=previous.resolution||shape.getGeometry().getType()!=PxGeometryType::eHEIGHTFIELD)return false;
-        if(n<17||n>1025||terrain.heights.size()!=std::size_t(n)*n)throw std::invalid_argument("Invalid terrain heightfield.");
+        if(n<TerrainMinimumResolution||n>TerrainMaximumResolution||terrain.heights.size()!=std::size_t(n)*n)throw std::invalid_argument("Invalid terrain heightfield.");
         auto geometry=static_cast<const PxHeightFieldGeometry&>(shape.getGeometry());
         auto* field=geometry.heightField;
         if(field->getNbRows()!=PxU32(n)||field->getNbColumns()!=PxU32(n))return false;
@@ -209,7 +209,7 @@ public:
     static bool updateTiled(physx::PxRigidActor& actor,const TerrainData& terrain,const TerrainData& previous,glm::vec3 scale,glm::vec3 collisionOffset=glm::vec3(0)) {
         using namespace physx;const int n=terrain.resolution;
         if(terrain.visibleBounds!=glm::vec4(-.5f,-.5f,.5f,.5f))return false;
-        if(n!=previous.resolution||n<17||n>1025||terrain.heights.size()!=std::size_t(n)*n)return false;
+        if(n!=previous.resolution||n<TerrainMinimumResolution||n>TerrainMaximumResolution||terrain.heights.size()!=std::size_t(n)*n)return false;
         const bool sameBounds=terrain.visibleBounds==previous.visibleBounds;
         if(sameBounds&&terrain.heights.sharesStorage(previous.heights))return true;
         glm::ivec4 dirty(n,n,-1,-1);bool invalid=false;

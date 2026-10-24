@@ -1,4 +1,5 @@
 #include "Core/EditorCodeApi.h"
+#include "Scene/TerrainResolutionLimits.h"
 #include <cstring>
 #include <cstdio>
 #include <string_view>

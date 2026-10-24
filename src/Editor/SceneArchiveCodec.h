@@ -211,7 +211,7 @@ private:
             using Item=typename Samples<T>::Item;
             if(!read){j={{"size",value.size()},{"runs",Json::array()}};std::size_t i=0;const auto& source=std::as_const(value);
                 while(i<source.size()){std::size_t end=i+1;while(end<source.size()&&source[end]==source[i])++end;j["runs"].push_back(Json::array({end-i,encode(source[i])}));i=end;}
-            }else{const auto size=j.at("size").get<std::size_t>();if(size>std::size_t(1025)*1025)throw std::runtime_error("Invalid terrain sample count.");T result;result.resize(size);std::size_t i=0;for(auto& run:j.at("runs")){const auto count=run.at(0).get<std::size_t>();if(count>size-i)throw std::runtime_error("Invalid terrain sample run.");Item item{};transfer(item,run.at(1),true);for(std::size_t end=i+count;i<end;++i)result[i]=item;}if(i!=size)throw std::runtime_error("Incomplete terrain samples.");value=std::move(result);}
+            }else{const auto size=j.at("size").get<std::size_t>();if(size>TerrainMaximumSamples)throw std::runtime_error("Invalid terrain sample count.");T result;result.resize(size);std::size_t i=0;for(auto& run:j.at("runs")){const auto count=run.at(0).get<std::size_t>();if(count>size-i)throw std::runtime_error("Invalid terrain sample run.");Item item{};transfer(item,run.at(1),true);for(std::size_t end=i+count;i<end;++i)result[i]=item;}if(i!=size)throw std::runtime_error("Incomplete terrain samples.");value=std::move(result);}
         }
         else if constexpr(std::is_same_v<T,TerrainGenerator>){
             const auto field=[&](const char* name,auto& v){transfer(v,read?j.at(name):j[name],read);};
@@ -222,7 +222,7 @@ private:
         else if constexpr(requires{value.first;value.second;}){if(!read)j=Json::array({nullptr,nullptr});transfer(value.first,j.at(0),read);transfer(value.second,j.at(1),read);}
         else if constexpr(requires{Fields<T>::visit(value,[](const char*,auto&){});}){
             if(!read)j=Json::object();Fields<T>::visit(value,[&](const char* name,auto& member){transfer(member,read?j.at(name):j[name],read);});
-            if constexpr(std::is_same_v<T,TerrainData>){if(!read)j["generated"]=value.isGenerated();else {if(value.resolution<17||value.resolution>1025||value.heights.size()!=std::size_t(value.resolution)*value.resolution||value.colors.size()!=value.heights.size()||value.surfaces.size()!=value.heights.size())throw std::runtime_error("Invalid saved terrain dimensions.");if(j.value("generated",false))value.markGenerated();}}
+            if constexpr(std::is_same_v<T,TerrainData>){if(!read)j["generated"]=value.isGenerated();else {if(value.resolution<TerrainMinimumResolution||value.resolution>TerrainMaximumResolution||value.heights.size()!=std::size_t(value.resolution)*value.resolution||value.colors.size()!=value.heights.size()||value.surfaces.size()!=value.heights.size())throw std::runtime_error("Invalid saved terrain dimensions.");if(j.value("generated",false))value.markGenerated();}}
         }
         else if constexpr(requires{value.resize(std::size_t{});value.begin();}){
             if(!read){j=Json::array();for(auto& item:value){Json next;transfer(item,next,false);j.push_back(std::move(next));}}

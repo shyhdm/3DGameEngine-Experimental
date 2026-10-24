@@ -75,7 +75,7 @@ public:
     TerrainWorldLod* world(){return active()?world_.get():nullptr;}
     int resolution()const{return definition_?definition_->resolution:1025;}
     void setResolution(int value,const std::function<void(Object&)>& capture={}) {
-        if(value<17||value>1025)throw std::invalid_argument("Invalid terrain resolution.");if(value==resolution())return;
+        if(value<TerrainMinimumResolution||value>TerrainMaximumResolution)throw std::invalid_argument("Invalid terrain resolution.");if(value==resolution())return;
         auto definition=std::make_shared<TerrainDefinition>(*definition_);definition->resolution=value;
         std::vector<std::pair<Object*,std::shared_ptr<TerrainData>>> edits;
         for(const auto& tile:tiles_)if(auto* object=scene_.findObject(tile.id)){
