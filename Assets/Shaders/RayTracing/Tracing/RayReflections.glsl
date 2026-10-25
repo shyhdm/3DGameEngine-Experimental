@@ -560,7 +560,7 @@ bool trace(vec3 origin,vec3 ray,out Hit hit){return trace(origin,ray,10000.0,hit
 float rayVisibilityPolicy(vec3 position,vec3 normal,vec3 direction,float distance,float glassSunBlend){
     vec3 origin=position+normal*max(.0002,length(position)*.000004);float traveled=0.0,visibility=1.0;bool glassSeen=false;
 #if defined(HARDWARE_RAY_QUERY)
-    if(dataFloat(69).x>.5&&(!primaryPomShadow||dataFloat(69).y<.5)
+    if(dataFloat(69).x>.5&&(dataFloat(69).x<1.5||classicMode()||glassSunBlend<=0.0)&&(!primaryPomShadow||dataFloat(69).y<.5)
 #if defined(PASS_INDIRECT)
         &&dataFloat(69).y<.5
 #endif
@@ -572,7 +572,10 @@ float rayVisibilityPolicy(vec3 position,vec3 normal,vec3 direction,float distanc
         if(distance<=10000.0&&limit>0.0)limit=uintBitsToFloat(floatBitsToUint(limit)-1u);
         if(limit<=.0001)return 1.0;
         rayQueryEXT query;
-        rayQueryInitializeEXT(query,sceneAcceleration,gl_RayFlagsOpaqueEXT|gl_RayFlagsTerminateOnFirstHitEXT,255,origin,.0001,direction,limit);
+        // Unit-transmission instances contribute exactly one to this query.
+        // Radiance/refraction rays retain mask 255 and all glass interfaces.
+        uint visibilityMask=dataFloat(69).x>1.5&&!classicMode()?1u:255u;
+        rayQueryInitializeEXT(query,sceneAcceleration,gl_RayFlagsOpaqueEXT|gl_RayFlagsTerminateOnFirstHitEXT,visibilityMask,origin,.0001,direction,limit);
         RAY_LOOP while(rayQueryProceedEXT(query)){}
         return rayQueryGetIntersectionTypeEXT(query,true)==gl_RayQueryCommittedIntersectionNoneEXT?1.0:0.0;
     }
@@ -886,74 +889,133 @@ int transmissionBranchSamples(int samples,vec3 throughput){
     float weight=clamp(max(throughput.r,max(throughput.g,throughput.b)),0.0,1.0);
     return clamp(int(ceil(float(samples)*sqrt(weight))),1,samples);
 }
-vec3 traceGlassTransmission(vec3 origin,vec3 ray,float footprint,float initialIor,vec3 initialAbsorption,float initialDistance,int spectralChannel){
-    vec4 pendingOrigin[4],pendingRay[4],pendingWeight[4],pendingMedium[4];float pendingLength[4];uint pendingKey[4];
-    pendingOrigin[0]=vec4(origin,initialIor);pendingRay[0]=vec4(ray,initialDistance);pendingWeight[0]=vec4(1);pendingMedium[0]=vec4(initialAbsorption,0);
-    int count=1,budget=32;vec3 result=vec3(0);pendingLength[0]=0.0;pendingKey[0]=transmissionBaseKey;
-    RAY_LOOP for(int path=0;path<16;++path){
-        if(count<=0||budget<=0)break;--count;
-        origin=pendingOrigin[count].xyz;ray=pendingRay[count].xyz;float currentIor=pendingOrigin[count].w,mediumDistance=pendingRay[count].w;vec3 throughput=pendingWeight[count].rgb,mediumColor=pendingMedium[count].rgb;float pathLength=pendingLength[count];uint pathKey=pendingKey[count];
-        RAY_LOOP for(int segment=0;segment<16;++segment){
-            if(budget--<=0)break;
-            Hit hit;if(!trace(origin,ray,hit)){recordTransmissionReceiver(origin+ray*10000.0,65504.0,transmissionKey(pathKey,0xffffffffu),throughput,vec3(0),-1.0,ray,vec3(1));result+=throughput*environmentRadiance(ray,0.0);break;}
-            pathLength+=hit.t;
-            RaySurface surface=loadSurface(hit,origin,ray,footprint+hit.t*.002);if(surface.s.trans>.001&&surface.s.r<=.12&&!surface.unlit)surface.s.N=ConsistentGlassNormal(hit,surface.s.N,surface.geometric,ray);Surface s=surface.s;
-            bool smoothGlass=s.trans>=.999&&s.metal<=.001&&s.r<=.12&&s.coat<=.001&&s.scatterWeight<=.001&&surface.alphaMode<1.5&&!surface.unlit;
-            // Select the receiver first, then shade through one shared call site.
-            // Keep contact absorption and the supplied-hit footprint unchanged.
-            Hit receiverHit=hit;vec3 receiverOrigin=origin;bool contactReceiver=false;
-            if(smoothGlass){
-                throughput*=absorb(mediumColor,hit.t,mediumDistance);
-                float contactEpsilon=max(.0002,length(surface.position)*.000004);
-                if(!surface.front){
-                    vec3 contactOrigin=surface.position-ray*(contactEpsilon*4.0);Hit contact;
-                    if(contactTrace(contactOrigin,ray,contactEpsilon*8.0,hit.instanceIndex,contact)){
-                        RaySurface receiver=loadSurface(contact,contactOrigin,ray,footprint);
-                        if(receiver.alphaMode<.5&&receiver.s.trans<=.001){
-                            surface=receiver;s=surface.s;receiverHit=contact;receiverOrigin=contactOrigin;contactReceiver=true;
-                        }
+// The dominant transmission owns its receiver guide. One weighted reflected
+// representative replaces the branch queue; both continuations are bounded.
+float glassMediumIor(int material,int channel){if(material<0)return 1.0;float value=max(dataFloat(material+4).w,1.0);return channel>=0?SpectralIor(value,dataFloat(material+6).y,channel):value;}
+vec4 glassMediumAbsorption(int material){return material>=0?dataFloat(material+5):vec4(1,1,1,0);}
+vec3 traceGlassTransmission(vec3 origin,vec3 ray,float footprint,float initialIor,vec3 initialAbsorption,float initialDistance,int spectralChannel,int initialInstance,int initialMaterial){
+    // The primary glass reflection remains a separate deterministic pass. Sample
+    // only the subsequent internal reflection/transmission events by Fresnel.
+    // Event probability cancels its branch weight; no branch pool or copies.
+    vec3 result=vec3(0),throughput=vec3(1),mediumColor=initialAbsorption;
+    float currentIor=initialIor,mediumDistance=initialDistance,pathLength=0.0;uint pathKey=transmissionBaseKey;
+    ivec2 activeMedia[65];int activeCount=initialInstance>=0&&initialIor>1.0?1:0;
+    if(activeCount>0)activeMedia[0]=ivec2(initialInstance,initialMaterial);
+    ivec2 reflectedMedia[65];int reflectedCount=0;float reflectedTotal=0.0;
+    vec3 reflectedOrigin=vec3(0),reflectedRay=vec3(0),reflectedWeight=vec3(0),reflectedColor=vec3(1);
+    float reflectedIor=1.0,reflectedDistance=0.0,reflectedLength=0.0;uint reflectedKey=1u;
+    // Keep the dominant transmission and its receiver deterministic. A weighted
+    // representative carries the sum of reflected contributions; only its tail
+    // uses stochastic Fresnel continuation. This avoids duplicating every path.
+    RAY_LOOP for(int phase=0;phase<2;++phase){
+        if(phase==1){
+            if(reflectedTotal<=0.0)break;
+            origin=reflectedOrigin;ray=reflectedRay;throughput=reflectedWeight*reflectedTotal;
+            currentIor=reflectedIor;mediumDistance=reflectedDistance;mediumColor=reflectedColor;
+            pathLength=reflectedLength;pathKey=reflectedKey;activeCount=reflectedCount;
+            for(int medium=0;medium<activeCount;++medium)activeMedia[medium]=reflectedMedia[medium];
+        }
+    RAY_LOOP for(int segment=0;segment<128;++segment){
+        Hit hit;if(!trace(origin,ray,hit)){if(phase==0)recordTransmissionReceiver(origin+ray*10000.0,65504.0,transmissionKey(pathKey,0xffffffffu),throughput,vec3(0),-1.0,ray,vec3(1));result+=throughput*environmentRadiance(ray,0.0);break;}
+        pathLength+=hit.t;
+        RaySurface surface=loadSurface(hit,origin,ray,footprint+hit.t*.002);if(surface.s.trans>.001&&surface.s.r<=.12&&!surface.unlit)surface.s.N=ConsistentGlassNormal(hit,surface.s.N,surface.geometric,ray);Surface s=surface.s;
+        bool smoothGlass=s.trans>=.999&&s.metal<=.001&&s.r<=.12&&s.coat<=.001&&s.scatterWeight<=.001&&surface.alphaMode<1.5&&!surface.unlit;
+        // Select the receiver first, then shade through one shared call site.
+        // Keep contact absorption and the supplied-hit footprint unchanged.
+        Hit receiverHit=hit;vec3 receiverOrigin=origin;bool contactReceiver=false;int contactMedium=-1,contactLeaving=-1,contactMaterial=-1;float contactIor=1.0;
+        if(smoothGlass){
+            throughput*=absorb(mediumColor,hit.t,mediumDistance);
+            float contactEpsilon=max(.0002,length(surface.position)*.000004);
+            if(!surface.front||currentIor>1.0){
+                vec3 contactOrigin=surface.position-ray*(contactEpsilon*4.0);Hit contact;
+                if(contactTrace(contactOrigin,ray,contactEpsilon*8.0,hit.instanceIndex,contact)){
+                    RaySurface receiver=loadSurface(contact,contactOrigin,ray,footprint);
+                    float neighborIor=spectralChannel>=0?SpectralIor(receiver.ior,receiver.dispersion,spectralChannel):receiver.ior;
+                    bool receiverActive=false;
+                    for(int medium=0;medium<activeCount;++medium)if(activeMedia[medium].x==contact.instanceIndex){receiverActive=true;break;}
+                    bool overlappingExit=surface.front&&!receiver.front&&receiverActive&&dot(receiver.position-surface.position,ray)>=0.0;
+                    // Only numerically coincident interfaces use direct handoff;
+                    // a real air gap retains its two physical boundaries.
+                    if(receiver.front!=surface.front&&!receiver.unlit&&receiver.alphaMode<1.5&&receiver.s.trans>=.999&&receiver.s.metal<=.001&&receiver.s.r<=.12&&receiver.s.coat<=.001&&receiver.s.scatterWeight<=.001&&abs(neighborIor-currentIor)<1e-6&&dot(receiver.geometric,surface.geometric)>.9999&&(overlappingExit||distance(receiver.position,surface.position)<=max(.000001,length(surface.position)*.0000002))){
+                        if(surface.front)contactLeaving=contact.instanceIndex;else{contactMedium=contact.instanceIndex;contactMaterial=materialIndex(contact);contactIor=neighborIor;}
+                    }
+                    if(!surface.front&&receiver.alphaMode<.5&&receiver.s.trans<=.001){
+                        surface=receiver;s=surface.s;receiverHit=contact;receiverOrigin=contactOrigin;contactReceiver=true;
                     }
                 }
             }
-            if(!smoothGlass||contactReceiver){
-                recordTransmissionReceiver(surface.position,pathLength,transmissionKey(pathKey,uint(receiverHit.instanceIndex+1)),throughput,s.N,s.r,ray,s.metal<=.001&&!surface.unlit&&max(surface.emission.r,max(surface.emission.g,surface.emission.b))<=0.0?s.base:vec3(1));
-                int opaqueBudget=max(int(dataFloat(68).y)-1,1),samples=transmissionBranchSamples(opaqueBudget>1||dataFloat(69).z>13.5?clamp(int(dataFloat(68).x),1,32):1,throughput);vec3 incoming=vec3(0);
-                if(opaqueBudget==1&&surface.alphaMode<.5&&s.trans<=.001){
-                    vec3 attenuation=contactReceiver?vec3(1):absorb(mediumColor,hit.t,mediumDistance);
-                    incoming=attenuation*shadeTransmissionTerminal(surface,ray,samples);
-                }else{
-                    vec3 absorption=contactReceiver?vec3(1):mediumColor;float distance=contactReceiver?0.0:mediumDistance;
-                    RAY_LOOP for(int sampleIndex=0;sampleIndex<samples;++sampleIndex)incoming+=tracePathBudgetHit(receiverOrigin,ray,footprint,currentIor,absorption,distance,spectralChannel,false,true,opaqueBudget,true,receiverHit);
-                    incoming/=float(samples);
-                }
-                result+=throughput*incoming;break;
-            }
-            float target=surface.front?surface.ior:1.0;
-            if(spectralChannel>=0&&surface.front)target=SpectralIor(target,surface.dispersion,spectralChannel);
-            vec3 refracted=GlassRefract(ray,s.N,surface.geometric,currentIor/target);
-            float f=dielectricReflectance(clamp(dot(-ray,s.N),0.0,1.0),currentIor,target);
-            vec3 reflected=SafeNormalize(reflect(ray,s.N));
-            if(dot(refracted,refracted)<1e-12){pathKey=transmissionKey(pathKey,uint(hit.instanceIndex+1)*4u+1u);ray=reflected;origin=GlassRayOrigin(surface.position,surface.geometric,ray);continue;}
-            vec3 reflectionWeight=throughput*f;
-            float reflectionContribution=max(reflectionWeight.r,max(reflectionWeight.g,reflectionWeight.b));
-            bool scheduleReflection=count<4&&reflectionContribution>.0005;
-            if(scheduleReflection&&dataFloat(68).z>.5&&dataFloat(68).w>.5&&reflectionContribution<.01){
-                float survival=max(reflectionContribution/.01,.05);
-                scheduleReflection=randomFloat()<survival;
-                if(scheduleReflection)reflectionWeight/=survival;
-            }
-            if(scheduleReflection){
-                pendingOrigin[count]=vec4(GlassRayOrigin(surface.position,surface.geometric,reflected),currentIor);pendingRay[count]=vec4(reflected,mediumDistance);pendingWeight[count]=vec4(reflectionWeight,0);pendingMedium[count]=vec4(mediumColor,0);pendingLength[count]=pathLength;pendingKey[count]=transmissionKey(pathKey,uint(hit.instanceIndex+1)*4u+2u);++count;
-            }
-            pathKey=transmissionKey(pathKey,uint(hit.instanceIndex+1)*4u+3u);
-            throughput*=(1.0-f)*(surface.front?s.base*s.trans:vec3(1));
-            if(max(throughput.r,max(throughput.g,throughput.b))<.0005)break;
-            ray=refracted;currentIor=target;mediumColor=surface.front?surface.attenuation:vec3(1);mediumDistance=surface.front?surface.attenuationDistance:0.0;
-            origin=GlassRayOrigin(surface.position,surface.geometric,ray);
         }
+        if(!smoothGlass||contactReceiver){
+            if(phase==0)recordTransmissionReceiver(surface.position,pathLength,transmissionKey(pathKey,uint(receiverHit.instanceIndex+1)),throughput,s.N,s.r,ray,s.metal<=.001&&!surface.unlit&&max(surface.emission.r,max(surface.emission.g,surface.emission.b))<=0.0?s.base:vec3(1));
+            int opaqueBudget=max(int(dataFloat(68).y)-1,1),samples=transmissionBranchSamples(opaqueBudget>1||dataFloat(69).z>13.5?clamp(int(dataFloat(68).x),1,32):1,throughput);vec3 incoming=vec3(0);
+            if(opaqueBudget==1&&surface.alphaMode<.5&&s.trans<=.001){
+                vec3 attenuation=contactReceiver?vec3(1):absorb(mediumColor,hit.t,mediumDistance);
+                incoming=attenuation*shadeTransmissionTerminal(surface,ray,samples);
+            }else{
+                vec3 absorption=contactReceiver?vec3(1):mediumColor;float distance=contactReceiver?0.0:mediumDistance;
+                RAY_LOOP for(int sampleIndex=0;sampleIndex<samples;++sampleIndex)incoming+=tracePathBudgetHit(receiverOrigin,ray,footprint,currentIor,absorption,distance,spectralChannel,false,true,opaqueBudget,true,receiverHit);
+                incoming/=float(samples);
+            }
+            result+=throughput*incoming;break;
+        }
+        int currentIndex=-1;for(int medium=0;medium<activeCount;++medium)if(activeMedia[medium].x==hit.instanceIndex){currentIndex=medium;break;}
+        int targetIndex=activeCount-1;if(targetIndex==currentIndex)--targetIndex;
+        int targetMaterial=targetIndex>=0?activeMedia[targetIndex].y:-1;
+        bool recovered=false;int recoveredCount=0;bool currentKnown=currentIndex>=0;
+        if(!surface.front&&(!currentKnown||(targetMaterial<0&&contactMedium<0&&dot(SafeRefract(ray,s.N,currentIor),SafeRefract(ray,s.N,currentIor))<1e-12))){
+            // Recover a missed entry only from a back-facing exit of another
+            // closed solid. A nearby front-facing glass remains an air gap.
+            int nextId=contactMedium,nextMaterial=contactMaterial;
+            if(nextId<0){
+                vec3 probeOrigin=surface.position;Hit enclosing;
+                if(contactTrace(probeOrigin,ray,10000.0,hit.instanceIndex,enclosing)){
+                    RaySurface other=loadSurface(enclosing,probeOrigin,ray,footprint);
+                    if(!other.front&&!other.unlit&&other.alphaMode<1.5&&other.s.trans>=.999&&other.s.metal<=.001&&other.s.r<=.12&&other.s.coat<=.001&&other.s.scatterWeight<=.001){nextId=enclosing.instanceIndex;nextMaterial=materialIndex(enclosing);}
+                }
+            }
+            if(!currentKnown||nextId>=0){
+                recovered=true;activeCount=0;
+                if(nextId>=0)activeMedia[activeCount++]=ivec2(nextId,nextMaterial);
+                recoveredCount=activeCount;activeMedia[activeCount++]=ivec2(hit.instanceIndex,materialIndex(hit));
+                currentIor=glassMediumIor(materialIndex(hit),spectralChannel);targetMaterial=nextMaterial;contactMedium=contactLeaving=-1;
+            }
+        }
+        float target=surface.front?surface.ior:(contactMedium>=0?contactIor:glassMediumIor(targetMaterial,spectralChannel));
+        if(spectralChannel>=0&&surface.front)target=SpectralIor(target,surface.dispersion,spectralChannel);
+        vec3 refracted=GlassRefract(ray,s.N,surface.geometric,currentIor/target);
+        float f=dielectricReflectance(clamp(dot(-ray,s.N),0.0,1.0),currentIor,target);
+        vec3 reflected=SafeNormalize(reflect(ray,s.N));
+        bool totalInternalReflection=dot(refracted,refracted)<1e-12;
+        if(phase==0&&!totalInternalReflection&&f>0.0){
+            vec3 weight=throughput*f;float importance=max(weight.r,max(weight.g,weight.b));
+            reflectedTotal+=importance;
+            if(importance>0.0&&randomFloat()<importance/reflectedTotal){
+                reflectedOrigin=GlassRayOrigin(surface.position,surface.geometric,reflected);reflectedRay=reflected;
+                reflectedWeight=weight/importance;reflectedIor=currentIor;reflectedDistance=mediumDistance;reflectedColor=mediumColor;
+                reflectedLength=pathLength;reflectedKey=transmissionKey(pathKey,uint(hit.instanceIndex+1)*4u+2u);reflectedCount=activeCount;
+                for(int medium=0;medium<activeCount;++medium)reflectedMedia[medium]=activeMedia[medium];
+            }
+        }
+        bool reflectEvent=totalInternalReflection||(phase==1&&f>0.0&&randomFloat()<f);
+        if(reflectEvent){pathKey=transmissionKey(pathKey,uint(hit.instanceIndex+1)*4u+1u);ray=reflected;origin=GlassRayOrigin(surface.position,surface.geometric,ray);continue;}
+        pathKey=transmissionKey(pathKey,uint(hit.instanceIndex+1)*4u+3u);
+        throughput*=(phase==0?1.0-f:1.0)*(surface.front?s.base*s.trans:vec3(1));
+        if(max(throughput.r,max(throughput.g,throughput.b))<.0005)break;
+        if(recovered)activeCount=recoveredCount;
+        else{
+            if(surface.front){if(currentIndex>=0)activeMedia[currentIndex].y=materialIndex(hit);else if(activeCount<65)activeMedia[activeCount++]=ivec2(hit.instanceIndex,materialIndex(hit));}
+            else if(currentIndex>=0){for(int medium=currentIndex+1;medium<activeCount;++medium)activeMedia[medium-1]=activeMedia[medium];--activeCount;}
+            if(contactLeaving>=0){for(int medium=0;medium<activeCount;++medium)if(activeMedia[medium].x==contactLeaving){for(int next=medium+1;next<activeCount;++next)activeMedia[next-1]=activeMedia[next];--activeCount;break;}}
+            if(contactMedium>=0){bool present=false;for(int medium=0;medium<activeCount;++medium)if(activeMedia[medium].x==contactMedium){present=true;break;}if(!present&&activeCount<65)activeMedia[activeCount++]=ivec2(contactMedium,contactMaterial);}
+        }
+        vec4 activeAbsorption=glassMediumAbsorption(activeCount>0?activeMedia[activeCount-1].y:-1);
+        ray=refracted;currentIor=target;mediumColor=activeAbsorption.rgb;mediumDistance=activeAbsorption.w;
+        origin=GlassRayOrigin(surface.position,surface.geometric,ray);
+    }
     }
     return max(result,vec3(0));
 }
+
 
 // Weighted reservoir resampling adapted from RobotTraining_Physx.
 // Keep a direction and random seed, not stale lighting: every reused candidate
@@ -1090,7 +1152,7 @@ void evaluateRays(ivec2 pixel,ivec2 size,out vec4 reflected,out vec4 lighting,ou
         vec3 value=vec3(0);int samples=smoothGlass?1:clamp(int(dataFloat(68).x),1,32);
         RAY_LOOP for(int sampleIndex=0;sampleIndex<samples;++sampleIndex){
             transmissionFirstHit=!smoothGlass;
-            value+=smoothGlass?traceGlassTransmission(GlassRayOrigin(position.xyz,geometric,ray),ray,footprint,surface.front?ior:1.0,absorption,absorptionDistance,channel):tracePath(GlassRayOrigin(position.xyz,geometric,ray),ray,footprint,surface.front?ior:1.0,absorption,absorptionDistance,channel,false,true);
+            value+=smoothGlass?traceGlassTransmission(GlassRayOrigin(position.xyz,geometric,ray),ray,footprint,surface.front?ior:1.0,absorption,absorptionDistance,channel,primary.instanceIndex,materialIndex(primary)):tracePath(GlassRayOrigin(position.xyz,geometric,ray),ray,footprint,surface.front?ior:1.0,absorption,absorptionDistance,channel,false,true);
         }
         value/=float(samples);
         receiverKey=transmissionKey(receiverKey,uint(transmissionReceiver.a));

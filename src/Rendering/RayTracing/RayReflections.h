@@ -34,6 +34,12 @@ class RayReflections final {
     struct State;
 public:
     struct Entry {const Mesh* mesh;glm::mat4 matrix;glm::vec3 color;float metallic,roughness;const MaterialSettings* settings;const Texture* baseTexture;std::array<const Texture*,materialMapCount> maps{};glm::vec2 classicSurface{.25f,32};std::uint64_t owner=0;};
+    // Under the existing shadow policy, untextured unit transmission is an
+    // exact identity (max(transmission, 1-opacity) == 1), not an approximation.
+    static bool unitShadowTransmission(const Entry& e){
+        return e.settings&&e.settings->alphaMode==0&&e.settings->transmission==1.f&&
+            !e.maps[16]&&!e.settings->images[16]&&e.settings->extraTextures[10].empty();
+    }
     static auto materialMaps(const MaterialSettings& m,MaterialTextures& cache){std::array<const Texture*,materialMapCount> result{};const std::array<const std::filesystem::path*,6> paths{&m.texture,&m.normalTexture,&m.metallicTexture,&m.roughnessTexture,&m.aoTexture,&m.emissiveTexture};for(std::size_t i=0;i<materialMapCount;++i){const auto& path=i<6?*paths[i]:m.extraTextures[i-6];if(m.images[i])result[i]=&cache.get(m.images[i]);else if(!path.empty())result[i]=&cache.get(path);}return result;}
     explicit RayReflections(const std::filesystem::path& path):path_(path),denoise_(path/"RayTracing"/"Denoise"/"RayDenoise.glsl",{"Temporal","Filter","TemporalOpaque","FilterOpaque"}){
         gl::GenBuffers(5,buffers_.data());glGenTextures(5,bufferTextures_.data());gl::GenFramebuffers(1,&framebuffer_);glGenTextures(1,&depth_);gl::GenVertexArrays(1,&vao_);
@@ -236,7 +242,12 @@ public:
         const bool opaqueShadowScene=std::all_of(entries.begin(),entries.end(),[](const Entry& entry){
             return !entry.settings||(entry.settings->alphaMode==0&&entry.settings->transmission<=0.f);
         });
-        texels_[69]=glm::floatBitsToUint(glm::vec4(float(opaqueShadowScene),float(terrainPomActive_),float(softShadows_?15:13),float(next.reuse)));
+        const bool opaqueExceptUnitGlass=std::all_of(entries.begin(),entries.end(),[](const Entry& e){
+            return !e.settings||(e.settings->alphaMode==0&&e.settings->transmission<=0.f)||unitShadowTransmission(e);
+        });
+        // 2 permits an opaque query with identity-transmission instances masked
+        // out. Photon sunlight ownership still requires the material-aware path.
+        texels_[69]=glm::floatBitsToUint(glm::vec4(opaqueShadowScene?1.f:opaqueExceptUnitGlass?2.f:0.f,float(terrainPomActive_),float(softShadows_?15:13),float(next.reuse)));
 #if defined(ENGINE_VULKAN_RT)
         hardwareTexturesDirty_|=texturesDirty_;
         if(geometryDirty_)for(int root:changedRoots_)if(std::find(hardwareChangedRoots_.begin(),hardwareChangedRoots_.end(),root)==hardwareChangedRoots_.end())hardwareChangedRoots_.push_back(root);
@@ -873,10 +884,11 @@ private:
             const auto& e=entries[i];const auto& g=geometry_.at(keys[i]);auto& cached=instanceCache_[i];
             const bool transformChanged=cached.root<0||cached.matrix!=e.matrix;
             const bool boundsChanged=transformChanged||cached.local.low!=g.bounds.low||cached.local.high!=g.bounds.high;
-            if(transformChanged||cached.root!=g.root||cached.classic!=e.classicSurface){
+            const float identityShadow=unitShadowTransmission(e)?1.f:0.f;
+            if(transformChanged||cached.root!=g.root||cached.classic!=e.classicSurface||instances_[i*10+9].w!=identityShadow){
                 auto inv=transformChanged?glm::inverse(e.matrix):glm::mat4(instances_[i*10],instances_[i*10+1],instances_[i*10+2],instances_[i*10+3]);
                 for(int j=0;j<4;++j){instances_[i*10+j]=inv[j];instances_[i*10+5+j]=e.matrix[j];}
-                instances_[i*10+4]=glm::vec4(1,1,1,float(g.root));instances_[i*10+9]=glm::vec4(e.classicSurface,0,0);
+                instances_[i*10+4]=glm::vec4(1,1,1,float(g.root));instances_[i*10+9]=glm::vec4(e.classicSurface,0,identityShadow);
                 softwareInstancesDirty_=true;
             }
             if(boundsChanged){cached.world={};for(int c=0;c<8;++c)cached.world.add(glm::vec3(e.matrix*glm::vec4(c&1?g.bounds.high.x:g.bounds.low.x,c&2?g.bounds.high.y:g.bounds.low.y,c&4?g.bounds.high.z:g.bounds.low.z,1)));softwareInstancesDirty_=true;}

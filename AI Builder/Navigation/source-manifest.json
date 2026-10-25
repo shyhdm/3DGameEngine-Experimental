@@ -105,6 +105,9 @@
     "AI Builder/Tests/TestEnvironmentFilterLive.py": "d6e35c232b2ed088c059267bc2bdf59568199138d84afae3766cf1d8945be8cd",
     "AI Builder/Tests/TestFogVolumeInputs.py": "e947689df5605ff4ce1e54964f26da00d0de527da7ffb5a6d55401d12ebca24f",
     "AI Builder/Tests/TestGgxVisibility.py": "12c20098e9befa628d64f5d203be9c7017b8980c0f2554e8a385426a8e588b6f",
+    "AI Builder/Tests/TestGlassMediumTransitions.py": "f2ec4ed22ec3b2f7ad2aed318f872dba2c997834c274ee5d53f9fd49836e1c75",
+    "AI Builder/Tests/TestGlassPopulationLive.py": "b0fe0ee1a0cd5311c974aa987014a6cc57661c4ff4c545a1a8f1b0919fb4cfd1",
+    "AI Builder/Tests/TestGlassVisibilityMask.py": "3777cccdf225587761fb5f93704221f3615f17db9989d1b886bddeee912b550f",
     "AI Builder/Tests/TestIncrementalAssets.py": "d0bc6eec14c0795ccba2d7343af1ba93f31e8f5f78d64e01c22b7e21f0e28309",
     "AI Builder/Tests/TestIncrementalDependencies.py": "a51c1547b1f5694cd36566137c6a1b037df869ff86e3572fba4bb43ffe6fdee8",
     "AI Builder/Tests/TestLiveProbe.py": "18fae63869704e038f8db34ef68b1390e46bb753dedfe01225a0751499147a0c",
@@ -194,10 +197,10 @@
     "Assets/Shaders/RayTracing/Denoise/RayNrdResolve.comp": "5091464829a9a90f750e2c2e1d8f751785679c99bb3c0b35a37d7f7f670c3af4",
     "Assets/Shaders/RayTracing/Denoise/RayShadowDenoise.glsl": "83f4bbd49f18f594481827aa74728fd99e950cdf1c344e62a48241c1d6388f8a",
     "Assets/Shaders/RayTracing/GI/RayLightSampling.glsl": "ec547b8a26c1f2d5b7ed919ab5ccb8d275088ac6eff3b872127744dd4bd788fb",
-    "Assets/Shaders/RayTracing/GI/RayProbeGI.glsl": "c078c0c99978a311e0318c1e9193e616944506dc1e096f373b2db7f9de6fb033",
+    "Assets/Shaders/RayTracing/GI/RayProbeGI.glsl": "b452f96f1bfe30c3b982290ab06ef8932bff7d1933274e6ad28fcdfb76b95527",
     "Assets/Shaders/RayTracing/GI/RayRadianceCascades.glsl": "f020c9b4a7a3e3f0035b850100cc14ef7a2b56c74bb92977c776431db95276d0",
     "Assets/Shaders/RayTracing/Tracing/RayEmitterSampling.glsl": "3999ce7be670afd9d257e1c47c4f52d296868edb1aa7fd4031506f47f10a1868",
-    "Assets/Shaders/RayTracing/Tracing/RayReflections.glsl": "e758f8254b8a635ee14e927a63790939fac31d8c8354c5668a3ca3f36b8cd8a3",
+    "Assets/Shaders/RayTracing/Tracing/RayReflections.glsl": "622ad8d27613e649c19d953682fb8db04e1dd62adefd3ea47aaeec48b076dcaa",
     "Assets/Shaders/RayTracing/Tracing/RaySkinning.glsl": "05a85dbb0535705346fd29f03f8f2e2ecee227db9a32a62fb26b029bde35f328",
     "cmake/ConvexDecomposition.cmake": "0a61c02e4d69d94eae8427f4433ebc1083e8fa0d09734fd1a3e5b3ef117cdd9a",
     "cmake/MsvcDeps.cmake": "f778407f8d3dd348c328a2993fdf6af215b5793315033ed4942def8b99739d07",
@@ -381,14 +384,14 @@
     "src/Rendering/Preview/PrefabCollisionPreview.h": "cecca241596ab2548c391f57a5b48897ec60a09b977565ab0661946a1859df08",
     "src/Rendering/Preview/PrefabPreviewRenderer.h": "41adb54fbce76edcafcb3e12097d595c36a571f2a28d9764234b8039769348f3",
     "src/Rendering/PunctualShadowMap.h": "be28573e54d9fe548cef0d84c5f4bccf3b8067eada41c939f440be3bd5aebb77",
-    "src/Rendering/RayTracing/HardwareRayTracing.h": "752618013190fde78446465829270401c82a75d43e51831a274e649d5e004256",
+    "src/Rendering/RayTracing/HardwareRayTracing.h": "44f0e32a90530782d6e891276f0a97fd9976f9256d6be7bb7523887eed090479",
     "src/Rendering/RayTracing/RayGeometrySlots.h": "9d6b4109ed3afc5a30d9de74ccbbe2cb01a9cc018648d4f884a310cd8000e656",
     "src/Rendering/RayTracing/RayMotionHistory.h": "07f3ebb55bca3f96ee4e05666269c89915d54c217035948ff9c0ca7bfac714aa",
     "src/Rendering/RayTracing/RayNrdDenoiser.cpp": "1d4ac5d529a06202a8e36be7607b359ba9c18f0a210dc39bba8954a751d7a3ee",
     "src/Rendering/RayTracing/RayNrdDenoiser.h": "195d9444ba3fc18d99c0494a55271c82157b1e3dfea10fdb8353565f2d1d063b",
     "src/Rendering/RayTracing/RayPipelineCache.h": "bcc7883a9a537f188c77bb700094b0b6d25b71ec2193f1b2ef370ef4ce018ffd",
     "src/Rendering/RayTracing/RayProbeUpdates.h": "e9c658a8bcc5c2f4fbcc0eafe012f125b31e0a0501edb1cea305e0ecc9a75287",
-    "src/Rendering/RayTracing/RayReflections.h": "50964e13dce4d832329160397a0a019e2442ea481836cfe658d9e0ccff1a0e77",
+    "src/Rendering/RayTracing/RayReflections.h": "2a27c8ccb66468bcff01dc91847ab0c9592fbbfa9e5e79613468c8599887ff3b",
     "src/Rendering/RayTracing/RaySampledTextureSupport.inl": "6378acea09c1b50baf14c576e0cd7c60d460980e045baeede03aedb1dba393ff",
     "src/Rendering/RayTracing/RayShaderCompileHints.h": "dc7d5f1c0da48f912001a6202f91a415bd1f0830c0a464234c97b42b3a40321f",
     "src/Rendering/RayTracing/RaySoftGeometry.h": "def6eb42b0ba667297ea967c6f4fb4f05c3fcdbd9b944da3d0aa565d71cb0987",
@@ -460,9 +463,9 @@
     "vcpkg.json": "f2ea76fc9ffd973f58f7a73cdfc377602ff3e379bdc7db16b443c1f90d84ba7e"
   },
   "documents": {
-    "AI Builder/Navigation/project-index.json": "cfbfe24a66100f913b0fee0ec4337ec85229470d9cb61f4a2eebcc56f4051c10",
+    "AI Builder/Navigation/project-index.json": "26717be9583d11fbef6d43953883c70a4f6efd4ef15a2304430c88013605deee",
     "AI Builder/README.md": "774720b5de992d6a95e0ca6b30f5bd444fade4afef86b538e92c8c74c8670fe6",
-    "AI Builder/Workflows/Build-and-Reload.md": "e6660b091e47c49622448cc1c60f8c90c288fe117dfa88a26aaf6f5cb7ffc196"
+    "AI Builder/Workflows/Build-and-Reload.md": "ad45323f8acea1030e497cdb27bbf81682b39a09c3dd9b709b2b2e8b20fa5d24"
   },
   "semantic_review": "Refresh certifies a snapshot, not semantic accuracy or test success."
 }

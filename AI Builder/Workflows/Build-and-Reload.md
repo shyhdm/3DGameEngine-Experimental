@@ -34,6 +34,8 @@ cmake --build out/build/windows-release --target 3DGameEngineDemo -j 2
 
 `RenderSettings.h` 和 `EditorRenderPanelApi.h` 是共享接口，修改需要引擎更新；不要仅当作标签文字修改。`EngineHostBridge.h` ABI 改动可能阻止旧宿主继续热切换，应明确告知需用户下次启动才能全部生效，不能擅自重启。
 
+硬件光追着色器在共享 HardwareRayTracing 创建时冻结 SPIR-V。SceneRenderer::resetScene 仅重置场景数据并保留健康管线，切换/重进场景不能证明新二进制已加载。修改这类着色器后，先完成 EngineRayTracingShader 构建，再通过现有 EngineRuntime 模块热重载重建共享渲染资源；保留主窗口，确认现场 session 已变化，并要求 RayInputs 实际出现及 hardware_ray_tracing 为 true。首次驱动管线编译可能超过普通预热时限，超时不能当画面通过。
+
 当前宿主扫描 src、cmake、Assets/Shaders 中选定源码扩展和根 CMakeLists.txt。改根 CMake 仍可能触发一次引擎模块重载；测试路径迁移不需要改宿主规则。
 
 ## 测试

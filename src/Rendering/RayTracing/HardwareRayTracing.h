@@ -362,7 +362,7 @@ public:
             glm::mat4 model = glm::inverse(inverse);
             VkAccelerationStructureInstanceKHR d{};
             for (int r = 0; r < 3; ++r)for (int c = 0; c < 4; ++c)d.transform.matrix[r][c] = model[c][r];
-            d.instanceCustomIndex = i; d.mask = 255; d.flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR;
+            d.instanceCustomIndex = i; d.mask = source[i*10+9].w>.5f?2:1; d.flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR;
             d.accelerationStructureReference = mesh.structure.address; descriptions[i] = d;
             data[i * 10 + 9].z = static_cast<float>(mesh.first);
         }
