@@ -1,7 +1,7 @@
 {
-  "version": 1,
   "render": {
-    "skybox": true,
-    "skyEnvironment": 2
-  }
+    "skyEnvironment": 2,
+    "skybox": true
+  },
+  "version": 1
 }
