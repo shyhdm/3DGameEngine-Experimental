@@ -115,6 +115,7 @@ public:
         return raycastModel(origin,direction,distance)!=nullptr;
     }
     Object::Id playerView()const noexcept override{return playerView_.active();}
+    const SceneCamera* playerViewSourceCamera()const noexcept override{return playerView_.sourceCamera();}
     bool setPlayerView(Object::Id id)override{return playerView_.set(*this,id);}
     bool releasePlayerCursor()override{return playerView_.releaseForEscape();}
     bool playerMouseCaptured()const noexcept override{return playerView_.mouseCaptured();}

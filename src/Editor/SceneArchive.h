@@ -54,6 +54,13 @@ public:
         };
         std::vector<Item> items;std::vector<Prefab> assets;Json header;PhysicsWorld* world=nullptr;
     };
+    static EditorState::ObjectData captureObject(Scene& scene,const Object& object,std::size_t index){
+        auto data=EditorState::object(object,index,false);
+        if(data.camera&&object.camera.get()==scene.camera())if(const auto* source=scene.playerViewSourceCamera()){
+            const auto pose=*data.camera;data.camera=*source;data.camera->position=pose.position;data.camera->yaw=pose.yaw;data.camera->pitch=pose.pitch;data.camera->roll=pose.roll;
+        }
+        return data;
+    }
     static PreparedCapture prepare(Scene& scene,const CaptureCache& cache){
         identifyNew(scene);PreparedCapture result;result.assets=Prefab::all();result.world=scene.editorPhysicsWorld();result.items.reserve(scene.objectCount());std::size_t index=0;
         for(const auto& object:scene.objects()){
@@ -62,7 +69,7 @@ public:
             if(root&&root->meshRenderer)item.key+=":"+std::to_string(reinterpret_cast<std::uintptr_t>(root->meshRenderer->terrainDefinition.get()));
             if(!o.softBody&&!o.softSource&&!o.assembly)if(const auto found=cache.objects.find(item.id);found!=cache.objects.end()&&found->second.key==item.key)item.unchanged=found->second.value;
             if(!item.unchanged){
-                item.data=EditorState::object(o,index,false);
+                item.data=captureObject(scene,o,index);
                 if(root&&root->meshRenderer&&root->meshRenderer->terrainDefinition&&o.meshRenderer->terrain&&o.meshRenderer->terrain->isGenerated()){
                     const auto& def=root->meshRenderer->terrainDefinition;
                     if(def->generator||def->seed){const auto center=glm::vec3(glm::inverse(root->matrix())*o.matrix()*glm::vec4(0,0,0,1));item.definition=def;
@@ -72,7 +79,7 @@ public:
             result.items.push_back(std::move(item));++index;
         }
         const auto selected=EditorState::selection(scene);const auto valid=[&](Object::Id id){return scene.findObject(id)?id:Object::Id(0);};
-        result.header={{"version",2},{"activeCamera",selected.activeCamera},{"activeLight",selected.activeLight},{"defaults",{valid(selected.defaults.first),valid(selected.defaults.second)}},{"renderOverrides",scene.renderOverrides()},{"surfaces",surfaces()}};
+        result.header={{"version",2},{"activeCamera",selected.activeCamera},{"activeLight",selected.activeLight},{"playerView",scene.playerView()},{"defaults",{valid(selected.defaults.first),valid(selected.defaults.second)}},{"renderOverrides",scene.renderOverrides()},{"surfaces",surfaces()}};
         return result;
     }
     static Json encodePrepared(PreparedCapture snapshot,CaptureCache& cache){
@@ -88,9 +95,9 @@ public:
     static Json capture(Scene& scene,CaptureCache* cache=nullptr){
         if(cache)return encodePrepared(prepare(scene,*cache),*cache);
         identifyNew(scene);SceneArchiveCodec codec(scene.editorPhysicsWorld());Json values=Json::array();std::size_t index=0;
-        for(const auto& object:scene.objects())values.push_back(codec.encode(EditorState::object(*object,index++,false)));
+        for(const auto& object:scene.objects())values.push_back(codec.encode(captureObject(scene,*object,index++)));
         const auto selected=EditorState::selection(scene);const auto valid=[&](Object::Id id){return scene.findObject(id)?id:Object::Id(0);};
-        return {{"version",1},{"objects",std::move(values)},{"activeCamera",selected.activeCamera},{"activeLight",selected.activeLight},{"defaults",{valid(selected.defaults.first),valid(selected.defaults.second)}},{"renderOverrides",scene.renderOverrides()},{"surfaces",surfaces()}};
+        return {{"version",1},{"objects",std::move(values)},{"activeCamera",selected.activeCamera},{"activeLight",selected.activeLight},{"playerView",scene.playerView()},{"defaults",{valid(selected.defaults.first),valid(selected.defaults.second)}},{"renderOverrides",scene.renderOverrides()},{"surfaces",surfaces()}};
     }
     static void restore(Scene& scene,const Json& document,const std::filesystem::path& directory={}){
         if((document.at("version")!=1&&document.at("version")!=2)||!document.at("objects").is_array())throw std::runtime_error("Unsupported scene instance format.");
@@ -127,6 +134,9 @@ public:
         for(const auto& data:objects){std::set<Object::Id> ancestors;auto parent=data.parentId;while(parent){if(parent==data.id||!ancestors.insert(parent).second)throw std::runtime_error("Cyclic scene instance hierarchy.");auto found=std::find_if(objects.begin(),objects.end(),[&](const auto& entry){return entry.id==parent;});if(found==objects.end())throw std::runtime_error("Missing scene parent.");parent=found->parentId;}}
         // Validate references before replacing any object. Original Lua IDs remain valid for surviving instances.
         const auto camera=remap(document.at("activeCamera")),light=remap(document.at("activeLight"));const auto defaults=std::pair{remap(document.at("defaults").at(0)),remap(document.at("defaults").at(1))};
+        Object::Id activePlayer=0;const auto savedPlayer=document.value("playerView",Object::Id(0));
+        if(auto found=ids.find(savedPlayer);found!=ids.end())for(const auto& data:objects)if(data.id==found->second&&data.player){activePlayer=data.id;break;}
+        scene.setPlayerView(0);
         std::vector<Object::Id> removed;for(const auto& o:scene.objects())if(!keys.contains(o->persistentId))removed.push_back(o->id());
         for(auto id:removed)scene.destroyObject(id);
         for(auto& data:objects)EditorState::restoreObject(scene,data.id,data);
@@ -136,13 +146,14 @@ public:
             const auto file=directory/"settings-overrides.json";SceneDataFiles::check(file,directory);const auto settings=Json::parse(SceneDataFiles::read(file));
             if(settings.at("version")!=1)throw std::runtime_error("Unsupported scene settings version.");scene.setRenderOverrides(settings.at("render"));
         }else if(document.value("pomShadows",false))scene.setTerrainPomShadowsDefault(true);
-        restoreSurfaces(document.at("surfaces"));
+        restoreSurfaces(document.at("surfaces"));if(activePlayer)scene.setPlayerView(activePlayer);
     }
     static std::string objectFingerprint(const Object& o){
         document_detail::Signature key;
         const auto soft=[&](const SoftBody& b){key.add(b.GetMass());key.add(b.IsStatic());key.add(b.GetBaseStiffness());key.add(b.GetPhysicalMaterial().getPoissons());key.add(b.GetActor().getLinearDamping());key.add(b.GetPhysicalMaterial().getDynamicFriction());key.add(b.GetPhysicalMaterial().getElasticityDamping());};
 key.add(o.persistentId);key.add(o.name);key.add(o.parentId());key.add(o.transform());key.add(o.multiSelectionDisabled());
             key.add(bool(o.camera));if(o.camera)key.add(*o.camera);key.add(bool(o.light));if(o.light)key.add(*o.light);key.add(bool(o.pointLight));if(o.pointLight)key.add(*o.pointLight);key.add(bool(o.spotLight));if(o.spotLight)key.add(*o.spotLight);
+            key.add(bool(o.player));if(o.player){key.add(o.player->settings());key.add(PlayerViewState{o.player->yaw,o.player->pitch,o.player->thirdPerson()});}
             key.add(bool(o.body));if(o.body){key.add(o.body->GetProperties());key.add(o.body->collisionSettings());}
             key.add(bool(o.meshRenderer));if(o.meshRenderer){const auto& m=*o.meshRenderer;key.add(m.model);key.add(m.modelLabel);key.add(m.color);key.add(m.surface);key.add(m.material);key.add(m.materialSlots);key.add(m.importedModel);key.add(m.animator);key.add(m.groundSlab);key.add(m.terrainEnabled);key.add(m.terrainLodEnabled);key.add(m.terrainLodStrength);key.add(m.terrainOwner);key.add(m.terrainDimensions);key.add(m.terrainDefinition);key.add(m.terrain&&!m.terrain->isGenerated()?reinterpret_cast<std::uintptr_t>(m.terrain.get()):std::uintptr_t(0));}
             key.add(bool(o.softBody));if(o.softBody)soft(*o.softBody);key.add(bool(o.assembly));
@@ -155,7 +166,7 @@ key.add(o.persistentId);key.add(o.name);key.add(o.parentId());key.add(o.transfor
         identifyNew(scene);document_detail::Signature key;key.add(scene.objectCount());
         for(const auto& ptr:scene.objects())key.add(objectFingerprint(*ptr));
         for(const auto& s:TerrainSurfaceLibrary::instance().surfaces){key.add(s.id);key.add(s.tileMeters);key.add(s.heightMeters);key.add(s.roughnessScale);key.add(s.roughnessOffset);key.add(s.normalStrength);key.add(s.pom);}
-        const auto selected=EditorState::selection(scene);key.add(selected.activeCamera);key.add(selected.activeLight);key.add(scene.renderOverrides().dump());return key.result();
+        const auto selected=EditorState::selection(scene);key.add(selected.activeCamera);key.add(selected.activeLight);key.add(scene.playerView());key.add(scene.renderOverrides().dump());return key.result();
     }
 };
 }

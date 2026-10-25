@@ -7,6 +7,7 @@ namespace engine {
 class PlayerViewSession final {
 public:
  Object::Id active()const noexcept{return player_;}
+ const SceneCamera* sourceCamera()const noexcept{return saved_?&*saved_:nullptr;}
  bool mouseCaptured()const noexcept{return player_&&capture_;}
  bool set(Scene& scene,Object::Id id){
   if(!id){if(saved_)if(auto* o=scene.findObject(camera_);o&&o->camera){const auto position=o->camera->position;const auto yaw=o->camera->yaw,pitch=o->camera->pitch,roll=o->camera->roll;*o->camera=*saved_;o->camera->position=position;o->camera->yaw=yaw;o->camera->pitch=pitch;o->camera->roll=roll;o->camera->reset();}if(auto* o=scene.findObject(player_);o&&o->player)o->player->resetMotion();player_=camera_=0;saved_.reset();capture_=false;escapeReleased_=false;resumeBlocked_=false;refreshPending_=false;return true;}

@@ -1,9 +1,9 @@
 {
-  "activeCamera": 115,
-  "activeLight": 116,
+  "activeCamera": 101,
+  "activeLight": 102,
   "defaults": [
-    115,
-    116
+    101,
+    102
   ],
   "objects": [
     {
@@ -14,23 +14,27 @@
         "fieldOfView": 60.0,
         "mouseSensitivity": 0.11999999731779099,
         "moveSpeed": 22.600000381469727,
-        "nearPlane": 0.10000000149011612,
-        "pitch": -12.036768913269043,
+        "nearPlane": 0.05000000074505806,
+        "pitch": 1.0799999237060547,
         "position": [
-          10.275320053100586,
-          9.855154037475586,
-          26.318952560424805
+          4.162261009216309,
+          1.6399998664855957,
+          14.770515441894531
         ],
-        "yaw": -107.03947448730469
+        "roll": 0.0,
+        "yaw": -106.9200210571289
       },
       "disableMultiSelection": false,
-      "id": 115,
+      "id": 101,
       "index": 0,
       "light": null,
       "mesh": null,
       "name": "Camera",
       "parentId": 0,
       "persistentId": "script:0",
+      "player": null,
+      "playerMotion": null,
+      "playerView": null,
       "pointLight": null,
       "rigidBody": null,
       "rigidParameters": null,
@@ -97,7 +101,7 @@
       "assembly": null,
       "camera": null,
       "disableMultiSelection": false,
-      "id": 116,
+      "id": 102,
       "index": 1,
       "light": {
         "angularDiameter": 0.0,
@@ -114,6 +118,9 @@
       "name": "Light",
       "parentId": 0,
       "persistentId": "script:1",
+      "player": null,
+      "playerMotion": null,
+      "playerView": null,
       "pointLight": null,
       "rigidBody": null,
       "rigidParameters": null,
@@ -180,7 +187,7 @@
       "assembly": null,
       "camera": null,
       "disableMultiSelection": false,
-      "id": 117,
+      "id": 103,
       "index": 2,
       "light": null,
       "mesh": {
@@ -216,12 +223,15 @@
         "terrainEnabled": true,
         "terrainLodEnabled": true,
         "terrainLodStrength": 1.0,
-        "terrainOwner": 117,
+        "terrainOwner": 103,
         "terrainSourceFile": ""
       },
       "name": "Ground",
       "parentId": 0,
       "persistentId": "instance:beechburg-5000:ground",
+      "player": null,
+      "playerMotion": null,
+      "playerView": null,
       "pointLight": null,
       "rigidBody": {
         "desc": {
@@ -572,7 +582,7 @@
       "assembly": null,
       "camera": null,
       "disableMultiSelection": false,
-      "id": 118,
+      "id": 104,
       "index": 3,
       "light": null,
       "mesh": {
@@ -616,6 +626,9 @@
       "name": "Cube",
       "parentId": 0,
       "persistentId": "instance:17928294763117177:706",
+      "player": null,
+      "playerMotion": null,
+      "playerView": null,
       "pointLight": null,
       "rigidBody": {
         "desc": {
@@ -34708,9 +34721,9 @@
                 "primitiveCollision": false,
                 "restitution": 0.15000000596046448,
                 "rotation": [
-                  6.171816835376376e-09,
-                  -1.9189741578884423e-05,
-                  -1.81439361313096e-08,
+                  6.8703300826200575e-09,
+                  -1.918971975101158e-05,
+                  -1.8143964553019032e-08,
                   1.0
                 ],
                 "shape": 8,
@@ -134917,14 +134930,14 @@
                 "position": [
                   4.229427814483643,
                   4.945001125335693,
-                  -3.5017004013061523
+                  -3.5017011165618896
                 ],
                 "primitiveCollision": false,
                 "restitution": 0.15000000596046448,
                 "rotation": [
                   -3.166496753692627e-08,
-                  -1.2141186743974686e-05,
-                  -2.0954757928848267e-08,
+                  -1.2141070328652859e-05,
+                  -2.0489096641540527e-08,
                   1.0000001192092896
                 ],
                 "shape": 8,
@@ -134993,7 +135006,7 @@
                 "position": [
                   4.229427814483643,
                   4.945001125335693,
-                  -3.5017004013061523
+                  -3.5017011165618896
                 ],
                 "restitution": 0.15000000596046448,
                 "rotationDegrees": [
@@ -135024,7 +135037,7 @@
       },
       "camera": null,
       "disableMultiSelection": false,
-      "id": 119,
+      "id": 105,
       "index": 4,
       "light": null,
       "mesh": {
@@ -135281,6 +135294,9 @@
       "name": "Pineapple_House",
       "parentId": 0,
       "persistentId": "instance:17928339727330379:4399",
+      "player": null,
+      "playerMotion": null,
+      "playerView": null,
       "pointLight": null,
       "rigidBody": {
         "desc": {
@@ -244391,7 +244407,7 @@
       },
       "camera": null,
       "disableMultiSelection": false,
-      "id": 136,
+      "id": 122,
       "index": 21,
       "light": null,
       "mesh": {
@@ -244494,6 +244510,9 @@
       "name": "Squidward_House",
       "parentId": 0,
       "persistentId": "instance:17928627245559156:158",
+      "player": null,
+      "playerMotion": null,
+      "playerView": null,
       "pointLight": null,
       "rigidBody": {
         "desc": {
@@ -339530,17 +339549,17 @@
                 },
                 "isStatic": false,
                 "position": [
-                  -22.29876708984375,
-                  0.24400079250335693,
-                  -4.013216495513916
+                  -22.298765182495117,
+                  0.2440018653869629,
+                  -4.013216018676758
                 ],
                 "primitiveCollision": false,
                 "restitution": 0.15000000596046448,
                 "rotation": [
-                  -0.5280583500862122,
-                  0.5280550718307495,
-                  -0.470270574092865,
-                  0.4702739715576172
+                  -0.5280582904815674,
+                  0.52805495262146,
+                  -0.47027069330215454,
+                  0.47027409076690674
                 ],
                 "shape": 8,
                 "size": [
@@ -339606,9 +339625,9 @@
                 "linearDamping": 0.0,
                 "mass": 1358.0008544921875,
                 "position": [
-                  -22.29876708984375,
-                  0.24400079250335693,
-                  -4.013216495513916
+                  -22.298765182495117,
+                  0.2440018653869629,
+                  -4.013216018676758
                 ],
                 "restitution": 0.15000000596046448,
                 "rotationDegrees": [
@@ -351367,16 +351386,16 @@
                 "isStatic": false,
                 "position": [
                   -18.44687843322754,
-                  4.8395891189575195,
+                  4.839589595794678,
                   -4.476975440979004
                 ],
                 "primitiveCollision": false,
                 "restitution": 0.15000000596046448,
                 "rotation": [
-                  3.8356511140591465e-06,
-                  0.0393899530172348,
-                  3.8693746319040656e-05,
-                  0.9992240071296692
+                  3.835825737041887e-06,
+                  0.03938993811607361,
+                  3.869298961944878e-05,
+                  0.999224066734314
                 ],
                 "shape": 8,
                 "size": [
@@ -351443,7 +351462,7 @@
                 "mass": 2.300921678543091,
                 "position": [
                   -18.44687843322754,
-                  4.8395891189575195,
+                  4.839589595794678,
                   -4.476975440979004
                 ],
                 "restitution": 0.15000000596046448,
@@ -351475,7 +351494,7 @@
       },
       "camera": null,
       "disableMultiSelection": false,
-      "id": 137,
+      "id": 123,
       "index": 22,
       "light": null,
       "mesh": {
@@ -351564,6 +351583,9 @@
       "name": "Rock_House",
       "parentId": 0,
       "persistentId": "instance:17928627303667459:159",
+      "player": null,
+      "playerMotion": null,
+      "playerView": null,
       "pointLight": null,
       "rigidBody": {
         "desc": {
@@ -351755,7 +351777,7 @@
       "assembly": null,
       "camera": null,
       "disableMultiSelection": false,
-      "id": 161,
+      "id": 124,
       "index": 23,
       "light": null,
       "mesh": {
@@ -351844,6 +351866,9 @@
       "name": "海绵宝宝马路",
       "parentId": 0,
       "persistentId": "instance:17928828147298642:161",
+      "player": null,
+      "playerMotion": null,
+      "playerView": null,
       "pointLight": null,
       "rigidBody": {
         "desc": {
@@ -352188,8 +352213,148 @@
           1.503453016281128
         ]
       }
+    },
+    {
+      "assembly": null,
+      "camera": null,
+      "disableMultiSelection": false,
+      "id": 125,
+      "index": 24,
+      "light": null,
+      "mesh": {
+        "animator": {
+          "clip": 0,
+          "loop": true,
+          "playing": true,
+          "seek": 0.0,
+          "seekSerial": 0,
+          "speed": 1.0
+        },
+        "color": [
+          0.550000011920929,
+          0.15000000596046448,
+          0.800000011920929
+        ],
+        "groundSlab": false,
+        "importedModel": null,
+        "material": {
+          "materialRef": 19
+        },
+        "materialSlots": [],
+        "model": 5,
+        "modelLabel": "",
+        "surface": [
+          0.25,
+          32.0
+        ],
+        "terrain": null,
+        "terrainDefinition": null,
+        "terrainDimensions": [
+          0.0,
+          0.0
+        ],
+        "terrainEnabled": false,
+        "terrainLodEnabled": true,
+        "terrainLodStrength": 1.0,
+        "terrainOwner": 0,
+        "terrainSourceFile": ""
+      },
+      "name": "玩家",
+      "parentId": 0,
+      "persistentId": "instance:17929335131871128:241",
+      "player": {
+        "climbingMode": 1,
+        "customGravityEnabled": false,
+        "density": 10.0,
+        "eyeHeight": 1.600000023841858,
+        "gravity": 9.8100004196167,
+        "height": 1.7999999523162842,
+        "invisibleWallHeight": 0.0,
+        "jumpHeight": 1.2000000476837158,
+        "minMoveDistance": 9.999999747378752e-06,
+        "nonWalkableMode": 1,
+        "physicsMode": 0,
+        "proxyScale": 0.800000011920929,
+        "queryJumpHeight": 0.0,
+        "radius": 0.3499999940395355,
+        "sensitivity": 0.11999999731779099,
+        "skinWidth": 0.03999999910593033,
+        "slopeLimit": 45.0,
+        "slopeLimitEnabled": true,
+        "speed": 5.0,
+        "stepOffset": 0.30000001192092896,
+        "volumeGrowth": 1.5
+      },
+      "playerMotion": null,
+      "playerView": {
+        "pitch": 1.0799999237060547,
+        "thirdPerson": false,
+        "yaw": -106.9200210571289
+      },
+      "pointLight": null,
+      "rigidBody": null,
+      "rigidParameters": null,
+      "rigidSourceTransform": {
+        "position": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rotationDegrees": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "softBody": null,
+      "softRestState": null,
+      "softSource": null,
+      "softSourceRenderer": null,
+      "softSourceState": null,
+      "softSourceTransform": {
+        "position": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rotationDegrees": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "softState": null,
+      "spotLight": null,
+      "transform": {
+        "position": [
+          4.269944667816162,
+          0.9399998188018799,
+          15.124499320983887
+        ],
+        "rotationDegrees": [
+          0.0,
+          16.920021057128906,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
     }
   ],
+  "playerView": 125,
   "resourcesFile": "scene-resources.cbor",
   "sceneGroup": "Standard",
   "settingsOverrides": "settings-overrides.json",

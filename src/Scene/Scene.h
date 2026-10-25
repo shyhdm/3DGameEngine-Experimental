@@ -223,6 +223,7 @@ public:
         auto* world=editorPhysicsWorld();if(!world)throw std::runtime_error("Scene physics unavailable");auto object=std::make_unique<Object>(std::move(name));object->player=std::make_unique<PlayerController>(*world,PlayerControllerSettings{},position);object->meshRenderer=std::make_unique<MeshRenderer>();object->meshRenderer->model=ModelType::Capsule;object->meshRenderer->color={.55f,.15f,.8f};object->meshRenderer->importedModel=object->player->surface();auto transform=object->transform();transform.position=position;object->setTransform(transform);return addObject(std::move(object));
     }
     virtual Object::Id playerView()const noexcept{return 0;}
+    virtual const SceneCamera* playerViewSourceCamera()const noexcept{return nullptr;}
     virtual bool setPlayerView(Object::Id){return false;}
     virtual bool releasePlayerCursor(){return false;}
     virtual bool playerMouseCaptured()const noexcept{return false;}

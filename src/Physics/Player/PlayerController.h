@@ -4,6 +4,7 @@
 #include <characterkinematic/PxCapsuleController.h>
 #include <array>
 namespace engine {
+struct PlayerViewState {float yaw=-90,pitch=0;bool thirdPerson=false;};
 struct PlayerMotionState {glm::vec3 velocity{},angularVelocity{};};
 struct PlayerControllerSettings {
  float radius=.35f,height=1.8f,speed=5,jumpHeight=1.2f,gravity=-PhysicsDefaults::gravity,slopeLimit=45,stepOffset=.3f,skinWidth=.04f,eyeHeight=1.6f,sensitivity=.12f;
