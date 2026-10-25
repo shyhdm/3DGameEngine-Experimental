@@ -33,7 +33,7 @@ public:
         else if constexpr(std::is_arithmetic_v<T>){
             if(!patch.is_number()||(std::is_integral_v<T>&&!patch.is_number_integer()))throw std::runtime_error("Invalid numeric scene setting.");
             const double n=patch.get<double>();if(!std::isfinite(n)||n<double(std::numeric_limits<T>::lowest())||n>double(std::numeric_limits<T>::max()))throw std::runtime_error("Scene setting is out of range.");value=patch.get<T>();
-        }else if constexpr(std::is_enum_v<T>){int n=0;apply(n,patch);const int max=(std::is_same_v<T,LightingModel>||std::is_same_v<T,SkyEnvironment>)?1:3;if(n<0||n>max)throw std::runtime_error("Invalid scene setting enum.");value=static_cast<T>(n);}
+        }else if constexpr(std::is_enum_v<T>){int n=0;apply(n,patch);const int max=std::is_same_v<T,SkyEnvironment>?2:std::is_same_v<T,LightingModel>?1:3;if(n<0||n>max)throw std::runtime_error("Invalid scene setting enum.");value=static_cast<T>(n);}
         else if constexpr(requires{T::length();}){if(!patch.is_array()||patch.size()!=T::length())throw std::runtime_error("Invalid scene setting vector.");for(int i=0;i<T::length();++i)apply(value[i],patch.at(i));}
         else{if(!patch.is_object())throw std::runtime_error("Scene settings must be an object.");for(auto i=patch.begin();i!=patch.end();++i){bool found=false;visit(value,[&](const char* key,auto& member){if(i.key()==key){apply(member,i.value());found=true;}});if(!found)throw std::runtime_error("Unknown scene setting: "+i.key());}}
     }

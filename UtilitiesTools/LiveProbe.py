@@ -78,7 +78,7 @@ def validate_settings(settings):
         elif key=='gi_mode':
             if value not in ('per_pixel','radiance_cascades'):raise ValueError('Invalid GI mode')
         elif key=='sky_environment':
-            if value not in ('sky','spongebob'):raise ValueError('Invalid sky environment')
+            if value not in ('sky','spongebob','museum'):raise ValueError('Invalid sky environment')
         elif key=='aa':
             if value not in {'off','fxaa','smaa','taa'}:raise ValueError('Invalid AA')
         else:raise ValueError('Unsupported render setting: '+key)

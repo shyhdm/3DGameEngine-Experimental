@@ -16,7 +16,7 @@ inline void settings(const Json& s){
  require(s.is_object(),"Settings must be object");
  const std::set<std::string> booleans={"ao","ssr","ssgi","bloom","fog","lens_flare","skybox","ray_tracing","depth_test","depth_write","cull_back_faces","terrain_pom_shadows"};
  for(auto i=s.begin();i!=s.end();++i){const auto& key=i.key();if(booleans.contains(key)){require(i.value().is_boolean(),"Setting must be boolean");continue;}
-  if(key=="sky_environment"){require(i.value().is_string(),"Sky environment must be string");require(i.value()=="sky"||i.value()=="spongebob","Invalid sky environment");}
+  if(key=="sky_environment"){require(i.value().is_string(),"Sky environment must be string");require(i.value()=="sky"||i.value()=="spongebob"||i.value()=="museum","Invalid sky environment");}
   else if(key=="aa"){require(i.value().is_string(),"AA must be string");const auto a=i.value().get<std::string>();require(a=="off"||a=="fxaa"||a=="smaa"||a=="taa","Unsupported AA");}
   else if(key=="gi_mode"){require(i.value().is_string(),"GI mode must be string");const auto mode=i.value().get<std::string>();require(mode=="per_pixel"||mode=="radiance_cascades","Unsupported GI mode");}
   else if(key=="anisotropic_filtering"){require(i.value().is_number_integer(),"Filtering must be integer");number(i.value(),1,16);const int level=i.value().get<int>();require(level==1||level==2||level==4||level==8||level==16,"Invalid filtering level");}

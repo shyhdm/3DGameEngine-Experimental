@@ -1,7 +1,7 @@
 uniform mat4 inverseProjection,inverseView;
 uniform samplerCube environmentMap;
 uniform sampler2D panoramaMap;
-uniform bool usePanorama=false,lightingBake=false;
+uniform bool usePanorama=false,lightingBake=false,panoramaDirect=false;
 uniform vec3 sunDirection;
 uniform int face;
 uniform bool hdrOutput=false;
@@ -25,7 +25,7 @@ void main(){
  else if(face==2)d=vec3(p.x,1,p.y);else if(face==3)d=vec3(p.x,-1,-p.y);
  else if(face==4)d=vec3(p.x,-p.y,1);else d=vec3(-p.x,-p.y,-1);
  d=normalize(d);
- if(usePanorama){vec2 coord=vec2(atan(d.z,d.x)/6.28318530718+.5,acos(clamp(d.y,-1.,1.))/3.14159265359);if(!lightingBake)coord.y=min(coord.y,.5);vec3 c=texture(panoramaMap,coord).rgb;if(!lightingBake){c=clamp(c*.5,0.,.9999);
+ if(usePanorama){vec2 coord=vec2(atan(d.z,d.x)/6.28318530718+.5,acos(clamp(d.y,-1.,1.))/3.14159265359);if(panoramaDirect){color=vec4(texture(panoramaMap,coord).rgb,1);return;}if(!lightingBake)coord.y=min(coord.y,.5);vec3 c=texture(panoramaMap,coord).rgb;if(!lightingBake){c=clamp(c*.5,0.,.9999);
  // Only the visible lower hemisphere changes; upper artwork and lighting HDR are untouched.
  if(d.y<0.){vec3 deep=vec3(.008,.045,.16);deep=mix(deep/12.92,pow((deep+.055)/1.055,vec3(2.4)),step(vec3(.04045),deep));c=mix(c,deep,smoothstep(0.,1.,-d.y));}
  c=min(c/max(vec3(1)-c,vec3(.0001)),vec3(64));}color=vec4(c,1);return;}

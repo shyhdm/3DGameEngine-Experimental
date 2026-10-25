@@ -1,0 +1,334 @@
+{
+  "format": "scene-definition",
+  "version": 1,
+  "sceneGroup": "Test",
+  "construction": [
+    {
+      "call": "set_camera",
+      "args": [
+        {
+          "$object": "camera"
+        },
+        {
+          "position": [
+            3.2,
+            2.15,
+            5.8
+          ],
+          "target": [
+            0,
+            1,
+            0
+          ],
+          "fov": 35,
+          "near": 0.03,
+          "far": 180,
+          "move_speed": 3
+        }
+      ]
+    },
+    {
+      "call": "set_light",
+      "args": [
+        {
+          "$object": "light"
+        },
+        {
+          "azimuth": 25,
+          "elevation": 72,
+          "intensity": 1.8,
+          "color": [
+            1,
+            1,
+            1
+          ],
+          "angular_diameter": 0.25
+        }
+      ]
+    },
+    {
+      "call": "set_name",
+      "args": [
+        {
+          "$object": "light"
+        },
+        "展品定向主光"
+      ]
+    },
+    {
+      "call": "spawn",
+      "args": [
+        "Ground",
+        0,
+        0,
+        0,
+        1,
+        true
+      ],
+      "result": "object3"
+    },
+    {
+      "call": "set_name",
+      "args": [
+        {
+          "$object": "object3"
+        },
+        "展馆地面 · 60×60m"
+      ]
+    },
+    {
+      "call": "set_scale",
+      "args": [
+        {
+          "$object": "object3"
+        },
+        60,
+        1,
+        60
+      ]
+    },
+    {
+      "call": "set_material",
+      "args": [
+        {
+          "$object": "object3"
+        },
+        "material.marble.grid",
+        {
+          "roughness": 0.12
+        }
+      ]
+    },
+    {
+      "call": "spawn",
+      "args": [
+        "Cylinder",
+        0,
+        0.175,
+        0,
+        1,
+        true
+      ],
+      "result": "object7"
+    },
+    {
+      "call": "set_name",
+      "args": [
+        {
+          "$object": "object7"
+        },
+        "钻石展示台"
+      ]
+    },
+    {
+      "call": "set_scale",
+      "args": [
+        {
+          "$object": "object7"
+        },
+        2.8,
+        0.35,
+        2.8
+      ]
+    },
+    {
+      "call": "set_material",
+      "args": [
+        {
+          "$object": "object7"
+        },
+        "material.standard",
+        {
+          "roughness": 0.085,
+          "color": [
+            0.9,
+            0.88,
+            0.85
+          ],
+          "metallic": 0.18
+        }
+      ]
+    },
+    {
+      "call": "spawn",
+      "args": [
+        "大钻石",
+        0,
+        0.9094242158722518,
+        0,
+        1,
+        true
+      ],
+      "result": "object11"
+    },
+    {
+      "call": "set_name",
+      "args": [
+        {
+          "$object": "object11"
+        },
+        "大钻石"
+      ]
+    },
+    {
+      "call": "set_scale",
+      "args": [
+        {
+          "$object": "object11"
+        },
+        1,
+        1,
+        1
+      ]
+    },
+    {
+      "call": "set_material",
+      "args": [
+        {
+          "$object": "object11"
+        },
+        "material.glass.dispersive",
+        {
+          "ior": 2.417,
+          "dispersion": 0.4
+        }
+      ]
+    },
+    {
+      "call": "set_rotation",
+      "args": [
+        {
+          "$object": "object11"
+        },
+        22,
+        18,
+        0
+      ]
+    },
+    {
+      "call": "create_spot_light",
+      "args": [
+        "左侧展品聚光"
+      ],
+      "result": "lamp16"
+    },
+    {
+      "call": "set_position",
+      "args": [
+        {
+          "$object": "lamp16"
+        },
+        -3,
+        4,
+        2
+      ]
+    },
+    {
+      "call": "set_rotation",
+      "args": [
+        {
+          "$object": "lamp16"
+        },
+        -39.76215915180505,
+        -56.309932474020215,
+        0
+      ]
+    },
+    {
+      "call": "set_light",
+      "args": [
+        {
+          "$object": "lamp16"
+        },
+        {
+          "intensity": 65,
+          "color": [
+            1,
+            1,
+            1
+          ],
+          "radius": 0.035,
+          "range": 20,
+          "inner_angle": 13,
+          "outer_angle": 24
+        }
+      ]
+    },
+    {
+      "call": "create_spot_light",
+      "args": [
+        "右侧轮廓聚光"
+      ],
+      "result": "lamp20"
+    },
+    {
+      "call": "set_position",
+      "args": [
+        {
+          "$object": "lamp20"
+        },
+        3.5,
+        3,
+        -1
+      ]
+    },
+    {
+      "call": "set_rotation",
+      "args": [
+        {
+          "$object": "lamp20"
+        },
+        -28.786253309145167,
+        105.94539590092286,
+        0
+      ]
+    },
+    {
+      "call": "set_light",
+      "args": [
+        {
+          "$object": "lamp20"
+        },
+        {
+          "intensity": 45,
+          "color": [
+            1,
+            1,
+            1
+          ],
+          "radius": 0.035,
+          "range": 20,
+          "inner_angle": 13,
+          "outer_angle": 24
+        }
+      ]
+    },
+    {
+      "call": "set_static",
+      "args": [
+        {
+          "$object": "object3"
+        },
+        true
+      ]
+    },
+    {
+      "call": "set_static",
+      "args": [
+        {
+          "$object": "object7"
+        },
+        true
+      ]
+    },
+    {
+      "call": "set_static",
+      "args": [
+        {
+          "$object": "object11"
+        },
+        true
+      ]
+    }
+  ]
+}

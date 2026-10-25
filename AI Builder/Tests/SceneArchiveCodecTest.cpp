@@ -5,6 +5,8 @@
 #include "Editor/SceneDocumentSaveJob.h"
 #include <thread>
 #include "Imgui/ModeToolbar.h"
+#include "Imgui/MaterialEditor.h"
+#include "Editor/SelectionMaterials.h"
 #include <imgui_internal.h>
 #include <iostream>
 using namespace engine;
@@ -39,8 +41,22 @@ int main()try{
     title.update(L"Editing",true);require(title.update(L"External clean title",false)==L"External clean title","external title preserved when saving or unloading");
     const std::wstring longTitle(300,L'X');require(title.update(longTitle,true)==longTitle+L"*","long titles preserved");
     MaterialSettings material;material.id="instance.custom";material.name="自定义";material.roughness=.87f;material.metallic=.31f;material.opacity=.63f;material.clearcoat=.42f;material.iridescence=.19f;material.attenuationColor={.1f,.2f,.3f};material.texture=std::filesystem::u8path("Textures/测试.png");material.roughnessChannel=2;material.mappings[3].scale={2,3};material.mappings[3].rotation=.4f;
+    material.tiling={3,7};
     auto image=std::make_shared<std::vector<std::uint8_t>>(std::initializer_list<std::uint8_t>{0,1,254,255});material.images[0]=image;material.images[4]=image;auto animation=std::make_shared<TextureRotationAnimation>();animation->times={0,1};animation->values={0,2};material.mappings[0].animation=animation;
     SceneArchiveCodec encoder,decoder;const auto encoded=encoder.encode(material);auto restored=decoder.decode<MaterialSettings>(encoded);require(restored.id==material.id&&restored.name==material.name,"material names");require(restored.roughness==material.roughness&&restored.clearcoat==material.clearcoat,"material properties");require(restored.texture==material.texture,"UTF-8 texture path");require(restored.attenuationColor==material.attenuationColor,"color properties");require(restored.mappings[3]==material.mappings[3],"texture mapping");require(*restored.images[0]==*image&&restored.images[0]==restored.images[4],"resource bytes and sharing");require(restored.mappings[0].animation->times==animation->times,"mapping animation");
+    require(restored.tiling==glm::vec2(3,7),"custom texture scale survives material archive");
+    auto unscaled=material;unscaled.tiling={1,1};
+    require(EditorState::material(unscaled)!=EditorState::material(material),"explicit scale marks document and undo state changed");
+    Fixture scaleScene;auto& scaleA=scaleScene.createObject("A");scaleA.meshRenderer=std::make_unique<MeshRenderer>();auto& scaleB=scaleScene.createObject("B");scaleB.meshRenderer=std::make_unique<MeshRenderer>();
+    scaleA.meshRenderer->material.tiling={2,3};scaleB.meshRenderer->material.tiling={5,7};
+    std::vector<SelectionMaterials::Target> scaleTargets;
+    for(auto* o:{&scaleA,&scaleB})scaleTargets.push_back({o,&o->meshRenderer->material,&o->meshRenderer->color,&o->meshRenderer->surface});
+    MaterialSlot scaleBefore{scaleA.meshRenderer->material,glm::vec3(1),glm::vec2(.25f,32)},scaleAfter=scaleBefore;scaleAfter.material.id="material.checkerboard";scaleAfter.material.tiling={1,1};scaleAfter.material.roughness=.3f;scaleAfter.material.normalScale=1;scaleAfter.material.metallic=0;
+    SelectionMaterials::apply(scaleTargets,scaleBefore,scaleAfter,true);
+    require(scaleA.meshRenderer->material==scaleAfter.material&&scaleB.meshRenderer->material==scaleAfter.material,"preset selection resets texture scale and other properties together");
+    scaleBefore=scaleAfter;scaleAfter.material.tiling={4,9};
+    SelectionMaterials::apply(scaleTargets,scaleBefore,scaleAfter);
+    require(scaleB.meshRenderer->material.tiling==glm::vec2(4,9),"multiselect texture-scale edit is applied");
     auto terrain=std::make_shared<TerrainData>(17);terrain->heights[16]=2.75f;terrain->colors[18]={.2f,.4f,.8f};TerrainData::SurfaceWeights weights{};weights[4]=1;terrain->surfaces[20]=weights;terrain->surfaceMask=16;const auto revision=terrain->heights.revision();SceneArchiveCodec terrainEncoder,terrainDecoder;const auto stored=terrainEncoder.encode(terrain);require(terrain->heights.revision()==revision,"save must not mutate terrain revisions");auto loaded=terrainDecoder.decode<std::shared_ptr<TerrainData>>(stored);require(loaded->resolution==17&&loaded->heights==terrain->heights,"terrain heights");require(loaded->colors==terrain->colors&&loaded->surfaces==terrain->surfaces,"terrain color and paint");
     auto model=std::make_shared<ModelData>();model->vertices.push_back({{1,2,3},{0,1,0},{.25f,.75f}});model->indices={0};auto anim=std::make_shared<AnimationData>();anim->nodes.emplace_back();anim->nodes[0].translation={3,4,5};model->animation=anim;SceneArchiveCodec modelEncoder,modelDecoder;auto modelCopy=modelDecoder.decode<std::shared_ptr<ModelData>>(modelEncoder.encode(model));require(modelCopy->vertices[0].position==model->vertices[0].position,"generated model geometry");require(modelCopy->animation->nodes[0].translation==glm::vec3(3,4,5),"skeletal animation");
     EditorState::ObjectData object;object.id=123;object.parentId=7;object.persistentId="instance:stable";object.name="Example";object.transform.position={4,5,6};object.camera.emplace();object.camera->farPlane=345;object.mesh.emplace();object.mesh->material=material;object.mesh->terrain=terrain;object.rigidBody.emplace();object.rigidBody->values.mass=4.5f;object.rigidBody->desc.generation.mode=CollisionMode::Decomposition;SceneArchiveCodec objectEncoder,objectDecoder;auto copy=objectDecoder.decode<EditorState::ObjectData>(objectEncoder.encode(object));require(copy.persistentId==object.persistentId&&copy.parentId==7,"instance ID and parent");require(copy.camera->farPlane==345&&copy.transform.position==glm::vec3(4,5,6),"camera and transform");require(copy.rigidBody->values.mass==4.5f&&copy.rigidBody->desc.generation.mode==CollisionMode::Decomposition,"physics settings");require(copy.mesh->terrain->heights[16]==2.75f,"object terrain resource");

@@ -45,9 +45,17 @@ public:
         if(!pbr)EditWidgets::Checkbox(EditorPresentation::label("presentation/MaterialEditor/text/无光照","无光照").c_str(),&material.unlit);
         if(pbr||(!material.unlit&&(!material.normalTexture.empty()||bool(material.images[1]))))
             EditWidgets::SliderFloat(EditorPresentation::label("presentation/MaterialEditor/text/法线强度","法线强度").c_str(),&material.normalScale,EditorPresentation::number<float>("presentation/MaterialEditor/SliderFloat/法线强度/minimum/1",0),EditorPresentation::number<float>("presentation/MaterialEditor/SliderFloat/法线强度/maximum/1",4),"%.3f");
+        const auto drawTextureScale=[&]{
+            auto scale=material.tiling;const auto before=scale;
+            if(EditWidgets::DragFloat2(EditorPresentation::label("presentation/MaterialEditor/text/纹理缩放","纹理缩放").c_str(),&scale.x,.05f,.001f,10000.f,"%.3f",ImGuiSliderFlags_AlwaysClamp)){
+                for(int i=0;i<2;++i)if(!std::isfinite(scale[i]))scale[i]=before[i];
+                material.tiling=glm::clamp(scale,glm::vec2(.001f),glm::vec2(10000.f));
+            }
+        };
         if(pbr) {
             EditWidgets::SliderFloat(EditorPresentation::label("presentation/MaterialEditor/text/金属度","金属度").c_str(),&material.metallic,EditorPresentation::number<float>("presentation/MaterialEditor/SliderFloat/金属度/minimum/1",0),EditorPresentation::number<float>("presentation/MaterialEditor/SliderFloat/金属度/maximum/1",1),"%.3f");
             EditWidgets::SliderFloat(EditorPresentation::label("presentation/MaterialEditor/text/粗糙度","粗糙度").c_str(),&material.roughness,EditorPresentation::number<float>("presentation/MaterialEditor/SliderFloat/粗糙度/minimum/1",0),EditorPresentation::number<float>("presentation/MaterialEditor/SliderFloat/粗糙度/maximum/1",1),"%.3f");
+            drawTextureScale();
             if(ImGui::TreeNode(EditorPresentation::label("presentation/MaterialEditor/text/高级材质","高级材质").c_str())) {
                 EditWidgets::SliderFloat(EditorPresentation::label("presentation/MaterialEditor/text/清漆强度","清漆强度").c_str(),&material.clearcoat,EditorPresentation::number<float>("presentation/MaterialEditor/SliderFloat/清漆强度/minimum/1",0),EditorPresentation::number<float>("presentation/MaterialEditor/SliderFloat/清漆强度/maximum/1",1),"%.3f");
                 EditWidgets::SliderFloat(EditorPresentation::label("presentation/MaterialEditor/text/清漆粗糙度","清漆粗糙度").c_str(),&material.clearcoatRoughness,EditorPresentation::number<float>("presentation/MaterialEditor/SliderFloat/清漆粗糙度/minimum/1",0),EditorPresentation::number<float>("presentation/MaterialEditor/SliderFloat/清漆粗糙度/maximum/1",1),"%.3f");
@@ -81,6 +89,7 @@ public:
             EditWidgets::DragFloat(EditorPresentation::label("presentation/MaterialEditor/text/高光指数","高光指数").c_str(),&surface.y,EditorPresentation::number<float>("presentation/MaterialEditor/DragFloat/高光指数/speed/1",.5f),EditorPresentation::number<float>("presentation/MaterialEditor/DragFloat/高光指数/minimum/1",1),EditorPresentation::number<float>("presentation/MaterialEditor/DragFloat/高光指数/maximum/1",1024),"%.1f",ImGuiSliderFlags_AlwaysClamp);
             EditWidgets::DragFloat(EditorPresentation::label("presentation/MaterialEditor/text/漫反射","漫反射").c_str(),&material.diffuse,EditorPresentation::number<float>("presentation/MaterialEditor/DragFloat/漫反射/speed/1",.005f),EditorPresentation::number<float>("presentation/MaterialEditor/DragFloat/漫反射/minimum/1",0),EditorPresentation::number<float>("presentation/MaterialEditor/DragFloat/漫反射/maximum/1",2),"%.3f",ImGuiSliderFlags_AlwaysClamp);
         }
+        if(!pbr)drawTextureScale();
         EditWidgets::Combo(EditorPresentation::label("presentation/MaterialEditor/text/透明模式","透明模式").c_str(),&material.alphaMode,"不透明\0裁切\0混合\0");
         if(pbr||material.alphaMode!=0)EditWidgets::SliderFloat(EditorPresentation::label("presentation/MaterialEditor/text/不透明度","不透明度").c_str(),&material.opacity,EditorPresentation::number<float>("presentation/MaterialEditor/SliderFloat/不透明度/minimum/1",0),EditorPresentation::number<float>("presentation/MaterialEditor/SliderFloat/不透明度/maximum/1",1));
         if(material.alphaMode==1)EditWidgets::SliderFloat(EditorPresentation::label("presentation/MaterialEditor/text/裁切阈值","裁切阈值").c_str(),&material.alphaCutoff,EditorPresentation::number<float>("presentation/MaterialEditor/SliderFloat/裁切阈值/minimum/1",0),EditorPresentation::number<float>("presentation/MaterialEditor/SliderFloat/裁切阈值/maximum/1",1));

@@ -14,6 +14,7 @@ return {
         {name = "RayTracingTest", file = "Scene/RayTracing/data/scene.json"},
         {name = "SoftPenetrationTest", file = "Scene/SoftPenetrationTest/data/scene.json"},
         {name = "PlayerTest", file = "Scene/PlayerTest/data/scene.json"},
+        {name = "Museum", file = "Scene/Museum/data/scene.json"},
         {name = "比奇堡", file = "Scene/比奇堡/data/scene.json"},
     },
 }

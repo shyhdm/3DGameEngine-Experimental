@@ -109,7 +109,7 @@ public:
         materialTextures_.apply(material_,prefab.material,prefab.color,pbr_);
         const auto floorSize=groundSize();
         const auto floorModel=glm::scale(glm::translate(glm::mat4{1},glm::vec3{center_.x,referenceBottom_,center_.z}),glm::vec3{floorSize.x,1,floorSize.y});
-        DrawStyle objectStyle;objectStyle.textureTiling=terrainMaterialTiling(prefab.groundSlab&&!prefab.imported,prefab.material.id,prefab.material.tiling);objectStyle.specularStrength=prefab.surface.x;objectStyle.shininess=prefab.surface.y;
+        DrawStyle objectStyle;objectStyle.textureTiling=prefab.material.tiling;objectStyle.specularStrength=prefab.surface.x;objectStyle.shininess=prefab.surface.y;
         DrawStyle groundStyle{groundTiling(),.03f,8.f};
         const bool onlyCollision=showCollision&&collisionOnly;
         if(!wireframe&&!onlyCollision) {auto scope=shadow_.bind();

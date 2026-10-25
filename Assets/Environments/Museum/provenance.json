@@ -1,0 +1,19 @@
+{
+  "provenance": "AI-generated white museum lighting panorama with authored HDR emitters; procedural neutral matte gradient visible sky, not measured HDR photography",
+  "width": 4096,
+  "height": 2048,
+  "assets": {
+    "museum.hdr": {
+      "source": "museum-lighting-source.png",
+      "source_sha256": "6eff866b236e93a8efe54e3e7e5317466573379ee8c0ffa2ef95b5d1d129e3a6",
+      "peak": 86.80000305175781,
+      "mean": 0.7930046916007996
+    },
+    "museum-sky.hdr": {
+      "source": "museum-sky-source.png",
+      "source_sha256": "4c25c4e2b1cd2cc4a4791d3186d16d77dafb2f413303a8daf4862992876e8a74",
+      "peak": 6.6277337074279785,
+      "mean": 2.0871527194976807
+    }
+  }
+}

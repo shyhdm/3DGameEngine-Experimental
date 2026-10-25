@@ -27,7 +27,7 @@ class LiveTests(unittest.TestCase):
             with self.subTest(value=value),self.assertRaises(ValueError):live.validate_settings({'terrain_pom_shadows':value})
 
     def test_sky_environment(self):
-        for value in ('sky','spongebob'):live.validate_settings({'sky_environment':value})
+        for value in ('sky','spongebob','museum'):live.validate_settings({'sky_environment':value})
         for value in ('unknown',0,True,None,[]):
             with self.subTest(value=value),self.assertRaises(ValueError):live.validate_settings({'sky_environment':value})
 

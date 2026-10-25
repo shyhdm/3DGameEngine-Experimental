@@ -74,7 +74,7 @@ python UtilitiesTools/AIBuilder.py live --profile "AI Builder/Profiles/camera-ro
 ### 配置操作
 
 - `scene` 指场景名，`@current` 表示当前场景；不写 `camera` 时借用当前相机姿态。明确的相机包含 position、yaw、pitch、fov。
-- `settings_base` 为 current 或 defaults；公共 `settings` 及每个 variant 的 settings 依次覆盖，阶段之间不继承上一阶段的临时修改。
+- `settings_base` 为 current 或 defaults；公共 `settings` 及每个 variant 的 settings 依次覆盖，阶段之间不继承上一阶段的临时修改。current 指接管前的设置，切到另一个场景不会自动改用目标场景的 settings-overrides；验证目标场景外观时须在实验中明确提供相应设置和相机。
 - 支持 AO/SSR/SSGI、Bloom、雾、镜头耀斑、天空、光追、深度与背面剔除开关；AA 模式；曝光、环境强度、阴影距离；AO/SSR/SSGI 质量、半径/距离、强度。具体范围由协议和客户端共同校验，未知字段拒绝执行。
 - 公共或分阶段 `objects` 用精确、唯一的 name 定位对象；material 可临时改 roughness、metallic、opacity、color，涵盖主材质和已有材质槽，结束后回滚。暂不提供创建/删除对象或修改任意物理属性。
 - 每个 variant 可指定 camera，或 camera_path；路径由 2～64 个带 t（0 到 1）的完整相机点组成，按采样帧线性插值，yaw 取最短转角。CSV 同时记录相机位置与角度。

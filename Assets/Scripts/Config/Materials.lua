@@ -9,8 +9,17 @@ return {
         name = "棋盘格",
         id = "material.checkerboard", shader = "StandardLighting",
         color = {1, 1, 1}, metallic = 0, roughness = 0.30,
-        texture = "Textures/checker.png", tiling = {1, 1},
+        texture = "Textures/checker.png", tiling = {100, 100},
         specular = 0.03, shininess = 8,
+    },
+    {
+        name = "大理石格",
+        id = "material.marble.grid", shader = "StandardLighting",
+        color = {1, 1, 1}, metallic = 0, roughness = 0.12,
+        texture = "Textures/MarbleGrid/albedo.png",
+        normalTexture = "Textures/MarbleGrid/normal.png", normalScale = 0.10,
+        roughnessTexture = "Textures/MarbleGrid/roughness.png", tiling = {50, 50},
+        specular = 0.25, shininess = 32,
     },
     {
         name = "哑光塑料",
@@ -49,6 +58,11 @@ return {
         id = "material.glass.clear", shader = "StandardLighting",
         color = {1, 1, 1}, metallic = 0, roughness = 0.04,
         transmission = 1, ior = 1.5, thickness = 0.5,
+    },
+    {
+        name = "展馆抛光黑石",
+        id = "material.museum.polished_stone", shader = "StandardLighting",
+        color = {0.12, 0.13, 0.15}, metallic = 0.12, roughness = 0.12,
     },
     {
         name = "琥珀玻璃",

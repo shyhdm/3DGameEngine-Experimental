@@ -47,6 +47,7 @@ public:
                 &MaterialSettings::emissiveStrength,
                 &MaterialSettings::metallic,
                 &MaterialSettings::roughness,
+                &MaterialSettings::tiling,
                 &MaterialSettings::ambient,
                 &MaterialSettings::diffuse,
                 &MaterialSettings::clearcoat,
