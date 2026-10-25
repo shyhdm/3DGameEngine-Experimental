@@ -33,7 +33,8 @@ public:
  void setPosition(glm::vec3 p){if(dynamic_){auto pose=dynamic_->getGlobalPose();pose.p={p.x,p.y,p.z};dynamic_->setGlobalPose(pose);}else controller_->setPosition({p.x,p.y,p.z});verticalSpeed_=0;grounded_=false;havePreviousPose_=renderReady_=false;}
  bool grounded()const{return grounded_;}
  float gravity()const{return settings_.customGravityEnabled?settings_.gravity:-state_->scene->getGravity().y;}
- void stopInput(){drive_={};jumpRequested_=uprightRequested_=false;sprint_=false;}
+ void stopInput(){drive_={};jumpRequested_=uprightRequested_=false;sprint_=false;stepTime_=0;}
+ bool stepping()const{return stepTime_>0;}
  void resetMotion(){verticalSpeed_=0;grounded_=false;stopInput();havePreviousPose_=renderReady_=false;}
  float yaw=-90,pitch=0;
  void configure(const PlayerControllerSettings& settings,glm::vec3 center,glm::vec3 scale){
@@ -94,13 +95,22 @@ public:
   if(!dynamic_||!dynamic_->getScene())return;
   previousPosition_=position();previousRotation_=orientation();havePreviousPose_=true;renderReady_=false;
   if(settings_.customGravityEnabled){const auto g=state_->scene->getGravity();dynamic_->addForce({-g.x,-settings_.gravity-g.y,-g.z},physx::PxForceMode::eACCELERATION);}
-  struct GroundFilter final:physx::PxQueryFilterCallback{const physx::PxRigidActor* self;explicit GroundFilter(const physx::PxRigidActor* a):self(a){}physx::PxQueryHitType::Enum preFilter(const physx::PxFilterData&,const physx::PxShape*,const physx::PxRigidActor* a,physx::PxHitFlags&)override{return a==self?physx::PxQueryHitType::eNONE:physx::PxQueryHitType::eBLOCK;}physx::PxQueryHitType::Enum postFilter(const physx::PxFilterData&,const physx::PxQueryHit&,const physx::PxShape*,const physx::PxRigidActor*)override{return physx::PxQueryHitType::eBLOCK;}} filter(dynamic_.get());
-  physx::PxShape* shape=nullptr;dynamic_->getShapes(&shape,1);physx::PxSweepBuffer hit;const physx::PxQueryFilterData query(physx::PxQueryFlag::eSTATIC|physx::PxQueryFlag::eDYNAMIC|physx::PxQueryFlag::ePREFILTER);
-  grounded_=state_->scene->sweep(shape->getGeometry(),dynamic_->getGlobalPose()*shape->getLocalPose(),{0,-1,0},.08f,hit,physx::PxHitFlag::eDEFAULT,query,&filter)&&hit.hasBlock&&hit.block.normal.y>.35f;
+  struct GroundFilter final:physx::PxQueryFilterCallback{const physx::PxRigidActor* self;explicit GroundFilter(const physx::PxRigidActor* a):self(a){}physx::PxQueryHitType::Enum preFilter(const physx::PxFilterData&,const physx::PxShape* s,const physx::PxRigidActor* a,physx::PxHitFlags&)override{return a==self||!s->getFlags().isSet(physx::PxShapeFlag::eSIMULATION_SHAPE)?physx::PxQueryHitType::eNONE:physx::PxQueryHitType::eBLOCK;}physx::PxQueryHitType::Enum postFilter(const physx::PxFilterData&,const physx::PxQueryHit&,const physx::PxShape*,const physx::PxRigidActor*)override{return physx::PxQueryHitType::eBLOCK;}} filter(dynamic_.get());
+  physx::PxShape* shape=nullptr;dynamic_->getShapes(&shape,1);physx::PxSweepHit supports[32];physx::PxSweepBuffer hit(supports,32);const physx::PxQueryFilterData query(physx::PxQueryFlag::eSTATIC|physx::PxQueryFlag::eDYNAMIC|physx::PxQueryFlag::ePREFILTER|physx::PxQueryFlag::eNO_BLOCK);
+  state_->scene->sweep(shape->getGeometry(),dynamic_->getGlobalPose()*shape->getLocalPose(),{0,-1,0},.08f,hit,physx::PxHitFlag::eDEFAULT|physx::PxHitFlag::eMTD,query,&filter);
+  const float slopeCosine=std::cos(glm::radians(settings_.slopeLimit));grounded_=false;
+  for(physx::PxU32 i=0;i<hit.getNbTouches();++i){const auto& normal=hit.getTouch(i).normal;if(normal.y>.35f&&(!settings_.slopeLimitEnabled||normal.y+1e-5f>=slopeCosine))grounded_=true;}
+  const auto driveDirection=movementDirection();
+  const bool stepAssist=assistStep(driveDirection,dt,*shape,filter,slopeCosine);
+  const auto restrictUphill=[&](glm::vec3 value){
+   if(!settings_.slopeLimitEnabled||stepAssist)return value;
+   for(physx::PxU32 i=0;i<hit.getNbTouches();++i){const auto n=hit.getTouch(i).normal;if(n.y<=1e-4f||n.y+1e-5f>=slopeCosine)continue;const glm::vec3 uphill=glm::normalize(glm::vec3(-n.x,0,-n.z));const float component=glm::dot(value,uphill);if(component>0)value-=uphill*component;}
+   return value;
+  };
   if(jumpRequested_&&grounded_){const float speed=std::sqrt(2*std::max(0.f,gravity())*settings_.jumpHeight);dynamic_->addForce({0,std::max(0.f,speed-dynamic_->getLinearVelocity().y),0},physx::PxForceMode::eVELOCITY_CHANGE);}jumpRequested_=false;
   if(!uprightRequested_)return;
   const auto up=orientation()*glm::vec3(0,1,0);auto axis=glm::cross(up,glm::vec3(0,1,0));const float length=glm::length(axis),dot=std::clamp(up.y,-1.f,1.f);axis=length>1e-5f?axis/length:(dot<0?glm::vec3(1,0,0):glm::vec3(0));const auto w=angularVelocity();auto torque=axis*(std::atan2(length,dot)*80.f)-w*16.f;const float t=glm::length(torque);if(t>150)torque*=150/t;dynamic_->addTorque({torque.x,torque.y,torque.z},physx::PxForceMode::eACCELERATION);
-  if(glm::length(drive_)>0){const float angle=glm::radians(yaw);auto f=orientation()*glm::vec3(std::cos(angle),0,std::sin(angle));f.y=0;const float forwardLength=glm::length(f);f=forwardLength>1e-4f?f/forwardLength:glm::vec3(std::cos(angle),0,std::sin(angle));const glm::vec3 r{-f.z,0,f.x};const auto target=(f*drive_.y+r*drive_.x)*settings_.speed*(sprint_?1.5f:1.f);auto acceleration=(target-glm::vec3(velocity().x,0,velocity().z))*12.f;const float magnitude=glm::length(acceleration);if(magnitude>60)acceleration*=60/magnitude;dynamic_->addForce({acceleration.x,0,acceleration.z},physx::PxForceMode::eACCELERATION);}
+  if(glm::length(drive_)>0){const auto target=restrictUphill(driveDirection*settings_.speed*(sprint_?1.5f:1.f));auto acceleration=restrictUphill((target-glm::vec3(velocity().x,0,velocity().z))*12.f);const float magnitude=glm::length(acceleration);if(magnitude>60)acceleration*=60/magnitude;dynamic_->addForce({acceleration.x,0,acceleration.z},physx::PxForceMode::eACCELERATION);}
  }
  std::shared_ptr<const ModelData> surface()const{
   auto data=std::make_shared<ModelData>(ModelBuilder::Create(ModelType::Capsule));for(auto& vertex:data->vertices){auto& p=vertex.position;p.x*=2*settings_.radius;p.z*=2*settings_.radius;const float sign=p.y>=0?1.f:-1.f;p.y=(p.y-sign*.5f)*2*settings_.radius+sign*(settings_.height*.5f-settings_.radius);}return data;
@@ -117,6 +127,38 @@ public:
   return position()+orientation()*glm::vec3(0,localEye,-settings_.radius*std::max(scale_.x,scale_.z)-.02f);
  }
 private:
+ glm::vec3 movementDirection()const{
+  const float angle=glm::radians(yaw);auto f=orientation()*glm::vec3(std::cos(angle),0,std::sin(angle));f.y=0;const float length=glm::length(f);f=length>1e-4f?f/length:glm::vec3(std::cos(angle),0,std::sin(angle));return f*drive_.y+glm::vec3(-f.z,0,f.x)*drive_.x;
+ }
+ bool assistStep(glm::vec3 movement,float dt,const physx::PxShape& shape,physx::PxQueryFilterCallback& filter,float slopeCosine){
+  stepTime_=std::max(0.f,stepTime_-dt);const float length=glm::length(movement),limit=settings_.stepOffset*scale_.y;const auto up=orientation()*glm::vec3(0,1,0);
+  if(length<1e-4f||limit<=0||jumpRequested_||up.y<.75f||velocity().y>2.5f){stepTime_=0;return false;}
+  const auto direction=movement/length;if(stepTime_>0&&glm::dot(direction,stepDirection_)<.5f)stepTime_=0;
+  const float radius=settings_.radius*std::max(scale_.x,scale_.z);const float foot=position().y-radius-(height_*.5f-radius)*std::abs(up.y);
+  const physx::PxQueryFilterData blockQuery(physx::PxQueryFlag::eSTATIC|physx::PxQueryFlag::eDYNAMIC|physx::PxQueryFlag::ePREFILTER);
+  const physx::PxVec3 forward(direction.x,0,direction.z);physx::PxRaycastBuffer front;
+  const float reach=radius+std::max(.1f,settings_.speed*(sprint_?1.5f:1.f)*dt);
+  if((grounded_||stepTime_>0)&&state_->scene->raycast({position().x,foot+.025f,position().z},forward,reach,front,physx::PxHitFlag::eDEFAULT,blockQuery,&filter)&&front.hasBlock&&std::abs(front.block.normal.y)<.2f){
+   const auto landing=front.block.position+forward*.1f;physx::PxRaycastBuffer top;
+   if(state_->scene->raycast({landing.x,foot+limit+.05f,landing.z},{0,-1,0},limit+.1f,top,physx::PxHitFlag::eDEFAULT,blockQuery,&filter)&&top.hasBlock){
+    const float rise=top.block.position.y-foot;
+    if(rise>.01f&&rise<=limit+.001f&&top.block.normal.y>.35f&&(!settings_.slopeLimitEnabled||top.block.normal.y+1e-5f>=slopeCosine)){stepGoal_=top.block.position.y;stepDirection_=direction;stepTime_=.35f;}
+   }
+  }
+  if(stepTime_<=0)return false;
+  const float remaining=stepGoal_+.015f-foot;if(remaining<=.007f||remaining>limit+.025f){stepTime_=0;return false;}
+  auto destination=dynamic_->getGlobalPose()*shape.getLocalPose();destination.p.y+=remaining;destination.p+=forward*std::max(.1f,radius*.4f);
+  physx::PxOverlapHit overlapHit;physx::PxOverlapBuffer overlap(&overlapHit,1);const physx::PxQueryFilterData touchQuery(physx::PxQueryFlag::eSTATIC|physx::PxQueryFlag::eDYNAMIC|physx::PxQueryFlag::ePREFILTER|physx::PxQueryFlag::eNO_BLOCK);
+  state_->scene->overlap(shape.getGeometry(),destination,overlap,touchQuery,&filter);
+  bool blocked=overlap.getNbAnyHits()>0;
+  // The same input also restores upright posture: reserve that full height, not only the current leaning shape.
+  auto upright=destination;upright.p.y=stepGoal_+.015f+height_*.5f;upright.q=physx::PxQuat(physx::PxHalfPi,physx::PxVec3(0,0,1));physx::PxOverlapBuffer standing(&overlapHit,1);state_->scene->overlap(shape.getGeometry(),upright,standing,touchQuery,&filter);blocked|=standing.getNbAnyHits()>0;
+  physx::PxSweepHit ceilingHits[16];physx::PxSweepBuffer ceiling(ceilingHits,16);state_->scene->sweep(shape.getGeometry(),dynamic_->getGlobalPose()*shape.getLocalPose(),{0,1,0},remaining,ceiling,physx::PxHitFlag::eDEFAULT|physx::PxHitFlag::eMTD,touchQuery,&filter);
+  for(physx::PxU32 i=0;i<ceiling.getNbTouches();++i)blocked|=ceiling.getTouch(i).normal.y<-.1f;
+  if(blocked){stepTime_=0;return false;}
+  const float targetSpeed=std::min(1.8f,remaining*10.f);const float acceleration=std::clamp((targetSpeed-velocity().y)*30.f+gravity(),-40.f,60.f);dynamic_->addForce({0,acceleration,0},physx::PxForceMode::eACCELERATION);return true;
+ }
+ float stepTime_=0,stepGoal_=0;glm::vec3 stepDirection_{};
  bool havePreviousPose_=false,renderReady_=false;glm::vec3 previousPosition_{},renderPosition_{};glm::quat previousRotation_{1,0,0,0},renderRotation_{1,0,0,0};
  std::shared_ptr<physics_detail::WorldState> state_;
  physics_detail::Owner<physx::PxMaterial> material_;
