@@ -38,6 +38,12 @@ public:
     [[nodiscard]] Id parentId() const noexcept {return parentId_;}
     bool isPrefabGroup()const noexcept{return bool(assembly);}
     Object* physicsDragTarget() noexcept{return this;}
+    physx::PxRigidDynamic* physicsDragActor(std::size_t node=std::size_t(-1))const noexcept {
+        if(player)return player->freeRigid()?player->actor():nullptr;
+        const RigidBody* target=body.get();
+        if(assembly&&node<assembly->parts().size()){const auto& part=assembly->parts()[node];target=part.soft?nullptr:part.body.get();}
+        return target?const_cast<physx::PxRigidActor*>(target->GetActor())->is<physx::PxRigidDynamic>():nullptr;
+    }
     bool multiSelectionLocked()const noexcept{return parentId_||camera||light||pointLight||spotLight||!meshRenderer||meshRenderer->groundSlab;}
     bool multiSelectionDisabled()const noexcept{return camera||light||pointLight||spotLight||!meshRenderer||meshRenderer->groundSlab||disableMultiSelection_;}
     void setMultiSelectionDisabled(bool value)noexcept{if(!multiSelectionLocked())disableMultiSelection_=value;}

@@ -5,6 +5,7 @@
 #include "Editor/ObjectDuplicator.h"
 #include "Editor/PlayerViewSession.h"
 #include "Imgui/PlayerMouseInput.h"
+#include "Physics/DebugTools/MousePicker.h"
 #include <iostream>
 #include <fstream>
 using namespace engine;
@@ -15,6 +16,13 @@ public:PhysicsWorld physics{false};~TestScene(){objects_.clear();}void render(fl
 
 };
 static std::unique_ptr<RigidBody> box(PhysicsWorld& world,glm::vec3 position,glm::vec3 size){RigidBodyDesc d;d.isStatic=true;d.position=position;d.size=size;return std::make_unique<RigidBody>(world,d);}
+// Native FEM fixture uses no renderer or OpenGL context.
+struct PlayerSoftProbe{
+ std::shared_ptr<physics_detail::Context> ctx=physics_detail::Context::Shared();physx::PxCudaContextManager* cuda=ctx->gpuContext();physics_detail::Owner<physx::PxDeformableVolumeMesh> mesh;physics_detail::Owner<physx::PxDeformableVolume> actor;physx::PxDeformableVolumeMaterial* material=nullptr;physx::PxVec4 *sim=nullptr,*vel=nullptr,*coll=nullptr,*rest=nullptr;
+ PlayerSoftProbe(PhysicsWorld& world,glm::vec3 p){using namespace physx;SoftMeshLibrary library(world.GetPhysics());mesh.reset(library.CreateInstance(ModelType::Box,4,1));material=ctx->acquireSoftMaterial();material->setYoungsModulus(20000);actor.reset(world.GetPhysics().createDeformableVolume(*cuda));physics_detail::Owner<PxShape> shape(world.GetPhysics().createShape(PxTetrahedronMeshGeometry(mesh->getCollisionMesh()),&material,1,true,PxShapeFlag::eSIMULATION_SHAPE|PxShapeFlag::eVISUALIZATION));check(actor->attachShape(*shape)&&actor->attachSimulationMesh(*mesh->getSimulationMesh(),*mesh->getDeformableVolumeAuxData()),"Cannot attach soft probe");PxDeformableVolumeExt::allocateAndInitializeHostMirror(*actor,cuda,sim,vel,coll,rest);PxDeformableVolumeExt::transform(*actor,PxTransform(PxVec3(p.x,p.y,p.z)),1,sim,vel,coll,rest);PxDeformableVolumeExt::setMass(*actor,10,50,sim);for(unsigned i=0;i<actor->getSimulationMesh()->getNbVertices();++i)vel[i]=PxVec4(0,0,0,0);PxDeformableVolumeExt::copyToDevice(*actor,PxDeformableVolumeDataFlag::eALL,sim,vel,coll,rest);actor->setSolverIterationCounts(8);actor->setDeformableBodyFlag(PxDeformableBodyFlag::eENABLE_SPECULATIVE_CCD,true);world.GetScene().addActor(*actor);}
+ glm::vec3 position(){using namespace physx;PxScopedCudaLock lock(*cuda);const auto count=actor->getSimulationMesh()->getNbVertices();cuda->getCudaContext()->memcpyDtoH(sim,reinterpret_cast<CUdeviceptr>(actor->getSimPositionInvMassBufferD()),count*sizeof(PxVec4));glm::vec3 sum(0);for(unsigned i=0;i<count;++i)sum+=glm::vec3(sim[i].x,sim[i].y,sim[i].z);return sum/float(count);}
+ ~PlayerSoftProbe(){actor.reset();for(auto* p:{sim,vel,coll,rest})if(p)PX_EXT_PINNED_MEMORY_FREE(*cuda,p);ctx->returnSoftMaterial(material);}
+};
 static void settle(PlayerController& player){for(int i=0;i<90;++i)player.move({},false,1.f/60);check(player.grounded(),"Player did not become grounded");}
 static void motionBenchmark(){
  PhysicsWorld world(false);auto floor=box(world,{0,-.5f,0},{500,1,500});PlayerControllerSettings settings;settings.physicsMode=1;PlayerController p(world,settings,{0,2,0});for(int i=0;i<180;++i)world.Update(1.f/60,[&](float dt){p.simulate(dt);});
@@ -66,6 +74,29 @@ int main(int argc,char** argv)try{
  for(bool gpu:{false,true})for(int motion:{0,1,2}){
  PhysicsWorld world(gpu);auto floor=box(world,{0,-.5f,0},{100,1,100});auto& physics=world.GetPhysics();CollisionLibrary library(physics);physics_detail::Owner<physx::PxMaterial> material(physics.createMaterial(.5f,.5f,0));physics_detail::Owner<physx::PxRigidStatic> ramp(physics.createRigidStatic(physx::PxTransform(physx::PxIdentity)));const float slope=std::tan(glm::radians(60.f));const glm::vec3 vertices[]={{-2,0,-10},{8,10*slope,-10},{-2,0,10},{8,10*slope,10}};const std::uint32_t indices[]={0,2,1,1,2,3};library.AttachTriangles(*ramp,{1,1,1},*material,vertices,indices,gpu);world.GetScene().addActor(*ramp);PlayerController p(world,{}, {2,4*slope+1.4f,0});p.yaw=0;const auto start=p.position();for(int i=0;i<240;++i){p.move(motion==0?glm::vec2(0):motion==1?glm::vec2(0,1):glm::vec2(1,1),false,1.f/120);world.Update(1.f/120);}std::cout<<"Forced slope slide gpu="<<gpu<<" motion="<<motion<<" downhill="<<start.x-p.position().x<<" drop="<<start.y-p.position().y<<std::endl;check(p.settings().nonWalkableMode==1&&p.position().x<start.x-.5f&&p.position().y<start.y-1.f,"Steep slope stopped automatically sliding without input or against uphill input");if(motion==2)check(p.position().z>5.f,"Forced descent swallowed the cross-slope movement");
  }
+ // The drag tool resolves a player's real free body and uses the same native spring as ordinary rigid objects.
+ for(bool gpu:{false,true}){
+ PhysicsWorld world(gpu);Object object("Draggable player");PlayerControllerSettings settings;settings.physicsMode=1;object.player=std::make_unique<PlayerController>(world,settings,glm::vec3(0,3,0));MousePicker picker;
+ check(object.physicsDragActor()==object.player->actor()&&object.physicsDragActor(0)==object.player->actor(),"Free player was missing from whole/part drag target routing");
+ check(picker.BeginAt(world,object.physicsDragActor(),object.player->position(),3),"Cannot attach native mouse drag to a free player");for(int i=0;i<180;++i){picker.Move({2,6,3},{0,0,-1});world.Update(1.f/60,[&](float dt){object.player->simulate(dt);});}const auto held=object.player->position();check(held.x>1.5f&&held.y>5.f,"Mouse spring did not pull the free player");picker.ReleaseDrag();for(int i=0;i<60;++i)world.Update(1.f/60,[&](float dt){object.player->simulate(dt);});check(object.player->position().y<held.y-1.f,"Released free player did not resume falling");picker.Clear();
+ settings.physicsMode=0;object.player->editSettings(settings);check(!object.physicsDragActor()&&!picker.BeginAt(world,object.physicsDragActor(),object.player->position(),3),"Kinematic player incorrectly accepted physics dragging");
+ settings.physicsMode=1;object.player->editSettings(settings);check(picker.BeginAt(world,object.physicsDragActor(),object.player->position(),3),"Free player cannot be dragged after switching modes");auto* previous=picker.GetSelected();settings.physicsMode=0;object.player->editSettings(settings);check(object.physicsDragActor()!=previous,"Changed controller retained its old drag actor");picker.Clear();check(!picker.IsDragging(),"Mode-switch drag cleanup left a joint alive");
+ settings.physicsMode=1;object.player->editSettings(settings);check(picker.BeginAt(world,object.physicsDragActor(),object.player->position(),3),"Cannot drag player before deletion");picker.Forget(object.player->actor());object.player.reset();check(!picker.IsDragging()&&!picker.GetSelected(),"Deleting a player left a live drag target");std::cout<<"Free player mouse drag gpu="<<gpu<<" PASS\n";
+ }
+ // Kinematic CCT contacts must push dynamic cubes through bounded native impulses.
+ for(bool gpu:{false,true})for(int fps:{60,240,800}){
+ PhysicsWorld world(gpu);auto floor=box(world,{0,-.5f,0},{100,1,100});RigidBodyDesc desc;desc.position={0,.51f,-2};RigidBody cube(world,desc);PlayerController p(world,{}, {0,2,0});settle(p);for(int i=0;i<60;++i)world.Update(1.f/60);const auto start=cube.GetProperties().position;float fastest=0;
+ for(int i=0;i<fps*2;++i){p.move({0,1},false,1.f/fps);world.Update(1.f/fps,[&](float dt){p.simulate(dt);});fastest=std::max(fastest,glm::length(cube.GetProperties().velocity));}
+ const auto end=cube.GetProperties().position;std::cout<<"Kinematic cube push gpu="<<gpu<<" fps="<<fps<<" distance="<<start.z-end.z<<" speed="<<fastest<<std::endl;check(start.z-end.z>1.f,"Kinematic player did not push a dynamic cube");check(fastest<12.f&&end.y<2.f,"Kinematic push launched the dynamic cube");
+ }
+ {
+ PhysicsWorld world(false);auto floor=box(world,{0,-.5f,0},{100,1,100});RigidBodyDesc desc;desc.position={0,.51f,-2};RigidBody cube(world,desc);cube.SetMass(1000);PlayerController p(world,{}, {0,2,0});settle(p);for(int i=0;i<120;++i){p.move({0,1},false,1.f/60);world.Update(1.f/60,[&](float dt){p.simulate(dt);});}check(std::abs(cube.GetProperties().position.z+2)<.3f,"Push force ignored a heavy body's mass/friction");
+ }
+ {
+ PhysicsWorld world(true);auto floor=box(world,{0,-.5f,0},{100,1,100});PlayerSoftProbe soft(world,{0,.7f,-2});PlayerController p(world,{}, {0,2,0});settle(p);for(int i=0;i<120;++i)world.Update(1.f/60);const auto start=soft.position();for(int i=0;i<180;++i){p.move({0,1},false,1.f/60);world.Update(1.f/60,[&](float dt){p.simulate(dt);});}std::cout<<"Kinematic soft interaction distance="<<start.z-soft.position().z<<std::endl;check(start.z-soft.position().z>.3f,"Existing kinematic/soft interaction stopped responding");
+ }
+ // Deleting a contacted body before the next physics tick must invalidate its queued push.
+ {PhysicsWorld world(false);auto floor=box(world,{0,-.5f,0},{100,1,100});RigidBodyDesc desc;desc.position={0,.51f,-1};auto cube=std::make_unique<RigidBody>(world,desc);PlayerController p(world,{}, {0,2,0});settle(p);for(int i=0;i<10;++i)p.move({0,1},false,1.f/240);cube.reset();world.Update(1.f/60,[&](float dt){p.simulate(dt);});p.setPosition({0,2,0});world.Update(1.f/60,[&](float dt){p.simulate(dt);});}
  // Property height edits must not fail on the old eye height or push the capsule through the floor.
  for(bool gpu:{false,true}){
  PhysicsWorld world(gpu);auto floor=box(world,{0,-.5f,0},{100,1,100});PlayerController p(world,{}, {0,2,0});settle(p);

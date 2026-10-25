@@ -2,6 +2,7 @@
 #include "Physics/PhysicsWorld/PhysicsWorld.h"
 #include <characterkinematic/PxControllerManager.h>
 #include <characterkinematic/PxCapsuleController.h>
+#include <array>
 namespace engine {
 struct PlayerMotionState {glm::vec3 velocity{},angularVelocity{};};
 struct PlayerControllerSettings {
@@ -15,7 +16,7 @@ struct PlayerControllerSettings {
 };
 class PlayerController final {
 public:
- PlayerController(PhysicsWorld& world,const PlayerControllerSettings& settings,glm::vec3 center,glm::vec3 scale={1,1,1}):state_(world.state_){configure(settings,center,scale);}
+ PlayerController(PhysicsWorld& world,const PlayerControllerSettings& settings,glm::vec3 center,glm::vec3 scale={1,1,1}):state_(world.state_){configure(settings,center,scale);pushContacts_.attach(*state_->context->physics);}
  const PlayerControllerSettings& settings()const{return settings_;}
  bool freeRigid()const{return settings_.physicsMode==1;}
  bool thirdPerson()const{return thirdPerson_;}
@@ -32,12 +33,12 @@ public:
  glm::vec3 velocity()const{if(!dynamic_)return {horizontalVelocity_.x,grounded_?0.f:verticalSpeed_,horizontalVelocity_.z};const auto v=dynamic_->getLinearVelocity();return {v.x,v.y,v.z};}
  glm::vec3 angularVelocity()const{if(!dynamic_)return {};const auto v=dynamic_->getAngularVelocity();return {v.x,v.y,v.z};}
  void setVelocity(glm::vec3 v,glm::vec3 w={}){if(dynamic_){dynamic_->setLinearVelocity({v.x,v.y,v.z});dynamic_->setAngularVelocity({w.x,w.y,w.z});}}
- void setPosition(glm::vec3 p){if(dynamic_){auto pose=dynamic_->getGlobalPose();pose.p={p.x,p.y,p.z};dynamic_->setGlobalPose(pose);}else controller_->setPosition({p.x,p.y,p.z});verticalSpeed_=0;horizontalVelocity_={};grounded_=false;havePreviousPose_=renderReady_=false;jumpBalanceTime_=landingGrace_=0;jumpAirborne_=false;}
+ void setPosition(glm::vec3 p){if(dynamic_){auto pose=dynamic_->getGlobalPose();pose.p={p.x,p.y,p.z};dynamic_->setGlobalPose(pose);}else controller_->setPosition({p.x,p.y,p.z});verticalSpeed_=0;horizontalVelocity_={};pushContacts_.clear();grounded_=false;havePreviousPose_=renderReady_=false;jumpBalanceTime_=landingGrace_=0;jumpAirborne_=false;}
  bool grounded()const{return grounded_;}
  float gravity()const{return settings_.customGravityEnabled?settings_.gravity:-state_->scene->getGravity().y;}
  void stopInput(){if(dynamic_&&uprightRequested_)brakingTime_=.8f;drive_={};jumpRequested_=uprightRequested_=false;sprint_=false;stepTime_=0;}
  bool stepping()const{return stepTime_>0;}
- void resetMotion(){verticalSpeed_=0;horizontalVelocity_={};grounded_=false;stopInput();havePreviousPose_=renderReady_=false;}
+ void resetMotion(){verticalSpeed_=0;horizontalVelocity_={};pushContacts_.clear();grounded_=false;stopInput();havePreviousPose_=renderReady_=false;}
  float yaw=-90,pitch=0;
  void configure(const PlayerControllerSettings& requested,glm::vec3 center,glm::vec3 scale){
   requested.validate();auto settings=requested;
@@ -65,7 +66,7 @@ public:
   }
   auto& manager=state_->playerControllers();
   auto material=physics_detail::Owner<physx::PxMaterial>(state_->context->physics->createMaterial(.5f,.5f,0));
-  physx::PxCapsuleControllerDesc desc;desc.material=material.get();desc.radius=radius;desc.height=height-2*radius;desc.position={center.x,center.y,center.z};desc.upDirection={0,1,0};desc.slopeLimit=settings.slopeLimitEnabled?std::cos(glm::radians(settings.slopeLimit)):0;desc.stepOffset=std::min(settings.stepOffset*scale.y,height);desc.contactOffset=settings.skinWidth*std::max(scale.x,scale.z);desc.climbingMode=static_cast<physx::PxCapsuleClimbingMode::Enum>(settings.climbingMode);desc.nonWalkableMode=static_cast<physx::PxControllerNonWalkableMode::Enum>(settings.nonWalkableMode);desc.maxJumpHeight=settings.queryJumpHeight;desc.invisibleWallHeight=settings.invisibleWallHeight;desc.density=settings.density;desc.scaleCoeff=settings.proxyScale;desc.volumeGrowth=settings.volumeGrowth;
+  physx::PxCapsuleControllerDesc desc;desc.reportCallback=&pushContacts_;desc.material=material.get();desc.radius=radius;desc.height=height-2*radius;desc.position={center.x,center.y,center.z};desc.upDirection={0,1,0};desc.slopeLimit=settings.slopeLimitEnabled?std::cos(glm::radians(settings.slopeLimit)):0;desc.stepOffset=std::min(settings.stepOffset*scale.y,height);desc.contactOffset=settings.skinWidth*std::max(scale.x,scale.z);desc.climbingMode=static_cast<physx::PxCapsuleClimbingMode::Enum>(settings.climbingMode);desc.nonWalkableMode=static_cast<physx::PxControllerNonWalkableMode::Enum>(settings.nonWalkableMode);desc.maxJumpHeight=settings.queryJumpHeight;desc.invisibleWallHeight=settings.invisibleWallHeight;desc.density=settings.density;desc.scaleCoeff=settings.proxyScale;desc.volumeGrowth=settings.volumeGrowth;
   if(!desc.isValid())throw std::invalid_argument("无效的角色控制器形状");auto* controller=static_cast<physx::PxCapsuleController*>(manager.createController(desc));if(!controller)throw std::runtime_error("Cannot create capsule character controller");
   dynamic_.reset();controller_.reset(controller);material_=std::move(material);settings_=settings;scale_=scale;height_=height;resetMotion();yaw=nextYaw;pitch=nextPitch;if(hadActor)horizontalVelocity_={previousVelocity.x,0,previousVelocity.z};if(switching){verticalSpeed_=fallingSpeed;balanceLatched_=false;brakingTime_=0;jumpBalanceTime_=landingGrace_=0;jumpAirborne_=false;}if(!enabled)setEnabled(false);
  }
@@ -96,6 +97,7 @@ public:
   if(launching){verticalSpeed_=std::sqrt(2*std::max(0.f,acceleration)*settings_.jumpHeight);grounded_=false;}
   const int count=std::max(1,int(std::ceil(dt*60)));const float step=dt/count;
   for(int i=0;i<count;++i){
+   pushContacts_.velocity={horizontalVelocity_.x,0,horizontalVelocity_.z};pushContacts_.window=dt;
    verticalSpeed_-=acceleration*step;const auto before=position();const auto horizontal=horizontalVelocity_*step;physx::PxControllerCollisionFlags flags;
    const auto moveNative=[&](physx::PxVec3 delta){return controller_->move(delta,settings_.minMoveDistance,step,physx::PxControllerFilters());};
    const bool rising=verticalSpeed_>0;const float nativeStep=controller_->getStepOffset();
@@ -117,7 +119,8 @@ public:
  }
  // Called once per actual physics tick, including when the player has no view/input.
  void simulate(float dt){
-  if(!dynamic_||!dynamic_->getScene())return;
+  if(!dynamic_){pushContacts_.apply(actor()->getMass()/std::pow(settings_.proxyScale,3.f)*60.f*dt,dt);return;}
+  if(!dynamic_->getScene())return;
   previousPosition_=position();previousRotation_=orientation();havePreviousPose_=true;renderReady_=false;
   if(settings_.customGravityEnabled){const auto g=state_->scene->getGravity();dynamic_->addForce({-g.x,-settings_.gravity-g.y,-g.z},physx::PxForceMode::eACCELERATION);}
   struct GroundFilter final:physx::PxQueryFilterCallback{const physx::PxRigidActor* self;explicit GroundFilter(const physx::PxRigidActor* a):self(a){}physx::PxQueryHitType::Enum preFilter(const physx::PxFilterData&,const physx::PxShape* s,const physx::PxRigidActor* a,physx::PxHitFlags&)override{return a==self||!s->getFlags().isSet(physx::PxShapeFlag::eSIMULATION_SHAPE)?physx::PxQueryHitType::eNONE:physx::PxQueryHitType::eBLOCK;}physx::PxQueryHitType::Enum postFilter(const physx::PxFilterData&,const physx::PxQueryHit&,const physx::PxShape*,const physx::PxRigidActor*)override{return physx::PxQueryHitType::eBLOCK;}} filter(dynamic_.get());
@@ -208,12 +211,43 @@ private:
   if(blocked){stepTime_=0;return false;}
   const float targetSpeed=std::min(1.8f,remaining*10.f);const float acceleration=std::clamp((targetSpeed-velocity().y)*30.f+gravity(),-40.f,60.f);dynamic_->addForce({0,acceleration,0},physx::PxForceMode::eACCELERATION);return true;
  }
+ // Collect unique dynamic targets across native up/side/down passes, then spend one impulse budget.
+ struct PushContacts final:physx::PxUserControllerHitReport,physx::PxDeletionListener{
+  PushContacts()=default;PushContacts(const PushContacts&)=delete;PushContacts& operator=(const PushContacts&)=delete;
+  struct Contact{physx::PxRigidDynamic* body=nullptr;physx::PxVec3 point{},direction{};float impulse=0;};
+  std::array<Contact,8> targets{};unsigned count=0;physx::PxVec3 velocity{};float window=0,remaining=0;physx::PxPhysics* physics=nullptr;
+  ~PushContacts(){if(physics)physics->unregisterDeletionListener(*this);}
+  void attach(physx::PxPhysics& value){physics=&value;physics->registerDeletionListener(*this,physx::PxDeletionEventFlag::eUSER_RELEASE,false);}
+  void clear(){count=0;remaining=0;velocity=physx::PxVec3(0);}
+  void onRelease(const physx::PxBase* object,void*,physx::PxDeletionEventFlag::Enum)override{for(unsigned i=0;i<count;)if(static_cast<const physx::PxBase*>(targets[i].body)==object)targets[i]=targets[--count];else ++i;}
+  void onShapeHit(const physx::PxControllerShapeHit& hit)override{
+   if(!hit.shape||!hit.shape->getFlags().isSet(physx::PxShapeFlag::eSIMULATION_SHAPE)||std::abs(hit.dir.y)>.01f||hit.worldNormal.y>.5f)return;
+   auto* body=hit.actor?hit.actor->is<physx::PxRigidDynamic>():nullptr;
+   if(!body||body->getRigidBodyFlags().isSet(physx::PxRigidBodyFlag::eKINEMATIC)||!body->getScene())return;
+   physx::PxVec3 direction(-hit.worldNormal.x,0,-hit.worldNormal.z);const float length=direction.magnitude();if(length<1e-5f)return;direction/=length;
+   const physx::PxVec3 point(float(hit.worldPos.x),float(hit.worldPos.y),float(hit.worldPos.z));
+   const float closing=(velocity-physx::PxRigidBodyExt::getVelocityAtPos(*body,point)).dot(direction);if(closing<=0)return;
+   remaining=std::max(remaining,window);const float impulse=body->getMass()*closing;unsigned i=0;for(;i<count;++i)if(targets[i].body==body)break;
+   if(i==count){if(count==targets.size())return;++count;targets[i]={body,body->getGlobalPose().transformInv(point),direction,impulse};}
+   else if(impulse>targets[i].impulse)targets[i]={body,body->getGlobalPose().transformInv(point),direction,impulse};
+  }
+  void onControllerHit(const physx::PxControllersHit&)override{}
+  void onObstacleHit(const physx::PxControllerObstacleHit&)override{}
+  void apply(float budget,float dt){
+   if(!count){remaining=0;return;}if(remaining<=0)return;float total=0;
+   for(unsigned i=0;i<count;++i){auto& hit=targets[i];const float closing=(velocity-physx::PxRigidBodyExt::getVelocityAtPos(*hit.body,hit.body->getGlobalPose().transform(hit.point))).dot(hit.direction);hit.impulse=!hit.body->getScene()||hit.body->getRigidBodyFlags().isSet(physx::PxRigidBodyFlag::eKINEMATIC)?0.f:hit.body->getMass()*std::max(0.f,closing);total+=hit.impulse;}
+   const float scale=total>budget?budget/total:1.f;
+   for(unsigned i=0;i<count;++i){const auto& hit=targets[i];if(hit.impulse>0)physx::PxRigidBodyExt::addForceAtPos(*hit.body,hit.direction*(hit.impulse*scale),hit.body->getGlobalPose().transform(hit.point),physx::PxForceMode::eIMPULSE,true);}
+   remaining-=dt;if(remaining<=1e-6f)count=0;
+  }
+ };
  bool balanceLatched_=false,jumpAirborne_=false;float brakingTime_=0,jumpBalanceTime_=0,landingGrace_=0;
  bool thirdPerson_=false;
  glm::vec3 horizontalVelocity_{};
  float stepTime_=0,stepGoal_=0;glm::vec3 stepDirection_{};
  bool havePreviousPose_=false,renderReady_=false;glm::vec3 previousPosition_{},renderPosition_{};glm::quat previousRotation_{1,0,0,0},renderRotation_{1,0,0,0};
  std::shared_ptr<physics_detail::WorldState> state_;
+ PushContacts pushContacts_;
  physics_detail::Owner<physx::PxMaterial> material_;
  physics_detail::Owner<physx::PxRigidDynamic> dynamic_;
  glm::vec2 drive_{};bool jumpRequested_=false,uprightRequested_=false,sprint_=false;

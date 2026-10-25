@@ -339,9 +339,6 @@ private:
             ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,ImVec2(EditorPresentation::number("presentation/ObjectPanels/ImVec2/layout/x/1",12)*scale,EditorPresentation::number("presentation/ObjectPanels/ImVec2/layout/y/1",9)*scale));
             ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,ImVec2(EditorPresentation::number("presentation/ObjectPanels/ImVec2/layout/x/2",4)*scale,EditorPresentation::number("presentation/ObjectPanels/ImVec2/layout/y/2",5)*scale));
             ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,ImVec2(EditorPresentation::number("presentation/ObjectPanels/ImVec2/layout/x/3",4)*scale,EditorPresentation::number("presentation/ObjectPanels/ImVec2/layout/y/3",2)*scale));
-            const float labelWidth=std::max(ImGui::CalcTextSize("创建").x,ImGui::CalcTextSize("删除").x);
-            const float width=labelWidth+ImGui::GetFontSize()*.64f+ImGui::GetStyle().WindowPadding.x*2+2*scale;
-            ImGui::SetNextWindowSizeConstraints(ImVec2(width,0),ImVec2(width,FLT_MAX));
         }
         ~ContextMenuLayout(){ImGui::PopStyleVar(3);}
     };
@@ -350,21 +347,21 @@ private:
         auto* draw=ImGui::GetWindowDrawList();
         const auto position=ImGui::GetCursorScreenPos();
         const auto color=ImGui::GetColorU32(ImGuiCol_Text);
-        const auto labelSize=ImGui::CalcTextSize("创建");
+        const auto label=EditorPresentation::label("presentation/ObjectPanels/text/创建","创建");
+        const auto labelSize=ImGui::CalcTextSize(label.c_str());
         const float unit=ImGui::GetFontSize();
         // Keep native submenu interaction and draw a smaller indicator beside the label.
         ImGui::PushStyleColor(ImGuiCol_Text,ImVec4(0,0,0,0));
-        const float submenuWidth=std::max(ImGui::CalcTextSize("点光源").x,ImGui::CalcTextSize("聚光灯").x)+ImGui::GetStyle().WindowPadding.x*2+unit/8;
-        ImGui::SetNextWindowSizeConstraints(ImVec2(submenuWidth,0),ImVec2(submenuWidth,FLT_MAX));
-        const bool open=ImGui::BeginMenu(EditorPresentation::label("presentation/ObjectPanels/text/创建","创建").c_str());
+        // Popup auto-fit includes every item, menu columns, padding and the active font size.
+        const bool open=ImGui::BeginMenu(label.c_str());
         ImGui::PopStyleColor();
-        draw->AddText(position,color,"创建");
+        draw->AddText(position,color,label.c_str());
         const float x=position.x+labelSize.x+unit*.3f,y=position.y+labelSize.y*.5f;
         draw->AddTriangleFilled(ImVec2(x,y-unit*EditorPresentation::number("presentation/ObjectPanels/ImVec2/layout/y/4",.28f)),ImVec2(x+unit*EditorPresentation::number("presentation/ObjectPanels/ImVec2/layout/x/4",.34f),y),ImVec2(x,y+unit*EditorPresentation::number("presentation/ObjectPanels/ImVec2/layout/y/5",.28f)),color);
         if(open) {
             if(ImGui::MenuItem(EditorPresentation::label("presentation/ObjectPanels/text/点光源","点光源").c_str()))kind=1;
             if(ImGui::MenuItem(EditorPresentation::label("presentation/ObjectPanels/text/聚光灯","聚光灯").c_str()))kind=2;
-            if(ImGui::MenuItem("玩家"))kind=3;
+            if(ImGui::MenuItem("玩家控制器"))kind=3;
             ImGui::EndMenu();
         }
         return kind;

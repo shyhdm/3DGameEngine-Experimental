@@ -17,12 +17,14 @@ public:
         if(movingId_==object.id()||moveBefore_.objects.contains(object.id())||object.camera)finishMove();
         if(dragBefore_.objects.contains(object.id()))finishDrag();
         if(softDrag_==object.id())finishDrag();
+        if(object.player)picker_.Forget(object.player->actor());
         if(object.body)picker_.Forget(object.body->GetActor());
         if(object.assembly)for(const auto& part:object.assembly->parts())picker_.Forget(part.body->GetActor());
     }
     void handleInput(const Input& input,bool mouseBlocked,PhysicsWorld& physics) {
         if(!scene_.camera()) { boxActive_=false;finishMove();finishDrag();return; }
         if(scene_.mouseTool()!=Scene::MouseTool::BoxSelect||!scene_.toolsVisible())boxActive_=false;
+        if(rigidDrag_){auto* object=scene_.findObject(rigidDrag_);if(!object||object->physicsDragActor(rigidDragNode_)!=picker_.GetSelected()){finishDrag();picker_.Clear();}}
         const auto& options=scene_.mouseOptions();
         if(options.selectParts!=selectionParts_) {
             finishMove();finishDrag();selectionParts_=options.selectParts;
@@ -105,8 +107,8 @@ public:
                     if(soft) {
                         soft->BeginDrag(origin,direction,softDistance);draggingSoft_=soft;softDrag_=target->id();
                     } else {
-                        auto* body=options.selectParts?targetBody(*target,node):target->body.get();
-                        picker_.BeginAt(physics,body?const_cast<physx::PxRigidActor*>(body->GetActor())->is<physx::PxRigidDynamic>():nullptr,origin+direction*softDistance,softDistance);
+                        const auto dragNode=options.selectParts?node:Scene::noNode;
+                        if(picker_.BeginAt(physics,target->physicsDragActor(dragNode),origin+direction*softDistance,softDistance)){rigidDrag_=target->id();rigidDragNode_=dragNode;}
                     }
                 }
             }
@@ -244,13 +246,13 @@ private:
     void finishDrag() noexcept {
         if(draggingSoft_)draggingSoft_->StopDrag();draggingSoft_.reset();
         softDrag_=0;
-        picker_.ReleaseDrag();
+        picker_.ReleaseDrag();rigidDrag_=0;rigidDragNode_=Scene::noNode;
         auto before=std::move(dragBefore_);dragBefore_={};
         try{EditorHistory::finishInteraction(scene_,std::move(before));}
         catch(const std::exception& e){std::fprintf(stderr,"Drag history: %s\n",e.what());}
     }
     std::shared_ptr<SoftBody> draggingSoft_;
-    Object::Id softDrag_=0;
+    Object::Id softDrag_=0,rigidDrag_=0;std::size_t rigidDragNode_=Scene::noNode;
     bool leftWasDown_=false,wasPaused_=false;
     unsigned focusRevision_=0;
     void finishMove(bool cancel=false) noexcept {
