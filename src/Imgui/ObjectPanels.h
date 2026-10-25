@@ -453,10 +453,11 @@ private:
         if(scene.playerView()==object.id()){if(ImGui::Button("退出玩家视角"))scene.setPlayerView(0);}
         else if(ImGui::Button("进入玩家视角"))scene.setPlayerView(object.id());
         auto settings=object.player->settings();bool changed=false;
+        changed|=ImGui::Combo("控制器物理",&settings.physicsMode,"运动学\0自由刚体\0");
         const auto number=[&](const char* name,float& v,float lo,float hi){const float before=v;if(EditWidgets::DragFloat(name,&v,.01f,lo,hi,"%.3f",ImGuiSliderFlags_AlwaysClamp)){v=std::isfinite(v)?std::clamp(v,lo,hi):before;changed|=v!=before;}};
-        number("鼠标灵敏度",settings.sensitivity,.01f,2);number("移动速度（米/秒）",settings.speed,0,100);number("跳跃高度（米）",settings.jumpHeight,0,20);number("台阶高度（米）",settings.stepOffset,0,settings.height);number("胶囊半径（米）",settings.radius,.05f,object.player->maximumRadius());number("胶囊高度（米）",settings.height,object.player->minimumHeight(settings.radius),30);number("皮肤宽度（米）",settings.skinWidth,.005f,settings.radius*.5f);number("视点高度（米）",settings.eyeHeight,.05f,settings.height);
-        changed|=EditWidgets::Checkbox("坡度限制",&settings.slopeLimitEnabled);
-        if(settings.slopeLimitEnabled)number("坡度上限（度）",settings.slopeLimit,0,89);
+        number("鼠标灵敏度",settings.sensitivity,.01f,2);number("移动速度（米/秒）",settings.speed,0,100);number("跳跃高度（米）",settings.jumpHeight,0,20);if(settings.physicsMode==0)number("台阶高度（米）",settings.stepOffset,0,settings.height);number("胶囊半径（米）",settings.radius,.05f,object.player->maximumRadius());number("胶囊高度（米）",settings.height,object.player->minimumHeight(settings.radius),30);number("皮肤宽度（米）",settings.skinWidth,.005f,settings.radius*.5f);number("视点高度（米）",settings.eyeHeight,.05f,settings.height);
+        if(settings.physicsMode==0){changed|=EditWidgets::Checkbox("坡度限制",&settings.slopeLimitEnabled);
+        if(settings.slopeLimitEnabled)number("坡度上限（度）",settings.slopeLimit,0,89);}
         changed|=EditWidgets::Checkbox("自定义重力",&settings.customGravityEnabled);
         if(settings.customGravityEnabled)number("重力（米/秒²）",settings.gravity,.1f,100);
         if(changed)try{EditorHistory::touch(&object);const bool geometry=settings.radius!=object.player->settings().radius||settings.height!=object.player->settings().height;object.player->editSettings(settings);if(geometry)object.meshRenderer->importedModel=object.player->surface();playerError_.clear();}catch(const std::invalid_argument&){playerError_.clear();}catch(const std::exception& e){playerError_=e.what();}

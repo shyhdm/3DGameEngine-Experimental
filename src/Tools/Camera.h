@@ -11,7 +11,7 @@ class Camera {
 public:
     virtual ~Camera() = default;
     glm::vec3 position{0,0,3};
-    float yaw=-90.0f,pitch=0.0f;
+    float yaw=-90.0f,pitch=0.0f,roll=0.0f;
     float fieldOfView=60.0f,nearPlane=0.1f,farPlane=100.0f;
 
     [[nodiscard]] glm::vec3 forward() const {
@@ -20,7 +20,7 @@ public:
     }
     [[nodiscard]] glm::vec3 right() const {
         const float y=glm::radians(yaw);
-        return {-std::sin(y),0,std::cos(y)};
+        const glm::vec3 side{-std::sin(y),0,std::cos(y)};const auto vertical=glm::normalize(glm::cross(side,forward()));const float r=glm::radians(roll);return side*std::cos(r)+vertical*std::sin(r);
     }
     [[nodiscard]] glm::vec3 up() const {
         return glm::normalize(glm::cross(right(),forward()));
@@ -32,10 +32,14 @@ public:
         return glm::perspectiveRH_NO(glm::radians(std::clamp(fieldOfView,1.0f,120.0f)),
             aspect>0?aspect:1.0f,nearPlane,farPlane);
     }
+    void orient(glm::vec3 direction,glm::vec3 side){
+        direction=glm::normalize(direction);yaw=glm::degrees(std::atan2(direction.z,direction.x));pitch=glm::degrees(std::asin(std::clamp(direction.y,-1.f,1.f)));roll=0;
+        const auto horizontal=right(),vertical=up();roll=glm::degrees(std::atan2(glm::dot(side,vertical),glm::dot(side,horizontal)));
+    }
     virtual void lookAt(const glm::vec3& target) {
         const glm::vec3 offset=target-position;
         if (glm::dot(offset,offset)<1e-8f) return;
-        const auto direction=glm::normalize(offset);
+        const auto direction=glm::normalize(offset);roll=0;
         yaw=glm::degrees(std::atan2(direction.z,direction.x));
         pitch=glm::degrees(std::asin(std::clamp(direction.y,-1.0f,1.0f)));
     }

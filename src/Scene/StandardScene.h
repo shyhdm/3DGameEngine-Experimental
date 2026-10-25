@@ -141,6 +141,7 @@ public:
             physics_->ClearAccumulator();physicsPaused_=paused();
         }
         physics_->Update(paused()?0.f:dt,[this](float step){
+            for(const auto& object:objects_)if(object->player)object->player->simulate(step);
             for(const auto& object:objects_)object->forEachSoftBody([&](SoftBody& body){if(body.IsDragging())body.UpdateDrag(step);});
         });
         for(const auto& object:objects_)object->forEachSoftBody([&](SoftBody& body){body.PrepareFrame();});
@@ -163,6 +164,8 @@ public:
             if(!std::isfinite(p.x)||!std::isfinite(p.y)||!std::isfinite(p.z))invalid.push_back(object->id());
         }
         for(auto id:invalid)destroyObject(id);
+        for(const auto& object:objects_)if(object->player)object->player->updateRenderPose(physics_->RenderInterpolationAlpha());
+        playerView_.refresh(*this);
     }
     void render(float,int width,int height) override {
         for(auto& terrain:terrainStreaming_)terrain->synchronize();

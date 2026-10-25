@@ -83,7 +83,7 @@ public:
         std::optional<DirectionalLight> light;
         std::optional<PointLight> pointLight;
         std::optional<SpotLight> spotLight;
-        std::optional<PlayerControllerSettings> player;
+        std::optional<PlayerControllerSettings> player;std::optional<PlayerMotionState> playerMotion;
         std::optional<Body> rigidBody;
         std::shared_ptr<SoftBody> softBody,softSource;
         std::shared_ptr<MeshRenderer> softSourceRenderer;
@@ -103,12 +103,12 @@ public:
             mesh=Json::array({int(m.model),vector(m.color),vector(m.surface),material(m.material),m.modelLabel,reinterpret_cast<std::uintptr_t>(m.importedModel.get()),slots,m.groundSlab,m.terrainEnabled,m.terrainLodEnabled,m.terrainOwner,Json::array({m.terrainDimensions.x,m.terrainDimensions.y}),reinterpret_cast<std::uintptr_t>(m.terrain.get()),Json::array({m.animator.clip,m.animator.playing,m.animator.loop,m.animator.speed,m.animator.seek,m.animator.seekSerial})});}
         }
         if(buildKey&&o.meshRenderer){mesh.push_back(reinterpret_cast<std::uintptr_t>(o.meshRenderer->terrainDefinition.get()));mesh.push_back(o.meshRenderer->terrainLodStrength);}
-        if(o.camera){r.camera=*o.camera;const auto& c=*r.camera;camera=Json::array({vector(c.position),c.yaw,c.pitch,c.fieldOfView,c.nearPlane,c.farPlane,c.moveSpeed,c.fastMultiplier,c.mouseSensitivity});}
+        if(o.camera){r.camera=*o.camera;const auto& c=*r.camera;camera=Json::array({vector(c.position),c.yaw,c.pitch,c.roll,c.fieldOfView,c.nearPlane,c.farPlane,c.moveSpeed,c.fastMultiplier,c.mouseSensitivity});}
         if(o.light){r.light=*o.light;const auto& l=*r.light;light=Json::array({l.azimuth,l.elevation,vector(l.color),l.intensity,l.angularDiameter});}
         Json point=nullptr,spot=nullptr;
         if(o.pointLight){r.pointLight=*o.pointLight;const auto& l=*r.pointLight;point=Json::array({vector(l.color),l.intensity,l.range,l.enabled,l.debugGrid,l.unlimitedRange,l.radius});}
         if(o.spotLight){r.spotLight=*o.spotLight;const auto& l=*r.spotLight;spot=Json::array({vector(l.color),l.intensity,l.range,l.enabled,l.debugGrid,l.innerDegrees,l.outerDegrees,l.unlimitedRange,l.radius});}
-        if(o.player){r.player=o.player->settings();r.transform=o.transform();if(r.mesh)r.mesh->importedModel.reset();}
+        if(o.player){r.player=o.player->settings();if(o.player->freeRigid())r.playerMotion=PlayerMotionState{o.player->velocity(),o.player->angularVelocity()};r.transform=o.transform();if(r.mesh)r.mesh->importedModel.reset();}
         r.rigidParameters=o.rigidParameters;r.softRestState=o.softRestState;
         if(o.body)r.rigidBody=body(*o.body);
         if(o.softSource){r.softSource=o.softSource;r.softSourceRenderer=o.softSourceRenderer;r.softSourceTransform=o.softSourceTransform;r.rigidSourceTransform=o.rigidSourceTransform;r.softSourceState=o.softSource->capture();}
@@ -125,7 +125,8 @@ public:
         if(!buildKey)return r;
 
         r.key=Json::array({reinterpret_cast<std::uintptr_t>(r.softBody.get()),r.softBody?r.softBody->GetMass():0,r.softBody?r.softBody->IsStatic():false,r.softBody?r.softBody->GetBaseStiffness():0,r.softBody?r.softBody->GetPhysicalMaterial().getPoissons():0,r.softBody?r.softBody->GetActor().getLinearDamping():0,r.softBody?r.softBody->GetPhysicalMaterial().getDynamicFriction():0,r.softBody?r.softBody->GetPhysicalMaterial().getElasticityDamping():0,r.disableMultiSelection,r.parentId,r.name,vector(r.transform.position),vector(r.transform.rotationDegrees),vector(r.transform.scale),mesh,camera,light,point,spot,r.rigidBody?r.rigidBody->key:Json(nullptr),parts});
-        if(r.player){const auto& p=*r.player;r.key.push_back(Json::array({p.radius,p.height,p.speed,p.jumpHeight,p.gravity,p.slopeLimit,p.stepOffset,p.skinWidth,p.eyeHeight,p.sensitivity,p.density,p.proxyScale,p.volumeGrowth,p.invisibleWallHeight,p.queryJumpHeight,p.minMoveDistance,p.climbingMode,p.nonWalkableMode,p.slopeLimitEnabled,p.customGravityEnabled}));}
+        if(r.player){const auto& p=*r.player;r.key.push_back(Json::array({p.radius,p.height,p.speed,p.jumpHeight,p.gravity,p.slopeLimit,p.stepOffset,p.skinWidth,p.eyeHeight,p.sensitivity,p.density,p.proxyScale,p.volumeGrowth,p.invisibleWallHeight,p.queryJumpHeight,p.minMoveDistance,p.climbingMode,p.nonWalkableMode,p.slopeLimitEnabled,p.customGravityEnabled,p.physicsMode}));}
+        if(r.playerMotion)r.key.push_back(Json::array({vector(r.playerMotion->velocity),vector(r.playerMotion->angularVelocity)}));
         if(r.softState)r.key.push_back(r.softState->hingeLimits);if(r.softSourceState)r.key.push_back(r.softSourceState->hingeLimits);
         return r;
     }
@@ -140,7 +141,7 @@ public:
         if(s->light)next->light=std::make_unique<DirectionalLight>(*s->light);
         if(s->pointLight)next->pointLight=std::make_unique<PointLight>(*s->pointLight);
         if(s->spotLight)next->spotLight=std::make_unique<SpotLight>(*s->spotLight);
-        if(s->player){if(!world)throw std::runtime_error("Player physics unavailable");next->player=std::make_unique<PlayerController>(*world,*s->player,s->transform.position,s->transform.scale);next->player->pitch=s->transform.rotationDegrees.x;next->player->yaw=-s->transform.rotationDegrees.y-90.f;if(next->meshRenderer)next->meshRenderer->importedModel=next->player->surface();next->player->setEnabled(false);}
+        if(s->player){if(!world)throw std::runtime_error("Player physics unavailable");next->player=std::make_unique<PlayerController>(*world,*s->player,s->transform.position,s->transform.scale);next->player->setRotation(s->transform.rotationDegrees);next->player->yaw=next->player->freeRigid()?-90.f:-s->transform.rotationDegrees.y-90.f;if(next->meshRenderer)next->meshRenderer->importedModel=next->player->surface();if(s->playerMotion)next->player->setVelocity(s->playerMotion->velocity,s->playerMotion->angularVelocity);next->player->setEnabled(false);}
 
         next->rigidParameters=s->rigidParameters;next->softRestState=s->softRestState;
         if(s->rigidBody)next->body=restoreBody(*s->rigidBody,world);

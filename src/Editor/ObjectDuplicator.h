@@ -9,7 +9,7 @@ public:
         const auto* source=scene.selectedObject();if(!source)return false;
         auto object=copy(scene,*source);
         // Match the parent checkbox: static and mixed groups copy in place.
-        if(scene.physicsStaticState(*source)==0){
+        if((source->player&&source->player->freeRigid())||scene.physicsStaticState(*source)==0){
             separate(*object,scene);
             // Finalize with the same editor placement rules as a dropped prefab.
             resolve(*object,scene);
@@ -34,6 +34,7 @@ public:
             state.parentId=object==&source?0:ids.at(object->parentId());
             if(object==&source)state.transform=object->transform();
             state.key=nullptr;
+            if(state.playerMotion)state.playerMotion=PlayerMotionState{};
             if(state.rigidBody){state.rigidBody->values.velocity=state.rigidBody->values.angularVelocity=glm::vec3(0);}
             if(state.assembly){
                 const auto family=PrefabAssembly::newCollisionFamily(maxFamily);
@@ -52,25 +53,26 @@ public:
     }
     static void moveTo(Object& object,glm::vec3 position) {
         const auto delta=position-object.transform().position;
-        translate(object,delta);for(auto& child:object.pendingChildren_)if(child->body||child->softBody||!child->parent_)translate(*child,delta);
+        translate(object,delta);for(auto& child:object.pendingChildren_)if(child->body||child->softBody||child->player||!child->parent_)translate(*child,delta);
     }
     static void enable(Object& object,bool value){object.setSceneEnabled(value);for(auto& child:object.pendingChildren_)child->setSceneEnabled(value);}
     static void resolve(Object& object,Scene& scene) {
         const auto before=object.transform().position;PlacementCollision::resolve(object,scene);
         const auto delta=object.transform().position-before;
-        for(auto& child:object.pendingChildren_){if(child->body||child->softBody||!child->parent_)translate(*child,delta);PlacementCollision::resolve(*child,scene);}
+        for(auto& child:object.pendingChildren_){if(child->body||child->softBody||child->player||!child->parent_)translate(*child,delta);PlacementCollision::resolve(*child,scene);}
     }
 private:
     template<class F> static void each(Object& object,F&& f){f(object);for(auto& child:object.pendingChildren_)f(*child);}
     static std::pair<glm::vec3,glm::vec3> bounds(Object& object){
         glm::vec3 lo(std::numeric_limits<float>::max()),hi(-std::numeric_limits<float>::max());
-        each(object,[&](Object& item){item.forEachCollisionBody([&](const RigidBody& body){if(!body.GetActor()->getNbShapes())return;const auto b=body.GetActor()->getWorldBounds(1.f);lo=glm::min(lo,glm::vec3(b.minimum.x,b.minimum.y,b.minimum.z));hi=glm::max(hi,glm::vec3(b.maximum.x,b.maximum.y,b.maximum.z));});item.forEachSoftBody([&](SoftBody& body){const auto b=body.GetBounds();lo=glm::min(lo,b.first);hi=glm::max(hi,b.second);});});
+        each(object,[&](Object& item){if(item.player){const auto b=item.player->actor()->getWorldBounds(1.f);lo=glm::min(lo,glm::vec3(b.minimum.x,b.minimum.y,b.minimum.z));hi=glm::max(hi,glm::vec3(b.maximum.x,b.maximum.y,b.maximum.z));}item.forEachCollisionBody([&](const RigidBody& body){if(!body.GetActor()->getNbShapes())return;const auto b=body.GetActor()->getWorldBounds(1.f);lo=glm::min(lo,glm::vec3(b.minimum.x,b.minimum.y,b.minimum.z));hi=glm::max(hi,glm::vec3(b.maximum.x,b.maximum.y,b.maximum.z));});item.forEachSoftBody([&](SoftBody& body){const auto b=body.GetBounds();lo=glm::min(lo,b.first);hi=glm::max(hi,b.second);});});
         if(lo.x>hi.x){lo=object.transform().position-glm::vec3(.5f);hi=lo+glm::vec3(1);}
         return {lo,hi};
     }
     static bool overlaps(Object& object,Scene& scene){
         bool result=false;
         each(object,[&](Object& item){item.forEachCollisionBody([&](const RigidBody& incoming){if(result)return;for(const auto& other:scene.objects())other->forEachCollisionBody([&](const RigidBody& existing){if(result)return;glm::vec3 correction;result=incoming.PlacementSeparation(existing,correction);});});});
+        each(object,[&](Object& item){if(!item.player)return;const auto box=item.player->actor()->getWorldBounds(1.f);const auto test=[&](const physx::PxRigidActor& actor){const auto b=actor.getWorldBounds(1.f);return box.minimum.x<b.maximum.x-.001f&&box.maximum.x>b.minimum.x+.001f&&box.minimum.y<b.maximum.y-.001f&&box.maximum.y>b.minimum.y+.001f&&box.minimum.z<b.maximum.z-.001f&&box.maximum.z>b.minimum.z+.001f;};for(const auto& other:scene.objects()){if(other->player)result|=test(*other->player->actor());other->forEachCollisionBody([&](const RigidBody& body){result|=test(*body.GetActor());});}});
         if(result)return true;
         // Soft bodies have no rigid simulation shapes; use their conservative world bounds.
         each(object,[&](Object& item){item.forEachSoftBody([&](SoftBody& body){const auto [lo,hi]=body.GetBounds();for(const auto& other:scene.objects()){

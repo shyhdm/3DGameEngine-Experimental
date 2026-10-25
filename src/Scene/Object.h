@@ -44,7 +44,7 @@ public:
     [[nodiscard]] Transform transform() const {
         if(parent_&&!softBody&&!body&&!player)return fromMatrix(matrix());
         auto value=transform_;
-        if(player){value.position=player->position();value.rotationDegrees={0,-player->yaw-90.f,0};}
+        if(player){value.position=player->position();value.rotationDegrees=player->rotationDegrees();}
         else if(body) {
             const auto p=body->GetProperties();
             value.position=p.position;value.rotationDegrees=p.rotationDegrees;value.scale=p.scale;
@@ -65,7 +65,7 @@ public:
         }
         if(player){
             if(value.scale!=transform_.scale)player->configure(player->settings(),value.position,value.scale);else player->setPosition(value.position);
-            player->yaw=-value.rotationDegrees.y-90.f;
+            player->setRotation(value.rotationDegrees);if(!player->freeRigid())player->yaw=-value.rotationDegrees.y-90.f;
         }
         if(body) {
             if(value.scale!=body->GetProperties().scale) {
@@ -106,6 +106,7 @@ public:
             body->SetTerrainGeometry(meshRenderer->terrain);
     }
     [[nodiscard]] glm::mat4 matrix() const {
+        if(player)return glm::translate(glm::mat4(1),player->visualPosition())*glm::mat4_cast(player->visualOrientation())*glm::scale(glm::mat4(1),transform_.scale);
         if(parent_&&!softBody&&!body&&!player)return parent_->matrix()*transform_.matrix();
         return body?body->GetMatrix():transform().matrix();
     }

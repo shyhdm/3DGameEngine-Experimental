@@ -13,7 +13,7 @@ def windows_args(command):
     try:return [values[i] for i in range(count.value)]
     finally:ctypes.windll.kernel32.LocalFree(ctypes.cast(values,ctypes.c_void_p))
 def main():
-    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--build-dir',required=True,type=Path);parser.add_argument('--output',required=True,type=Path);args=parser.parse_args()
+    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--build-dir',required=True,type=Path);parser.add_argument('--output',required=True,type=Path);parser.add_argument('--motion-only',action='store_true');args=parser.parse_args()
     build=args.build_dir.resolve();out=args.output.resolve()
     if out.is_relative_to(ROOT):raise ValueError('Use an output directory outside the project')
     out.mkdir(parents=True,exist_ok=True)
@@ -28,6 +28,6 @@ def main():
     try:
         subprocess.run(command,cwd=out,check=True)
         env=dict(os.environ);env['PATH']=str(build/'bin')+os.pathsep+env.get('PATH','')
-        subprocess.run([str(exe),str(ROOT/"Assets/Scripts/Scene/PlayerTest/data/scene.json")],cwd=out,env=env,check=True)
+        subprocess.run([str(exe),str(ROOT/"Assets/Scripts/Scene/PlayerTest/data/scene.json")]+(["--motion-only"] if args.motion_only else []),cwd=out,env=env,check=True)
     finally:exe.unlink(missing_ok=True)
 if __name__=='__main__':main()

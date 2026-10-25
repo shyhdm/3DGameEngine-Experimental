@@ -173,6 +173,7 @@ public:
     [[nodiscard]] physx::PxPhysics& GetPhysics() noexcept { return *state_->context->physics; }
     std::uint64_t SimulationRevision()const noexcept{return state_->revision;}
     void ClearAccumulator() noexcept { accumulator_=0; }
+    float RenderInterpolationAlpha()const noexcept{return static_cast<float>(std::clamp(accumulator_/step_,0.0,1.0));}
     // Read after Update has completed; includes each shape's local pose.
     template<class Visitor> void ForEachCollisionShape(Visitor&& visitor) const {
         const auto types=physx::PxActorTypeFlag::eRIGID_STATIC|physx::PxActorTypeFlag::eRIGID_DYNAMIC;
