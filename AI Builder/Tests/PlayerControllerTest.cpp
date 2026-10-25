@@ -62,7 +62,12 @@ int main(int argc,char** argv)try{
  const auto before=scaled.position();settings.height=.2f;scaled.editSettings(settings);check(std::abs(scaled.position().y-before.y)<.0001f&&scaled.settings().height>=scaled.minimumHeight(settings.radius),"Height input was not constrained to its legal range");
  settings=scaled.settings();settings.radius=10;settings.skinWidth=10;settings.eyeHeight=30;settings.stepOffset=30;scaled.editSettings(settings);scaled.settings().validate();check(scaled.settings().radius<1&&scaled.settings().skinWidth<=scaled.settings().radius*.5f&&scaled.settings().eyeHeight<=scaled.settings().height&&scaled.settings().stepOffset<=scaled.settings().height,"Related controller inputs escaped their bounds");settle(scaled);
  }
- // Dynamic mode uses the actual world solver. No input must leave forces/rotation alone.
+ // Releasing deliberate movement should brake and recover balance instead of removing support instantly.
+ for(bool gpu:{false,true}){
+ PhysicsWorld world(gpu);auto floor=box(world,{0,-.5f,0},{200,1,200});PlayerControllerSettings settings;settings.physicsMode=1;PlayerController p(world,settings,{0,2,0});const auto tick=[&]{world.Update(1.f/60,[&](float dt){p.simulate(dt);});};for(int i=0;i<180;++i)tick();for(int i=0;i<180;++i){p.move({0,1},false,1.f/60);tick();}const auto released=p.position();p.move({},false,1.f/60);float minimumUp=1;for(int i=0;i<240;++i){p.move({},false,1.f/60);tick();minimumUp=std::min(minimumUp,(p.orientation()*glm::vec3(0,1,0)).y);}const auto speed=p.velocity();std::cout<<"stop balance gpu="<<gpu<<" drift="<<glm::length(p.position()-released)<<" minUp="<<minimumUp<<" speed="<<glm::length(glm::vec2(speed.x,speed.z))<<'\n';check(minimumUp>.6f&&(p.orientation()*glm::vec3(0,1,0)).y>.995f&&glm::length(glm::vec2(speed.x,speed.z))<.05f&&glm::length(p.position()-released)<1.8f,"Released moving player did not brake and stand steadily");
+ for(int i=0;i<300;++i){p.stopInput();tick();}check((p.orientation()*glm::vec3(0,1,0)).y>.995f,"Idle balanced player fell over again");p.actor()->addTorque({0,0,8},physx::PxForceMode::eVELOCITY_CHANGE);float knockedUp=1;for(int i=0;i<120;++i){tick();knockedUp=std::min(knockedUp,(p.orientation()*glm::vec3(0,1,0)).y);}check(knockedUp<.5f,"Standing balance rigidly locked a player hit by a strong external impact");
+ }
+ // Untouched/unsupported dynamic players remain free; deliberate movement has a separate stop-balance transition.
  for(bool gpu:{false,true}){
  PhysicsWorld world(gpu);world.GetScene().setGravity({0,0,0});PlayerControllerSettings settings;settings.physicsMode=1;PlayerController p(world,settings,{0,3,0});check(!p.actor()->getRigidBodyFlags().isSet(physx::PxRigidBodyFlag::eKINEMATIC),"Free player is still kinematic");
  const auto tick=[&](int frames){for(int i=0;i<frames;++i)world.Update(1.f/60,[&](float dt){p.simulate(dt);});};
@@ -143,5 +148,5 @@ player->player->setPosition(player->player->position()+glm::vec3(0,3,0));input.b
  std::cout<<"PlayerTest course: native controller traversed low steps/gentle slope/wide passage and was blocked by high steps/steep slope/narrow passage; PASS\n";
 std::cout<<"PlayerTest JSON: 62 static course objects, one native CCT player, no behavior Lua; PASS\n";}
  ImGui::DestroyContext();
- std::cout<<"PASS native PhysX CCT: gravity/grounding, diagonal speed, jump/landing, walls, step and slope limits, multiple players, archive/copy, FPS input, ESC input release/continued simulation/close routing and retained exit camera pose; CPU/GPU, no window.\n";
+ std::cout<<"PASS native PhysX CCT: gravity/grounding, diagonal speed, jump/landing, walls, step and slope limits, stop braking/balance/impact release, multiple players, archive/copy, FPS input, ESC input release/continued simulation/close routing and retained exit camera pose; CPU/GPU, no window.\n";
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

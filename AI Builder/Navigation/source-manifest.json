@@ -46,7 +46,7 @@
     "AI Builder/Tests/ObjectDuplicateTest.cpp": "93f0cb8a16e340cabcf7364ec16943bd2d89aea97818eb6fccb33ee685f79c92",
     "AI Builder/Tests/PhysicsLaunchInputTest.cpp": "1ec613783819f034a23c4ed6f1b2d366c4e35c2745e540da1e2a979d30493223",
     "AI Builder/Tests/PhysicsTypeSwitchTest.cpp": "5a1b4521e52ff0d606f66348feaecc86629fd365772736e7ee8d0aa028465306",
-    "AI Builder/Tests/PlayerControllerTest.cpp": "ea82dbbfdcbd0810d2db91ad05738acbf11e40248e65ad6f595236264afc5375",
+    "AI Builder/Tests/PlayerControllerTest.cpp": "d81802fb8c9518e2a9bf6c3155e70afd20f7385ad13a7e2692d62404ee3edb59",
     "AI Builder/Tests/PrefabLivePreviewTest.cpp": "cadfc28fc1c4417479331f9080daf0ff555c3ea14ea602794dd8fd783df64909",
     "AI Builder/Tests/RadianceCascadeLodTest.cpp": "537a450f7bf5ca09349a03ab094ae50f5fa9c86d5b4900371d69ebdcc54d6f1c",
     "AI Builder/Tests/RadianceCascadeStorageTest.cpp": "1f47fe7df4bc9a41d3ff9419c29d4c36612d712091276d56e29b83e7f78dbd71",
@@ -318,7 +318,7 @@
     "src/Physics/PhysicsWorld/PhysicsDefaults.h": "8aaaae19787d2656a5c442acb57ffae81f399efa52c1a018e84573534cf9394d",
     "src/Physics/PhysicsWorld/PhysicsWorld.h": "a5370091c229944e6ab3ab2c9cc39518346b0d7ed2772c055692a817a0edacfa",
     "src/Physics/PhysicsWorld/WakeOverlaps.h": "df77a5e674b26b729cbcee3ec674ec77ddb7cd2e3922f13bb1d06f104240d312",
-    "src/Physics/Player/PlayerController.h": "fc3a629782e9e752a7ddaafd76ed1ded96304173c9a63340fdd000b98da50d94",
+    "src/Physics/Player/PlayerController.h": "8987ded9f5def0eb2e251e3b73d4101bcca106f1bb096f539da3a3c65c388d88",
     "src/Physics/RigidBody/CollisionLibrary.h": "5bf34458f466325f4ec805e82b0830803a3d6c31e1078f02a28109464f1c2389",
     "src/Physics/RigidBody/CollisionMesh.h": "adc28c1ef183478745af5c015f07fd1285755982d58d90843648930dc038f229",
     "src/Physics/RigidBody/ConvexDecomposition.h": "91232be519269ee4ea32a102128cf1a63ff714fe7b79e38be66ec6d1bb65e089",
@@ -452,7 +452,7 @@
     "vcpkg.json": "f2ea76fc9ffd973f58f7a73cdfc377602ff3e379bdc7db16b443c1f90d84ba7e"
   },
   "documents": {
-    "AI Builder/Navigation/project-index.json": "1c73d448d1f1c778aee74374b21f23a7da98e862e0b2e134986acf327498cae1",
+    "AI Builder/Navigation/project-index.json": "11f21afac356e16401f825ee28bc89979ca81da02a67ebdb37144d1593c76281",
     "AI Builder/README.md": "774720b5de992d6a95e0ca6b30f5bd444fade4afef86b538e92c8c74c8670fe6",
     "AI Builder/Workflows/Build-and-Reload.md": "e6660b091e47c49622448cc1c60f8c90c288fe117dfa88a26aaf6f5cb7ffc196"
   },

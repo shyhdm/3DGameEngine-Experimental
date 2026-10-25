@@ -33,7 +33,7 @@ public:
  void setPosition(glm::vec3 p){if(dynamic_){auto pose=dynamic_->getGlobalPose();pose.p={p.x,p.y,p.z};dynamic_->setGlobalPose(pose);}else controller_->setPosition({p.x,p.y,p.z});verticalSpeed_=0;grounded_=false;havePreviousPose_=renderReady_=false;}
  bool grounded()const{return grounded_;}
  float gravity()const{return settings_.customGravityEnabled?settings_.gravity:-state_->scene->getGravity().y;}
- void stopInput(){drive_={};jumpRequested_=uprightRequested_=false;sprint_=false;stepTime_=0;}
+ void stopInput(){if(dynamic_&&uprightRequested_)brakingTime_=.8f;drive_={};jumpRequested_=uprightRequested_=false;sprint_=false;stepTime_=0;}
  bool stepping()const{return stepTime_>0;}
  void resetMotion(){verticalSpeed_=0;grounded_=false;stopInput();havePreviousPose_=renderReady_=false;}
  float yaw=-90,pitch=0;
@@ -56,13 +56,13 @@ public:
    shape->setLocalPose(physx::PxTransform(physx::PxQuat(physx::PxHalfPi,physx::PxVec3(0,0,1))));shape->setContactOffset(settings.skinWidth*std::max(scale.x,scale.z));
    physx::PxRigidBodyExt::updateMassAndInertia(*body,settings.density);body->setLinearDamping(PhysicsDefaults::linearDamping);body->setAngularDamping(PhysicsDefaults::angularDamping);body->setRigidBodyFlag(physx::PxRigidBodyFlag::eENABLE_CCD,true);body->setSolverIterationCounts(8,2);
    if(retain){body->setLinearVelocity({v.x,v.y,v.z});body->setAngularVelocity({w.x,w.y,w.z});}else if(switching)body->setLinearVelocity({0,fallingSpeed,0});
-   controller_.reset();dynamic_=std::move(body);material_=std::move(material);settings_=settings;scale_=scale;height_=height;resetMotion();yaw=nextYaw;pitch=nextPitch;if(enabled)state_->scene->addActor(*dynamic_);return;
+   controller_.reset();dynamic_=std::move(body);material_=std::move(material);settings_=settings;scale_=scale;height_=height;resetMotion();yaw=nextYaw;pitch=nextPitch;if(switching){balanceLatched_=false;brakingTime_=0;}if(enabled)state_->scene->addActor(*dynamic_);return;
   }
   auto& manager=state_->playerControllers();
   auto material=physics_detail::Owner<physx::PxMaterial>(state_->context->physics->createMaterial(.5f,.5f,0));
   physx::PxCapsuleControllerDesc desc;desc.material=material.get();desc.radius=radius;desc.height=height-2*radius;desc.position={center.x,center.y,center.z};desc.upDirection={0,1,0};desc.slopeLimit=settings.slopeLimitEnabled?std::cos(glm::radians(settings.slopeLimit)):0;desc.stepOffset=std::min(settings.stepOffset*scale.y,height);desc.contactOffset=settings.skinWidth*std::max(scale.x,scale.z);desc.climbingMode=static_cast<physx::PxCapsuleClimbingMode::Enum>(settings.climbingMode);desc.nonWalkableMode=static_cast<physx::PxControllerNonWalkableMode::Enum>(settings.nonWalkableMode);desc.maxJumpHeight=settings.queryJumpHeight;desc.invisibleWallHeight=settings.invisibleWallHeight;desc.density=settings.density;desc.scaleCoeff=settings.proxyScale;desc.volumeGrowth=settings.volumeGrowth;
   if(!desc.isValid())throw std::invalid_argument("无效的角色控制器形状");auto* controller=static_cast<physx::PxCapsuleController*>(manager.createController(desc));if(!controller)throw std::runtime_error("Cannot create capsule character controller");
-  dynamic_.reset();controller_.reset(controller);material_=std::move(material);settings_=settings;scale_=scale;height_=height;resetMotion();yaw=nextYaw;pitch=nextPitch;if(switching)verticalSpeed_=fallingSpeed;if(!enabled)setEnabled(false);
+  dynamic_.reset();controller_.reset(controller);material_=std::move(material);settings_=settings;scale_=scale;height_=height;resetMotion();yaw=nextYaw;pitch=nextPitch;if(switching){verticalSpeed_=fallingSpeed;balanceLatched_=false;brakingTime_=0;}if(!enabled)setEnabled(false);
  }
  // Property edits keep the foot plane fixed; explicit transform/restore still use configure's center.
  float minimumHeight(float radius)const{return std::max(2*radius+.01f,(2*radius*std::max(scale_.x,scale_.z)+.002f)/scale_.y);}
@@ -83,7 +83,7 @@ public:
  glm::vec3 eye()const{return position()+(freeRigid()?orientation():glm::quat(1,0,0,0))*glm::vec3(0,-height_*.5f+std::min(settings_.eyeHeight*scale_.y,height_-.03f),0);}
  void move(glm::vec2 input,bool jump,float dt,bool sprint=false,bool upright=false){
   if(!std::isfinite(dt)||dt<=0)return;dt=std::min(dt,.1f);const float length=glm::length(input);if(length>1)input/=length;
-  if(dynamic_){drive_=input;jumpRequested_|=jump;uprightRequested_=upright||jump||length>0;sprint_=sprint;return;}
+  if(dynamic_){const bool active=upright||jump||length>0;if(active){balanceLatched_=true;brakingTime_=0;}else if(uprightRequested_)brakingTime_=.8f;drive_=input;jumpRequested_|=jump;uprightRequested_=active;sprint_=sprint;return;}
   const float angle=glm::radians(yaw);const glm::vec3 forward{std::cos(angle),0,std::sin(angle)},right{-std::sin(angle),0,std::cos(angle)};
   const float acceleration=gravity();
   if(jump&&grounded_)verticalSpeed_=std::sqrt(2*std::max(0.f,acceleration)*settings_.jumpHeight);
@@ -108,8 +108,14 @@ public:
    return value;
   };
   if(jumpRequested_&&grounded_){const float speed=std::sqrt(2*std::max(0.f,gravity())*settings_.jumpHeight);dynamic_->addForce({0,std::max(0.f,speed-dynamic_->getLinearVelocity().y),0},physx::PxForceMode::eVELOCITY_CHANGE);}jumpRequested_=false;
-  if(!uprightRequested_)return;
-  const auto up=orientation()*glm::vec3(0,1,0);auto axis=glm::cross(up,glm::vec3(0,1,0));const float length=glm::length(axis),dot=std::clamp(up.y,-1.f,1.f);axis=length>1e-5f?axis/length:(dot<0?glm::vec3(1,0,0):glm::vec3(0));const auto w=angularVelocity();auto torque=axis*(std::atan2(length,dot)*80.f)-w*16.f;const float t=glm::length(torque);if(t>150)torque*=150/t;dynamic_->addTorque({torque.x,torque.y,torque.z},physx::PxForceMode::eACCELERATION);
+  const auto up=orientation()*glm::vec3(0,1,0);const auto w=angularVelocity();
+  if(!uprightRequested_){
+   if(!grounded_)brakingTime_=0;
+   if(brakingTime_<=0&&(up.y<std::cos(glm::radians(35.f))||glm::length(w)>3.f))balanceLatched_=false;
+   if(!balanceLatched_||!grounded_)return;
+   if(brakingTime_>0){const auto v=velocity();auto brake=-glm::vec3(v.x,0,v.z)*(10.f/(1.f+10.f*dt));const float magnitude=glm::length(brake);if(magnitude>20)brake*=20/magnitude;dynamic_->addForce({brake.x,0,brake.z},physx::PxForceMode::eACCELERATION);brakingTime_=std::max(0.f,brakingTime_-dt);}
+  }
+  auto axis=glm::cross(up,glm::vec3(0,1,0));const float length=glm::length(axis),dot=std::clamp(up.y,-1.f,1.f);axis=length>1e-5f?axis/length:(dot<0?glm::vec3(1,0,0):glm::vec3(0));const float stiffness=uprightRequested_?80.f:100.f,damping=uprightRequested_?16.f:20.f;auto torque=axis*(std::atan2(length,dot)*stiffness)-w*damping;const float t=glm::length(torque);if(t>150)torque*=150/t;dynamic_->addTorque({torque.x,torque.y,torque.z},physx::PxForceMode::eACCELERATION);
   if(glm::length(drive_)>0){const auto target=restrictUphill(driveDirection*settings_.speed*(sprint_?1.5f:1.f));auto acceleration=restrictUphill((target-glm::vec3(velocity().x,0,velocity().z))*12.f);const float magnitude=glm::length(acceleration);if(magnitude>60)acceleration*=60/magnitude;dynamic_->addForce({acceleration.x,0,acceleration.z},physx::PxForceMode::eACCELERATION);}
  }
  std::shared_ptr<const ModelData> surface()const{
@@ -158,6 +164,7 @@ private:
   if(blocked){stepTime_=0;return false;}
   const float targetSpeed=std::min(1.8f,remaining*10.f);const float acceleration=std::clamp((targetSpeed-velocity().y)*30.f+gravity(),-40.f,60.f);dynamic_->addForce({0,acceleration,0},physx::PxForceMode::eACCELERATION);return true;
  }
+ bool balanceLatched_=false;float brakingTime_=0;
  float stepTime_=0,stepGoal_=0;glm::vec3 stepDirection_{};
  bool havePreviousPose_=false,renderReady_=false;glm::vec3 previousPosition_{},renderPosition_{};glm::quat previousRotation_{1,0,0,0},renderRotation_{1,0,0,0};
  std::shared_ptr<physics_detail::WorldState> state_;
