@@ -39,8 +39,10 @@ public:
  bool stepping()const{return stepTime_>0;}
  void resetMotion(){verticalSpeed_=0;horizontalVelocity_={};grounded_=false;stopInput();havePreviousPose_=renderReady_=false;}
  float yaw=-90,pitch=0;
- void configure(const PlayerControllerSettings& settings,glm::vec3 center,glm::vec3 scale){
-  settings.validate();if(glm::any(glm::lessThanEqual(scale,glm::vec3(.01f))))throw std::invalid_argument("玩家缩放必须大于0.01");
+ void configure(const PlayerControllerSettings& requested,glm::vec3 center,glm::vec3 scale){
+  requested.validate();auto settings=requested;
+  // Keep forced descent for both legacy scene values; horizontal collision is solved before gravity.
+  settings.nonWalkableMode=1;if(glm::any(glm::lessThanEqual(scale,glm::vec3(.01f))))throw std::invalid_argument("玩家缩放必须大于0.01");
   const float radius=settings.radius*std::max(scale.x,scale.z),height=settings.height*scale.y;
   if(height<=2*radius+.001f)throw std::invalid_argument("玩家缩放后的总高必须大于两倍半径");
   const bool enabled=!actor()||bool(actor()->getScene());
@@ -93,7 +95,24 @@ public:
   if(length>0||(grounded_&&!launching))horizontalVelocity_=target;
   if(launching){verticalSpeed_=std::sqrt(2*std::max(0.f,acceleration)*settings_.jumpHeight);grounded_=false;}
   const int count=std::max(1,int(std::ceil(dt*60)));const float step=dt/count;
-  for(int i=0;i<count;++i){verticalSpeed_-=acceleration*step;const auto before=position();const auto delta=horizontalVelocity_*step+glm::vec3(0,verticalSpeed_*step,0);const auto flags=controller_->move({delta.x,delta.y,delta.z},settings_.minMoveDistance,step,physx::PxControllerFilters());grounded_=flags.isSet(physx::PxControllerCollisionFlag::eCOLLISION_DOWN);if(flags.isSet(physx::PxControllerCollisionFlag::eCOLLISION_SIDES)){const auto moved=(position()-before)/step;horizontalVelocity_={moved.x,0,moved.z};}if(grounded_&&verticalSpeed_<0)verticalSpeed_=-1;if(flags.isSet(physx::PxControllerCollisionFlag::eCOLLISION_UP)&&verticalSpeed_>0)verticalSpeed_=0;}
+  for(int i=0;i<count;++i){
+   verticalSpeed_-=acceleration*step;const auto before=position();const auto horizontal=horizontalVelocity_*step;physx::PxControllerCollisionFlags flags;
+   const auto moveNative=[&](physx::PxVec3 delta){return controller_->move(delta,settings_.minMoveDistance,step,physx::PxControllerFilters());};
+   const bool rising=verticalSpeed_>0;const float nativeStep=controller_->getStepOffset();
+   if(rising)flags|=moveNative({0,verticalSpeed_*step,0});
+   if(glm::length(horizontal)>settings_.minMoveDistance){
+    // Forced-slide retries discard XZ motion. Solve XZ with climb prevention, then keep the forced gravity pass.
+    controller_->setNonWalkableMode(physx::PxControllerNonWalkableMode::ePREVENT_CLIMBING);
+    if(rising)controller_->setStepOffset(0);
+    flags|=moveNative({horizontal.x,0,horizontal.z});
+    controller_->setStepOffset(nativeStep);controller_->setNonWalkableMode(physx::PxControllerNonWalkableMode::ePREVENT_CLIMBING_AND_FORCE_SLIDING);
+   }
+   if(!rising)flags|=moveNative({0,verticalSpeed_*step,0});
+   grounded_=flags.isSet(physx::PxControllerCollisionFlag::eCOLLISION_DOWN);
+   if(flags.isSet(physx::PxControllerCollisionFlag::eCOLLISION_SIDES)){const auto moved=(position()-before)/step;horizontalVelocity_={moved.x,0,moved.z};}
+   if(grounded_&&verticalSpeed_<0)verticalSpeed_=-1;
+   if(flags.isSet(physx::PxControllerCollisionFlag::eCOLLISION_UP)&&verticalSpeed_>0)verticalSpeed_=0;
+  }
 
  }
  // Called once per actual physics tick, including when the player has no view/input.
