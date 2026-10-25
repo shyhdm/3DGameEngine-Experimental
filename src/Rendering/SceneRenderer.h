@@ -69,6 +69,7 @@ public:
         for(int c=0;c<cascades_.count;++c)views[c+1]=cascades_.matrices[c];return views;
     }
     template<class Visitor> void visitMeshes(const Object& object,Visitor&& visitor,bool geometryOnly=false,bool preserveCull=true,float rayRadius=0) {
+        if(scene_.playerView()==object.id())return;
         if(object.meshRenderer&&object.meshRenderer->terrainResizeHidden)return;
         if(object.meshRenderer&&object.meshRenderer->terrainOwner&&object.meshRenderer->terrainOwner!=object.id()){const auto* root=scene_.findObject(object.meshRenderer->terrainOwner);if(!root||!root->meshRenderer||!root->meshRenderer->terrainEnabled||root->meshRenderer->terrainOwner!=root->id())return;}
         if(object.meshRenderer&&object.meshRenderer->terrainOwner==object.id()) {

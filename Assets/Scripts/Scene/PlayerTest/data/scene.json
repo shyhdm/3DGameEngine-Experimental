@@ -1,0 +1,4363 @@
+{
+  "format": "scene-definition",
+  "version": 1,
+  "sceneGroup": "Test",
+  "construction": [
+    {
+      "call": "set_active_camera",
+      "args": [
+        {
+          "$object": "camera"
+        }
+      ]
+    },
+    {
+      "call": "set_active_light",
+      "args": [
+        {
+          "$object": "light"
+        }
+      ]
+    },
+    {
+      "call": "set_camera",
+      "args": [
+        {
+          "$object": "camera"
+        },
+        {
+          "position": [
+            36,
+            28,
+            42
+          ],
+          "target": [
+            0,
+            1,
+            -8
+          ],
+          "fov": 60,
+          "near": 0.05,
+          "far": 250,
+          "move_speed": 12
+        }
+      ]
+    },
+    {
+      "call": "set_light",
+      "args": [
+        {
+          "$object": "light"
+        },
+        {
+          "azimuth": -35,
+          "elevation": 55,
+          "intensity": 1.4,
+          "color": [
+            1,
+            0.96,
+            0.88
+          ]
+        }
+      ]
+    },
+    {
+      "call": "spawn",
+      "args": [
+        "Cube",
+        0,
+        -0.5,
+        -8,
+        1,
+        true
+      ],
+      "result": "object1"
+    },
+    {
+      "call": "set_name",
+      "args": [
+        {
+          "$object": "object1"
+        },
+        "测试场地 · 80×80m"
+      ]
+    },
+    {
+      "call": "set_static",
+      "args": [
+        {
+          "$object": "object1"
+        },
+        true
+      ]
+    },
+    {
+      "call": "set_scale",
+      "args": [
+        {
+          "$object": "object1"
+        },
+        80,
+        1,
+        80
+      ]
+    },
+    {
+      "call": "set_material",
+      "args": [
+        {
+          "$object": "object1"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.33,
+            0.37,
+            0.42
+          ],
+          "roughness": 0.85,
+          "metallic": 0
+        }
+      ]
+    },
+    {
+      "call": "set_instance_id",
+      "args": [
+        {
+          "$object": "object1"
+        },
+        "player-test:object1"
+      ]
+    },
+    {
+      "call": "spawn",
+      "args": [
+        "Cube",
+        0,
+        0.006,
+        20,
+        1,
+        true
+      ],
+      "result": "object2"
+    },
+    {
+      "call": "set_name",
+      "args": [
+        {
+          "$object": "object2"
+        },
+        "玩家出生区"
+      ]
+    },
+    {
+      "call": "set_static",
+      "args": [
+        {
+          "$object": "object2"
+        },
+        true
+      ]
+    },
+    {
+      "call": "set_scale",
+      "args": [
+        {
+          "$object": "object2"
+        },
+        6,
+        0.012,
+        5
+      ]
+    },
+    {
+      "call": "set_material",
+      "args": [
+        {
+          "$object": "object2"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.33,
+            0.18,
+            0.48
+          ],
+          "roughness": 0.85,
+          "metallic": 0
+        }
+      ]
+    },
+    {
+      "call": "set_instance_id",
+      "args": [
+        {
+          "$object": "object2"
+        },
+        "player-test:object2"
+      ]
+    },
+    {
+      "call": "spawn",
+      "args": [
+        "Cube",
+        -24,
+        0.006,
+        12,
+        1,
+        true
+      ],
+      "result": "object3"
+    },
+    {
+      "call": "set_name",
+      "args": [
+        {
+          "$object": "object3"
+        },
+        "台阶 0.10m · 入口"
+      ]
+    },
+    {
+      "call": "set_static",
+      "args": [
+        {
+          "$object": "object3"
+        },
+        true
+      ]
+    },
+    {
+      "call": "set_scale",
+      "args": [
+        {
+          "$object": "object3"
+        },
+        4,
+        0.012,
+        2
+      ]
+    },
+    {
+      "call": "set_material",
+      "args": [
+        {
+          "$object": "object3"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.2,
+            0.65,
+            0.36
+          ],
+          "roughness": 0.85,
+          "metallic": 0
+        }
+      ]
+    },
+    {
+      "call": "set_instance_id",
+      "args": [
+        {
+          "$object": "object3"
+        },
+        "player-test:object3"
+      ]
+    },
+    {
+      "call": "spawn",
+      "args": [
+        "Cube",
+        -24,
+        0.05,
+        9.0,
+        1,
+        true
+      ],
+      "result": "object4"
+    },
+    {
+      "call": "set_name",
+      "args": [
+        {
+          "$object": "object4"
+        },
+        "台阶 0.10m · 第1级"
+      ]
+    },
+    {
+      "call": "set_static",
+      "args": [
+        {
+          "$object": "object4"
+        },
+        true
+      ]
+    },
+    {
+      "call": "set_scale",
+      "args": [
+        {
+          "$object": "object4"
+        },
+        3,
+        0.1,
+        1.2
+      ]
+    },
+    {
+      "call": "set_material",
+      "args": [
+        {
+          "$object": "object4"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.2,
+            0.65,
+            0.36
+          ],
+          "roughness": 0.85,
+          "metallic": 0
+        }
+      ]
+    },
+    {
+      "call": "set_instance_id",
+      "args": [
+        {
+          "$object": "object4"
+        },
+        "player-test:object4"
+      ]
+    },
+    {
+      "call": "spawn",
+      "args": [
+        "Cube",
+        -24,
+        0.1,
+        7.8,
+        1,
+        true
+      ],
+      "result": "object5"
+    },
+    {
+      "call": "set_name",
+      "args": [
+        {
+          "$object": "object5"
+        },
+        "台阶 0.10m · 第2级"
+      ]
+    },
+    {
+      "call": "set_static",
+      "args": [
+        {
+          "$object": "object5"
+        },
+        true
+      ]
+    },
+    {
+      "call": "set_scale",
+      "args": [
+        {
+          "$object": "object5"
+        },
+        3,
+        0.2,
+        1.2
+      ]
+    },
+    {
+      "call": "set_material",
+      "args": [
+        {
+          "$object": "object5"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.2,
+            0.65,
+            0.36
+          ],
+          "roughness": 0.85,
+          "metallic": 0
+        }
+      ]
+    },
+    {
+      "call": "set_instance_id",
+      "args": [
+        {
+          "$object": "object5"
+        },
+        "player-test:object5"
+      ]
+    },
+    {
+      "call": "spawn",
+      "args": [
+        "Cube",
+        -24,
+        0.15000000000000002,
+        6.6,
+        1,
+        true
+      ],
+      "result": "object6"
+    },
+    {
+      "call": "set_name",
+      "args": [
+        {
+          "$object": "object6"
+        },
+        "台阶 0.10m · 第3级"
+      ]
+    },
+    {
+      "call": "set_static",
+      "args": [
+        {
+          "$object": "object6"
+        },
+        true
+      ]
+    },
+    {
+      "call": "set_scale",
+      "args": [
+        {
+          "$object": "object6"
+        },
+        3,
+        0.30000000000000004,
+        1.2
+      ]
+    },
+    {
+      "call": "set_material",
+      "args": [
+        {
+          "$object": "object6"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.2,
+            0.65,
+            0.36
+          ],
+          "roughness": 0.85,
+          "metallic": 0
+        }
+      ]
+    },
+    {
+      "call": "set_instance_id",
+      "args": [
+        {
+          "$object": "object6"
+        },
+        "player-test:object6"
+      ]
+    },
+    {
+      "call": "spawn",
+      "args": [
+        "Cube",
+        -24,
+        0.2,
+        5.4,
+        1,
+        true
+      ],
+      "result": "object7"
+    },
+    {
+      "call": "set_name",
+      "args": [
+        {
+          "$object": "object7"
+        },
+        "台阶 0.10m · 第4级"
+      ]
+    },
+    {
+      "call": "set_static",
+      "args": [
+        {
+          "$object": "object7"
+        },
+        true
+      ]
+    },
+    {
+      "call": "set_scale",
+      "args": [
+        {
+          "$object": "object7"
+        },
+        3,
+        0.4,
+        1.2
+      ]
+    },
+    {
+      "call": "set_material",
+      "args": [
+        {
+          "$object": "object7"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.2,
+            0.65,
+            0.36
+          ],
+          "roughness": 0.85,
+          "metallic": 0
+        }
+      ]
+    },
+    {
+      "call": "set_instance_id",
+      "args": [
+        {
+          "$object": "object7"
+        },
+        "player-test:object7"
+      ]
+    },
+    {
+      "call": "spawn",
+      "args": [
+        "Cube",
+        -24,
+        0.25,
+        4.2,
+        1,
+        true
+      ],
+      "result": "object8"
+    },
+    {
+      "call": "set_name",
+      "args": [
+        {
+          "$object": "object8"
+        },
+        "台阶 0.10m · 第5级"
+      ]
+    },
+    {
+      "call": "set_static",
+      "args": [
+        {
+          "$object": "object8"
+        },
+        true
+      ]
+    },
+    {
+      "call": "set_scale",
+      "args": [
+        {
+          "$object": "object8"
+        },
+        3,
+        0.5,
+        1.2
+      ]
+    },
+    {
+      "call": "set_material",
+      "args": [
+        {
+          "$object": "object8"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.2,
+            0.65,
+            0.36
+          ],
+          "roughness": 0.85,
+          "metallic": 0
+        }
+      ]
+    },
+    {
+      "call": "set_instance_id",
+      "args": [
+        {
+          "$object": "object8"
+        },
+        "player-test:object8"
+      ]
+    },
+    {
+      "call": "spawn",
+      "args": [
+        "Cube",
+        -16,
+        0.006,
+        12,
+        1,
+        true
+      ],
+      "result": "object9"
+    },
+    {
+      "call": "set_name",
+      "args": [
+        {
+          "$object": "object9"
+        },
+        "台阶 0.20m · 入口"
+      ]
+    },
+    {
+      "call": "set_static",
+      "args": [
+        {
+          "$object": "object9"
+        },
+        true
+      ]
+    },
+    {
+      "call": "set_scale",
+      "args": [
+        {
+          "$object": "object9"
+        },
+        4,
+        0.012,
+        2
+      ]
+    },
+    {
+      "call": "set_material",
+      "args": [
+        {
+          "$object": "object9"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.25,
+            0.65,
+            0.62
+          ],
+          "roughness": 0.85,
+          "metallic": 0
+        }
+      ]
+    },
+    {
+      "call": "set_instance_id",
+      "args": [
+        {
+          "$object": "object9"
+        },
+        "player-test:object9"
+      ]
+    },
+    {
+      "call": "spawn",
+      "args": [
+        "Cube",
+        -16,
+        0.1,
+        9.0,
+        1,
+        true
+      ],
+      "result": "object10"
+    },
+    {
+      "call": "set_name",
+      "args": [
+        {
+          "$object": "object10"
+        },
+        "台阶 0.20m · 第1级"
+      ]
+    },
+    {
+      "call": "set_static",
+      "args": [
+        {
+          "$object": "object10"
+        },
+        true
+      ]
+    },
+    {
+      "call": "set_scale",
+      "args": [
+        {
+          "$object": "object10"
+        },
+        3,
+        0.2,
+        1.2
+      ]
+    },
+    {
+      "call": "set_material",
+      "args": [
+        {
+          "$object": "object10"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.25,
+            0.65,
+            0.62
+          ],
+          "roughness": 0.85,
+          "metallic": 0
+        }
+      ]
+    },
+    {
+      "call": "set_instance_id",
+      "args": [
+        {
+          "$object": "object10"
+        },
+        "player-test:object10"
+      ]
+    },
+    {
+      "call": "spawn",
+      "args": [
+        "Cube",
+        -16,
+        0.2,
+        7.8,
+        1,
+        true
+      ],
+      "result": "object11"
+    },
+    {
+      "call": "set_name",
+      "args": [
+        {
+          "$object": "object11"
+        },
+        "台阶 0.20m · 第2级"
+      ]
+    },
+    {
+      "call": "set_static",
+      "args": [
+        {
+          "$object": "object11"
+        },
+        true
+      ]
+    },
+    {
+      "call": "set_scale",
+      "args": [
+        {
+          "$object": "object11"
+        },
+        3,
+        0.4,
+        1.2
+      ]
+    },
+    {
+      "call": "set_material",
+      "args": [
+        {
+          "$object": "object11"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.25,
+            0.65,
+            0.62
+          ],
+          "roughness": 0.85,
+          "metallic": 0
+        }
+      ]
+    },
+    {
+      "call": "set_instance_id",
+      "args": [
+        {
+          "$object": "object11"
+        },
+        "player-test:object11"
+      ]
+    },
+    {
+      "call": "spawn",
+      "args": [
+        "Cube",
+        -16,
+        0.30000000000000004,
+        6.6,
+        1,
+        true
+      ],
+      "result": "object12"
+    },
+    {
+      "call": "set_name",
+      "args": [
+        {
+          "$object": "object12"
+        },
+        "台阶 0.20m · 第3级"
+      ]
+    },
+    {
+      "call": "set_static",
+      "args": [
+        {
+          "$object": "object12"
+        },
+        true
+      ]
+    },
+    {
+      "call": "set_scale",
+      "args": [
+        {
+          "$object": "object12"
+        },
+        3,
+        0.6000000000000001,
+        1.2
+      ]
+    },
+    {
+      "call": "set_material",
+      "args": [
+        {
+          "$object": "object12"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.25,
+            0.65,
+            0.62
+          ],
+          "roughness": 0.85,
+          "metallic": 0
+        }
+      ]
+    },
+    {
+      "call": "set_instance_id",
+      "args": [
+        {
+          "$object": "object12"
+        },
+        "player-test:object12"
+      ]
+    },
+    {
+      "call": "spawn",
+      "args": [
+        "Cube",
+        -16,
+        0.4,
+        5.4,
+        1,
+        true
+      ],
+      "result": "object13"
+    },
+    {
+      "call": "set_name",
+      "args": [
+        {
+          "$object": "object13"
+        },
+        "台阶 0.20m · 第4级"
+      ]
+    },
+    {
+      "call": "set_static",
+      "args": [
+        {
+          "$object": "object13"
+        },
+        true
+      ]
+    },
+    {
+      "call": "set_scale",
+      "args": [
+        {
+          "$object": "object13"
+        },
+        3,
+        0.8,
+        1.2
+      ]
+    },
+    {
+      "call": "set_material",
+      "args": [
+        {
+          "$object": "object13"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.25,
+            0.65,
+            0.62
+          ],
+          "roughness": 0.85,
+          "metallic": 0
+        }
+      ]
+    },
+    {
+      "call": "set_instance_id",
+      "args": [
+        {
+          "$object": "object13"
+        },
+        "player-test:object13"
+      ]
+    },
+    {
+      "call": "spawn",
+      "args": [
+        "Cube",
+        -16,
+        0.5,
+        4.2,
+        1,
+        true
+      ],
+      "result": "object14"
+    },
+    {
+      "call": "set_name",
+      "args": [
+        {
+          "$object": "object14"
+        },
+        "台阶 0.20m · 第5级"
+      ]
+    },
+    {
+      "call": "set_static",
+      "args": [
+        {
+          "$object": "object14"
+        },
+        true
+      ]
+    },
+    {
+      "call": "set_scale",
+      "args": [
+        {
+          "$object": "object14"
+        },
+        3,
+        1.0,
+        1.2
+      ]
+    },
+    {
+      "call": "set_material",
+      "args": [
+        {
+          "$object": "object14"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.25,
+            0.65,
+            0.62
+          ],
+          "roughness": 0.85,
+          "metallic": 0
+        }
+      ]
+    },
+    {
+      "call": "set_instance_id",
+      "args": [
+        {
+          "$object": "object14"
+        },
+        "player-test:object14"
+      ]
+    },
+    {
+      "call": "spawn",
+      "args": [
+        "Cube",
+        -8,
+        0.006,
+        12,
+        1,
+        true
+      ],
+      "result": "object15"
+    },
+    {
+      "call": "set_name",
+      "args": [
+        {
+          "$object": "object15"
+        },
+        "台阶 0.30m · 入口"
+      ]
+    },
+    {
+      "call": "set_static",
+      "args": [
+        {
+          "$object": "object15"
+        },
+        true
+      ]
+    },
+    {
+      "call": "set_scale",
+      "args": [
+        {
+          "$object": "object15"
+        },
+        4,
+        0.012,
+        2
+      ]
+    },
+    {
+      "call": "set_material",
+      "args": [
+        {
+          "$object": "object15"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.75,
+            0.65,
+            0.2
+          ],
+          "roughness": 0.85,
+          "metallic": 0
+        }
+      ]
+    },
+    {
+      "call": "set_instance_id",
+      "args": [
+        {
+          "$object": "object15"
+        },
+        "player-test:object15"
+      ]
+    },
+    {
+      "call": "spawn",
+      "args": [
+        "Cube",
+        -8,
+        0.15,
+        9.0,
+        1,
+        true
+      ],
+      "result": "object16"
+    },
+    {
+      "call": "set_name",
+      "args": [
+        {
+          "$object": "object16"
+        },
+        "台阶 0.30m · 第1级"
+      ]
+    },
+    {
+      "call": "set_static",
+      "args": [
+        {
+          "$object": "object16"
+        },
+        true
+      ]
+    },
+    {
+      "call": "set_scale",
+      "args": [
+        {
+          "$object": "object16"
+        },
+        3,
+        0.3,
+        1.2
+      ]
+    },
+    {
+      "call": "set_material",
+      "args": [
+        {
+          "$object": "object16"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.75,
+            0.65,
+            0.2
+          ],
+          "roughness": 0.85,
+          "metallic": 0
+        }
+      ]
+    },
+    {
+      "call": "set_instance_id",
+      "args": [
+        {
+          "$object": "object16"
+        },
+        "player-test:object16"
+      ]
+    },
+    {
+      "call": "spawn",
+      "args": [
+        "Cube",
+        -8,
+        0.3,
+        7.8,
+        1,
+        true
+      ],
+      "result": "object17"
+    },
+    {
+      "call": "set_name",
+      "args": [
+        {
+          "$object": "object17"
+        },
+        "台阶 0.30m · 第2级"
+      ]
+    },
+    {
+      "call": "set_static",
+      "args": [
+        {
+          "$object": "object17"
+        },
+        true
+      ]
+    },
+    {
+      "call": "set_scale",
+      "args": [
+        {
+          "$object": "object17"
+        },
+        3,
+        0.6,
+        1.2
+      ]
+    },
+    {
+      "call": "set_material",
+      "args": [
+        {
+          "$object": "object17"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.75,
+            0.65,
+            0.2
+          ],
+          "roughness": 0.85,
+          "metallic": 0
+        }
+      ]
+    },
+    {
+      "call": "set_instance_id",
+      "args": [
+        {
+          "$object": "object17"
+        },
+        "player-test:object17"
+      ]
+    },
+    {
+      "call": "spawn",
+      "args": [
+        "Cube",
+        -8,
+        0.44999999999999996,
+        6.6,
+        1,
+        true
+      ],
+      "result": "object18"
+    },
+    {
+      "call": "set_name",
+      "args": [
+        {
+          "$object": "object18"
+        },
+        "台阶 0.30m · 第3级"
+      ]
+    },
+    {
+      "call": "set_static",
+      "args": [
+        {
+          "$object": "object18"
+        },
+        true
+      ]
+    },
+    {
+      "call": "set_scale",
+      "args": [
+        {
+          "$object": "object18"
+        },
+        3,
+        0.8999999999999999,
+        1.2
+      ]
+    },
+    {
+      "call": "set_material",
+      "args": [
+        {
+          "$object": "object18"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.75,
+            0.65,
+            0.2
+          ],
+          "roughness": 0.85,
+          "metallic": 0
+        }
+      ]
+    },
+    {
+      "call": "set_instance_id",
+      "args": [
+        {
+          "$object": "object18"
+        },
+        "player-test:object18"
+      ]
+    },
+    {
+      "call": "spawn",
+      "args": [
+        "Cube",
+        -8,
+        0.6,
+        5.4,
+        1,
+        true
+      ],
+      "result": "object19"
+    },
+    {
+      "call": "set_name",
+      "args": [
+        {
+          "$object": "object19"
+        },
+        "台阶 0.30m · 第4级"
+      ]
+    },
+    {
+      "call": "set_static",
+      "args": [
+        {
+          "$object": "object19"
+        },
+        true
+      ]
+    },
+    {
+      "call": "set_scale",
+      "args": [
+        {
+          "$object": "object19"
+        },
+        3,
+        1.2,
+        1.2
+      ]
+    },
+    {
+      "call": "set_material",
+      "args": [
+        {
+          "$object": "object19"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.75,
+            0.65,
+            0.2
+          ],
+          "roughness": 0.85,
+          "metallic": 0
+        }
+      ]
+    },
+    {
+      "call": "set_instance_id",
+      "args": [
+        {
+          "$object": "object19"
+        },
+        "player-test:object19"
+      ]
+    },
+    {
+      "call": "spawn",
+      "args": [
+        "Cube",
+        -8,
+        0.75,
+        4.2,
+        1,
+        true
+      ],
+      "result": "object20"
+    },
+    {
+      "call": "set_name",
+      "args": [
+        {
+          "$object": "object20"
+        },
+        "台阶 0.30m · 第5级"
+      ]
+    },
+    {
+      "call": "set_static",
+      "args": [
+        {
+          "$object": "object20"
+        },
+        true
+      ]
+    },
+    {
+      "call": "set_scale",
+      "args": [
+        {
+          "$object": "object20"
+        },
+        3,
+        1.5,
+        1.2
+      ]
+    },
+    {
+      "call": "set_material",
+      "args": [
+        {
+          "$object": "object20"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.75,
+            0.65,
+            0.2
+          ],
+          "roughness": 0.85,
+          "metallic": 0
+        }
+      ]
+    },
+    {
+      "call": "set_instance_id",
+      "args": [
+        {
+          "$object": "object20"
+        },
+        "player-test:object20"
+      ]
+    },
+    {
+      "call": "spawn",
+      "args": [
+        "Cube",
+        0,
+        0.006,
+        12,
+        1,
+        true
+      ],
+      "result": "object21"
+    },
+    {
+      "call": "set_name",
+      "args": [
+        {
+          "$object": "object21"
+        },
+        "台阶 0.40m · 入口"
+      ]
+    },
+    {
+      "call": "set_static",
+      "args": [
+        {
+          "$object": "object21"
+        },
+        true
+      ]
+    },
+    {
+      "call": "set_scale",
+      "args": [
+        {
+          "$object": "object21"
+        },
+        4,
+        0.012,
+        2
+      ]
+    },
+    {
+      "call": "set_material",
+      "args": [
+        {
+          "$object": "object21"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.85,
+            0.43,
+            0.18
+          ],
+          "roughness": 0.85,
+          "metallic": 0
+        }
+      ]
+    },
+    {
+      "call": "set_instance_id",
+      "args": [
+        {
+          "$object": "object21"
+        },
+        "player-test:object21"
+      ]
+    },
+    {
+      "call": "spawn",
+      "args": [
+        "Cube",
+        0,
+        0.2,
+        9.0,
+        1,
+        true
+      ],
+      "result": "object22"
+    },
+    {
+      "call": "set_name",
+      "args": [
+        {
+          "$object": "object22"
+        },
+        "台阶 0.40m · 第1级"
+      ]
+    },
+    {
+      "call": "set_static",
+      "args": [
+        {
+          "$object": "object22"
+        },
+        true
+      ]
+    },
+    {
+      "call": "set_scale",
+      "args": [
+        {
+          "$object": "object22"
+        },
+        3,
+        0.4,
+        1.2
+      ]
+    },
+    {
+      "call": "set_material",
+      "args": [
+        {
+          "$object": "object22"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.85,
+            0.43,
+            0.18
+          ],
+          "roughness": 0.85,
+          "metallic": 0
+        }
+      ]
+    },
+    {
+      "call": "set_instance_id",
+      "args": [
+        {
+          "$object": "object22"
+        },
+        "player-test:object22"
+      ]
+    },
+    {
+      "call": "spawn",
+      "args": [
+        "Cube",
+        0,
+        0.4,
+        7.8,
+        1,
+        true
+      ],
+      "result": "object23"
+    },
+    {
+      "call": "set_name",
+      "args": [
+        {
+          "$object": "object23"
+        },
+        "台阶 0.40m · 第2级"
+      ]
+    },
+    {
+      "call": "set_static",
+      "args": [
+        {
+          "$object": "object23"
+        },
+        true
+      ]
+    },
+    {
+      "call": "set_scale",
+      "args": [
+        {
+          "$object": "object23"
+        },
+        3,
+        0.8,
+        1.2
+      ]
+    },
+    {
+      "call": "set_material",
+      "args": [
+        {
+          "$object": "object23"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.85,
+            0.43,
+            0.18
+          ],
+          "roughness": 0.85,
+          "metallic": 0
+        }
+      ]
+    },
+    {
+      "call": "set_instance_id",
+      "args": [
+        {
+          "$object": "object23"
+        },
+        "player-test:object23"
+      ]
+    },
+    {
+      "call": "spawn",
+      "args": [
+        "Cube",
+        0,
+        0.6000000000000001,
+        6.6,
+        1,
+        true
+      ],
+      "result": "object24"
+    },
+    {
+      "call": "set_name",
+      "args": [
+        {
+          "$object": "object24"
+        },
+        "台阶 0.40m · 第3级"
+      ]
+    },
+    {
+      "call": "set_static",
+      "args": [
+        {
+          "$object": "object24"
+        },
+        true
+      ]
+    },
+    {
+      "call": "set_scale",
+      "args": [
+        {
+          "$object": "object24"
+        },
+        3,
+        1.2000000000000002,
+        1.2
+      ]
+    },
+    {
+      "call": "set_material",
+      "args": [
+        {
+          "$object": "object24"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.85,
+            0.43,
+            0.18
+          ],
+          "roughness": 0.85,
+          "metallic": 0
+        }
+      ]
+    },
+    {
+      "call": "set_instance_id",
+      "args": [
+        {
+          "$object": "object24"
+        },
+        "player-test:object24"
+      ]
+    },
+    {
+      "call": "spawn",
+      "args": [
+        "Cube",
+        0,
+        0.8,
+        5.4,
+        1,
+        true
+      ],
+      "result": "object25"
+    },
+    {
+      "call": "set_name",
+      "args": [
+        {
+          "$object": "object25"
+        },
+        "台阶 0.40m · 第4级"
+      ]
+    },
+    {
+      "call": "set_static",
+      "args": [
+        {
+          "$object": "object25"
+        },
+        true
+      ]
+    },
+    {
+      "call": "set_scale",
+      "args": [
+        {
+          "$object": "object25"
+        },
+        3,
+        1.6,
+        1.2
+      ]
+    },
+    {
+      "call": "set_material",
+      "args": [
+        {
+          "$object": "object25"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.85,
+            0.43,
+            0.18
+          ],
+          "roughness": 0.85,
+          "metallic": 0
+        }
+      ]
+    },
+    {
+      "call": "set_instance_id",
+      "args": [
+        {
+          "$object": "object25"
+        },
+        "player-test:object25"
+      ]
+    },
+    {
+      "call": "spawn",
+      "args": [
+        "Cube",
+        0,
+        1.0,
+        4.2,
+        1,
+        true
+      ],
+      "result": "object26"
+    },
+    {
+      "call": "set_name",
+      "args": [
+        {
+          "$object": "object26"
+        },
+        "台阶 0.40m · 第5级"
+      ]
+    },
+    {
+      "call": "set_static",
+      "args": [
+        {
+          "$object": "object26"
+        },
+        true
+      ]
+    },
+    {
+      "call": "set_scale",
+      "args": [
+        {
+          "$object": "object26"
+        },
+        3,
+        2.0,
+        1.2
+      ]
+    },
+    {
+      "call": "set_material",
+      "args": [
+        {
+          "$object": "object26"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.85,
+            0.43,
+            0.18
+          ],
+          "roughness": 0.85,
+          "metallic": 0
+        }
+      ]
+    },
+    {
+      "call": "set_instance_id",
+      "args": [
+        {
+          "$object": "object26"
+        },
+        "player-test:object26"
+      ]
+    },
+    {
+      "call": "spawn",
+      "args": [
+        "Cube",
+        8,
+        0.006,
+        12,
+        1,
+        true
+      ],
+      "result": "object27"
+    },
+    {
+      "call": "set_name",
+      "args": [
+        {
+          "$object": "object27"
+        },
+        "台阶 0.60m · 入口"
+      ]
+    },
+    {
+      "call": "set_static",
+      "args": [
+        {
+          "$object": "object27"
+        },
+        true
+      ]
+    },
+    {
+      "call": "set_scale",
+      "args": [
+        {
+          "$object": "object27"
+        },
+        4,
+        0.012,
+        2
+      ]
+    },
+    {
+      "call": "set_material",
+      "args": [
+        {
+          "$object": "object27"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.75,
+            0.2,
+            0.25
+          ],
+          "roughness": 0.85,
+          "metallic": 0
+        }
+      ]
+    },
+    {
+      "call": "set_instance_id",
+      "args": [
+        {
+          "$object": "object27"
+        },
+        "player-test:object27"
+      ]
+    },
+    {
+      "call": "spawn",
+      "args": [
+        "Cube",
+        8,
+        0.3,
+        9.0,
+        1,
+        true
+      ],
+      "result": "object28"
+    },
+    {
+      "call": "set_name",
+      "args": [
+        {
+          "$object": "object28"
+        },
+        "台阶 0.60m · 第1级"
+      ]
+    },
+    {
+      "call": "set_static",
+      "args": [
+        {
+          "$object": "object28"
+        },
+        true
+      ]
+    },
+    {
+      "call": "set_scale",
+      "args": [
+        {
+          "$object": "object28"
+        },
+        3,
+        0.6,
+        1.2
+      ]
+    },
+    {
+      "call": "set_material",
+      "args": [
+        {
+          "$object": "object28"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.75,
+            0.2,
+            0.25
+          ],
+          "roughness": 0.85,
+          "metallic": 0
+        }
+      ]
+    },
+    {
+      "call": "set_instance_id",
+      "args": [
+        {
+          "$object": "object28"
+        },
+        "player-test:object28"
+      ]
+    },
+    {
+      "call": "spawn",
+      "args": [
+        "Cube",
+        8,
+        0.6,
+        7.8,
+        1,
+        true
+      ],
+      "result": "object29"
+    },
+    {
+      "call": "set_name",
+      "args": [
+        {
+          "$object": "object29"
+        },
+        "台阶 0.60m · 第2级"
+      ]
+    },
+    {
+      "call": "set_static",
+      "args": [
+        {
+          "$object": "object29"
+        },
+        true
+      ]
+    },
+    {
+      "call": "set_scale",
+      "args": [
+        {
+          "$object": "object29"
+        },
+        3,
+        1.2,
+        1.2
+      ]
+    },
+    {
+      "call": "set_material",
+      "args": [
+        {
+          "$object": "object29"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.75,
+            0.2,
+            0.25
+          ],
+          "roughness": 0.85,
+          "metallic": 0
+        }
+      ]
+    },
+    {
+      "call": "set_instance_id",
+      "args": [
+        {
+          "$object": "object29"
+        },
+        "player-test:object29"
+      ]
+    },
+    {
+      "call": "spawn",
+      "args": [
+        "Cube",
+        8,
+        0.8999999999999999,
+        6.6,
+        1,
+        true
+      ],
+      "result": "object30"
+    },
+    {
+      "call": "set_name",
+      "args": [
+        {
+          "$object": "object30"
+        },
+        "台阶 0.60m · 第3级"
+      ]
+    },
+    {
+      "call": "set_static",
+      "args": [
+        {
+          "$object": "object30"
+        },
+        true
+      ]
+    },
+    {
+      "call": "set_scale",
+      "args": [
+        {
+          "$object": "object30"
+        },
+        3,
+        1.7999999999999998,
+        1.2
+      ]
+    },
+    {
+      "call": "set_material",
+      "args": [
+        {
+          "$object": "object30"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.75,
+            0.2,
+            0.25
+          ],
+          "roughness": 0.85,
+          "metallic": 0
+        }
+      ]
+    },
+    {
+      "call": "set_instance_id",
+      "args": [
+        {
+          "$object": "object30"
+        },
+        "player-test:object30"
+      ]
+    },
+    {
+      "call": "spawn",
+      "args": [
+        "Cube",
+        8,
+        1.2,
+        5.4,
+        1,
+        true
+      ],
+      "result": "object31"
+    },
+    {
+      "call": "set_name",
+      "args": [
+        {
+          "$object": "object31"
+        },
+        "台阶 0.60m · 第4级"
+      ]
+    },
+    {
+      "call": "set_static",
+      "args": [
+        {
+          "$object": "object31"
+        },
+        true
+      ]
+    },
+    {
+      "call": "set_scale",
+      "args": [
+        {
+          "$object": "object31"
+        },
+        3,
+        2.4,
+        1.2
+      ]
+    },
+    {
+      "call": "set_material",
+      "args": [
+        {
+          "$object": "object31"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.75,
+            0.2,
+            0.25
+          ],
+          "roughness": 0.85,
+          "metallic": 0
+        }
+      ]
+    },
+    {
+      "call": "set_instance_id",
+      "args": [
+        {
+          "$object": "object31"
+        },
+        "player-test:object31"
+      ]
+    },
+    {
+      "call": "spawn",
+      "args": [
+        "Cube",
+        8,
+        1.5,
+        4.2,
+        1,
+        true
+      ],
+      "result": "object32"
+    },
+    {
+      "call": "set_name",
+      "args": [
+        {
+          "$object": "object32"
+        },
+        "台阶 0.60m · 第5级"
+      ]
+    },
+    {
+      "call": "set_static",
+      "args": [
+        {
+          "$object": "object32"
+        },
+        true
+      ]
+    },
+    {
+      "call": "set_scale",
+      "args": [
+        {
+          "$object": "object32"
+        },
+        3,
+        3.0,
+        1.2
+      ]
+    },
+    {
+      "call": "set_material",
+      "args": [
+        {
+          "$object": "object32"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.75,
+            0.2,
+            0.25
+          ],
+          "roughness": 0.85,
+          "metallic": 0
+        }
+      ]
+    },
+    {
+      "call": "set_instance_id",
+      "args": [
+        {
+          "$object": "object32"
+        },
+        "player-test:object32"
+      ]
+    },
+    {
+      "call": "spawn",
+      "args": [
+        "Cube",
+        -24,
+        0.9145354521239494,
+        -12,
+        1,
+        true
+      ],
+      "result": "object33"
+    },
+    {
+      "call": "set_name",
+      "args": [
+        {
+          "$object": "object33"
+        },
+        "斜坡 15°"
+      ]
+    },
+    {
+      "call": "set_static",
+      "args": [
+        {
+          "$object": "object33"
+        },
+        true
+      ]
+    },
+    {
+      "call": "set_scale",
+      "args": [
+        {
+          "$object": "object33"
+        },
+        4,
+        0.25,
+        8
+      ]
+    },
+    {
+      "call": "set_rotation",
+      "args": [
+        {
+          "$object": "object33"
+        },
+        15,
+        0,
+        0
+      ]
+    },
+    {
+      "call": "set_material",
+      "args": [
+        {
+          "$object": "object33"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.2,
+            0.65,
+            0.36
+          ],
+          "roughness": 0.85,
+          "metallic": 0
+        }
+      ]
+    },
+    {
+      "call": "set_instance_id",
+      "args": [
+        {
+          "$object": "object33"
+        },
+        "player-test:object33"
+      ]
+    },
+    {
+      "call": "spawn",
+      "args": [
+        "Cube",
+        -24,
+        1.945552360820166,
+        -17.331350924518457,
+        1,
+        true
+      ],
+      "result": "object34"
+    },
+    {
+      "call": "set_name",
+      "args": [
+        {
+          "$object": "object34"
+        },
+        "斜坡 15° · 顶部平台"
+      ]
+    },
+    {
+      "call": "set_static",
+      "args": [
+        {
+          "$object": "object34"
+        },
+        true
+      ]
+    },
+    {
+      "call": "set_scale",
+      "args": [
+        {
+          "$object": "object34"
+        },
+        4,
+        0.25,
+        3
+      ]
+    },
+    {
+      "call": "set_material",
+      "args": [
+        {
+          "$object": "object34"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.2,
+            0.65,
+            0.36
+          ],
+          "roughness": 0.85,
+          "metallic": 0
+        }
+      ]
+    },
+    {
+      "call": "set_instance_id",
+      "args": [
+        {
+          "$object": "object34"
+        },
+        "player-test:object34"
+      ]
+    },
+    {
+      "call": "spawn",
+      "args": [
+        "Cube",
+        -24,
+        0.006,
+        -6,
+        1,
+        true
+      ],
+      "result": "object35"
+    },
+    {
+      "call": "set_name",
+      "args": [
+        {
+          "$object": "object35"
+        },
+        "斜坡 15° · 入口"
+      ]
+    },
+    {
+      "call": "set_static",
+      "args": [
+        {
+          "$object": "object35"
+        },
+        true
+      ]
+    },
+    {
+      "call": "set_scale",
+      "args": [
+        {
+          "$object": "object35"
+        },
+        4,
+        0.012,
+        2
+      ]
+    },
+    {
+      "call": "set_material",
+      "args": [
+        {
+          "$object": "object35"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.2,
+            0.65,
+            0.36
+          ],
+          "roughness": 0.85,
+          "metallic": 0
+        }
+      ]
+    },
+    {
+      "call": "set_instance_id",
+      "args": [
+        {
+          "$object": "object35"
+        },
+        "player-test:object35"
+      ]
+    },
+    {
+      "call": "spawn",
+      "args": [
+        "Cube",
+        -12,
+        1.8917468245269449,
+        -12,
+        1,
+        true
+      ],
+      "result": "object36"
+    },
+    {
+      "call": "set_name",
+      "args": [
+        {
+          "$object": "object36"
+        },
+        "斜坡 30°"
+      ]
+    },
+    {
+      "call": "set_static",
+      "args": [
+        {
+          "$object": "object36"
+        },
+        true
+      ]
+    },
+    {
+      "call": "set_scale",
+      "args": [
+        {
+          "$object": "object36"
+        },
+        4,
+        0.25,
+        8
+      ]
+    },
+    {
+      "call": "set_rotation",
+      "args": [
+        {
+          "$object": "object36"
+        },
+        30,
+        0,
+        0
+      ]
+    },
+    {
+      "call": "set_material",
+      "args": [
+        {
+          "$object": "object36"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.25,
+            0.65,
+            0.62
+          ],
+          "roughness": 0.85,
+          "metallic": 0
+        }
+      ]
+    },
+    {
+      "call": "set_instance_id",
+      "args": [
+        {
+          "$object": "object36"
+        },
+        "player-test:object36"
+      ]
+    },
+    {
+      "call": "spawn",
+      "args": [
+        "Cube",
+        -12,
+        3.8749999999999996,
+        -16.901601615137757,
+        1,
+        true
+      ],
+      "result": "object37"
+    },
+    {
+      "call": "set_name",
+      "args": [
+        {
+          "$object": "object37"
+        },
+        "斜坡 30° · 顶部平台"
+      ]
+    },
+    {
+      "call": "set_static",
+      "args": [
+        {
+          "$object": "object37"
+        },
+        true
+      ]
+    },
+    {
+      "call": "set_scale",
+      "args": [
+        {
+          "$object": "object37"
+        },
+        4,
+        0.25,
+        3
+      ]
+    },
+    {
+      "call": "set_material",
+      "args": [
+        {
+          "$object": "object37"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.25,
+            0.65,
+            0.62
+          ],
+          "roughness": 0.85,
+          "metallic": 0
+        }
+      ]
+    },
+    {
+      "call": "set_instance_id",
+      "args": [
+        {
+          "$object": "object37"
+        },
+        "player-test:object37"
+      ]
+    },
+    {
+      "call": "spawn",
+      "args": [
+        "Cube",
+        -12,
+        0.006,
+        -6,
+        1,
+        true
+      ],
+      "result": "object38"
+    },
+    {
+      "call": "set_name",
+      "args": [
+        {
+          "$object": "object38"
+        },
+        "斜坡 30° · 入口"
+      ]
+    },
+    {
+      "call": "set_static",
+      "args": [
+        {
+          "$object": "object38"
+        },
+        true
+      ]
+    },
+    {
+      "call": "set_scale",
+      "args": [
+        {
+          "$object": "object38"
+        },
+        4,
+        0.012,
+        2
+      ]
+    },
+    {
+      "call": "set_material",
+      "args": [
+        {
+          "$object": "object38"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.25,
+            0.65,
+            0.62
+          ],
+          "roughness": 0.85,
+          "metallic": 0
+        }
+      ]
+    },
+    {
+      "call": "set_instance_id",
+      "args": [
+        {
+          "$object": "object38"
+        },
+        "player-test:object38"
+      ]
+    },
+    {
+      "call": "spawn",
+      "args": [
+        "Cube",
+        0,
+        2.740038777097872,
+        -12,
+        1,
+        true
+      ],
+      "result": "object39"
+    },
+    {
+      "call": "set_name",
+      "args": [
+        {
+          "$object": "object39"
+        },
+        "斜坡 45°"
+      ]
+    },
+    {
+      "call": "set_static",
+      "args": [
+        {
+          "$object": "object39"
+        },
+        true
+      ]
+    },
+    {
+      "call": "set_scale",
+      "args": [
+        {
+          "$object": "object39"
+        },
+        4,
+        0.25,
+        8
+      ]
+    },
+    {
+      "call": "set_rotation",
+      "args": [
+        {
+          "$object": "object39"
+        },
+        45,
+        0,
+        0
+      ]
+    },
+    {
+      "call": "set_material",
+      "args": [
+        {
+          "$object": "object39"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.75,
+            0.65,
+            0.2
+          ],
+          "roughness": 0.85,
+          "metallic": 0
+        }
+      ]
+    },
+    {
+      "call": "set_instance_id",
+      "args": [
+        {
+          "$object": "object39"
+        },
+        "player-test:object39"
+      ]
+    },
+    {
+      "call": "spawn",
+      "args": [
+        "Cube",
+        0,
+        5.531854249492381,
+        -16.240038777097872,
+        1,
+        true
+      ],
+      "result": "object40"
+    },
+    {
+      "call": "set_name",
+      "args": [
+        {
+          "$object": "object40"
+        },
+        "斜坡 45° · 顶部平台"
+      ]
+    },
+    {
+      "call": "set_static",
+      "args": [
+        {
+          "$object": "object40"
+        },
+        true
+      ]
+    },
+    {
+      "call": "set_scale",
+      "args": [
+        {
+          "$object": "object40"
+        },
+        4,
+        0.25,
+        3
+      ]
+    },
+    {
+      "call": "set_material",
+      "args": [
+        {
+          "$object": "object40"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.75,
+            0.65,
+            0.2
+          ],
+          "roughness": 0.85,
+          "metallic": 0
+        }
+      ]
+    },
+    {
+      "call": "set_instance_id",
+      "args": [
+        {
+          "$object": "object40"
+        },
+        "player-test:object40"
+      ]
+    },
+    {
+      "call": "spawn",
+      "args": [
+        "Cube",
+        0,
+        0.006,
+        -6,
+        1,
+        true
+      ],
+      "result": "object41"
+    },
+    {
+      "call": "set_name",
+      "args": [
+        {
+          "$object": "object41"
+        },
+        "斜坡 45° · 入口"
+      ]
+    },
+    {
+      "call": "set_static",
+      "args": [
+        {
+          "$object": "object41"
+        },
+        true
+      ]
+    },
+    {
+      "call": "set_scale",
+      "args": [
+        {
+          "$object": "object41"
+        },
+        4,
+        0.012,
+        2
+      ]
+    },
+    {
+      "call": "set_material",
+      "args": [
+        {
+          "$object": "object41"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.75,
+            0.65,
+            0.2
+          ],
+          "roughness": 0.85,
+          "metallic": 0
+        }
+      ]
+    },
+    {
+      "call": "set_instance_id",
+      "args": [
+        {
+          "$object": "object41"
+        },
+        "player-test:object41"
+      ]
+    },
+    {
+      "call": "spawn",
+      "args": [
+        "Cube",
+        12,
+        2.9838293212650946,
+        -12,
+        1,
+        true
+      ],
+      "result": "object42"
+    },
+    {
+      "call": "set_name",
+      "args": [
+        {
+          "$object": "object42"
+        },
+        "斜坡 50°"
+      ]
+    },
+    {
+      "call": "set_static",
+      "args": [
+        {
+          "$object": "object42"
+        },
+        true
+      ]
+    },
+    {
+      "call": "set_scale",
+      "args": [
+        {
+          "$object": "object42"
+        },
+        4,
+        0.25,
+        8
+      ]
+    },
+    {
+      "call": "set_rotation",
+      "args": [
+        {
+          "$object": "object42"
+        },
+        50,
+        0,
+        0
+      ]
+    },
+    {
+      "call": "set_material",
+      "args": [
+        {
+          "$object": "object42"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.85,
+            0.43,
+            0.18
+          ],
+          "roughness": 0.85,
+          "metallic": 0
+        }
+      ]
+    },
+    {
+      "call": "set_instance_id",
+      "args": [
+        {
+          "$object": "object42"
+        },
+        "player-test:object42"
+      ]
+    },
+    {
+      "call": "spawn",
+      "args": [
+        "Cube",
+        12,
+        6.003355544951824,
+        -15.975394883356286,
+        1,
+        true
+      ],
+      "result": "object43"
+    },
+    {
+      "call": "set_name",
+      "args": [
+        {
+          "$object": "object43"
+        },
+        "斜坡 50° · 顶部平台"
+      ]
+    },
+    {
+      "call": "set_static",
+      "args": [
+        {
+          "$object": "object43"
+        },
+        true
+      ]
+    },
+    {
+      "call": "set_scale",
+      "args": [
+        {
+          "$object": "object43"
+        },
+        4,
+        0.25,
+        3
+      ]
+    },
+    {
+      "call": "set_material",
+      "args": [
+        {
+          "$object": "object43"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.85,
+            0.43,
+            0.18
+          ],
+          "roughness": 0.85,
+          "metallic": 0
+        }
+      ]
+    },
+    {
+      "call": "set_instance_id",
+      "args": [
+        {
+          "$object": "object43"
+        },
+        "player-test:object43"
+      ]
+    },
+    {
+      "call": "spawn",
+      "args": [
+        "Cube",
+        12,
+        0.006,
+        -6,
+        1,
+        true
+      ],
+      "result": "object44"
+    },
+    {
+      "call": "set_name",
+      "args": [
+        {
+          "$object": "object44"
+        },
+        "斜坡 50° · 入口"
+      ]
+    },
+    {
+      "call": "set_static",
+      "args": [
+        {
+          "$object": "object44"
+        },
+        true
+      ]
+    },
+    {
+      "call": "set_scale",
+      "args": [
+        {
+          "$object": "object44"
+        },
+        4,
+        0.012,
+        2
+      ]
+    },
+    {
+      "call": "set_material",
+      "args": [
+        {
+          "$object": "object44"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.85,
+            0.43,
+            0.18
+          ],
+          "roughness": 0.85,
+          "metallic": 0
+        }
+      ]
+    },
+    {
+      "call": "set_instance_id",
+      "args": [
+        {
+          "$object": "object44"
+        },
+        "player-test:object44"
+      ]
+    },
+    {
+      "call": "spawn",
+      "args": [
+        "Cube",
+        24,
+        3.4016016151377544,
+        -12,
+        1,
+        true
+      ],
+      "result": "object45"
+    },
+    {
+      "call": "set_name",
+      "args": [
+        {
+          "$object": "object45"
+        },
+        "斜坡 60°"
+      ]
+    },
+    {
+      "call": "set_static",
+      "args": [
+        {
+          "$object": "object45"
+        },
+        true
+      ]
+    },
+    {
+      "call": "set_scale",
+      "args": [
+        {
+          "$object": "object45"
+        },
+        4,
+        0.25,
+        8
+      ]
+    },
+    {
+      "call": "set_rotation",
+      "args": [
+        {
+          "$object": "object45"
+        },
+        60,
+        0,
+        0
+      ]
+    },
+    {
+      "call": "set_material",
+      "args": [
+        {
+          "$object": "object45"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.75,
+            0.2,
+            0.25
+          ],
+          "roughness": 0.85,
+          "metallic": 0
+        }
+      ]
+    },
+    {
+      "call": "set_instance_id",
+      "args": [
+        {
+          "$object": "object45"
+        },
+        "player-test:object45"
+      ]
+    },
+    {
+      "call": "spawn",
+      "args": [
+        "Cube",
+        24,
+        6.803203230275509,
+        -15.391746824526946,
+        1,
+        true
+      ],
+      "result": "object46"
+    },
+    {
+      "call": "set_name",
+      "args": [
+        {
+          "$object": "object46"
+        },
+        "斜坡 60° · 顶部平台"
+      ]
+    },
+    {
+      "call": "set_static",
+      "args": [
+        {
+          "$object": "object46"
+        },
+        true
+      ]
+    },
+    {
+      "call": "set_scale",
+      "args": [
+        {
+          "$object": "object46"
+        },
+        4,
+        0.25,
+        3
+      ]
+    },
+    {
+      "call": "set_material",
+      "args": [
+        {
+          "$object": "object46"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.75,
+            0.2,
+            0.25
+          ],
+          "roughness": 0.85,
+          "metallic": 0
+        }
+      ]
+    },
+    {
+      "call": "set_instance_id",
+      "args": [
+        {
+          "$object": "object46"
+        },
+        "player-test:object46"
+      ]
+    },
+    {
+      "call": "spawn",
+      "args": [
+        "Cube",
+        24,
+        0.006,
+        -6,
+        1,
+        true
+      ],
+      "result": "object47"
+    },
+    {
+      "call": "set_name",
+      "args": [
+        {
+          "$object": "object47"
+        },
+        "斜坡 60° · 入口"
+      ]
+    },
+    {
+      "call": "set_static",
+      "args": [
+        {
+          "$object": "object47"
+        },
+        true
+      ]
+    },
+    {
+      "call": "set_scale",
+      "args": [
+        {
+          "$object": "object47"
+        },
+        4,
+        0.012,
+        2
+      ]
+    },
+    {
+      "call": "set_material",
+      "args": [
+        {
+          "$object": "object47"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.75,
+            0.2,
+            0.25
+          ],
+          "roughness": 0.85,
+          "metallic": 0
+        }
+      ]
+    },
+    {
+      "call": "set_instance_id",
+      "args": [
+        {
+          "$object": "object47"
+        },
+        "player-test:object47"
+      ]
+    },
+    {
+      "call": "spawn",
+      "args": [
+        "Cube",
+        23,
+        1.5,
+        7,
+        1,
+        true
+      ],
+      "result": "object48"
+    },
+    {
+      "call": "set_name",
+      "args": [
+        {
+          "$object": "object48"
+        },
+        "滑墙测试 · 长墙"
+      ]
+    },
+    {
+      "call": "set_static",
+      "args": [
+        {
+          "$object": "object48"
+        },
+        true
+      ]
+    },
+    {
+      "call": "set_scale",
+      "args": [
+        {
+          "$object": "object48"
+        },
+        0.4,
+        3,
+        9
+      ]
+    },
+    {
+      "call": "set_material",
+      "args": [
+        {
+          "$object": "object48"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.28,
+            0.48,
+            0.72
+          ],
+          "roughness": 0.85,
+          "metallic": 0
+        }
+      ]
+    },
+    {
+      "call": "set_instance_id",
+      "args": [
+        {
+          "$object": "object48"
+        },
+        "player-test:object48"
+      ]
+    },
+    {
+      "call": "spawn",
+      "args": [
+        "Cube",
+        27,
+        1.5,
+        2.7,
+        1,
+        true
+      ],
+      "result": "object49"
+    },
+    {
+      "call": "set_name",
+      "args": [
+        {
+          "$object": "object49"
+        },
+        "滑墙测试 · 转角"
+      ]
+    },
+    {
+      "call": "set_static",
+      "args": [
+        {
+          "$object": "object49"
+        },
+        true
+      ]
+    },
+    {
+      "call": "set_scale",
+      "args": [
+        {
+          "$object": "object49"
+        },
+        8,
+        3,
+        0.4
+      ]
+    },
+    {
+      "call": "set_material",
+      "args": [
+        {
+          "$object": "object49"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.28,
+            0.48,
+            0.72
+          ],
+          "roughness": 0.85,
+          "metallic": 0
+        }
+      ]
+    },
+    {
+      "call": "set_instance_id",
+      "args": [
+        {
+          "$object": "object49"
+        },
+        "player-test:object49"
+      ]
+    },
+    {
+      "call": "spawn",
+      "args": [
+        "Cube",
+        17.4,
+        1.5,
+        -27,
+        1,
+        true
+      ],
+      "result": "object50"
+    },
+    {
+      "call": "set_name",
+      "args": [
+        {
+          "$object": "object50"
+        },
+        "窄通道 0.60m · 侧墙-1"
+      ]
+    },
+    {
+      "call": "set_static",
+      "args": [
+        {
+          "$object": "object50"
+        },
+        true
+      ]
+    },
+    {
+      "call": "set_scale",
+      "args": [
+        {
+          "$object": "object50"
+        },
+        0.6,
+        3,
+        7
+      ]
+    },
+    {
+      "call": "set_material",
+      "args": [
+        {
+          "$object": "object50"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.38,
+            0.58,
+            0.73
+          ],
+          "roughness": 0.85,
+          "metallic": 0
+        }
+      ]
+    },
+    {
+      "call": "set_instance_id",
+      "args": [
+        {
+          "$object": "object50"
+        },
+        "player-test:object50"
+      ]
+    },
+    {
+      "call": "spawn",
+      "args": [
+        "Cube",
+        18.6,
+        1.5,
+        -27,
+        1,
+        true
+      ],
+      "result": "object51"
+    },
+    {
+      "call": "set_name",
+      "args": [
+        {
+          "$object": "object51"
+        },
+        "窄通道 0.60m · 侧墙1"
+      ]
+    },
+    {
+      "call": "set_static",
+      "args": [
+        {
+          "$object": "object51"
+        },
+        true
+      ]
+    },
+    {
+      "call": "set_scale",
+      "args": [
+        {
+          "$object": "object51"
+        },
+        0.6,
+        3,
+        7
+      ]
+    },
+    {
+      "call": "set_material",
+      "args": [
+        {
+          "$object": "object51"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.38,
+            0.58,
+            0.73
+          ],
+          "roughness": 0.85,
+          "metallic": 0
+        }
+      ]
+    },
+    {
+      "call": "set_instance_id",
+      "args": [
+        {
+          "$object": "object51"
+        },
+        "player-test:object51"
+      ]
+    },
+    {
+      "call": "spawn",
+      "args": [
+        "Cube",
+        24.225,
+        1.5,
+        -27,
+        1,
+        true
+      ],
+      "result": "object52"
+    },
+    {
+      "call": "set_name",
+      "args": [
+        {
+          "$object": "object52"
+        },
+        "窄通道 0.95m · 侧墙-1"
+      ]
+    },
+    {
+      "call": "set_static",
+      "args": [
+        {
+          "$object": "object52"
+        },
+        true
+      ]
+    },
+    {
+      "call": "set_scale",
+      "args": [
+        {
+          "$object": "object52"
+        },
+        0.6,
+        3,
+        7
+      ]
+    },
+    {
+      "call": "set_material",
+      "args": [
+        {
+          "$object": "object52"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.38,
+            0.58,
+            0.73
+          ],
+          "roughness": 0.85,
+          "metallic": 0
+        }
+      ]
+    },
+    {
+      "call": "set_instance_id",
+      "args": [
+        {
+          "$object": "object52"
+        },
+        "player-test:object52"
+      ]
+    },
+    {
+      "call": "spawn",
+      "args": [
+        "Cube",
+        25.775,
+        1.5,
+        -27,
+        1,
+        true
+      ],
+      "result": "object53"
+    },
+    {
+      "call": "set_name",
+      "args": [
+        {
+          "$object": "object53"
+        },
+        "窄通道 0.95m · 侧墙1"
+      ]
+    },
+    {
+      "call": "set_static",
+      "args": [
+        {
+          "$object": "object53"
+        },
+        true
+      ]
+    },
+    {
+      "call": "set_scale",
+      "args": [
+        {
+          "$object": "object53"
+        },
+        0.6,
+        3,
+        7
+      ]
+    },
+    {
+      "call": "set_material",
+      "args": [
+        {
+          "$object": "object53"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.38,
+            0.58,
+            0.73
+          ],
+          "roughness": 0.85,
+          "metallic": 0
+        }
+      ]
+    },
+    {
+      "call": "set_instance_id",
+      "args": [
+        {
+          "$object": "object53"
+        },
+        "player-test:object53"
+      ]
+    },
+    {
+      "call": "spawn",
+      "args": [
+        "Cube",
+        -26,
+        0.3,
+        -29,
+        1,
+        true
+      ],
+      "result": "object54"
+    },
+    {
+      "call": "set_name",
+      "args": [
+        {
+          "$object": "object54"
+        },
+        "跳跃平台 0.6m"
+      ]
+    },
+    {
+      "call": "set_static",
+      "args": [
+        {
+          "$object": "object54"
+        },
+        true
+      ]
+    },
+    {
+      "call": "set_scale",
+      "args": [
+        {
+          "$object": "object54"
+        },
+        3,
+        0.6,
+        3
+      ]
+    },
+    {
+      "call": "set_material",
+      "args": [
+        {
+          "$object": "object54"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.65,
+            0.33,
+            0.7
+          ],
+          "roughness": 0.85,
+          "metallic": 0
+        }
+      ]
+    },
+    {
+      "call": "set_instance_id",
+      "args": [
+        {
+          "$object": "object54"
+        },
+        "player-test:object54"
+      ]
+    },
+    {
+      "call": "spawn",
+      "args": [
+        "Cube",
+        -21,
+        0.55,
+        -29,
+        1,
+        true
+      ],
+      "result": "object55"
+    },
+    {
+      "call": "set_name",
+      "args": [
+        {
+          "$object": "object55"
+        },
+        "跳跃平台 1.1m"
+      ]
+    },
+    {
+      "call": "set_static",
+      "args": [
+        {
+          "$object": "object55"
+        },
+        true
+      ]
+    },
+    {
+      "call": "set_scale",
+      "args": [
+        {
+          "$object": "object55"
+        },
+        3,
+        1.1,
+        3
+      ]
+    },
+    {
+      "call": "set_material",
+      "args": [
+        {
+          "$object": "object55"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.65,
+            0.33,
+            0.7
+          ],
+          "roughness": 0.85,
+          "metallic": 0
+        }
+      ]
+    },
+    {
+      "call": "set_instance_id",
+      "args": [
+        {
+          "$object": "object55"
+        },
+        "player-test:object55"
+      ]
+    },
+    {
+      "call": "spawn",
+      "args": [
+        "Cube",
+        -16,
+        0.8,
+        -29,
+        1,
+        true
+      ],
+      "result": "object56"
+    },
+    {
+      "call": "set_name",
+      "args": [
+        {
+          "$object": "object56"
+        },
+        "跳跃平台 1.6m"
+      ]
+    },
+    {
+      "call": "set_static",
+      "args": [
+        {
+          "$object": "object56"
+        },
+        true
+      ]
+    },
+    {
+      "call": "set_scale",
+      "args": [
+        {
+          "$object": "object56"
+        },
+        3,
+        1.6,
+        3
+      ]
+    },
+    {
+      "call": "set_material",
+      "args": [
+        {
+          "$object": "object56"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.65,
+            0.33,
+            0.7
+          ],
+          "roughness": 0.85,
+          "metallic": 0
+        }
+      ]
+    },
+    {
+      "call": "set_instance_id",
+      "args": [
+        {
+          "$object": "object56"
+        },
+        "player-test:object56"
+      ]
+    },
+    {
+      "call": "spawn",
+      "args": [
+        "Cube",
+        -5,
+        1.65,
+        -29,
+        1,
+        true
+      ],
+      "result": "object57"
+    },
+    {
+      "call": "set_name",
+      "args": [
+        {
+          "$object": "object57"
+        },
+        "低顶通道 · 净高1.5m"
+      ]
+    },
+    {
+      "call": "set_static",
+      "args": [
+        {
+          "$object": "object57"
+        },
+        true
+      ]
+    },
+    {
+      "call": "set_scale",
+      "args": [
+        {
+          "$object": "object57"
+        },
+        5,
+        0.3,
+        6
+      ]
+    },
+    {
+      "call": "set_material",
+      "args": [
+        {
+          "$object": "object57"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.73,
+            0.33,
+            0.35
+          ],
+          "roughness": 0.85,
+          "metallic": 0
+        }
+      ]
+    },
+    {
+      "call": "set_instance_id",
+      "args": [
+        {
+          "$object": "object57"
+        },
+        "player-test:object57"
+      ]
+    },
+    {
+      "call": "spawn",
+      "args": [
+        "Cube",
+        5,
+        2.25,
+        -29,
+        1,
+        true
+      ],
+      "result": "object58"
+    },
+    {
+      "call": "set_name",
+      "args": [
+        {
+          "$object": "object58"
+        },
+        "跳跃碰头测试 · 净高2.1m"
+      ]
+    },
+    {
+      "call": "set_static",
+      "args": [
+        {
+          "$object": "object58"
+        },
+        true
+      ]
+    },
+    {
+      "call": "set_scale",
+      "args": [
+        {
+          "$object": "object58"
+        },
+        5,
+        0.3,
+        6
+      ]
+    },
+    {
+      "call": "set_material",
+      "args": [
+        {
+          "$object": "object58"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.73,
+            0.58,
+            0.25
+          ],
+          "roughness": 0.85,
+          "metallic": 0
+        }
+      ]
+    },
+    {
+      "call": "set_instance_id",
+      "args": [
+        {
+          "$object": "object58"
+        },
+        "player-test:object58"
+      ]
+    },
+    {
+      "call": "spawn",
+      "args": [
+        "Cube",
+        -7.35,
+        0.75,
+        -29,
+        1,
+        true
+      ],
+      "result": "object59"
+    },
+    {
+      "call": "set_name",
+      "args": [
+        {
+          "$object": "object59"
+        },
+        "低顶测试 · 支柱"
+      ]
+    },
+    {
+      "call": "set_static",
+      "args": [
+        {
+          "$object": "object59"
+        },
+        true
+      ]
+    },
+    {
+      "call": "set_scale",
+      "args": [
+        {
+          "$object": "object59"
+        },
+        0.3,
+        1.5,
+        6
+      ]
+    },
+    {
+      "call": "set_material",
+      "args": [
+        {
+          "$object": "object59"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.42,
+            0.45,
+            0.5
+          ],
+          "roughness": 0.85,
+          "metallic": 0
+        }
+      ]
+    },
+    {
+      "call": "set_instance_id",
+      "args": [
+        {
+          "$object": "object59"
+        },
+        "player-test:object59"
+      ]
+    },
+    {
+      "call": "spawn",
+      "args": [
+        "Cube",
+        -2.65,
+        0.75,
+        -29,
+        1,
+        true
+      ],
+      "result": "object60"
+    },
+    {
+      "call": "set_name",
+      "args": [
+        {
+          "$object": "object60"
+        },
+        "低顶测试 · 支柱"
+      ]
+    },
+    {
+      "call": "set_static",
+      "args": [
+        {
+          "$object": "object60"
+        },
+        true
+      ]
+    },
+    {
+      "call": "set_scale",
+      "args": [
+        {
+          "$object": "object60"
+        },
+        0.3,
+        1.5,
+        6
+      ]
+    },
+    {
+      "call": "set_material",
+      "args": [
+        {
+          "$object": "object60"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.42,
+            0.45,
+            0.5
+          ],
+          "roughness": 0.85,
+          "metallic": 0
+        }
+      ]
+    },
+    {
+      "call": "set_instance_id",
+      "args": [
+        {
+          "$object": "object60"
+        },
+        "player-test:object60"
+      ]
+    },
+    {
+      "call": "spawn",
+      "args": [
+        "Cube",
+        2.65,
+        0.75,
+        -29,
+        1,
+        true
+      ],
+      "result": "object61"
+    },
+    {
+      "call": "set_name",
+      "args": [
+        {
+          "$object": "object61"
+        },
+        "低顶测试 · 支柱"
+      ]
+    },
+    {
+      "call": "set_static",
+      "args": [
+        {
+          "$object": "object61"
+        },
+        true
+      ]
+    },
+    {
+      "call": "set_scale",
+      "args": [
+        {
+          "$object": "object61"
+        },
+        0.3,
+        1.5,
+        6
+      ]
+    },
+    {
+      "call": "set_material",
+      "args": [
+        {
+          "$object": "object61"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.42,
+            0.45,
+            0.5
+          ],
+          "roughness": 0.85,
+          "metallic": 0
+        }
+      ]
+    },
+    {
+      "call": "set_instance_id",
+      "args": [
+        {
+          "$object": "object61"
+        },
+        "player-test:object61"
+      ]
+    },
+    {
+      "call": "spawn",
+      "args": [
+        "Cube",
+        7.35,
+        0.75,
+        -29,
+        1,
+        true
+      ],
+      "result": "object62"
+    },
+    {
+      "call": "set_name",
+      "args": [
+        {
+          "$object": "object62"
+        },
+        "低顶测试 · 支柱"
+      ]
+    },
+    {
+      "call": "set_static",
+      "args": [
+        {
+          "$object": "object62"
+        },
+        true
+      ]
+    },
+    {
+      "call": "set_scale",
+      "args": [
+        {
+          "$object": "object62"
+        },
+        0.3,
+        1.5,
+        6
+      ]
+    },
+    {
+      "call": "set_material",
+      "args": [
+        {
+          "$object": "object62"
+        },
+        "material.standard",
+        {
+          "color": [
+            0.42,
+            0.45,
+            0.5
+          ],
+          "roughness": 0.85,
+          "metallic": 0
+        }
+      ]
+    },
+    {
+      "call": "set_instance_id",
+      "args": [
+        {
+          "$object": "object62"
+        },
+        "player-test:object62"
+      ]
+    },
+    {
+      "call": "create_player",
+      "args": [
+        "Player"
+      ],
+      "result": "player"
+    },
+    {
+      "call": "set_position",
+      "args": [
+        {
+          "$object": "player"
+        },
+        0,
+        0.94,
+        20
+      ]
+    },
+    {
+      "call": "set_instance_id",
+      "args": [
+        {
+          "$object": "player"
+        },
+        "player-test:player"
+      ]
+    }
+  ]
+}

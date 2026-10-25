@@ -68,3 +68,13 @@ target_include_directories(engine_physx_drag PRIVATE "${PHYSX_ROOT}/source/geomu
 target_sources(engine_physx_drag PRIVATE
     "${PHYSX_ROOT}/source/physxextensions/src/ExtDefaultCpuDispatcher.cpp"
     "${PHYSX_ROOT}/source/physxextensions/src/ExtCpuWorkerThread.cpp")
+
+# Build official CCT with the same CRT as the engine, like the existing SDK helpers.
+file(GLOB _physx_cct_sources CONFIGURE_DEPENDS "${PHYSX_ROOT}/source/physxcharacterkinematic/src/*.cpp")
+target_sources(engine_physx_drag PRIVATE ${_physx_cct_sources})
+target_include_directories(engine_physx_drag PRIVATE "${PHYSX_ROOT}/source/physxcharacterkinematic/src")
+
+target_sources(engine_physx_drag PRIVATE
+    "${PHYSX_ROOT}/source/physxextensions/src/ExtConvexCoreExt.cpp"
+    "${PHYSX_ROOT}/source/physxextensions/src/ExtRigidBodyExt.cpp"
+    "${PHYSX_ROOT}/source/physxextensions/src/ExtTriangleMeshExt.cpp")

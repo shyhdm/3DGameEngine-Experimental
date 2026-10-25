@@ -13,6 +13,7 @@ return {
         {name = "Castle", file = "Scene/GlobalIllumination/data/scene.json"},
         {name = "RayTracingTest", file = "Scene/RayTracing/data/scene.json"},
         {name = "SoftPenetrationTest", file = "Scene/SoftPenetrationTest/data/scene.json"},
+        {name = "PlayerTest", file = "Scene/PlayerTest/data/scene.json"},
         {name = "比奇堡", file = "Scene/比奇堡/data/scene.json"},
     },
 }

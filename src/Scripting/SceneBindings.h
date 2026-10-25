@@ -43,6 +43,7 @@ public:
         bind(L,"create_light",guarded<createLight,true>);
         bind(L,"create_point_light",guarded<createPointLight,true>);
         bind(L,"create_spot_light",guarded<createSpotLight,true>);
+        bind(L,"create_player",guarded<createPlayer,true>);
         bind(L,"set_active_camera",guarded<activeCamera,true>);
         bind(L,"set_active_light",guarded<activeLight,true>);
         bind(L,"set_position",guarded<setPosition,true>);
@@ -398,6 +399,7 @@ private:
         const char* name=luaL_optstring(L,1,"Light");auto value=std::make_unique<Object>(name);
         value->light=std::make_unique<DirectionalLight>();return identifier(L,&scene(L).addObject(std::move(value)));
     }
+    static int createPlayer(lua_State* L){return identifier(L,&scene(L).createPlayer(luaL_optstring(L,1,"玩家")));}
     static int createPointLight(lua_State* L){return identifier(L,&scene(L).createPointLight(luaL_optstring(L,1,"PointLight")));}
     static int createSpotLight(lua_State* L){return identifier(L,&scene(L).createSpotLight(luaL_optstring(L,1,"SpotLight")));}
     static int activeCamera(lua_State* L){lua_pushboolean(L,scene(L).setActiveCamera(id(L)));return 1;}

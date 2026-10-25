@@ -1196,6 +1196,57 @@
           "kind": "manual"
         }
       ]
+    },
+    {
+      "id": "player-controller",
+      "title": "玩家对象与第一人称角色控制器",
+      "keywords": [
+        "玩家",
+        "角色控制器",
+        "第一人称",
+        "CCT",
+        "PxCapsuleController",
+        "台阶",
+        "坡度",
+        "跳跃"
+      ],
+      "entry": [
+        "src/Physics/Player/PlayerController.h",
+        "src/Editor/PlayerViewSession.h"
+      ],
+      "related": [
+        "src/Scene/Scene.h",
+        "src/Scene/Object.h",
+        "src/Scene/StandardScene.h",
+        "src/Imgui/ObjectPanels.h",
+        "src/Imgui/PlayerMouseInput.h",
+        "src/Imgui/ImGuiSystem.h",
+        "src/Core/Application.h",
+        "src/Rendering/SceneRenderer.h",
+        "src/Editor/EditorState.h",
+        "src/Editor/SceneArchiveCodec.h",
+        "src/Physics/PhysicsWorld/PhysicsWorld.h",
+        "cmake/PhysX.cmake",
+        "src/Scripting/SceneBindings.h",
+        "src/Scripting/SceneDefinition.h",
+        "src/Scene/TerrainStreaming.h",
+        "Assets/Scripts/Scene/PlayerTest/data/scene.json",
+        "Assets/Scripts/Config/Game.lua",
+        "src/Imgui/Properties/MeshProperties.h"
+      ],
+      "test_files": [
+        "AI Builder/Tests/PlayerControllerTest.cpp",
+        "AI Builder/Tests/TestPlayerController.py"
+      ],
+      "ctest": [],
+      "cmake_options": [],
+      "script_tests": [
+        {
+          "path": "AI Builder/Tests/TestPlayerController.py",
+          "kind": "manual"
+        }
+      ],
+      "notes": "层级右键创建玩家：紫色程序化胶囊，非普通动态刚体；使用官方PxCapsuleController（每个WorldState唯一PxControllerManager）。原生CCT碰撞/滑动/台阶/坡度、接触偏移、爬升模式和不可行走斜坡处理，WASD/重力/跳跃/视点由引擎驱动。原生CCT与依赖的SDK扩展源码编入engine_physx_drag，使用引擎CRT，不链接MD静态库。属性保留名称/ID/位置/旋转/缩放/材质，控制器参数可编辑，玩家默认重力取-PhysicsDefaults::gravity，与物理世界默认向下加速度一致（9.81）；默认关闭自定义重力，每次移动读取所属PxScene的垂直重力，跳跃初速使用同一加速度；开启自定义重力后才使用并显示独立重力值。customGravityEnabled随对象存档/复制/撤销，旧存档缺少开关时默认跟随世界，保留其自定义数值供再次启用。界面开关名为“坡度限制”和“自定义重力”；坡度上限仅开启坡度限制后显示在开关下方。自定义重力默认不勾选，勾选后显示并使用自定义重力，未勾选时跟随物理世界，切换保留数值。使用总高并将PhysX圆柱段height映射为总高减2r；density/scaleCoeff/volumeGrowth/invisibleWallHeight/maxJumpHeight/minDist保留默认配置及存档兼容，但不在界面显示。玩家捕获鼠标时，ImGui帧前屏蔽鼠标交互/光标改写并清除鼠标事件（保留键盘与玩家原始Input），进入时清除活动控件，释放首帧丢弃残留鼠标事件；Esc显示鼠标后恢复界面，焦点丢失不继续捕获。无窗口真实ImGui按钮测试覆盖点击/滚轮隔离、取消拖动和恢复后正常点击。视角pitch仅用于相机；玩家对象/模型变换只保留水平yaw，始终沿Y轴竖直，平移/缩放不覆盖视角pitch，俯仰不污染对象存档指纹。进入视角复用当前场景相机、隐藏自身胶囊、禁用编辑器飞行/鼠标工具/发射，退出保留玩家视角当前位置和朝向，仅恢复原投影/导航设置；首次Esc释放鼠标并冻结玩家操控，第二次Esc进入引擎现有关闭确认/未保存保护流程，点击场景重新捕获后重置Esc阶段。运行视角和原生指针不入档；参数和对象姿态纳入EditorState与SceneArchiveCodec，支持创建/修改/删除撤销和复制；程序化网格从参数重建，不持久化派生几何。旧场景无player字段仍可读取。测试在无窗口CPU/GPU物理世界运行真实CCT，验证移动/重力/跳跃/墙/台阶/斜坡/多个玩家、归档复制与视角输入恢复；不把CPU输入替身当作现场鼠标操作验证。 PlayerTest注册在Test分组，使用纯scene-definition数据和create_player静态操作，无行为Lua。默认一个玩家，62个静态设施，覆盖0.10/0.20/0.30/0.40/0.60米台阶、15/30/45/50/60度坡道、滑墙/转角、0.60/0.95米通道、低顶与跳跃平台；沿用统一StandardScene/CCT，不按场景名添加控制逻辑。CPU夹具用真实LuaScript/SceneDefinition读取同一JSON，校验创建对象及物理属性。 参数顺序为通用位置/旋转/缩放、控制器参数、材质；无效胶囊缩放在属性面板报告，不进入全屏错误状态。高度属性编辑按当前半径及缩放限制合法下限，并通过editSettings固定脚底位置；缩小时同步限制视点及台阶高度，模型从新尺寸重建。显式变换/归档恢复继续使用中心坐标，不额外偏移。CPU/GPU回归覆盖连续缩小/增高、脚底/地面接触、模型范围/视点及缩放胶囊和输入越界直接钳制到合法范围。控制器输入框对拖动/键入统一钳制并拒绝非有限输入，半径上限同时受当前高度/缩放约束，皮肤/视点/台阶范围随尺寸联动；底层配置仍严格验证存档/程序输入，界面不显示参数范围错误说明，仅保留真正的资源/运行错误。测试还使用同一PlayerTest JSON的实际碰撞布局执行台阶、坡道和通道通行/阻挡。 属性面板类型文本仅显示“玩家控制器”。 进入/退出玩家视角按钮放在“控制器参数”展开内容第一行，鼠标灵敏度排在移动速度上方；删除屏幕顶部玩家提示和按钮。Window GLFW ESC回调与宿主原生消息入口均优先处理玩家首次Esc，避免在视角输入处理前直接请求关闭；关闭确认取消后仍停留在释放鼠标的玩家视角。 控制器面板移除PhysX高级参数折叠项及着地状态文字；胶囊爬升模式和不可行走斜坡不再显示编辑选项，保留现有默认值（Constrained、阻止爬升并滑下）与存档兼容。"
     }
   ]
 }

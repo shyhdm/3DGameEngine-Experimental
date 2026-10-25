@@ -79,3 +79,5 @@ run 使用独占文件锁防止本工具重复执行，并在执行前检查全�
 ## 日常启动项与测试产物
 
 日常 windows-debug/windows-release 构建目录只用于原有引擎启动，不得为 AI 复测在其中开启 ENGINE_BUILD_*TESTS 或添加测试启动项。需要独立编译的测试放到项目外的专用测试构建目录，完成后删除临时测试 EXE；不新增引擎启动配置。 现有测试命令中的测试开关和 --test-dir 应指向该专用目录；不要重新污染日常缓存。
+
+玩家角色控制器使用SDK原生PxCapsuleController；CCT及质量/网格重叠扩展源码随engine_physx_drag使用引擎CRT编译，无需额外SDK DLL或/MD静态扩展库。无窗口回归 `python "AI Builder/Tests/TestPlayerController.py" --build-dir out/build/windows-release --output <项目外目录>`，需x64开发环境；不改变日常构建测试开关。

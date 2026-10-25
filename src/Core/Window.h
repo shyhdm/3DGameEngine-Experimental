@@ -154,7 +154,8 @@ public:
         });
         glfwSetKeyCallback(handle_, [](GLFWwindow* window, int key, int, int action, int) {
             if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS) {
-                static_cast<Window*>(glfwGetWindowUserPointer(window))->requestClose();
+                auto* owner=static_cast<Window*>(glfwGetWindowUserPointer(window));
+                if(!owner->escapeHandler||!owner->escapeHandler())owner->requestClose();
             }
         });
     }
@@ -174,6 +175,7 @@ public:
     [[nodiscard]] unsigned int focusRevision() const noexcept { return focusRevision_; }
     [[nodiscard]] bool shouldClose() const { return glfwWindowShouldClose(handle_) == GLFW_TRUE; }
     std::function<bool()> closeGuard;
+    std::function<bool()> escapeHandler; // True when an editor/player tool consumes ESC.
     void requestClose() {
         if(closeGuard&&!closeGuard())return;
 #ifdef _WIN32

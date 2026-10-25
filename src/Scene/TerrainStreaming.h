@@ -320,7 +320,7 @@ public:
         const auto inverse=glm::inverse(worldTransform());
         const auto distance=[&](const Tile& tile,glm::vec3 p){p=glm::vec3(inverse*glm::vec4(p,1));auto center=glm::vec2((tile.x+.5f)*tileSize_,(tile.z+.5f)*tileSize_);return glm::length(glm::max(glm::abs(glm::vec2(p.x,p.z)-center)-glm::vec2(tileSize_*.5f),glm::vec2(0)));};
         std::vector<glm::vec3> physicalPositions;
-        for(const auto& object:scene_.objects())if((object->body&&!object->body->GetProperties().isStatic)||object->softBody)physicalPositions.push_back(object->transform().position);
+        for(const auto& object:scene_.objects())if((object->body&&!object->body->GetProperties().isStatic)||object->softBody||object->player)physicalPositions.push_back(object->transform().position);
         const auto physicsNeeded=[&](const Tile& tile){for(auto p:physicalPositions)if(distance(tile,p)<1024)return true;return false;};
         if(pending_.valid()&&pending_.wait_for(std::chrono::seconds(0))==std::future_status::ready) {
             auto& tile=tiles_.at(pendingTile_);

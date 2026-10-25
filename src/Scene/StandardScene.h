@@ -12,6 +12,7 @@
 #include "Editor/SceneObjectGizmos.h"
 #include "Editor/PrefabPlacement.h"
 #include "Editor/ObjectDuplicator.h"
+#include "Editor/PlayerViewSession.h"
 #include "Physics/DebugTools/PhysicsLauncher.h"
 #include <fstream>
 #include "Physics/SoftBody/SoftContactRecovery.h"
@@ -33,6 +34,7 @@ public:
     ~StandardScene() override { sceneSaveJob_.wait();LiveFiles::forget(this);onExit();objects_.clear(); }
     void onEnter() override { if(!loadScript({}))throw std::runtime_error(scriptError()); }
     void onExit() noexcept override {
+        setPlayerView(0);
         terrainInteraction_.clear();terrainEditor().editing=false;placement_.cancel();interaction_.clear();launcher_.reset();script_.stop();Scene::selectObject(nullptr);terrainStreaming_.clear();
         for(const auto& object:objects_)if(object->camera)object->camera->reset();
     }
@@ -112,7 +114,13 @@ public:
     bool raycastSurface(glm::vec3 origin,glm::vec3 direction,float& distance) override {
         return raycastModel(origin,direction,distance)!=nullptr;
     }
+    Object::Id playerView()const noexcept override{return playerView_.active();}
+    bool setPlayerView(Object::Id id)override{return playerView_.set(*this,id);}
+    bool releasePlayerCursor()override{return playerView_.releaseForEscape();}
+    bool playerMouseCaptured()const noexcept override{return playerView_.mouseCaptured();}
+    void handlePlayerInput(Input& input,float dt,bool mouseBlocked,bool keyboardBlocked)override{playerView_.input(*this,input,dt,mouseBlocked,keyboardBlocked);}
     void handleInput(const Input& input,bool mouseBlocked) override {
+        if(playerView()){script_.setInput(input,true,true);return;}
         if(input.keyPressed(GLFW_KEY_F9))saveSoftDiagnostics("manual F9");
         const auto* payload=ImGui::GetCurrentContext()?ImGui::GetDragDropPayload():nullptr;
         const bool placing=payload&&payload->IsDataType("ENGINE_PREFAB");
@@ -158,7 +166,7 @@ public:
     }
     void render(float,int width,int height) override {
         for(auto& terrain:terrainStreaming_)terrain->synchronize();
-        renderer_.render(*physics_,width,height,placement_.object());SceneObjectGizmos::draw(*this);if(!terrainEditor().editing)interaction_.drawMoveGizmo();terrainInteraction_.draw();
+        renderer_.render(*physics_,width,height,placement_.object());if(!playerView()){SceneObjectGizmos::draw(*this);if(!terrainEditor().editing)interaction_.drawMoveGizmo();terrainInteraction_.draw();}
     }
     void selectObject(Object* object) noexcept override {
         terrainInteraction_.clear();interaction_.clear();Scene::selectObject(object);
@@ -229,6 +237,7 @@ public:
         return &addObject(std::make_unique<Object>(display.instantiate(*physics_,position,glm::vec3{size})));
     }
     bool destroyObject(Object::Id id) override {
+        if(id==playerView())setPlayerView(0);
         auto* object=findObject(id);if(!object)return false;
         if(terrainEditor().target==id)terrainInteraction_.clear();interaction_.forget(*object);return Scene::destroyObject(id);
     }
@@ -377,6 +386,7 @@ private:
     SceneInteraction interaction_;
     TerrainInteraction terrainInteraction_;
     PrefabPlacement placement_;
+    PlayerViewSession playerView_;
     PhysicsSettings settings_;
     PhysicsLauncher launcher_;
     bool physicsPaused_=false;

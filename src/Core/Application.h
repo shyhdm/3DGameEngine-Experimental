@@ -44,6 +44,7 @@ public:
     explicit Application(const WindowConfig& config = {}) : window_(config),input_(window_),imgui_(window_) {
         scenes_.leaveGuard=[this]{return confirmSceneLeave();};scenePanel_.setLeaveGuard([this]{return confirmSceneLeave();});
         window_.closeGuard=[this]{closeRequested_=true;return false;};
+        window_.escapeHandler=[this]{return consumePlayerEscape();};
     }
 
     ~Application() { releaseDocumentWindow();LiveFiles::forget(this);window_.makeCurrent(); ObjectPanels::releaseSoftScaleEdits();scenes_.clear(); }
@@ -120,7 +121,8 @@ public:
 
             const auto editorBegin=std::chrono::steady_clock::now();
             auto sceneBegin=editorBegin,sceneEnd=editorBegin;
-            imgui_.beginFrame();
+            const auto* inputScene=scenes_.current();
+            imgui_.beginFrame(inputScene&&inputScene->playerMouseCaptured()&&input_.focused());
             const bool queuedSave=std::exchange(saveRequested_,false);
             if(imgui_.saveShortcut()){
                 input_.consumeKeyUntilRelease(GLFW_KEY_S);
@@ -160,7 +162,7 @@ public:
                         scene.setRenderSettings(testing?probe_->settings():debugPanel_.renderSettings());
                         scene.setRayTracingDiagnostics(!testing&&showDebug_&&debugPanel_.showDebugInfo()&&debugPanel_.renderSettings().rayTracing);
                         scene.configurePhysics(debugPanel_.physicsSettings());
-                        if(!testing){updateSceneCamera(scene,dt);scene.handleInput(input_,imgui_.capturesMouse());}
+                        if(!testing){if(scene.playerView())scene.handlePlayerInput(input_,dt,imgui_.capturesMouse(),ImGui::GetIO().WantTextInput);else updateSceneCamera(scene,dt);scene.handleInput(input_,imgui_.capturesMouse());}
                         else{activeCamera_=scene.camera();input_.releaseCursor();}
                     });
                 sceneEnd=std::chrono::steady_clock::now();
@@ -275,12 +277,17 @@ private:
     static LRESULT CALLBACK documentWindowProc(HWND hwnd,UINT message,WPARAM w,LPARAM l){
         auto* self=static_cast<Application*>(GetPropW(hwnd,documentWindowProperty_));
         if(!self)return DefWindowProcW(hwnd,message,w,l);
-        if(message==WM_CLOSE||(message==WM_KEYDOWN&&w==VK_ESCAPE&&!(l&(1LL<<30)))){
-            self->closeRequested_=true;return 0;
+        if(message==WM_CLOSE){self->closeRequested_=true;return 0;}
+        if(message==WM_KEYDOWN&&w==VK_ESCAPE&&!(l&(1LL<<30))){
+            if(!self->consumePlayerEscape())self->closeRequested_=true;return 0;
         }
         return CallWindowProcW(self->documentWindowProc_,hwnd,message,w,l);
     }
 #endif
+    bool consumePlayerEscape(){
+        auto* scene=scenes_.current();if(!scene||!scene->playerView()||!scene->releasePlayerCursor())return false;
+        input_.releaseCursor();input_.consumeKeyUntilRelease(GLFW_KEY_ESCAPE);return true;
+    }
     void installDocumentWindow(){
 #ifdef _WIN32
         if(!host_||!host_->window)return;

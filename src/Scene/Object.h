@@ -1,4 +1,5 @@
 #pragma once
+#include "Physics/Player/PlayerController.h"
 #include "Physics/RigidBody/RigidBody.h"
 #include "Physics/SoftBody/SoftBody.h"
 #include "Scene/PrefabAssembly.h"
@@ -41,9 +42,10 @@ public:
     bool multiSelectionDisabled()const noexcept{return camera||light||pointLight||spotLight||!meshRenderer||meshRenderer->groundSlab||disableMultiSelection_;}
     void setMultiSelectionDisabled(bool value)noexcept{if(!multiSelectionLocked())disableMultiSelection_=value;}
     [[nodiscard]] Transform transform() const {
-        if(parent_&&!softBody&&!body)return fromMatrix(matrix());
+        if(parent_&&!softBody&&!body&&!player)return fromMatrix(matrix());
         auto value=transform_;
-        if(body) {
+        if(player){value.position=player->position();value.rotationDegrees={0,-player->yaw-90.f,0};}
+        else if(body) {
             const auto p=body->GetProperties();
             value.position=p.position;value.rotationDegrees=p.rotationDegrees;value.scale=p.scale;
         } else if(softBody) {
@@ -57,9 +59,13 @@ public:
         const auto finite=[](glm::vec3 v){return std::isfinite(v.x)&&std::isfinite(v.y)&&std::isfinite(v.z);};
         if(!finite(value.position)||!finite(value.rotationDegrees)||!finite(value.scale))
             throw std::invalid_argument("Invalid object transform.");
-        if(parent_&&!softBody&&!body) {
+        if(parent_&&!softBody&&!body&&!player) {
             transform_=fromMatrix(glm::inverse(parent_->matrix())*value.matrix());
             return;
+        }
+        if(player){
+            if(value.scale!=transform_.scale)player->configure(player->settings(),value.position,value.scale);else player->setPosition(value.position);
+            player->yaw=-value.rotationDegrees.y-90.f;
         }
         if(body) {
             if(value.scale!=body->GetProperties().scale) {
@@ -100,7 +106,7 @@ public:
             body->SetTerrainGeometry(meshRenderer->terrain);
     }
     [[nodiscard]] glm::mat4 matrix() const {
-        if(parent_&&!softBody&&!body)return parent_->matrix()*transform_.matrix();
+        if(parent_&&!softBody&&!body&&!player)return parent_->matrix()*transform_.matrix();
         return body?body->GetMatrix():transform().matrix();
     }
     [[nodiscard]] glm::mat4 terrainMatrix()const{return body?glm::translate(matrix(),body->GetCollisionOffset()):matrix();}
@@ -144,6 +150,7 @@ public:
     std::optional<RigidBody::Properties> rigidParameters;
     std::shared_ptr<const SoftBody::Snapshot> softRestState;
 
+    std::unique_ptr<PlayerController> player;
     std::unique_ptr<SceneCamera> camera;
     std::unique_ptr<DirectionalLight> light;
     std::unique_ptr<PointLight> pointLight;
@@ -154,9 +161,10 @@ public:
         else if(body)visitor(*body);
     }
     template<class Visitor> void forEachSoftBody(Visitor&& visitor)const{if(softBody)visitor(*softBody);if(assembly)assembly->forEachSoftBody(visitor);}
-    bool ownsActor(const physx::PxRigidActor* actor)const { return body&&(body->GetActor()==actor||(assembly&&assembly->owns(actor))); }
+    bool ownsActor(const physx::PxRigidActor* actor)const { return (player&&player->actor()==actor)||(body&&(body->GetActor()==actor||(assembly&&assembly->owns(actor)))); }
     void setSceneEnabled(bool enabled) {
         if(!enabled&&assembly)assembly->setEnabled(false);
+        if(player)player->setEnabled(enabled);
         if(body)body->SetSceneEnabled(enabled);
         if(softBody)softBody->SetSceneEnabled(enabled);
         if(enabled&&assembly)assembly->setEnabled(true);

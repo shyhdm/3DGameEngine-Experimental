@@ -1,5 +1,6 @@
 #pragma once
 #include "Core/Window.h"
+#include "Imgui/PlayerMouseInput.h"
 #include <imgui.h>
 #include <imgui_impl_glfw.h>
 #include <imgui_impl_opengl3.h>
@@ -15,6 +16,7 @@
 
 namespace engine {
 class ImGuiSystem final {
+    PlayerMouseInput playerMouseInput_;
 public:
     explicit ImGuiSystem(Window& window):window_(window) {
         IMGUI_CHECKVERSION();
@@ -67,7 +69,7 @@ public:
     void setEditorStyle(const ImGuiStyle& style) { baseStyle_=style; styleDirty_=true; }
     void resetEditorStyle() { setEditorStyle(defaultStyle_); }
     [[nodiscard]] const ImGuiStyle& defaultEditorStyle() const noexcept { return defaultStyle_; }
-    void beginFrame() {
+    void beginFrame(bool playerMouseCaptured=false) {
         ImGui::SetCurrentContext(context_);
 #ifdef _WIN32
         if(imeCaretWindow_&&GetFocus()!=imeCaretWindow_)releaseImeCaret();
@@ -79,7 +81,9 @@ public:
             ImGui::GetStyle().FontScaleDpi=scale; scale_=scale;
             styleDirty_=false;
         }
-        ImGui_ImplOpenGL3_NewFrame(); ImGui_ImplGlfw_NewFrame(); ImGui::NewFrame();
+        playerMouseInput_.prepare(playerMouseCaptured);
+        ImGui_ImplOpenGL3_NewFrame(); ImGui_ImplGlfw_NewFrame();
+        playerMouseInput_.filterEvents();ImGui::NewFrame();playerMouseInput_.finish();
         frameActive_=true;
     }
     [[nodiscard]] bool capturesMouse() const {

@@ -22,7 +22,7 @@ class SceneDefinition {
 public:
     static void apply(lua_State* L,const Json& document,const std::filesystem::path& directory){
         if(document.at("format")!="scene-definition"||document.at("version")!=1||!document.at("construction").is_array())throw std::runtime_error("Unsupported scene definition");
-        static const std::set<std::string> allowed{"spawn","spawn_soft","set_name","set_scale","set_static","set_material","set_rotation","set_position","set_physics","set_camera","set_light","set_active_camera","set_active_light","set_instance_id","set_multi_selection_disabled","set_terrain","create_camera","create_light","create_point_light","create_spot_light","create_box_collider","remove_point_lights"};
+        static const std::set<std::string> allowed{"spawn","spawn_soft","set_name","set_scale","set_static","set_material","set_rotation","set_position","set_physics","set_camera","set_light","set_active_camera","set_active_light","set_instance_id","set_multi_selection_disabled","set_terrain","create_player","create_camera","create_light","create_point_light","create_spot_light","create_box_collider","remove_point_lights"};
         std::map<std::string,lua_Integer> objects;
         for(const auto& record:document.at("construction")){
             const auto call=record.at("call").get<std::string>();if(!allowed.contains(call)||!record.at("args").is_array())throw std::runtime_error("Invalid scene construction operation: "+call);

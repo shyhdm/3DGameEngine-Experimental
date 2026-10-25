@@ -139,7 +139,7 @@ public:
         }
         if(scene&&createKind) {
             auto* camera=scene->camera();const auto position=camera?camera->position+camera->forward()*3.f:glm::vec3(0,2,0);
-            auto& object=createKind==1?scene->createPointLight("PointLight",position):scene->createSpotLight("SpotLight",position);
+            auto& object=createKind==3?scene->createPlayer("玩家",position):createKind==1?scene->createPointLight("PointLight",position):scene->createSpotLight("SpotLight",position);
             if(createKind==2&&camera){auto transform=object.transform();transform.rotationDegrees={camera->pitch,-camera->yaw-90.f,0};object.setTransform(transform);}
             scene->selectObject(&object);openProperties=true;
         }
@@ -356,6 +356,7 @@ private:
         if(open) {
             if(ImGui::MenuItem(EditorPresentation::label("presentation/ObjectPanels/text/点光源","点光源").c_str()))kind=1;
             if(ImGui::MenuItem(EditorPresentation::label("presentation/ObjectPanels/text/聚光灯","聚光灯").c_str()))kind=2;
+            if(ImGui::MenuItem("玩家"))kind=3;
             ImGui::EndMenu();
         }
         return kind;
@@ -439,18 +440,34 @@ private:
         ImGui::TreeNodeEx("Object",flags,"%s",name);
         return ImGui::IsItemClicked(ImGuiMouseButton_Left);
     }
+    static void playerProperties(Scene& scene,Object& object){
+        if(!object.player||!ImGui::CollapsingHeader("控制器参数",ImGuiTreeNodeFlags_DefaultOpen))return;
+        if(scene.playerView()==object.id()){if(ImGui::Button("退出玩家视角"))scene.setPlayerView(0);}
+        else if(ImGui::Button("进入玩家视角"))scene.setPlayerView(object.id());
+        auto settings=object.player->settings();bool changed=false;
+        const auto number=[&](const char* name,float& v,float lo,float hi){const float before=v;if(EditWidgets::DragFloat(name,&v,.01f,lo,hi,"%.3f",ImGuiSliderFlags_AlwaysClamp)){v=std::isfinite(v)?std::clamp(v,lo,hi):before;changed|=v!=before;}};
+        number("鼠标灵敏度",settings.sensitivity,.01f,2);number("移动速度（米/秒）",settings.speed,0,100);number("跳跃高度（米）",settings.jumpHeight,0,20);number("台阶高度（米）",settings.stepOffset,0,settings.height);number("胶囊半径（米）",settings.radius,.05f,object.player->maximumRadius());number("胶囊高度（米）",settings.height,object.player->minimumHeight(settings.radius),30);number("皮肤宽度（米）",settings.skinWidth,.005f,settings.radius*.5f);number("视点高度（米）",settings.eyeHeight,.05f,settings.height);
+        changed|=EditWidgets::Checkbox("坡度限制",&settings.slopeLimitEnabled);
+        if(settings.slopeLimitEnabled)number("坡度上限（度）",settings.slopeLimit,0,89);
+        changed|=EditWidgets::Checkbox("自定义重力",&settings.customGravityEnabled);
+        if(settings.customGravityEnabled)number("重力（米/秒²）",settings.gravity,.1f,100);
+        if(changed)try{EditorHistory::touch(&object);const bool geometry=settings.radius!=object.player->settings().radius||settings.height!=object.player->settings().height;object.player->editSettings(settings);if(geometry)object.meshRenderer->importedModel=object.player->surface();playerError_.clear();}catch(const std::invalid_argument&){playerError_.clear();}catch(const std::exception& e){playerError_=e.what();}
+        if(!playerError_.empty())ImGui::TextWrapped("%s",playerError_.c_str());
+    }
+    inline static std::string playerError_;
     static void properties(Scene* scene,Object& object,bool pbr) {
         const auto id=std::to_string(object.id());
         ImGui::PushID(id.c_str());
         ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x*EditorPresentation::number("presentation/ObjectPanels/PushItemWidth/layout/width/3",0.60f));
         EditWidgets::InputText(EditorPresentation::label("presentation/ObjectPanels/text/名称","名称").c_str(),&object.name);
         readOnlyText("ID",id.c_str());
+        if(object.player)readOnlyText("类型","玩家控制器");
         if(!object.body&&!object.softBody&&scene->physicalType(object)!=-2){
             readOnlyText("类型",object.isPrefabGroup()?"预置件组":"对象组");if(physicsTypeControl(*scene,object)){ImGui::PopItemWidth();ImGui::PopID();return;}
         } else if(!object.body&&!object.softBody&&!object.meshRenderer&&!object.camera&&!object.light&&!object.pointLight&&!object.spotLight) {
             readOnlyText("类型","对象");
         }
-        if(!object.body&&!object.softBody)modelControl(object);
+        if(!object.body&&!object.softBody&&!object.player)modelControl(object);
         if(object.parentId())detachControl(*scene);
         if(!object.body&&!object.softBody)multiSelectionControl(scene,object);
         if(object.body) {
@@ -464,6 +481,8 @@ private:
             if(SoftBodyProperties::draw(*scene,object,scaleError_,holdSoftScale))HingeProperties::draw(*object.softBody);
         }
         if(object.camera)CameraProperties::draw(*scene,object);
+        if(object.player)try{MeshProperties::transformControls(object,scene);}catch(const std::exception& e){playerError_=e.what();}
+        playerProperties(*scene,object);
         LightProperties::draw(object);
         MeshProperties::draw(object,pbr,scene);
         ImGui::PopItemWidth();

@@ -42,7 +42,7 @@ public:
     MouseTool mouseTool() const noexcept { return mouseTool_; }
     bool toolsVisible() const noexcept { return toolsVisible_; }
     void setShowIcons(bool visible) noexcept { showIcons_=visible; }
-    bool showIcons() const noexcept { return showIcons_; }
+    bool showIcons() const noexcept { return showIcons_&&!playerView(); }
     // 查询可见模型的三角形表面，不使用物理碰撞代理。
     virtual Object* raycastModel(glm::vec3,glm::vec3,float&,std::size_t* part=nullptr) { if(part)*part=noNode;return nullptr; }
     bool raycastTerrainTarget(Object::Id id,glm::vec3 origin,glm::vec3 direction,float& distance) {
@@ -219,6 +219,14 @@ public:
     void makeSoft(Object& object);
 
     Object& createObject(std::string name) { return addObject(std::make_unique<Object>(std::move(name))); }
+    Object& createPlayer(std::string name="玩家",glm::vec3 position={0,2,0}) {
+        auto* world=editorPhysicsWorld();if(!world)throw std::runtime_error("Scene physics unavailable");auto object=std::make_unique<Object>(std::move(name));object->player=std::make_unique<PlayerController>(*world,PlayerControllerSettings{},position);object->meshRenderer=std::make_unique<MeshRenderer>();object->meshRenderer->model=ModelType::Capsule;object->meshRenderer->color={.55f,.15f,.8f};object->meshRenderer->importedModel=object->player->surface();auto transform=object->transform();transform.position=position;object->setTransform(transform);return addObject(std::move(object));
+    }
+    virtual Object::Id playerView()const noexcept{return 0;}
+    virtual bool setPlayerView(Object::Id){return false;}
+    virtual bool releasePlayerCursor(){return false;}
+    virtual bool playerMouseCaptured()const noexcept{return false;}
+    virtual void handlePlayerInput(Input&,float,bool,bool){}
     Object& createPointLight(std::string name="PointLight",glm::vec3 position={0,2,0}) {
         auto value=std::make_unique<Object>(std::move(name));value->pointLight=std::make_unique<PointLight>();
         auto transform=value->transform();transform.position=position;value->setTransform(transform);

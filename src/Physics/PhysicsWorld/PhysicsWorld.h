@@ -5,6 +5,7 @@
 #include "Physics/RigidBody/CollisionLibrary.h"
 #include "Physics/SoftBody/SoftMeshLibrary.h"
 #include <PxPhysicsAPI.h>
+#include <characterkinematic/PxControllerManager.h>
 #include <extensions/PxDefaultCpuDispatcher.h>
 #include <gpu/PxGpu.h>
 #include <cudamanager/PxCudaContextManager.h>
@@ -132,6 +133,8 @@ struct WorldState {
     Owner<physx::PxDefaultCpuDispatcher> dispatcher{Require(physx::PxDefaultCpuDispatcherCreate(2))};
     TerrainContacts terrainContacts;
     Owner<physx::PxScene> scene;
+    Owner<physx::PxControllerManager> controllers;
+    physx::PxControllerManager& playerControllers(){if(!controllers)controllers.reset(Require(PxCreateControllerManager(*scene)));return *controllers;}
     explicit WorldState(bool useGpu) {
         physx::PxSceneDesc desc(context->physics->getTolerancesScale());
         desc.gravity={0,PhysicsDefaults::gravity,0};
@@ -233,6 +236,7 @@ public:
         timing().milliseconds+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begin).count();
     }
 private:
+    friend class PlayerController;
     friend class RigidBody;
     friend class SoftBody;
 class SoftBody;

@@ -32,11 +32,15 @@ public:
         auto* pose=mesh.pose();float time=pose?pose->time:0;
         if(ImGui::SliderFloat(EditorPresentation::label("presentation/MeshProperties/text/动画时间","动画时间").c_str(),&time,EditorPresentation::number<float>("presentation/MeshProperties/SliderFloat/动画时间/minimum/1",0),clips[index].duration,"%.2f s")){EditorHistory::touch(&object);settings.seek=time;++settings.seekSerial;mesh.pose();}
     }
+    static void transformControls(Object& object,Scene* scene=nullptr){
+        auto transform=object.transform();bool changed=editVector("位置",transform.position);changed|=editVector("旋转（度）",transform.rotationDegrees,.5f);changed|=editVector("缩放",transform.scale);
+        if(changed){if(scene&&object.assembly)for(auto* child:scene->descendants(object.id()))EditorHistory::touch(child);object.setTransform(transform);}
+    }
     static void draw(Object& object,bool pbr,Scene* scene=nullptr) {
         if(object.meshRenderer) {
             ImGui::PushID("MeshRenderer");
             auto& mesh=*object.meshRenderer;
-            if(!object.body&&!object.softBody&&!object.camera) {
+            if(!object.body&&!object.softBody&&!object.camera&&!object.player) {
                 auto transform=object.transform();
                 bool changed=editVector("位置",transform.position);
                 changed|=editVector("旋转（度）",transform.rotationDegrees,0.5f);
