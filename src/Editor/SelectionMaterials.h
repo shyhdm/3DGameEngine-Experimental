@@ -18,7 +18,7 @@ public:
             auto* object=scene.findObject(item.id);
             if(!object||!object->meshRenderer)return {};
             auto& mesh=*object->meshRenderer;
-            if(mesh.importedModel) {
+            if(mesh.importedModel&&!mesh.importedModel->parts.empty()) {
                 std::size_t index=0,count=0;
                 if(item.node!=Scene::noNode&&(!object->assembly||item.node>=object->assembly->parts().size()))return {};
                 for(std::size_t i=0;i<mesh.importedModel->parts.size();++i) {
