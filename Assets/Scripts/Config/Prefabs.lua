@@ -56,6 +56,20 @@ return {
     },
 
     {
+        name = "小钻石", templateId = "低多边形钻石",
+        model = "Models/LowPolyDiamond.obj", collision = "ConvexMesh",
+        maxVertices = 32,
+        color = {1, 1, 1}, material = "material.glass.dispersive",
+    },
+
+    {
+        name = "大钻石", templateId = "prefab.diamond.brilliant",
+        model = "Models/BrilliantDiamond.obj", collision = "ConvexMesh",
+        maxVertices = 64,
+        color = {1, 1, 1}, material = "material.glass.dispersive",
+    },
+
+    {
         name = "Ground",
         model = "Plane", collision = "Box",
         color = {1, 1, 1}, static = true, groundSlab = true,

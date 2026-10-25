@@ -158,7 +158,7 @@
     "AI Builder/Tests/TextureFilteringTests.cpp": "129cba63a6966c939a1b1478519c44cd49d38d750d384bab7c1b35cdf9ce107e",
     "Assets/Scripts/Config/Game.lua": "7b9b07bafec71ce0c9727a739e4e6b64267b3ef2b35abf18d928591f8d7c5217",
     "Assets/Scripts/Config/Materials.lua": "45e003d3680b61644ee83ac55f1a9562c66ef0845371d955244da9dce42d2b34",
-    "Assets/Scripts/Config/Prefabs.lua": "e05a8cbf1aafbc0320686d8300d922354ce57307400dbdc17c01fba120906f2f",
+    "Assets/Scripts/Config/Prefabs.lua": "e25ca615a832b3ea27ff5d299e4551787a588453c7b3efecb970a50c1d33c6d0",
     "Assets/Scripts/Config/TerrainTextures.lua": "94a5976b9483669140e6e5624b0b3e1d2ca3b1998a753b3d066ae60cd3b52f8a",
     "Assets/Scripts/Scene/Default/data/scene.json": "7225507d1cb675a182f9f8fba6c14805377f93cbabee7a85c14152d9d4ef7ac6",
     "Assets/Scripts/Scene/Examples/data/scene.json": "d76cdb0516a445662d578574b3545379d0cedeb2cd2a8b304e0d721ef35f1334",
@@ -452,8 +452,10 @@
     "src/Tools/RotationScaleGizmo.h": "b8a29f2808f3d26b45e1f571815bb3a7948b794d1da18b4ab1a1c7074c71d878",
     "src/Tools/TranslationGizmo.h": "5407cc4003468e3b3ce154f85b3adb33ba9863b01e3472348939c3e612a52f4c",
     "UtilitiesTools/AIBuilder.py": "8891039b26696f8086c0566385079c189867008ce6a4c54cf3b7a180b0d990ed",
+    "UtilitiesTools/BuildBrilliantDiamond.py": "3ab29035d3e1fdb053afadcbbec9fa956e9a2db70c3a46a05cdd958f6ae2315a",
     "UtilitiesTools/BuildCartoonEnvironment.py": "16011045522ba39ed11c3e08197c4f36cc47d68e0b8fca9c3d74926e20014e67",
     "UtilitiesTools/BuildCartoonRoad.py": "3616802cca8df4f5daedd64a26300f380b74d5feb025d9dce5acfb41a4241b41",
+    "UtilitiesTools/BuildLowPolyDiamond.py": "5c9f18290b9a7a6fadb082f3b3d48db5adac01c9e0dbf66b1944402c11d064c0",
     "UtilitiesTools/GenerateBoundaryHills.py": "6faa6f5edb19819292d214cc8bced7c64ca7016c931931521d71a6b1046da5f0",
     "UtilitiesTools/LiveProbe.py": "8f0a69a3aae1ff9ef99fbb30987cde5a96365cec419e4d947b6cebedf80668d3",
     "UtilitiesTools/PackTextureBundle.py": "c6b5afde53277a236870db6c1cf8f192d4fbdee81bafc42addbf53b743694dde",
@@ -463,7 +465,7 @@
     "vcpkg.json": "f2ea76fc9ffd973f58f7a73cdfc377602ff3e379bdc7db16b443c1f90d84ba7e"
   },
   "documents": {
-    "AI Builder/Navigation/project-index.json": "26717be9583d11fbef6d43953883c70a4f6efd4ef15a2304430c88013605deee",
+    "AI Builder/Navigation/project-index.json": "7449fb40460421522f3cf20d1b25b60b5dc407c75978edf84705d498e88bf038",
     "AI Builder/README.md": "774720b5de992d6a95e0ca6b30f5bd444fade4afef86b538e92c8c74c8670fe6",
     "AI Builder/Workflows/Build-and-Reload.md": "ad45323f8acea1030e497cdb27bbf81682b39a09c3dd9b709b2b2e8b20fa5d24"
   },
