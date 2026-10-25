@@ -1,13 +1,14 @@
 {
-  "activeCamera": 101,
-  "activeLight": 102,
+  "activeCamera": 51,
+  "activeLight": 52,
   "defaults": [
-    101,
-    102
+    51,
+    52
   ],
   "objects": [
     {
       "assembly": null,
+      "batchGenerator": null,
       "camera": {
         "farPlane": 70000.0,
         "fastMultiplier": 3.0,
@@ -15,17 +16,17 @@
         "mouseSensitivity": 0.11999999731779099,
         "moveSpeed": 22.600000381469727,
         "nearPlane": 0.05000000074505806,
-        "pitch": 1.0799999237060547,
+        "pitch": 2.759943962097168,
         "position": [
-          4.162261009216309,
-          1.6399998664855957,
-          14.770515441894531
+          2.9873757362365723,
+          1.7469407320022583,
+          19.0416316986084
         ],
         "roll": 0.0,
-        "yaw": -106.9200210571289
+        "yaw": -102.95989990234375
       },
       "disableMultiSelection": false,
-      "id": 101,
+      "id": 51,
       "index": 0,
       "light": null,
       "mesh": null,
@@ -99,9 +100,10 @@
     },
     {
       "assembly": null,
+      "batchGenerator": null,
       "camera": null,
       "disableMultiSelection": false,
-      "id": 102,
+      "id": 52,
       "index": 1,
       "light": {
         "angularDiameter": 0.0,
@@ -185,9 +187,10 @@
     },
     {
       "assembly": null,
+      "batchGenerator": null,
       "camera": null,
       "disableMultiSelection": false,
-      "id": 103,
+      "id": 53,
       "index": 2,
       "light": null,
       "mesh": {
@@ -223,7 +226,7 @@
         "terrainEnabled": true,
         "terrainLodEnabled": true,
         "terrainLodStrength": 1.0,
-        "terrainOwner": 103,
+        "terrainOwner": 53,
         "terrainSourceFile": ""
       },
       "name": "Ground",
@@ -580,9 +583,10 @@
     },
     {
       "assembly": null,
+      "batchGenerator": null,
       "camera": null,
       "disableMultiSelection": false,
-      "id": 104,
+      "id": 54,
       "index": 3,
       "light": null,
       "mesh": {
@@ -34721,8 +34725,8 @@
                 "primitiveCollision": false,
                 "restitution": 0.15000000596046448,
                 "rotation": [
-                  6.8703300826200575e-09,
-                  -1.918971975101158e-05,
+                  7.103167831701285e-09,
+                  -1.9189712475053966e-05,
                   -1.8143964553019032e-08,
                   1.0
                 ],
@@ -134930,7 +134934,7 @@
                 "position": [
                   4.229427814483643,
                   4.945001125335693,
-                  -3.5017011165618896
+                  -3.5017013549804688
                 ],
                 "primitiveCollision": false,
                 "restitution": 0.15000000596046448,
@@ -135006,7 +135010,7 @@
                 "position": [
                   4.229427814483643,
                   4.945001125335693,
-                  -3.5017011165618896
+                  -3.5017013549804688
                 ],
                 "restitution": 0.15000000596046448,
                 "rotationDegrees": [
@@ -135035,9 +135039,10 @@
           }
         ]
       },
+      "batchGenerator": null,
       "camera": null,
       "disableMultiSelection": false,
-      "id": 105,
+      "id": 55,
       "index": 4,
       "light": null,
       "mesh": {
@@ -244405,9 +244410,10 @@
           }
         ]
       },
+      "batchGenerator": null,
       "camera": null,
       "disableMultiSelection": false,
-      "id": 122,
+      "id": 72,
       "index": 21,
       "light": null,
       "mesh": {
@@ -339549,8 +339555,8 @@
                 },
                 "isStatic": false,
                 "position": [
-                  -22.298765182495117,
-                  0.2440018653869629,
+                  -22.29876708984375,
+                  0.24400246143341064,
                   -4.013216018676758
                 ],
                 "primitiveCollision": false,
@@ -339558,8 +339564,8 @@
                 "rotation": [
                   -0.5280582904815674,
                   0.52805495262146,
-                  -0.47027069330215454,
-                  0.47027409076690674
+                  -0.4702707529067993,
+                  0.4702741503715515
                 ],
                 "shape": 8,
                 "size": [
@@ -339625,8 +339631,8 @@
                 "linearDamping": 0.0,
                 "mass": 1358.0008544921875,
                 "position": [
-                  -22.298765182495117,
-                  0.2440018653869629,
+                  -22.29876708984375,
+                  0.24400246143341064,
                   -4.013216018676758
                 ],
                 "restitution": 0.15000000596046448,
@@ -351386,16 +351392,16 @@
                 "isStatic": false,
                 "position": [
                   -18.44687843322754,
-                  4.839589595794678,
+                  4.839590072631836,
                   -4.476975440979004
                 ],
                 "primitiveCollision": false,
                 "restitution": 0.15000000596046448,
                 "rotation": [
-                  3.835825737041887e-06,
-                  0.03938993811607361,
-                  3.869298961944878e-05,
-                  0.999224066734314
+                  3.835913048533257e-06,
+                  0.03938993066549301,
+                  3.8693047827109694e-05,
+                  0.9992240071296692
                 ],
                 "shape": 8,
                 "size": [
@@ -351462,7 +351468,7 @@
                 "mass": 2.300921678543091,
                 "position": [
                   -18.44687843322754,
-                  4.839589595794678,
+                  4.839590072631836,
                   -4.476975440979004
                 ],
                 "restitution": 0.15000000596046448,
@@ -351492,9 +351498,10 @@
           }
         ]
       },
+      "batchGenerator": null,
       "camera": null,
       "disableMultiSelection": false,
-      "id": 123,
+      "id": 73,
       "index": 22,
       "light": null,
       "mesh": {
@@ -351775,9 +351782,10 @@
     },
     {
       "assembly": null,
+      "batchGenerator": null,
       "camera": null,
       "disableMultiSelection": false,
-      "id": 124,
+      "id": 74,
       "index": 23,
       "light": null,
       "mesh": {
@@ -352216,9 +352224,10 @@
     },
     {
       "assembly": null,
+      "batchGenerator": null,
       "camera": null,
       "disableMultiSelection": false,
-      "id": 125,
+      "id": 75,
       "index": 24,
       "light": null,
       "mesh": {
@@ -352287,9 +352296,9 @@
       },
       "playerMotion": null,
       "playerView": {
-        "pitch": 1.0799999237060547,
+        "pitch": -2.640054225921631,
         "thirdPerson": false,
-        "yaw": -106.9200210571289
+        "yaw": -105.11995697021484
       },
       "pointLight": null,
       "rigidBody": null,
@@ -352338,12 +352347,12 @@
       "transform": {
         "position": [
           4.269944667816162,
-          0.9399998188018799,
+          0.9399997591972351,
           15.124499320983887
         ],
         "rotationDegrees": [
           0.0,
-          16.920021057128906,
+          15.119956970214844,
           0.0
         ],
         "scale": [
@@ -352354,7 +352363,7 @@
       }
     }
   ],
-  "playerView": 125,
+  "playerView": 0,
   "resourcesFile": "scene-resources.cbor",
   "sceneGroup": "Standard",
   "settingsOverrides": "settings-overrides.json",

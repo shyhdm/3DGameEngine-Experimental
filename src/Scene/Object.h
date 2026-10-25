@@ -157,6 +157,7 @@ public:
     std::optional<RigidBody::Properties> rigidParameters;
     std::shared_ptr<const SoftBody::Snapshot> softRestState;
 
+    std::optional<BatchGeneratorSettings> batchGenerator;
     std::unique_ptr<PlayerController> player;
     std::unique_ptr<SceneCamera> camera;
     std::unique_ptr<DirectionalLight> light;

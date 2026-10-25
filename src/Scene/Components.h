@@ -61,6 +61,11 @@ struct MeshRenderer {
         animationPose->update(animator,dt);return animationPose.get();
     }
 };
+struct BatchGeneratorSettings {
+    std::string prefab;
+    int count=1;
+};
+
 struct Transform {
     glm::vec3 position{0},rotationDegrees{0},scale{1};
     [[nodiscard]] glm::mat4 matrix() const {

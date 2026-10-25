@@ -2,6 +2,7 @@
 #include "Core/EditorPresentation.h"
 #include "Imgui/EditWidgets.h"
 #include "Editor/SelectionGroup.h"
+#include "Editor/BatchGenerator.h"
 #include "Imgui/CollisionEditor.h"
 #include "Imgui/MaterialEditor.h"
 #include "Editor/SelectionMaterials.h"
@@ -147,7 +148,7 @@ public:
         }
         if(scene&&createKind) {
             auto* camera=scene->camera();const auto position=camera?camera->position+camera->forward()*3.f:glm::vec3(0,2,0);
-            auto& object=createKind==3?scene->createPlayer("玩家",position):createKind==1?scene->createPointLight("PointLight",position):scene->createSpotLight("SpotLight",position);
+            auto& object=createKind==4?scene->createBatchGenerator("批量生成器",position):createKind==3?scene->createPlayer("玩家",position):createKind==1?scene->createPointLight("PointLight",position):scene->createSpotLight("SpotLight",position);
             if(createKind==2&&camera){auto transform=object.transform();transform.rotationDegrees={camera->pitch,-camera->yaw-90.f,0};object.setTransform(transform);}
             scene->selectObject(&object);openProperties=true;
         }
@@ -362,6 +363,7 @@ private:
             if(ImGui::MenuItem(EditorPresentation::label("presentation/ObjectPanels/text/点光源","点光源").c_str()))kind=1;
             if(ImGui::MenuItem(EditorPresentation::label("presentation/ObjectPanels/text/聚光灯","聚光灯").c_str()))kind=2;
             if(ImGui::MenuItem("玩家控制器"))kind=3;
+            if(ImGui::MenuItem("批量生成器"))kind=4;
             ImGui::EndMenu();
         }
         return kind;
@@ -462,12 +464,42 @@ private:
         if(!playerError_.empty())ImGui::TextWrapped("%s",playerError_.c_str());
     }
     inline static std::string playerError_;
+    inline static std::string generatorError_;
+    static void generatorProperties(Scene& scene,Object& object) {
+        readOnlyText("类型","批量生成器");
+        if(object.parentId())detachControl(scene);
+        auto transform=object.transform();
+        bool changed=editVector("位置",transform.position);changed|=editVector("旋转（度）",transform.rotationDegrees);
+        changed|=editVector("生成尺寸",transform.scale,.1f);
+        if(changed){transform.scale=glm::clamp(transform.scale,glm::vec3(.001f),glm::vec3(1000000));object.setTransform(transform);}
+        if(!ImGui::CollapsingHeader("生成器参数",ImGuiTreeNodeFlags_DefaultOpen))return;
+        auto& settings=*object.batchGenerator;
+        auto* prefab=Prefab::find(settings.prefab);int capacity=0;
+        try {if(prefab)capacity=BatchGenerator::layout(*prefab,transform.scale,settings.count).capacity;}catch(const std::exception& e){generatorError_=e.what();}
+        const int bounded=std::clamp(settings.count,capacity?1:0,capacity);
+        if(settings.count!=bounded){EditorHistory::touch(&object);settings.count=bounded;}
+        ImGui::BeginDisabled(capacity==0);
+        if(ImGui::Button("生成")){try{BatchGenerator::generate(scene,object);generatorError_.clear();}catch(const std::exception& e){generatorError_=e.what();}}
+        ImGui::EndDisabled();
+        if(EditWidgets::InputText("生成物预制件",&settings.prefab))generatorError_.clear();
+        prefab=Prefab::find(settings.prefab);capacity=0;
+        if(!prefab)ImGui::TextUnformatted("预制件不存在");
+        try{if(prefab)capacity=BatchGenerator::layout(*prefab,transform.scale,settings.count).capacity;}catch(const std::exception& e){generatorError_=e.what();}
+        ImGui::BeginDisabled(capacity==0);
+        EditWidgets::DragInt("生成物数量",&settings.count,.1f,capacity?1:0,capacity,"%d",ImGuiSliderFlags_AlwaysClamp);
+        ImGui::EndDisabled();
+        const int count=std::clamp(settings.count,capacity?1:0,capacity);
+        if(settings.count!=count){EditorHistory::touch(&object);settings.count=count;}
+        if(prefab&&!capacity)ImGui::TextUnformatted("生成尺寸不足以容纳预制件");
+        if(!generatorError_.empty())ImGui::TextWrapped("%s",generatorError_.c_str());
+    }
     static void properties(Scene* scene,Object& object,bool pbr) {
         const auto id=std::to_string(object.id());
         ImGui::PushID(id.c_str());
         ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x*EditorPresentation::number("presentation/ObjectPanels/PushItemWidth/layout/width/3",0.60f));
         EditWidgets::InputText(EditorPresentation::label("presentation/ObjectPanels/text/名称","名称").c_str(),&object.name);
         readOnlyText("ID",id.c_str());
+        if(object.batchGenerator){generatorProperties(*scene,object);ImGui::PopItemWidth();ImGui::PopID();return;}
         if(object.player)readOnlyText("类型","玩家控制器");
         if(!object.body&&!object.softBody&&scene->physicalType(object)!=-2){
             readOnlyText("类型",object.isPrefabGroup()?"预置件组":"对象组");if(physicsTypeControl(*scene,object)){ImGui::PopItemWidth();ImGui::PopID();return;}

@@ -30,6 +30,7 @@ public:
         for(const auto& object:scene.objects()) {
             const auto transform=object->transform();
             const auto* light=object->spotLight?static_cast<const PointLight*>(object->spotLight.get()):object->pointLight.get();
+            if(object->batchGenerator)debugGenerator(*draw,vp,size,viewport->Pos,*object,dpi);
             if(light&&light->debugGrid)debugLight(*draw,vp,size,viewport->Pos,*object,dpi);
             if(!scene.showIcons()||!hasIcon(*object))continue;
             glm::vec2 screen;if(!TranslationGizmo::project(vp,transform.position,size,screen))continue;
@@ -42,11 +43,13 @@ public:
 private:
     static void icon(ImDrawList& draw,const Object& object,ImVec2 center,float dpi,bool selected) {
         const auto point=[&](float x,float y){return ImVec2(center.x+x*dpi,center.y+y*dpi);};
-        const auto color=selected?IM_COL32(255,245,185,255):object.camera?IM_COL32(195,215,235,255):IM_COL32(245,200,85,255);
+        const auto color=selected?IM_COL32(255,245,185,255):object.batchGenerator?IM_COL32(80,230,120,255):object.camera?IM_COL32(195,215,235,255):IM_COL32(245,200,85,255);
         draw.AddCircleFilled(center,12*dpi,IM_COL32(25,28,32,145),20);
         if(selected)draw.AddCircle(center,12*dpi,IM_COL32(255,235,145,230),24,1.3f*dpi);
         const auto line=[&](float x,float y,float a,float b){draw.AddLine(point(x,y),point(a,b),color,1.7f*dpi);};
-        if(object.pointLight) {
+        if(object.batchGenerator) {
+            for(int y=-1;y<=1;y+=2)for(int x=-1;x<=1;x+=2)draw.AddRect(point(x*5-3,y*5-3),point(x*5+3,y*5+3),color,0,0,1.5f*dpi);
+        } else if(object.pointLight) {
             draw.AddCircle(point(0,-2),5*dpi,color,20,1.7f*dpi);
             line(-3,3,-3,6);line(3,3,3,6);line(-3,6,3,6);line(-2,8,2,8);
             for(int i=0;i<5;++i){const float angle=glm::radians(180.f+i*45.f);line(std::cos(angle)*8,-2+std::sin(angle)*8,std::cos(angle)*10,-2+std::sin(angle)*10);}
@@ -71,6 +74,11 @@ private:
         const auto screen=[&](glm::vec4 clip){const glm::vec2 ndc=glm::vec2(clip)/clip.w;return glm::vec2{(ndc.x+1)*size.x*.5f,(1-ndc.y)*size.y*.5f};};
         start=screen(first);end=screen(last);
         return std::isfinite(start.x)&&std::isfinite(start.y)&&std::isfinite(end.x)&&std::isfinite(end.y);
+    }
+    static void debugGenerator(ImDrawList& draw,const glm::mat4& vp,glm::vec2 size,ImVec2 offset,const Object& object,float dpi) {
+        const auto matrix=object.matrix();std::array<glm::vec3,8> corners;
+        for(int i=0;i<8;++i)corners[i]=glm::vec3(matrix*glm::vec4((i&1)?.5f:-.5f,(i&2)?.5f:-.5f,(i&4)?.5f:-.5f,1));
+        for(int i=0;i<8;++i)for(int axis=0;axis<3;++axis)if(!(i&(1<<axis))){glm::vec2 a,b;if(segment(vp,corners[i],corners[i|(1<<axis)],size,a,b))draw.AddLine({offset.x+a.x,offset.y+a.y},{offset.x+b.x,offset.y+b.y},IM_COL32(65,225,105,230),1.5f*dpi);}
     }
     static void debugLight(ImDrawList& draw,const glm::mat4& vp,glm::vec2 size,ImVec2 offset,const Object& object,float dpi) {
         const auto transform=object.transform();const auto origin=transform.position;
