@@ -51,7 +51,7 @@
     "AI Builder/Tests/PrefabLivePreviewTest.cpp": "cadfc28fc1c4417479331f9080daf0ff555c3ea14ea602794dd8fd783df64909",
     "AI Builder/Tests/RadianceCascadeLodTest.cpp": "537a450f7bf5ca09349a03ab094ae50f5fa9c86d5b4900371d69ebdcc54d6f1c",
     "AI Builder/Tests/RadianceCascadeStorageTest.cpp": "1f47fe7df4bc9a41d3ff9419c29d4c36612d712091276d56e29b83e7f78dbd71",
-    "AI Builder/Tests/RasterDiagnosticsTest.cpp": "163c4ce29a4f637a048301e8e422f9a2349616905390f3e5f359772410035322",
+    "AI Builder/Tests/RasterDiagnosticsTest.cpp": "ae22fa6a1205c5a72e380f739daf86c0a317f0af0535f6d8ba7569742348ed9c",
     "AI Builder/Tests/RayGeometrySlotsTest.cpp": "90dfbf763ab54be3b1e66cc21e59582942cab5962dfab23c856dc61792c6fc17",
     "AI Builder/Tests/RayMotionGpuTest.h": "a3f8cbe36ea0c2cf63058c09906a60059a3b0c1df7cbc3f076c59f25a901e33e",
     "AI Builder/Tests/RayNrdDenoiserTest.cpp": "d330cd34465e6ff89be138b83750b5be27bc11878608d6d110904f2b074df2fd",
@@ -236,6 +236,7 @@
     "src/Core/RuntimeProbeProtocol.h": "aa64f137fd8b12650df6e74de169be988e8ba52a5cc5d87530da9c56bf667e25",
     "src/Core/Window.h": "7aefd0fa56d82dbbc07bd858a4d9a26454e915a0e4d0b28441c0279db58a99a3",
     "src/Diagnostics/Debuger.h": "4dae7416f52052537e4d85150a2475deb6b20eed11a82e511ec2c98ace5d53b8",
+    "src/Diagnostics/DebugOverlaySummary.h": "63e9685e04b618473fa63b043af4dc486d2b97b4f45b7ecda7956abaeb2d4a19",
     "src/Diagnostics/DrawCalls.h": "378634f865ee8ae470f76548809927aec389924ae9fbe3645c9502cf915ddbd2",
     "src/Diagnostics/Profiler.h": "7d936214add3b24632640fce9d162a8b7d2fc00145b6e9bdc5dfdbe49f68b67f",
     "src/Diagnostics/RasterDiagnostics.h": "0c97447b21dbd3871dab6fc03b04ef269334e8622629d0e7203117cfe7a8d069",
@@ -294,7 +295,7 @@
     "src/Imgui/AITakeoverOverlay.h": "04ced8c2d7665525b4bf8707a238fced44a8d443a565827322568b071af7f948",
     "src/Imgui/CheckboxFlow.h": "07318ba4495d625b958da3bfc1ebd771c909c87e57c83f88bb26f1f4e0255428",
     "src/Imgui/CollisionEditor.h": "7d74ace41d5facb1ac0b8d067709584b6708f6302c350790a0c1d83ed2137745",
-    "src/Imgui/DebugPanel.h": "c6a5069004ca94b73c27a346a95864cc50f2945ebaa821524f66cc8d4a70e3c7",
+    "src/Imgui/DebugPanel.h": "1a0a9755b1181de1f4d24488c6dfea56620f2d543084a5c982e635a9216af25a",
     "src/Imgui/DrawCallsPanel.h": "49295d89d2aee0f1022e3688f17a254b8989f8d73d94c88adf10ac9a5e700526",
     "src/Imgui/EditorConfig.h": "d4eed0bb87fd52d36d0860a21de483bdc9366773018c00a079300b3960b5591b",
     "src/Imgui/EditWidgets.h": "76f246aee1d0998641107c601192e855d50f5566e92b604e4d69660210891ba4",
@@ -469,7 +470,7 @@
     "vcpkg.json": "f2ea76fc9ffd973f58f7a73cdfc377602ff3e379bdc7db16b443c1f90d84ba7e"
   },
   "documents": {
-    "AI Builder/Navigation/project-index.json": "986a39d6af704b9dbd3ebbc12f4332e39abfbe67033e9e3302e9b025b3a36761",
+    "AI Builder/Navigation/project-index.json": "65be64d80f3056140fc23f13fac9ad3ef644c04ee90602257471402c09503c0b",
     "AI Builder/README.md": "9b03623f4d988bee5af614451dd14fd8f83f31df12efa795229c2b5270a86e9a",
     "AI Builder/Workflows/Build-and-Reload.md": "ad45323f8acea1030e497cdb27bbf81682b39a09c3dd9b709b2b2e8b20fa5d24"
   },
