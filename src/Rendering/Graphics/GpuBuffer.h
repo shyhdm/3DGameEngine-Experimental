@@ -1,5 +1,6 @@
 #pragma once
 #include "Rendering/OpenGL.h"
+#include "Diagnostics/RasterDiagnostics.h"
 #include <cstddef>
 #include <limits>
 #include <span>
@@ -36,6 +37,7 @@ public:
         }
         Binding restore;
         gl::BindBuffer(gl::ArrayBuffer,id_);
+        RasterDiagnostics::Scope diagnosticBuffer(RasterDiagnostics::BufferUpload);
         gl::BufferData(gl::ArrayBuffer,static_cast<std::ptrdiff_t>(bytes),data,usage);
         size_=bytes;
     }
@@ -57,6 +59,7 @@ public:
         }
         Binding restore;
         gl::BindBuffer(gl::ArrayBuffer,id_);
+        RasterDiagnostics::Scope diagnosticBuffer(RasterDiagnostics::BufferUpload);
         subData_(gl::ArrayBuffer,static_cast<std::ptrdiff_t>(offset),
                  static_cast<std::ptrdiff_t>(data.size_bytes()),data.data());
     }

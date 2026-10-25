@@ -1,0 +1,37 @@
+#include "Rendering/SceneInstanceBatches.h"
+#include <iostream>
+#include <random>
+using namespace engine;
+namespace engine {
+class SceneInstanceBatchPlanTest {
+    static void check(bool value,const char* message){if(!value)throw std::runtime_error(message);}
+    using Groups=std::vector<std::vector<std::size_t>>;
+    static Groups actual(SceneInstanceBatches& batch,const std::vector<SceneMeshDraw>& draws){auto& plan=batch.instancePlan(draws,false,false);Groups result;for(const auto& group:plan.groups)result.push_back(group.members);return result;}
+    // Reference is the original ordered packing rule, independent of cached group predicates.
+    static Groups reference(const std::vector<SceneMeshDraw>& draws){Groups groups;std::vector<std::size_t> owner;std::unordered_map<const Mesh*,std::vector<std::size_t>> candidates;
+        for(std::size_t i=0;i<draws.size();++i){auto found=groups.size();if(draws[i].canInstance){auto& options=candidates[draws[i].mesh];for(auto group:options){if(!SceneInstanceBatches::compatible(draws[i],draws[groups[group].front()]))continue;bool safe=true;
+            if(i-groups[group].front()!=groups[group].size())for(auto j=groups[group].front()+1;j<i;++j){if(owner[j]<=group||SceneInstanceBatches::compatible(draws[i],draws[j]))continue;if(SceneInstanceBatches::overlaps(draws[i].mesh->worldBounds(draws[i].matrix),draws[j].mesh->worldBounds(draws[j].matrix))){safe=false;break;}}
+            if(safe){found=group;break;}}
+            if(found==groups.size())options.push_back(found);
+        }else candidates.clear();owner.push_back(found);if(found==groups.size())groups.emplace_back();groups[found].push_back(i);}return groups;
+    }
+public:
+    static void run(){
+        Mesh mesh,other;mesh.updateProceduralBounds(glm::vec3(-.5f),glm::vec3(.5f));other.updateProceduralBounds(glm::vec3(-.8f),glm::vec3(.8f));
+        std::vector<std::unique_ptr<Object>> objects;std::vector<MaterialSettings> materials(1000);std::vector<SceneMeshDraw> draws;
+        for(int i=0;i<1000;++i){objects.push_back(std::make_unique<Object>("Cube"));SceneMeshDraw draw;draw.object=objects.back().get();draw.mesh=&mesh;draw.settings=&materials[i];draw.color=glm::vec3(i%2?.3f:.7f);draw.canInstance=true;draw.matrix=glm::translate(glm::mat4(1),glm::vec3(i*2.f,0,0));draws.push_back(draw);}
+        const auto expected=reference(draws);SceneInstanceBatches::resetInstanceBatchStats();SceneInstanceBatches batch;check(actual(batch,draws)==expected,"Large alternating-material plan differs from reference");auto stats=SceneInstanceBatches::instanceBatchStats();check(stats.compatibilityChecks<4000,"Compatibility checks are still quadratic");
+        SceneInstanceBatches::resetInstanceBatchStats();for(int i=0;i<60;++i)check(actual(batch,draws)==expected,"Cached camera-only plan changed");check(SceneInstanceBatches::instanceBatchStats().orderTests==0,"Unchanged geometry repeated overlap tests");
+        std::mt19937 rng(7341);draws.resize(32);
+        for(int frame=0;frame<180;++frame){batch.beginFrame();for(std::size_t i=0;i<draws.size();++i){auto& draw=draws[i];draw.matrix=glm::translate(glm::mat4(1),glm::vec3(float(int(rng()%12)-6)*.6f,float(rng()%3)*.5f,float(int(rng()%12)-6)*.6f));draw.canInstance=i%11!=0;draw.color=glm::vec3(i%3*.2f);draw.mesh=i%5?&mesh:&other;if(i%7==0)draw.matrix[0]*=-1.f;}
+            if(frame%9==0)materials[5].roughness=frame%18?.2f:.7f;
+            check(actual(batch,draws)==reference(draws),"Moved overlap/material/mirror plan differs from original order rule");check(actual(batch,draws)==reference(draws),"Stable cached plan differs from original rule");
+        }
+        std::vector<SceneMeshDraw> crossing(draws.begin(),draws.begin()+3);for(auto& d:crossing){d.mesh=&mesh;d.canInstance=true;d.matrix=glm::mat4(1);d.color=glm::vec3(.7f);}crossing[1].color=glm::vec3(.2f);
+        check(actual(batch,crossing)==reference(crossing),"Initial overlap reordered incorrectly");crossing[1].matrix[3].x=4;check(actual(batch,crossing)==reference(crossing),"Moving obstruction away failed to merge");crossing[1].matrix[3].x=0;check(actual(batch,crossing)==reference(crossing),"Returning obstruction used stale cached order");
+        crossing[1].mesh=&other;crossing[1].matrix[3].x=4;check(actual(batch,crossing)==reference(crossing),"Separated geometry baseline failed");other.updateProceduralBounds(glm::vec3(-5),glm::vec3(5));check(actual(batch,crossing)==reference(crossing),"Mesh bounds change reused stale overlap result");other.updateProceduralBounds(glm::vec3(-.8f),glm::vec3(.8f));check(actual(batch,crossing)==reference(crossing),"Restored mesh bounds did not merge correctly");
+        std::cout<<"PASS CPU-only instance-plan regression: 1000 alternating objects, zero unchanged overlap tests, randomized motion/material/winding, and crossing back into cached plans\n";
+    }
+};
+}
+int main()try{SceneInstanceBatchPlanTest::run();}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

@@ -1,5 +1,6 @@
 #pragma once
 #include "Rendering/TerrainLod.h"
+#include "Diagnostics/RasterDiagnostics.h"
 #include "Scene/TerrainGenerator.h"
 #include <unordered_map>
 #include <set>
@@ -104,6 +105,7 @@ public:
         frameRefinements_=0;selectionStarted_=false;
     }
     void prepare(glm::vec3 camera,std::span<const glm::mat4> views={}) {
+        RasterDiagnostics::Scope diagnosticTerrain(RasterDiagnostics::TerrainPrepare);
         statistics_={};
         const bool sameView=camera==camera_&&std::equal(views.begin(),views.end(),views_.begin(),views_.end());
         if(preparedRevision_==revision_&&selectedRevision_==selectionRevision_&&sameView)return;

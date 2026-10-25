@@ -2,6 +2,7 @@
 #include "Rendering/Graphics/RenderCommon.h"
 #include "Physics/PhysicsWorld/PhysicsWorld.h"
 #include "Scene/Object.h"
+#include "Diagnostics/RasterDiagnostics.h"
 #include "Rendering/TerrainRaycast.h"
 #include "Rendering/SceneRenderResources.h"
 #include <filesystem>
@@ -70,6 +71,8 @@ public:
     virtual bool rayTracingHardwareActive()const noexcept{return false;}
     virtual void setRayTracingDiagnostics(bool){}
     virtual std::vector<double> rayTracingDebugSamples()const{return {};}
+    virtual std::string rasterDebugText()const{return {}; }
+    virtual RasterDiagnostics::Sample rasterDebugFrame()const noexcept{return {}; }
     virtual std::string rayTracingDebugText()const{return "光追调试信息不可用";}
     virtual std::string rayTracingStatus()const{return {};}
     virtual bool manipulatingObject() const noexcept { return false; }

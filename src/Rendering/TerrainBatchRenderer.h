@@ -26,6 +26,7 @@ public:
     TerrainBatchRenderer(){glGetIntegerv(0x88FF,&maxLayers_);glGetIntegerv(GL_MAX_TEXTURE_SIZE,&maxSize_);glGetIntegerv(0x8C2B,&maxRecords_);}
     template<class Apply>
     void draw(std::span<const SceneMeshDraw> draws,Material& material,const glm::mat4& vp,const std::string& pass,Apply&& apply) {
+        RasterDiagnostics::Scope diagnosticBatch(RasterDiagnostics::TerrainBatch);
         if(draws.empty())return;
         checkContext();++submission_;
         GLint active=0;glGetIntegerv(0x84E0,&active);struct RestoreActive {GLint active;~RestoreActive(){gl::ActiveTexture(active);}} restore{active};

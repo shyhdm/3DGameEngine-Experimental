@@ -44,6 +44,8 @@ public:
         material_.set("shadowFilterRadius",2);
     }
     void setRenderResources(const std::shared_ptr<SceneRenderResources>& resources) {if(!resources_)resources_=resources;if(resources_&&!resources_->terrainSurfaces)resources_->terrainSurfaces=TerrainSurfaceGpu::acquire();}
+    std::string rasterDebugText()const{return rasterDiagnostics_.text();}
+    RasterDiagnostics::Sample rasterDebugFrame()const noexcept{return rasterDiagnostics_.latest();}
     std::string volumetricFogStatus()const{return fog_.status();}
     std::uint64_t triangleCount()const{return renderedTriangles_;}
     nlohmann::json softDiagnostics()const{return instanceBatches_.softDiagnostics();}
@@ -216,6 +218,12 @@ public:
         TextureFiltering::setLevel(scene_.renderSettings().anisotropicFiltering);
         renderedTriangles_=0;
         if (width<=0 || height<=0) return;
+        RasterDiagnostics::Frame diagnosticFrame(rasterDiagnostics_);
+        const auto diagnosticStart=SceneInstanceBatches::instanceBatchStats();
+        const auto diagnosticCamera=scene_.camera()?scene_.camera()->view():glm::mat4(1);
+        rasterDiagnostics_.add(RasterDiagnostics::CameraChanged,diagnosticCamera!=diagnosticView_);diagnosticView_=diagnosticCamera;
+        auto diagnosticStage=RasterDiagnostics::Clock::now();
+        const auto diagnosticMark=[&](RasterDiagnostics::Phase phase){const auto now=RasterDiagnostics::Clock::now();diagnosticFrame.owner.mark(phase,std::chrono::duration<double,std::milli>(now-diagnosticStage).count());diagnosticStage=now;};
         renderWidth_=width;renderHeight_=height;staticBatches_.beginFrame();
         DrawCalls::Scope sceneScope(DrawCalls::Stage::Scene,"Lit");
         transparentDraws_.clear();scatterDraws_.clear();TransparentState restoreTransparency;glDisable(GL_BLEND);material_.set("hasSceneReflections",false);material_.set("hasSceneGi",false);material_.set("hasSceneAo",false);material_.set("hasSceneColor",false);material_.set("hasRayReflections",false);material_.set("hasCaustics",false);if(!scene_.renderSettings().caustics.enabled)causticFailed_=false;
@@ -283,7 +291,9 @@ public:
         terrainCulling_=punctualLights.empty();
         const float rayRadius=std::isfinite(settings.rayParameters.sceneRadius)?std::clamp(settings.rayParameters.sceneRadius,10.f,10000.f):200.f;
         material_.set("raySceneRadius",rayRadius);
+        diagnosticMark(RasterDiagnostics::Setup);
         prepareBodyDraws(cubeStyle,preview);
+        diagnosticMark(RasterDiagnostics::Prepare);
         if(!settings.wireframe) for(int cascade=0;cascade<cascades_.count;++cascade){
             lightSpace_=cascades_.matrices[cascade];shadowMaterial_.set("lightSpaceMatrix",lightSpace_);
             auto& cache=directionalShadowCache_[cascade];const int columns=cascades_.count==4?2:1;
@@ -314,6 +324,7 @@ public:
             }
             cache.fixed=std::move(fixed);cache.moving=std::move(moving);cache.hadDynamic=hasMoving;cache.valid=true;
         }
+        diagnosticMark(RasterDiagnostics::Shadows);
         lightSpace_=lightSpace;shadowMaterial_.set("lightSpaceMatrix",lightSpace);
         const bool probeLodDebug=usesPbr()&&settings.rayTracing&&settings.rayParameters.radianceCascades&&settings.rayParameters.probeLodDebug;
         const auto view=scene_.camera()->view();
@@ -375,6 +386,7 @@ public:
         shadow_.bindTexture(1);
         if(usesPbr())environment_.bind();
         if(!usesPbr()||!settings.rayTracing){rayFailed_=false;if(reflections_){reflections_->resetHistory();reflections_->releaseDenoiseTargets();}}
+        diagnosticMark(RasterDiagnostics::Environment);
         bool traced=false;
         if(usesPbr()&&settings.rayTracing&&!rayFailed_&&settings.depthTest&&settings.depthWrite) {
           try {
@@ -435,7 +447,9 @@ public:
                 screenSpaceReflections_.bind(material_,width,height);
             }
         }
+        diagnosticMark(RasterDiagnostics::ScreenSpace);
         drawBodies(viewProjection,"Lit",cubeStyle,preview);
+        diagnosticMark(RasterDiagnostics::Opaque);
         if(!probeLodDebug&&!scatterDraws_.empty()&&settings.depthTest&&settings.depthWrite) {
             bloom_.emissionOutput(false);
             subsurface_.apply(width,height,projection,settings.lighting().exposureEV,hdr,[&]{
@@ -447,6 +461,7 @@ public:
         drawTransparent(viewProjection,width,height);
         if(traced&&settings.rayParameters.showProbes)reflections_->drawProbes(viewProjection);
         material_.set("hasRayReflections",false);
+        diagnosticMark(RasterDiagnostics::Transparent);
         glm::vec4 flareSun{-10,-10,0,0};
         const auto solarClip=scene_.camera()->projection(float(width)/height)*scene_.camera()->view()*glm::vec4(direction,0);
         if(settings.skybox&&settings.skyEnvironment==SkyEnvironment::Sky&&solarClip.w>0&&glm::any(glm::greaterThan(radiance,glm::vec3(0)))){
@@ -464,7 +479,18 @@ public:
             std::vector<SoftBody*> bodies;for(const auto& object:scene_.objects())object->forEachSoftBody([&](SoftBody& body){bodies.push_back(&body);});
             SoftBody::SyncBatch(bodies);for(auto* body:bodies)physicsDebug_.DrawSoft(body->GetMesh(),viewProjection,body->IsStatic());
         }
+        diagnosticMark(RasterDiagnostics::Post);
         drawSelectionOutline(width,height,preview,antialiased&&antiAliasingSettings.mode==AntiAliasingMode::TAA,&cubeStyle);staticBatches_.endFrame();
+        diagnosticMark(RasterDiagnostics::Outline);
+        const auto diagnosticEnd=SceneInstanceBatches::instanceBatchStats();const auto& terrainStats=terrainBatches_.statistics();
+        rasterDiagnostics_.add(RasterDiagnostics::PlanBuilds,diagnosticEnd.planBuilds-diagnosticStart.planBuilds);
+        rasterDiagnostics_.add(RasterDiagnostics::PlanReuses,diagnosticEnd.planReuses-diagnosticStart.planReuses);
+        rasterDiagnostics_.add(RasterDiagnostics::OrderTests,diagnosticEnd.orderTests-diagnosticStart.orderTests);
+        rasterDiagnostics_.add(RasterDiagnostics::InstanceUploads,diagnosticEnd.uploads-diagnosticStart.uploads);
+        rasterDiagnostics_.add(RasterDiagnostics::CompatibilityChecks,diagnosticEnd.compatibilityChecks-diagnosticStart.compatibilityChecks);
+        rasterDiagnostics_.add(RasterDiagnostics::TerrainPlans,terrainStats.planBuilds);
+        rasterDiagnostics_.add(RasterDiagnostics::TerrainParameters,terrainStats.parameterUploads);
+        rasterDiagnostics_.add(RasterDiagnostics::TerrainTextureBytes,terrainStats.textureBytes);
     }
 private:
     void drawSelectionOutline(int width,int height,const Object* preview,bool stableDepth=false,const DrawStyle* style=nullptr) {
@@ -583,6 +609,7 @@ private:
         const auto configuredRadius=scene_.renderSettings().rayParameters.sceneRadius;
         const float rayRadius=std::isfinite(configuredRadius)?std::clamp(configuredRadius,10.f,10000.f):200.f;
         const bool canReorder=shadow||(scene_.renderSettings().depthTest&&scene_.renderSettings().depthWrite);
+        {RasterDiagnostics::Scope diagnosticCull(RasterDiagnostics::Cull);
         for(const auto& prepared:shadow?preparedShadowDraws_:preparedMainDraws_){
             auto draw=prepared.draw;const auto& item=*draw.object;const auto& mesh=*draw.mesh;const auto& settings=*draw.settings;
             if(!mesh.visible(shadow?lightSpace_:viewProjection,draw.matrix))continue;
@@ -597,6 +624,7 @@ private:
             draw.canInstance=!(item.assembly&&item.assembly->hasSoft())&&!(item.softBody&&item.softBody->IsImported())&&canReorder&&!prepared.animated&&!mesh.skinned()&&!mesh.procedural()&&!(!shadow&&!rayInputs&&prepared.scatter);
             if(canReorder&&(depthOnly||pass=="Lit"||giInputs||reflectionInputs)&&!prepared.scatter&&terrainBatches_.accepts(draw)){terrainDraws_.push_back(draw);continue;}
             bodyDraws_.push_back(draw);
+        }
         }
         if(rayInputs){auto& motion=aaInputs?taaMotion_:rayMotion_;motion.prepare(bodyDraws_);if(!aaInputs)reflections_->setMotionTransforms(motion.texture(),motion.count(),motion.records());material_.set("rayMotionLookup",9);gl::ActiveTexture(gl::Texture0+9);glBindTexture(0x8C2A,motion.texture());gl::BindSampler(9,0);}
         const MaterialSettings* terrainMaterial=nullptr;glm::vec3 terrainColor{0};
@@ -664,6 +692,7 @@ private:
     std::vector<SceneMeshDraw> bodyDraws_;
     std::vector<SceneMeshDraw> terrainDraws_;
     TerrainBatchRenderer terrainBatches_;
+    RasterDiagnostics rasterDiagnostics_;glm::mat4 diagnosticView_{0};
     SceneInstanceBatches instanceBatches_;
     template<class Visitor> void visitDrawMeshes(const Object& object,Visitor&& visitor,bool geometryOnly=false,bool preserveCull=true,float rayRadius=0) {
         if(const auto* groups=staticBatches_.get(object)) {

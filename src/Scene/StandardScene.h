@@ -346,6 +346,8 @@ public:
     bool rayTracingHardwareActive()const noexcept override{return renderer_.rayTracingHardwareActive();}
     void setRayTracingDiagnostics(bool value)override{renderer_.setRayTracingDiagnostics(value);}
     std::vector<double> rayTracingDebugSamples()const override{return renderer_.rayTracingDebugSamples();}
+    std::string rasterDebugText()const override{return renderer_.rasterDebugText();}
+    RasterDiagnostics::Sample rasterDebugFrame()const noexcept override{return renderer_.rasterDebugFrame();}
     std::string rayTracingDebugText()const override{return renderer_.rayTracingDebugText();}
     std::string rayTracingStatus()const override{return renderer_.rayTracingStatus();}
     void loadTerrainWorld(const std::filesystem::path& path,Object::Id target=0) override {

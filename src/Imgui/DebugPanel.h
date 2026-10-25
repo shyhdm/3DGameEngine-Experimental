@@ -69,6 +69,7 @@ public:
     [[nodiscard]] bool showDebugInfo() const noexcept { return showDebugInfo_; }
     std::string combinedDebugText(const Scene* scene,const char* physics,double fps,int width,int height)const {
         std::string text=commonHeader(scene,fps,width,height)+"\n\n物理\n"+(physics?physics:"");
+        if(scene)text+="\n\n普通渲染\n"+scene->rasterDebugText();
         text+="\n\n光线追踪\n";
         const auto rayText=renderLayers_.effective.rayTracing&&scene?scene->rayTracingDebugText():std::string("光线追踪关闭");
         if(renderLayers_.effective.rayTracing&&renderLayers_.effective.rayParameters.radianceCascades)text+=rcRateSummary(rayText)+"\n";
@@ -146,6 +147,7 @@ public:
         textY+=fontSize;
         Debuger::DrawText(std::string("Physics ")+(physics.gpuPhysics()?"GPU":"CPU")+" | CPU wall AVG / P95 / MAX ms (overlap)",{origin.x,textY},fontSize);textY+=fontSize;
         drawLines(physicalLines);
+        if(scene){const auto raster=scene->rasterDebugText();std::size_t start=0;while(start<raster.size()){const auto end=raster.find('\n',start);Debuger::DrawText(std::string_view(raster).substr(start,end==std::string::npos?raster.size()-start:end-start),{origin.x,textY},fontSize);textY+=fontSize;if(end==std::string::npos)break;start=end+1;}}
         draw->AddText(font,fontSize,{origin.x,textY},IM_COL32(255,255,255,255),"RayTracing | AVG / P95 / MAX ms | CPU includes waits | GPU async");textY+=fontSize;
         if(renderLayers_.effective.rayTracing&&parameters.radianceCascades){
             const auto rates=rcRateSummary(rayText);

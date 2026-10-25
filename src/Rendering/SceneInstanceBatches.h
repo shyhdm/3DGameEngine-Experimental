@@ -1,5 +1,6 @@
 #pragma once
 #include "Scene/Object.h"
+#include "Diagnostics/RasterDiagnostics.h"
 #include "Rendering/Graphics/Graphics.h"
 #include <array>
 #include <optional>
@@ -25,6 +26,7 @@ struct SceneMeshDraw {
 // Cache pass-local membership after visibility tests. Share transform storage
 // between main and shadow submissions with identical ordered membership.
 class SceneInstanceBatches final {
+    friend class SceneInstanceBatchPlanTest;
 public:
     ~SceneInstanceBatches(){clear();}
     void clear(){softPlans_={};soft_.clear();sharedGpu_.reset();sharedMesh_.reset();sharedSources_.clear();sharedOffsets_.clear();preparedMaterials_.clear();sharedPrepared_=false;main_.clear();ray_.clear();instancePlans_={};latestPlans_={};materialRecords_.clear();candidates_.clear();bounds_.clear();order_.clear();}
@@ -70,6 +72,7 @@ public:
                 if(rayInputs)colorsScratch_.push_back({1,1,1,float(draw.raySurfaceId)});
             }
             if(stored.models!=modelsScratch_||stored.colors!=colorsScratch_) {
+                RasterDiagnostics::Scope diagnosticUpload(RasterDiagnostics::InstanceUpload);
                 graphics.UploadInstances(stored.gpu,modelsScratch_,colorsScratch_);++instanceStats_.uploads;
                 stored.models=modelsScratch_;stored.colors=colorsScratch_;
             }
@@ -88,7 +91,7 @@ public:
     // Explicit frame boundary permits one material validation across all passes.
     // Callers without a frame boundary still validate on every draw.
     void beginFrame(){++instanceFrame_;if(materialRecords_.size()>8192)std::erase_if(materialRecords_,[&](const auto& p){return p.second.frame+120<instanceFrame_;});}
-    struct InstanceBatchStats {std::uint64_t planBuilds=0,planReuses=0,materialChecks=0,orderTests=0,uploads=0;};
+    struct InstanceBatchStats {std::uint64_t planBuilds=0,planReuses=0,materialChecks=0,orderTests=0,uploads=0,compatibilityChecks=0;};
     static InstanceBatchStats instanceBatchStats(){return instanceStats_;}
     static void resetInstanceBatchStats(){instanceStats_={};}
     struct SoftBatchStats {std::uint64_t draws=0,bodies=0,planBuilds=0,planReuses=0,orderTests=0,sharedUpdates=0,sharedSkips=0;};
@@ -309,6 +312,7 @@ private:
         return bounds_[index];
     }
     static bool compatible(const SceneMeshDraw& a,const SceneMeshDraw& b) {
+        ++instanceStats_.compatibilityChecks;
         return a.mesh==b.mesh&&a.settings->renderEquivalent(*b.settings)&&a.color==b.color&&
             a.style.textureTiling==b.style.textureTiling&&a.style.specularStrength==b.style.specularStrength&&
             a.style.shininess==b.style.shininess&&a.style.instanceRotation==b.style.instanceRotation&&
@@ -330,7 +334,7 @@ private:
     };
     struct InstanceGroup {std::size_t first=0;std::vector<std::size_t> members;InstanceKey key;};
     struct InstanceOrderTest {std::size_t first=0,second=0;bool hit=false;};
-    struct InstancePlan {std::vector<InstanceInput> inputs;std::vector<InstanceGroup> groups;std::vector<InstanceOrderTest> tests;std::uint64_t last=0;};
+    struct InstancePlan {std::vector<InstanceInput> inputs;std::vector<InstanceGroup> groups;std::vector<InstanceOrderTest> tests;std::vector<std::size_t> orderMembers;std::vector<glm::mat4> orderMatrices;std::vector<std::uint64_t> orderGeometry;std::uint64_t last=0;};
     struct MaterialRecord {MaterialSettings value;std::uint64_t token=0,frame=0;};
     std::uint64_t materialToken(const MaterialSettings& settings){
         auto& record=materialRecords_[&settings];
@@ -341,26 +345,37 @@ private:
         }
         return record.token;
     }
-    bool validOrder(const InstancePlan& plan,std::span<const SceneMeshDraw> draws){
-        for(const auto& test:plan.tests){++instanceStats_.orderTests;if(overlaps(drawBounds(draws,test.first),drawBounds(draws,test.second))!=test.hit)return false;}
+    bool validOrder(InstancePlan& plan,std::span<const SceneMeshDraw> draws){
+        if(plan.tests.empty())return true;
+        orderChanged_.assign(draws.size(),false);bool changed=false;
+        for(auto index:plan.orderMembers){const bool value=plan.orderMatrices[index]!=draws[index].matrix||plan.orderGeometry[index]!=draws[index].mesh->geometryRevision();orderChanged_[index]=value;changed|=value;}
+        if(!changed)return true;
+        for(const auto& test:plan.tests)if(orderChanged_[test.first]||orderChanged_[test.second]){++instanceStats_.orderTests;if(overlaps(drawBounds(draws,test.first),drawBounds(draws,test.second))!=test.hit)return false;}
+        // Commit only after every affected relation passes; rejected plans keep their own baseline.
+        for(auto index:plan.orderMembers)if(orderChanged_[index]){plan.orderMatrices[index]=draws[index].matrix;plan.orderGeometry[index]=draws[index].mesh->geometryRevision();}
         return true;
     }
     bool preservesOrder(InstancePlan& plan,std::span<const SceneMeshDraw> draws,std::size_t group,std::size_t next){
         const auto& stored=plan.groups[group];
         if(next-stored.first==stored.members.size())return true;
         for(std::size_t i=stored.first+1;i<next;++i){
-            if(order_[i]<=group||compatible(draws[next],draws[i]))continue;
+            const auto other=order_[i];if(other<=group)continue;
+            // Members of one group already share the full rendering equivalence relation.
+            auto& match=compatibilityScratch_[other];
+            if(match<0)match=compatible(draws[next],draws[plan.groups[other].first])?1:0;
+            if(match)continue;
             const bool hit=overlaps(drawBounds(draws,next),drawBounds(draws,i));
             plan.tests.push_back({next,i,hit});++instanceStats_.orderTests;if(hit)return false;
         }
         return true;
     }
     InstancePlan& instancePlan(std::span<const SceneMeshDraw> draws,bool shadow,bool ray){
+        RasterDiagnostics::Scope diagnosticPlan(RasterDiagnostics::InstancePlan);
         inputsScratch_.clear();inputsScratch_.reserve(draws.size());
         bounds_.resize(draws.size());boundsValid_.assign(draws.size(),false);
         for(const auto& draw:draws)inputsScratch_.push_back({draw.object->id(),draw.mesh,draw.rayPart,materialToken(*draw.settings),draw.color,draw.style,draw.canInstance,glm::determinant(glm::mat3(draw.matrix))<0});
         const std::size_t channel=ray?2:shadow?1:0;auto& plans=instancePlans_[channel];
-        const auto valid=[&](const InstancePlan& plan){return plan.inputs==inputsScratch_&&validOrder(plan,draws);};
+        const auto valid=[&](InstancePlan& plan){return plan.inputs==inputsScratch_&&validOrder(plan,draws);};
         auto* latest=latestPlans_[channel];
         if(latest&&valid(*latest)){latest->last=++planAge_;++instanceStats_.planReuses;return *latest;}
         for(auto& stored:plans)if(stored.get()!=latest&&valid(*stored)){
@@ -372,6 +387,7 @@ private:
         plans.push_back(std::make_unique<InstancePlan>());auto& plan=*plans.back();latestPlans_[channel]=&plan;
         plan.inputs=inputsScratch_;plan.last=++planAge_;candidates_.clear();order_.clear();
         for(std::size_t i=0;i<draws.size();++i){
+            compatibilityScratch_.assign(plan.groups.size(),-1);
             const auto& draw=draws[i];auto found=plan.groups.size();
             if(draw.canInstance){
                 auto& candidates=candidates_[draw.mesh];
@@ -382,6 +398,9 @@ private:
             if(found==plan.groups.size()){plan.groups.emplace_back();plan.groups.back().first=i;}
             plan.groups[found].members.push_back(i);
         }
+        orderChanged_.assign(draws.size(),false);plan.orderMatrices.resize(draws.size());plan.orderGeometry.resize(draws.size());
+        for(const auto& test:plan.tests){orderChanged_[test.first]=true;orderChanged_[test.second]=true;}
+        for(std::size_t index=0;index<draws.size();++index)if(orderChanged_[index]){plan.orderMembers.push_back(index);plan.orderMatrices[index]=draws[index].matrix;plan.orderGeometry[index]=draws[index].mesh->geometryRevision();}
         for(auto& group:plan.groups){group.key.mesh=reinterpret_cast<std::uintptr_t>(draws[group.first].mesh);
             for(auto index:group.members)group.key.members.emplace_back(draws[index].object->id(),draws[index].rayPart);}
         return plan;
@@ -397,7 +416,8 @@ private:
     std::vector<InstanceInput> inputsScratch_;
     std::vector<glm::mat4> modelsScratch_;std::vector<const Object*> objectsScratch_;std::vector<glm::vec4> colorsScratch_;
     std::uint64_t instanceAge_=0,instanceFrame_=0,materialToken_=0,planAge_=0;
-    std::vector<bool> boundsValid_;
+    std::vector<bool> boundsValid_,orderChanged_;
+    std::vector<signed char> compatibilityScratch_;
     std::vector<std::pair<glm::vec3,glm::vec3>> bounds_;
     std::vector<std::size_t> order_;
     std::unordered_map<const Mesh*,std::vector<std::size_t>> candidates_;
