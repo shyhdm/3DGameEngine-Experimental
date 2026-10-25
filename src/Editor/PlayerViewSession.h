@@ -12,7 +12,7 @@ public:
   if(!id){if(saved_)if(auto* o=scene.findObject(camera_);o&&o->camera){const auto position=o->camera->position;const auto yaw=o->camera->yaw,pitch=o->camera->pitch,roll=o->camera->roll;*o->camera=*saved_;o->camera->position=position;o->camera->yaw=yaw;o->camera->pitch=pitch;o->camera->roll=roll;o->camera->reset();}if(auto* o=scene.findObject(player_);o&&o->player)o->player->resetMotion();player_=camera_=0;saved_.reset();capture_=false;escapeReleased_=false;resumeBlocked_=false;refreshPending_=false;return true;}
   auto* object=scene.findObject(id);auto* camera=scene.camera();if(!object||!object->player||!camera)return false;
   if(player_)set(scene,0);saved_=*camera;for(const auto& o:scene.objects())if(o->camera.get()==camera){camera_=o->id();break;}
-  player_=id;capture_=true;escapeReleased_=false;resumeBlocked_=false;object->player->resetMotion();mode_=object->player->settings().physicsMode;transitioning_=false;camera->reset();camera->nearPlane=std::min(camera->nearPlane,.05f);apply(*camera,*object->player);return true;
+  player_=id;capture_=true;escapeReleased_=false;resumeBlocked_=false;object->player->resetMotion();mode_=object->player->settings().physicsMode;thirdPerson_=object->player->thirdPerson();transitioning_=false;camera->reset();camera->nearPlane=std::min(camera->nearPlane,.05f);apply(*camera,*object->player);return true;
  }
  bool releaseForEscape(){if(!player_||escapeReleased_)return false;capture_=false;escapeReleased_=true;resumeBlocked_=true;return true;}
  void input(Scene& scene,Input& input,float dt,bool mouseBlocked,bool keyboardBlocked){
@@ -34,7 +34,7 @@ private:
  static glm::quat cameraRotation(const SceneCamera& camera){return glm::normalize(glm::quat_cast(glm::mat3(camera.right(),camera.up(),-camera.forward())));}
  void follow(SceneCamera& camera,const PlayerController& player,float dt){
   const int mode=player.settings().physicsMode;
-  if(mode!=mode_){mode_=mode;transitioning_=true;transitionTime_=0;transitionPosition_=camera.position;transitionRotation_=cameraRotation(camera);}
+  if(mode!=mode_||thirdPerson_!=player.thirdPerson()){mode_=mode;thirdPerson_=player.thirdPerson();transitioning_=true;transitionTime_=0;transitionPosition_=camera.position;transitionRotation_=cameraRotation(camera);}
   else if(transitioning_&&std::isfinite(dt))transitionTime_=std::min(.2f,transitionTime_+std::max(0.f,dt));
   SceneCamera target=camera;apply(target,player);
   if(!transitioning_){camera.position=target.position;camera.yaw=target.yaw;camera.pitch=target.pitch;camera.roll=target.roll;return;}
@@ -42,8 +42,8 @@ private:
   camera.position=glm::mix(transitionPosition_,target.position,t);camera.orient(rotation*glm::vec3(0,0,-1),rotation*glm::vec3(1,0,0));
   if(transitionTime_>=.2f)transitioning_=false;
  }
- static void apply(SceneCamera& camera,const PlayerController& player){camera.position=player.renderViewPosition();if(player.freeRigid()){Camera local;local.yaw=player.yaw;local.pitch=player.pitch;const auto rotation=player.visualOrientation();camera.orient(rotation*local.forward(),rotation*local.right());}else{camera.yaw=player.yaw;camera.pitch=player.pitch;camera.roll=0;}}
- int mode_=0;bool transitioning_=false,refreshPending_=false;float transitionTime_=0;glm::vec3 transitionPosition_{};glm::quat transitionRotation_{1,0,0,0};
+ static void apply(SceneCamera& camera,const PlayerController& player){camera.position=player.renderViewPosition();if(player.freeRigid()){Camera local;local.yaw=player.yaw;local.pitch=player.pitch;const auto rotation=player.visualOrientation();camera.orient(rotation*local.forward(),rotation*local.right());}else{camera.yaw=player.yaw;camera.pitch=player.pitch;camera.roll=0;}if(player.thirdPerson())camera.position=player.thirdPersonPosition(camera.forward(),camera.up());}
+ int mode_=0;bool thirdPerson_=false,transitioning_=false,refreshPending_=false;float transitionTime_=0;glm::vec3 transitionPosition_{};glm::quat transitionRotation_{1,0,0,0};
  Object::Id player_=0,camera_=0;std::optional<SceneCamera> saved_;bool capture_=false,escapeReleased_=false,resumeBlocked_=false;
 };
 } // namespace engine

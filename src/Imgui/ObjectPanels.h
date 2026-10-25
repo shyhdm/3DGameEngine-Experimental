@@ -452,6 +452,7 @@ private:
         if(!object.player||!ImGui::CollapsingHeader("控制器参数",ImGuiTreeNodeFlags_DefaultOpen))return;
         if(scene.playerView()==object.id()){if(ImGui::Button("退出玩家视角"))scene.setPlayerView(0);}
         else if(ImGui::Button("进入玩家视角"))scene.setPlayerView(object.id());
+        ImGui::SameLine();if(ImGui::Button("视角切换"))object.player->setThirdPerson(!object.player->thirdPerson());
         auto settings=object.player->settings();bool changed=false;
         changed|=ImGui::Combo("控制器物理",&settings.physicsMode,"运动学\0自由刚体\0");
         const auto number=[&](const char* name,float& v,float lo,float hi){const float before=v;if(EditWidgets::DragFloat(name,&v,.01f,lo,hi,"%.3f",ImGuiSliderFlags_AlwaysClamp)){v=std::isfinite(v)?std::clamp(v,lo,hi):before;changed|=v!=before;}};

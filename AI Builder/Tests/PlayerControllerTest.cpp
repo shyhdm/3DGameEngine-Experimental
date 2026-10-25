@@ -47,6 +47,17 @@ int main(int argc,char** argv)try{
  settings.customGravityEnabled=true;settings.gravity=20;p.configure(settings,{0,10,0},{1,1,1});p.move({},false,.1f);check(10-p.position().y>.1f&&p.gravity()==20,"Custom gravity did not override world gravity");
  settings.customGravityEnabled=false;p.configure(settings,{0,10,0},{1,1,1});p.move({},false,.1f);check(std::abs(p.position().y-10)<.0001f,"Disabling custom gravity did not restore world gravity");
  }
+ // Runtime first/third-person switching preserves the player and checks camera obstacle clearance.
+ for(bool free:{false,true}){
+ TestScene scene;scene.physics.GetScene().setGravity({0,0,0});auto& o=scene.createPlayer("Camera switch",{0,4,0});auto settings=o.player->settings();settings.physicsMode=free?1:0;o.player->editSettings(settings);if(free)o.player->setRotation({15,25,30});auto& c=scene.createObject("Camera");c.camera=std::make_unique<SceneCamera>();PlayerViewSession view;Window window;Input input(window);const auto actor=o.player->actor();const auto mesh=o.meshRenderer->importedModel;const auto position=o.player->position();const auto rotation=o.player->orientation();
+ check(!o.player->thirdPerson()&&view.set(scene,o.id()),"Default view was not first person");view.releaseForEscape();
+ for(int repeat=0;repeat<3;++repeat){o.player->setThirdPerson(true);const auto start=c.camera->position;view.input(scene,input,0,true,true);check(glm::length(c.camera->position-start)<.001f,"Third-person switch jumped on its first frame");for(int i=0;i<30;++i)view.input(scene,input,1.f/120,true,true);check(glm::length(c.camera->position-o.player->thirdPersonPosition(c.camera->forward(),c.camera->up()))<.001f&&glm::length(c.camera->position-o.player->renderViewPosition())>2,"Third-person camera did not move behind the player");o.player->setThirdPerson(false);for(int i=0;i<31;++i)view.input(scene,input,1.f/120,true,true);check(glm::length(c.camera->position-o.player->renderViewPosition())<.001f,"Switching back did not restore first-person attachment");}
+ check(o.player->actor()==actor&&o.meshRenderer->importedModel==mesh&&o.player->position()==position&&std::abs(glm::dot(o.player->orientation(),rotation))>.99999f&&o.player->settings()==settings,"Perspective switching changed the capsule or controller settings");
+ o.player->setThirdPerson(true);view.set(scene,0);check(view.set(scene,o.id())&&glm::length(c.camera->position-o.player->thirdPersonPosition(c.camera->forward(),c.camera->up()))<.001f,"Selected third-person view was lost on re-entry");
+ }
+ {
+ PhysicsWorld world(false);PlayerController p(world,{}, {0,2,0});const auto eye=p.renderViewPosition();const auto open=p.thirdPersonPosition({0,0,-1},{0,1,0});auto wall=box(world,{0,2,2},{10,5,.2f});const auto blocked=p.thirdPersonPosition({0,0,-1},{0,1,0});check(open.z>3&&blocked.z<1.76f&&blocked.z>.5f,"Third-person camera passed through a wall or hit its own capsule");
+ }
  // Property height edits must not fail on the old eye height or push the capsule through the floor.
  for(bool gpu:{false,true}){
  PhysicsWorld world(gpu);auto floor=box(world,{0,-.5f,0},{100,1,100});PlayerController p(world,{}, {0,2,0});settle(p);
@@ -61,6 +72,34 @@ int main(int argc,char** argv)try{
  PlayerController scaled(world,{}, {20,2,0},{2,1,2});settle(scaled);const float foot=scaled.position().y-.9f;auto settings=scaled.settings();settings.height=scaled.minimumHeight(settings.radius);scaled.editSettings(settings);check(std::abs(scaled.position().y-settings.height*.5f-foot)<.0001f,"Scaled height edit moved the feet");settle(scaled);
  const auto before=scaled.position();settings.height=.2f;scaled.editSettings(settings);check(std::abs(scaled.position().y-before.y)<.0001f&&scaled.settings().height>=scaled.minimumHeight(settings.radius),"Height input was not constrained to its legal range");
  settings=scaled.settings();settings.radius=10;settings.skinWidth=10;settings.eyeHeight=30;settings.stepOffset=30;scaled.editSettings(settings);scaled.settings().validate();check(scaled.settings().radius<1&&scaled.settings().skinWidth<=scaled.settings().radius*.5f&&scaled.settings().eyeHeight<=scaled.settings().height&&scaled.settings().stepOffset<=scaled.settings().height,"Related controller inputs escaped their bounds");settle(scaled);
+ }
+ // Kinematic jump/fall motion carries the last world-space horizontal velocity after keys are released.
+ for(bool gpu:{false,true})for(bool jumpWithMove:{false,true}){
+ PhysicsWorld world(gpu);auto floor=box(world,{0,-.5f,0},{200,1,200});PlayerController p(world,{}, {0,2,0});settle(p);for(int i=0;i<30;++i)p.move({0,1},false,1.f/60,true);p.move(jumpWithMove?glm::vec2(0,1):glm::vec2(0),true,1.f/60,true);const auto launch=p.position();bool descended=false;for(int i=0;i<180&&!p.grounded();++i){if(i==15)p.yaw=35;p.move({},false,1.f/60);if(p.velocity().y<0)descended=true;}const auto landed=p.position();std::cout<<"CCT jump inertia gpu="<<gpu<<" movementOnJump="<<jumpWithMove<<" distance="<<launch.z-landed.z<<'\n';check(descended&&p.grounded()&&launch.z-landed.z>5.f&&std::abs(landed.x-launch.x)<.01f,"Kinematic running jump lost its horizontal launch momentum or rotated it with the view");for(int i=0;i<60;++i)p.move({},false,1.f/60);check(glm::length(p.position()-landed)<.01f,"Landed CCT kept sliding without input");p.setPosition({20,2,0});settle(p);const auto stationary=p.position();p.move({},true,1.f/60);for(int i=0;i<120;++i)p.move({},false,1.f/60);check(std::abs(p.position().x-stationary.x)<.01f&&std::abs(p.position().z-stationary.z)<.01f,"Stationary jump inherited stale movement after a teleport");
+ }
+ {
+ PhysicsWorld world(false);auto ledge=box(world,{0,-.5f,4},{10,1,8});PlayerController p(world,{}, {0,2,2});settle(p);for(int i=0;i<40;++i)p.move({0,1},false,1.f/60);check(!p.grounded(),"Ledge fixture did not leave the platform");const auto edge=p.position();for(int i=0;i<30;++i)p.move({},false,1.f/60);check(p.position().z<edge.z-2.4f&&p.position().y<edge.y,"Walking off a ledge lost horizontal fall momentum");
+ }
+ {
+ PhysicsWorld world(false);auto floor=box(world,{0,-.5f,0},{100,1,100});auto wall=box(world,{0,2,-3},{6,4,.2f});PlayerController p(world,{}, {0,2,0});settle(p);for(int i=0;i<10;++i)p.move({0,1},false,1.f/60);p.move({},true,1.f/60);for(int i=0;i<90;++i)p.move({},false,1.f/60);check(p.position().z> -2.6f&&std::abs(p.velocity().z)<.05f,"Airborne CCT momentum crossed a wall or retained its blocked component");
+ }
+ // Sprint-jump landings must retain balance, including when movement is released in the air.
+ bool runningLandingsOk=true;
+ for(bool gpu:{false,true})for(int variant=0;variant<3;++variant){
+ PhysicsWorld world(gpu);auto floor=box(world,{0,-.5f,0},{500,1,500});PlayerControllerSettings settings;settings.physicsMode=1;PlayerController p(world,settings,{0,2,0});const auto tick=[&]{world.Update(1.f/60,[&](float dt){p.simulate(dt);});};for(int i=0;i<180;++i)tick();for(int i=0;i<180;++i){p.move({0,1},false,1.f/60,true);tick();}p.move({0,1},true,1.f/60,true,true);tick();float minUp=1,peak=p.position().y;bool airborne=false,landed=false;
+ for(int i=0;i<240;++i){const bool moving=variant==0||(variant==2&&i<45);p.move(moving?glm::vec2(0,1):glm::vec2(0),false,1.f/60,moving);tick();minUp=std::min(minUp,(p.orientation()*glm::vec3(0,1,0)).y);peak=std::max(peak,p.position().y);if(!p.grounded())airborne=true;if(airborne&&p.grounded())landed=true;}
+ const float finalUp=(p.orientation()*glm::vec3(0,1,0)).y;std::cout<<"sprint landing gpu="<<gpu<<" variant="<<variant<<" minUp="<<minUp<<" finalUp="<<finalUp<<" peak="<<peak<<'\n';runningLandingsOk&=airborne&&landed&&minUp>.65f&&finalUp>(variant==0?.85f:.99f);
+ }
+ check(runningLandingsOk,"Sprint jump or input release in flight caused a landing fall");
+ for(bool gpu:{false,true}){
+ PhysicsWorld world(gpu);auto floor=box(world,{0,-.5f,0},{500,1,500});PlayerControllerSettings settings;settings.physicsMode=1;PlayerController p(world,settings,{0,2,0});const auto tick=[&]{world.Update(1.f/60,[&](float dt){p.simulate(dt);});};for(int i=0;i<180;++i)tick();
+ for(int cycle=0;cycle<3;++cycle){for(int i=0;i<90;++i){p.move({0,1},false,1.f/60,true);tick();}check(p.grounded(),"Repeated sprint-jump fixture was not grounded");p.move({0,1},true,1.f/60,true,true);tick();for(int i=0;i<180;++i){const bool moving=i<(cycle==0?45:cycle==1?90:0);p.move(moving?glm::vec2(0,1):glm::vec2(0),false,1.f/60,moving);tick();check((p.orientation()*glm::vec3(0,1,0)).y>.65f,"Repeated sprint jumps caused a landing fall");}check(p.grounded()&&(p.orientation()*glm::vec3(0,1,0)).y>.99f,"Repeated jump recovery failed to finish standing");}
+ p.actor()->addTorque({0,0,8},physx::PxForceMode::eVELOCITY_CHANGE);float minUp=1;for(int i=0;i<120;++i){p.stopInput();tick();minUp=std::min(minUp,(p.orientation()*glm::vec3(0,1,0)).y);}check(minUp<.5f,"Jump landing grace permanently prevented external knockdown");
+ }
+
+ // Landing assistance is mild and must yield to a strong impact even during the buffer itself.
+ for(bool gpu:{false,true}){
+ PhysicsWorld world(gpu);auto floor=box(world,{0,-.5f,0},{500,1,500});PlayerControllerSettings settings;settings.physicsMode=1;PlayerController p(world,settings,{0,2,0});const auto tick=[&]{world.Update(1.f/60,[&](float dt){p.simulate(dt);});};for(int i=0;i<180;++i)tick();for(int i=0;i<90;++i){p.move({0,1},false,1.f/60,true);tick();}p.move({0,1},true,1.f/60,true,true);tick();bool air=false,landing=false;for(int i=0;i<150;++i){p.move({},false,1.f/60);tick();if(!p.grounded())air=true;if(air&&p.grounded()){landing=true;break;}}check(landing,"Impact fixture did not reach the landing buffer");p.setVelocity(p.velocity(),{0,0,12});float minUp=1;for(int i=0;i<120;++i){p.stopInput();tick();minUp=std::min(minUp,(p.orientation()*glm::vec3(0,1,0)).y);}std::cout<<"landing-buffer impact gpu="<<gpu<<" minUp="<<minUp<<'\n';check(minUp<.5f,"Landing buffer prevented a real external knockdown");
  }
  // Releasing deliberate movement should brake and recover balance instead of removing support instantly.
  for(bool gpu:{false,true}){
