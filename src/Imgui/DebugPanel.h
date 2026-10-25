@@ -299,8 +299,8 @@ private:
         while(start<text.size()){
             auto end=text.find_first_of("|\n",start);if(end==std::string::npos)end=text.size();
             auto field=text.substr(start,end-start);while(!field.empty()&&field.front()==' ')field.erase(0,1);while(!field.empty()&&field.back()==' ')field.pop_back();
-            // These headings are already shown once at the start of each block.
-            if(!field.empty()&&!field.starts_with("CPU wall time:")&&!field.starts_with("GPU time (async):")&&!field.starts_with("Vulkan GPU phases:"))fields.push_back(std::move(field));
+            // Headings are already shown once; verbose terrain bindings stay in the full copied report.
+            if(!field.empty()&&!field.starts_with("CPU wall time:")&&!field.starts_with("GPU time (async):")&&!field.starts_with("Vulkan GPU phases:")&&!field.starts_with("Terrain ray bindings:"))fields.push_back(std::move(field));
             start=end+1;
         }
         return fields;

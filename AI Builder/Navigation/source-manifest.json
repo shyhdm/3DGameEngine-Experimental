@@ -167,7 +167,7 @@
     "Assets/Scripts/Scene/TerrainDemo/data/scene.json": "95375d14fab92c35e0a067c44b2d186d25545eb8dfd81c1931e65c95a11e6178",
     "Assets/Scripts/Scene/TerrainDemo/data/terrain-world-main.json": "e179505817652daa9fc222708b9a079a05906d61de38978587fe409a40f56e14",
     "Assets/Scripts/Scene/比奇堡/data/Beechburg-5000.json": "6ceeaa03b8125aa55de578c9a76b9a1c5b7a3263e375bebd19fdbe4642f4f973",
-    "Assets/Scripts/Scene/比奇堡/data/scene.json": "24f2d899af71fae7f26c6bbfcd3f2b608d86766ebbe82d5b74dbc8c2e61fb05b",
+    "Assets/Scripts/Scene/比奇堡/data/scene.json": "7a83f2faef1f7393eca21cf322fea031094bb2d32835d1a62dec371240f23538",
     "Assets/Scripts/Scene/比奇堡/data/settings-overrides.json": "0e2017425564da27c47f84d097230ceb8a2b003e785d915f263faab79607fde9",
     "Assets/Shaders/Environment/EnvironmentFilter.glsl": "4f4174a9cd6a736532663117e785dd06aca81ac80909ab0ab99486bc57333d3d",
     "Assets/Shaders/Environment/Skybox.glsl": "3eb1f917399ed8d6de510f7858554cb638ad61a5ed5a413f113309681b194360",
@@ -280,7 +280,7 @@
     "src/Imgui/AITakeoverOverlay.h": "04ced8c2d7665525b4bf8707a238fced44a8d443a565827322568b071af7f948",
     "src/Imgui/CheckboxFlow.h": "07318ba4495d625b958da3bfc1ebd771c909c87e57c83f88bb26f1f4e0255428",
     "src/Imgui/CollisionEditor.h": "7d74ace41d5facb1ac0b8d067709584b6708f6302c350790a0c1d83ed2137745",
-    "src/Imgui/DebugPanel.h": "42751ee55a19d2581113bb9b003029a6ef4322c4c058dea264f9ede340146637",
+    "src/Imgui/DebugPanel.h": "4360e186c0b89590c557895f09a36f8dbac47197fcf22aecfce9df526594bdc4",
     "src/Imgui/DrawCallsPanel.h": "49295d89d2aee0f1022e3688f17a254b8989f8d73d94c88adf10ac9a5e700526",
     "src/Imgui/EditorConfig.h": "d4eed0bb87fd52d36d0860a21de483bdc9366773018c00a079300b3960b5591b",
     "src/Imgui/EditWidgets.h": "76f246aee1d0998641107c601192e855d50f5566e92b604e4d69660210891ba4",
@@ -452,7 +452,7 @@
     "vcpkg.json": "f2ea76fc9ffd973f58f7a73cdfc377602ff3e379bdc7db16b443c1f90d84ba7e"
   },
   "documents": {
-    "AI Builder/Navigation/project-index.json": "f535eb269c928cd5fa519c8d31173741f1b3ce6da14744cd97ce4528850e7fed",
+    "AI Builder/Navigation/project-index.json": "d36709cc4ba941936d846365d0ce5400812de5120ca8f02f9589d3ac17d94802",
     "AI Builder/README.md": "774720b5de992d6a95e0ca6b30f5bd444fade4afef86b538e92c8c74c8670fe6",
     "AI Builder/Workflows/Build-and-Reload.md": "e6660b091e47c49622448cc1c60f8c90c288fe117dfa88a26aaf6f5cb7ffc196"
   },
