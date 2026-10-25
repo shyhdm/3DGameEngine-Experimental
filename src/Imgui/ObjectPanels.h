@@ -40,7 +40,7 @@ public:
         if(ImGui::IsKeyPressed(ImGuiKey_Delete,false))removeSelected(*scene);
     }
     static bool drawHierarchy(Scene* scene,const std::string& sceneName) {
-        bool openProperties=false,clearSelection=false;int createKind=0;
+        bool openProperties=false,clearSelection=false,openContext=false,rowHovered=false;int createKind=0;
         Object::Id deleteId=0,clickedId=0;std::size_t clickedNode=Scene::noNode;
         std::vector<Scene::SelectionItem> visibleObjects;
         std::size_t count=scene?scene->objectCount():0;
@@ -50,6 +50,7 @@ public:
         ImGui::SetNextItemWidth(-FLT_MIN);
         const bool searchChanged=ImGui::InputTextWithHint("##HierarchySearch","搜索",hierarchyFilter_.InputBuf,IM_ARRAYSIZE(hierarchyFilter_.InputBuf));
         if(searchChanged)hierarchyFilter_.Build();
+        const float searchBottom=ImGui::GetItemRectMax().y;
         if(scene)clearSelection=ImGui::IsWindowHovered()&&!ImGui::IsAnyItemHovered()&&ImGui::GetActiveID()==0&&ImGui::IsMouseClicked(ImGuiMouseButton_Left);
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,ImVec2(ImGui::GetStyle().ItemSpacing.x,0));
         if(ImGui::BeginChild("HierarchyObjects",ImVec2(0,0))) {
@@ -90,6 +91,7 @@ public:
                         if(centerSelection&&selectedId==object->id()&&node==Scene::noNode)ImGui::SetScrollHereY(.5f);
                         const bool doubleClick=ImGui::IsItemHovered()&&ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
                         if((ImGui::IsItemClicked()&&!ImGui::IsItemToggledOpen())||doubleClick){clickedId=object->id();clickedNode=Scene::noNode;openProperties=doubleClick;}
+                        rowHovered|=ImGui::IsItemHovered();
                         if(hierarchyDeleteMenu(*scene,*object,Scene::noNode,&createKind))deleteId=object->id();
                         if(open) {
                             if(object->assembly) {auto& parts=object->assembly->parts();
@@ -101,6 +103,7 @@ public:
                                     clickedId=object->id();clickedNode=j;openProperties=ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
                                 }
                                 if(centerSelection&&selectedId==object->id()&&node==j)ImGui::SetScrollHereY(.5f);
+                                rowHovered|=ImGui::IsItemHovered();
                                 if(hierarchyDeleteMenu(*scene,*object,j,&createKind)){deleteId=object->id();}
                                 ImGui::PopID();
                             }
@@ -113,6 +116,7 @@ public:
                             clickedId=object->id();clickedNode=Scene::noNode;openProperties=ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
                         }
                         if(centerSelection&&selectedId==object->id()&&node==Scene::noNode)ImGui::SetScrollHereY(.5f);
+                        rowHovered|=ImGui::IsItemHovered();
                         if(hierarchyDeleteMenu(*scene,*object,Scene::noNode,&createKind))deleteId=object->id();
                     }
                     ImGui::PopID();
@@ -122,15 +126,19 @@ public:
         }
         if(scene) {
             clearSelection=clearSelection||(ImGui::IsWindowHovered()&&!ImGui::IsAnyItemHovered()&&ImGui::GetActiveID()==0&&ImGui::IsMouseClicked(ImGuiMouseButton_Left));
+            openContext=ImGui::IsWindowHovered()&&!rowHovered&&ImGui::IsMouseReleased(ImGuiMouseButton_Right);
+        }
+        ImGui::EndChild();ImGui::PopStyleVar();
+        if(scene){
+            openContext|=ImGui::IsWindowHovered()&&ImGui::GetIO().MousePos.y>=searchBottom&&ImGui::IsMouseReleased(ImGuiMouseButton_Right);
+            if(openContext)ImGui::OpenPopup("HierarchyContextMenu");
             ContextMenuLayout layout;
-            if(ImGui::BeginPopupContextWindow("HierarchyContextMenu",ImGuiPopupFlags_MouseButtonRight|ImGuiPopupFlags_NoOpenOverItems)) {
-                ImGui::BeginDisabled(scene->manipulatingObject());
-                createKind=createMenu();
+            if(ImGui::BeginPopup("HierarchyContextMenu")){
+                ImGui::BeginDisabled(scene->manipulatingObject());createKind=createMenu();
                 if(ImGui::MenuItem(EditorPresentation::label("presentation/ObjectPanels/text/删除","删除").c_str(),nullptr,false,scene->selectedObject()!=nullptr))deleteId=scene->selectedObject()->id();
                 ImGui::EndDisabled();ImGui::EndPopup();
             }
         }
-        ImGui::EndChild();ImGui::PopStyleVar();
         // Apply after traversal so neither the object list nor assembly parts are invalidated while drawing.
         if(scene&&clearSelection&&!scene->manipulatingObject()){scene->selectObject(nullptr);hierarchyAnchor_={};}
         if(scene&&clickedId)selectHierarchyItems(*scene,clickedId,clickedNode,visibleObjects,ImGui::GetIO().KeyShift,ImGui::GetIO().KeyCtrl);

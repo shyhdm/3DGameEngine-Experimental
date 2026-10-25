@@ -47,16 +47,19 @@ public:
  void setEnabled(bool enabled){auto* a=controller_->getActor();if(enabled&&!a->getScene())state_->scene->addActor(*a);else if(!enabled&&a->getScene())state_->scene->removeActor(*a);}
  physx::PxRigidDynamic* actor()const{return controller_->getActor();}
  glm::vec3 eye()const{return position()+glm::vec3(0,-height_*.5f+std::min(settings_.eyeHeight*scale_.y,height_-.03f),0);}
- void move(glm::vec2 input,bool jump,float dt){
+ void move(glm::vec2 input,bool jump,float dt,bool sprint=false){
   if(!std::isfinite(dt)||dt<=0)return;dt=std::min(dt,.1f);const float length=glm::length(input);if(length>1)input/=length;
   const float angle=glm::radians(yaw);const glm::vec3 forward{std::cos(angle),0,std::sin(angle)},right{-std::sin(angle),0,std::cos(angle)};
   const float acceleration=gravity();
   if(jump&&grounded_)verticalSpeed_=std::sqrt(2*std::max(0.f,acceleration)*settings_.jumpHeight);
   const int count=std::max(1,int(std::ceil(dt*60)));const float step=dt/count;
-  for(int i=0;i<count;++i){verticalSpeed_-=acceleration*step;const auto delta=(forward*input.y+right*input.x)*settings_.speed*step+glm::vec3(0,verticalSpeed_*step,0);const auto flags=controller_->move({delta.x,delta.y,delta.z},settings_.minMoveDistance,step,physx::PxControllerFilters());grounded_=flags.isSet(physx::PxControllerCollisionFlag::eCOLLISION_DOWN);if(grounded_&&verticalSpeed_<0)verticalSpeed_=-1;if(flags.isSet(physx::PxControllerCollisionFlag::eCOLLISION_UP)&&verticalSpeed_>0)verticalSpeed_=0;}
+  for(int i=0;i<count;++i){verticalSpeed_-=acceleration*step;const auto delta=(forward*input.y+right*input.x)*settings_.speed*(sprint?1.5f:1.f)*step+glm::vec3(0,verticalSpeed_*step,0);const auto flags=controller_->move({delta.x,delta.y,delta.z},settings_.minMoveDistance,step,physx::PxControllerFilters());grounded_=flags.isSet(physx::PxControllerCollisionFlag::eCOLLISION_DOWN);if(grounded_&&verticalSpeed_<0)verticalSpeed_=-1;if(flags.isSet(physx::PxControllerCollisionFlag::eCOLLISION_UP)&&verticalSpeed_>0)verticalSpeed_=0;}
  }
  std::shared_ptr<const ModelData> surface()const{
   auto data=std::make_shared<ModelData>(ModelBuilder::Create(ModelType::Capsule));for(auto& vertex:data->vertices){auto& p=vertex.position;p.x*=2*settings_.radius;p.z*=2*settings_.radius;const float sign=p.y>=0?1.f:-1.f;p.y=(p.y-sign*.5f)*2*settings_.radius+sign*(settings_.height*.5f-settings_.radius);}return data;
+ }
+ glm::vec3 viewPosition()const{
+  const float angle=glm::radians(yaw);return eye()+glm::vec3(std::cos(angle),0,std::sin(angle))*(settings_.radius*std::max(scale_.x,scale_.z)+.02f);
  }
 private:
  std::shared_ptr<physics_detail::WorldState> state_;

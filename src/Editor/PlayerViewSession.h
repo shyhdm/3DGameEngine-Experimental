@@ -23,10 +23,10 @@ public:
   else if(!capture_&&input.focused()&&!mouseBlocked&&input.mousePressed(GLFW_MOUSE_BUTTON_LEFT)){capture_=true;escapeReleased_=false;}
   const bool wasCaptured=input.cursorCaptured();input.setCursorCaptured(capture_&&input.focused());auto& player=*object->player;glm::vec2 direction(0);bool jump=false;
   if(capture_&&input.focused()&&!keyboardBlocked){if(wasCaptured){const auto delta=input.mouseDelta();player.yaw=std::remainder(player.yaw+float(delta.x)*player.settings().sensitivity,360.f);player.pitch=std::clamp(player.pitch-float(delta.y)*player.settings().sensitivity,-89.f,89.f);}direction={float(input.keyDown(GLFW_KEY_D))-float(input.keyDown(GLFW_KEY_A)),float(input.keyDown(GLFW_KEY_W))-float(input.keyDown(GLFW_KEY_S))};jump=input.keyPressed(GLFW_KEY_SPACE);}
-  if(capture_&&input.focused()&&!keyboardBlocked)player.move(direction,jump,dt);apply(*cameraObject->camera,player);
+  if(capture_&&input.focused()&&!keyboardBlocked)player.move(direction,jump,dt,input.keyDown(GLFW_KEY_LEFT_SHIFT)||input.keyDown(GLFW_KEY_RIGHT_SHIFT));apply(*cameraObject->camera,player);
  }
 private:
- static void apply(SceneCamera& camera,const PlayerController& player){camera.position=player.eye();camera.yaw=player.yaw;camera.pitch=player.pitch;}
+ static void apply(SceneCamera& camera,const PlayerController& player){camera.position=player.viewPosition();camera.yaw=player.yaw;camera.pitch=player.pitch;}
  Object::Id player_=0,camera_=0;std::optional<SceneCamera> saved_;bool capture_=false,escapeReleased_=false,resumeBlocked_=false;
 };
 } // namespace engine

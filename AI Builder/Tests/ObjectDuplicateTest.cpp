@@ -1,5 +1,6 @@
 #include "Editor/ObjectDuplicator.h"
 #include "Imgui/PrefabPanel.h"
+#include "Imgui/ObjectPanels.h"
 #include "Editor/EditorHistory.h"
 #include <iostream>
 using namespace engine;
@@ -52,5 +53,12 @@ int main(int argc,char** argv)try{
   require(originalHouse.assembly&&houseCopy->assembly&&houseCopy->assembly->parts().size()==originalHouse.assembly->parts().size(),"Assembly not copied");
   for(std::size_t i=0;i<houseCopy->assembly->parts().size();++i){const auto& a=originalHouse.assembly->parts()[i];const auto& b=houseCopy->assembly->parts()[i];require(a.body->GetActor()!=b.body->GetActor()&&a.body->collisionFamily()!=b.body->collisionFamily(),"Assembly actor/family shared");require(bool(a.joint)==bool(b.joint),"Hinge missing from copied assembly");}
  }}
+ {
+ DuplicateScene empty;auto& io=ImGui::GetIO();io.ClearEventsQueue();io.ClearInputKeys();io.ClearInputMouse();
+ const auto frame=[&](ImVec2 pos,bool down){io.AddMousePosEvent(pos.x,pos.y);io.AddMouseButtonEvent(1,down);ImGui::NewFrame();ImGui::SetNextWindowPos({0,0});ImGui::SetNextWindowSize({400,300});ImGui::Begin("HierarchyBoundaryTest",nullptr,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_NoSavedSettings);ObjectPanels::drawHierarchy(&empty,"Test");const bool open=ImGui::IsPopupOpen("HierarchyContextMenu");ImGui::End();ImGui::Render();return open;};
+ for(const ImVec2 pos:{ImVec2(2,90),ImVec2(398,90),ImVec2(2,298),ImVec2(398,298),ImVec2(200,200)}){if(ImGui::GetCurrentContext()->OpenPopupStack.Size)ImGui::ClosePopupToLevel(0,true);frame(pos,false);frame(pos,true);require(frame(pos,false),"Hierarchy blank space or padding did not open context menu");}
+ if(ImGui::GetCurrentContext()->OpenPopupStack.Size)ImGui::ClosePopupToLevel(0,true);frame({20,38},false);frame({20,38},true);require(!frame({20,38},false),"Hierarchy menu intercepted the search field");
+ if(ImGui::GetCurrentContext()->OpenPopupStack.Size)ImGui::ClosePopupToLevel(0,true);frame({450,200},false);frame({450,200},true);require(!frame({450,200},false),"Hierarchy context menu opened outside its panel");
+ }
  std::cout<<"PASS: actual Ctrl+D immediate static-in-place/dynamic-separated copies, occupied-space handling, source/obstacle retention, undo/redo, typing guard, independent IDs/materials, copied road behavior, child lights and assembly collision families; CPU PhysX/ImGui only, no engine window.\n";
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
