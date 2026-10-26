@@ -129,6 +129,9 @@ bool rawTrace(vec3 o,vec3 d,float limit,out Hit h){
 }
 #endif
 bool contactTrace(vec3 o,vec3 d,float limit,int excluded,out Hit h){
+    // CPU broad phase certifies isolation using inflated current world bounds.
+    // Zero/old metadata is conservative; touching/overlapping solids are unchanged.
+    if(excluded>=0&&instanceAt(excluded*10+4).x<0.0)return false;
 #if defined(HARDWARE_RAY_QUERY)
     rayQueryEXT query;rayQueryInitializeEXT(query,sceneAcceleration,gl_RayFlagsNoOpaqueEXT,255,o,0.0001,d,limit);
     RAY_LOOP while(rayQueryProceedEXT(query)){

@@ -3,7 +3,7 @@ from pathlib import Path
 import os,subprocess
 r=Path(__file__).resolve().parents[2]
 import argparse
-parser=argparse.ArgumentParser(description='Production smooth-glass medium transitions on Vulkan; no engine window');parser.add_argument('--output',required=True,type=Path);parser.add_argument('--colored-furnace',action='store_true');args=parser.parse_args();out=args.output.resolve()
+parser=argparse.ArgumentParser(description='Production smooth-glass medium transitions on Vulkan; no engine window');parser.add_argument('--output',required=True,type=Path);parser.add_argument('--colored-furnace',action='store_true');parser.add_argument('--contact-culling',action='store_true');args=parser.parse_args();out=args.output.resolve()
 if out.is_relative_to(r):raise ValueError('Use an output directory outside the project')
 out.mkdir(parents=True,exist_ok=True)
 s=(r/'Assets/Shaders/RayTracing/Tracing/RayReflections.glsl').read_text(encoding='utf-8');body=s[s.index('float averageColor(vec3 value)'):s.index('// Weighted reservoir resampling')]
@@ -51,6 +51,14 @@ suffix='''void main(){layers=int(gl_GlobalInvocationID.z);testRng=1u+uint(layers
 if args.colored_furnace:
  prefix=prefix.replace('vec3 environmentRadiance(vec3 ray,float r){return vec3(1);}', 'vec3 environmentRadiance(vec3 ray,float r){return ray.z>0?vec3(1,.4,.1):vec3(.2,.6,1);}')
  suffix="""void main(){int test=int(gl_GlobalInvocationID.z);layers=15;testRng=1u+uint(test)*194521u+gl_LocalInvocationIndex*7341u;traceCount=0u;vec3 value=traceGlassTransmission(vec3(0,0,.0003),vec3(0,0,1),.001,1.5,vec3(1),0,-1,0,0);outputData[test*64+int(gl_LocalInvocationIndex)]=vec4(value,0);}"""
+if args.contact_culling:
+ if args.colored_furnace:parser.error('Run contact and colored furnace comparisons separately')
+ # Read the production guard; only the actual ray intersection is analytic.
+ gate=s[s.index('bool contactTrace('):s.index('#if defined(HARDWARE_RAY_QUERY)',s.index('bool contactTrace('))]
+ prefix=prefix.replace('bool contactTrace(vec3 o,vec3 d,float t,int id,out Hit h){return traceLimit(o,d,t,id,h);}',gate+'return traceLimit(o,d,limit,excluded,h);}')
+ prefix=prefix.replace('int layers;uint traceCount;', 'int layers;uint traceCount;bool isolate=false;vec4 instanceAt(int index){return vec4(isolate?-1.0:1.0);}')
+ needle='outputData[layers*64+int(gl_LocalInvocationIndex)]=vec4(value.x,float(wrongTarget),float(falseTir),float(totalTir));'
+ suffix=suffix.replace(needle, 'uint originalQueries=traceCount;testRng=1u+uint(layers)*194521u+gl_LocalInvocationIndex*7341u;traceCount=0u;isolate=layers>=12;vec3 optimized=traceGlassTransmission(origin,ray,.001,1.5,vec3(1),0,-1,layers<12?1^int(gl_LocalInvocationIndex&1u):0,0);counters[layers*80+int(gl_LocalInvocationIndex)]=originalQueries-traceCount;'+needle.replace('value.x','max(max(abs(value.r-optimized.r),abs(value.g-optimized.g)),abs(value.b-optimized.b))'))
 comp=out/'test.comp';spv=out/'test.spv';comp.write_text(prefix+body+suffix,encoding='utf-8');sdk=Path(os.environ['VULKAN_SDK']);subprocess.run([str(sdk/'Bin/glslangValidator.exe'),'-V','--target-env','vulkan1.2','-o',str(spv),str(comp)],check=True)
 h=(r/'AI Builder/Tests/RadianceCascadeLodTest.cpp').read_text(encoding='utf-8').replace('constexpr int cases=15;','constexpr int cases=28;');a=h.index('    const char* names[]=');b=h.index('    vkDestroyCommandPool',a);h=h[:a]+'''    for(int test=0;test<cases;++test){auto* v=values+test*64*4;for(int lane=0;lane<64;++lane){const auto* sample=v+lane*4;require(std::isfinite(sample[0])&&sample[0]>.98f&&sample[0]<1.001f,"lost glass energy");if(sample[1]!=0.f||sample[2]!=0.f)std::cerr<<"case "<<test<<" lane "<<lane<<" target "<<sample[1]<<" falseTIR "<<sample[2]<<"\\n";require(sample[1]==0.f&&sample[2]==0.f,"incorrect medium or false TIR");require(test>=3||sample[3]>0.f,"real TIR was removed or overlap still reflects");}std::cout<<"CASE "<<test+1<<" radiance="<<v[0]<<" wrongTarget="<<v[1]<<" falseTIR="<<v[2]<<" totalTIR="<<v[3]<<"\\n";}
 '''+h[b:]
@@ -62,6 +70,9 @@ if args.colored_furnace:
     double probability[8][2]{};for(int iteration=0;iteration<1000;++iteration){double next[8][2]{};for(int j=0;j<8;++j)for(int d=0;d<2;++d){int step=d?1:-1;int transmitted=j+step,reflected=j-step;double t=transmitted<0?0:transmitted>=8?1:probability[transmitted][d];double r=reflected<0?0:reflected>=8?1:probability[reflected][1-d];next[j][d]=.96*t+.04*r;}for(int j=0;j<8;++j)for(int d=0;d<2;++d)probability[j][d]=next[j][d];}
     double forward=probability[1][1];const double expected[3]{forward+(1-forward)*.2,forward*.4+(1-forward)*.6,forward*.1+(1-forward)};for(int c=0;c<3;++c){std::cout<<"COLOR "<<c<<" actual="<<average[c]<<" expected="<<expected[c]<<std::endl;require(std::abs(average[c]-expected[c])<.015,"biased glass branch sampling");}
 """+h[end:]
+if args.contact_culling:
+ h=h.replace('sample[0]>.98f&&sample[0]<1.001f','sample[0]<.000001f')
+ h=h.replace('const auto* sample=v+lane*4;', 'const auto* sample=v+lane*4;if(test>=12)require(counts[test*80+lane]>0,"isolated interface queries were not removed");else require(counts[test*80+lane]==0,"overlap queries were changed");')
 cpp=out/'test.cpp';exe=out/'test.exe';cpp.write_text(h,encoding='utf-8')
 try:
  subprocess.run(['cl','/nologo','/std:c++20','/EHsc','/O2',str(cpp),'/I'+str(sdk/'Include'),'/Fo'+str(out/'test.obj'),'/Fe'+str(exe),'/link','/LIBPATH:'+str(sdk/'Lib'),'vulkan-1.lib'],check=True);subprocess.run([str(exe),str(spv)],check=True)

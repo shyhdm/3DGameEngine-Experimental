@@ -116,7 +116,8 @@ private:
             }
             ImGui::TreePop();
         }
-        if(settings.rayTracing) {
+        if(settings.rayTracing&&ImGui::TreeNode(EditorPresentation::label("presentation/RenderConfig/text/光追效果","光追效果").c_str())) {
+            ImGui::Checkbox(EditorPresentation::label("presentation/RenderConfig/text/采样 HDR","采样HDR").c_str(),&settings.rayParameters.sampleHDR);
             ImGui::Checkbox(EditorPresentation::label("presentation/RenderConfig/text/玻璃焦散","玻璃焦散").c_str(),&settings.caustics.enabled);
             if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",EditorPresentation::text("presentation/RenderConfig/text/太阳穿过光滑玻璃后聚集到表面的光照；需要开启光线追踪并使用 PBR 光照。","太阳穿过光滑玻璃后聚集到表面的光照；需要开启光线追踪并使用 PBR 光照。").c_str());
             if(settings.caustics.enabled&&ImGui::TreeNode(EditorPresentation::label("presentation/RenderConfig/text/焦散参数","焦散参数").c_str())){
@@ -129,6 +130,7 @@ private:
                 ImGui::SliderFloat(EditorPresentation::label("presentation/RenderConfig/text/强度","强度").c_str(),&settings.caustics.strength,EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/强度/minimum/3",0),EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/强度/maximum/3",2),"%.2f",ImGuiSliderFlags_AlwaysClamp);
                 ImGui::TreePop();
             }
+            ImGui::TreePop();
         }
         }
         if(ImGui::Button("恢复默认")){

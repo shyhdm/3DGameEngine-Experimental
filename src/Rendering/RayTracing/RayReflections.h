@@ -8,6 +8,8 @@
 #include "Rendering/RayTracing/RayTextureImage.h"
 #include "Diagnostics/RayTracingDiagnostics.h"
 #include "Rendering/RayTracing/RayGeometrySlots.h"
+#include "Rendering/RayTracing/RayContactBounds.h"
+#include "Rendering/RayTracing/HdrTransmissionGeometry.h"
 #include "Rendering/RayTracing/RayTerrainRevision.h"
 #include "Rendering/RayTracing/RayTerrainWeightImage.h"
 #include "Rendering/Graphics/RenderCommon.h"
@@ -72,6 +74,7 @@ public:
 #if defined(ENGINE_VULKAN_RT)
         if(hardwareSelected_&&hardware_)text+=hardware_->TimingText();
 #endif
+        if(sampleHdr_&&hardwareSelected_){std::size_t count=0;for(std::size_t i=0;i<instances_.size()/10;++i)if(instances_[i*10+4].y>=4)++count;text+="\nTransmission HDR sampling: ON | convex accelerated "+std::to_string(count)+" instances | local convex facets -> HDR";}
         text+=std::string("\nRay texture sampling: ")+(sampledTexturesActive_?"GPU textures":"packed buffer");
         text+="\nRay texture table: "+std::to_string(textureOffsets_.size())+" textures | max "+std::to_string(textureMaximumSize_)+" px | "+std::to_string(texels_.size())+" / "+std::to_string(textureTableLimit_)+" records";
         if(!nrdError_.empty())text+="\nNRD unavailable: "+nrdError_;
@@ -172,6 +175,7 @@ public:
         nrdDiffuseActive_=nrdSpecularActive_=nrdTransmissionActive_=false;temporalReset_=true;
         RayTracingDiagnostics::CpuScope cpu{&diagnostics_};
         const auto prepareBegin=diagnostics_.enabled?std::chrono::steady_clock::now():std::chrono::steady_clock::time_point{};
+        sampleHdr_=parameters.sampleHDR;
         auto next=parameters;next.cascadeCount=std::clamp(next.cascadeCount,1,7);next.gatherCascade=std::clamp(next.gatherCascade,0,next.cascadeCount-1);next.cascadeDistanceMultiplier=std::isfinite(next.cascadeDistanceMultiplier)?std::clamp(next.cascadeDistanceMultiplier,.05f,4.f):1.f;next.probeStepMultiplier=std::isfinite(next.probeStepMultiplier)?std::clamp(next.probeStepMultiplier,.25f,4.f):1.f;next.probeLodPixels=64.f*next.probeStepMultiplier;next.probeLodPixels=std::isfinite(next.probeLodPixels)?std::clamp(next.probeLodPixels,16.f,256.f):64.f;next.resolution=std::isfinite(next.resolution)?std::clamp(next.resolution,.25f,1.f):1.f;next.samples=std::clamp(next.samples,1,32);next.giSamples=std::clamp(next.giSamples,1,32);next.bounces=std::clamp(next.bounces,1,4);next.radianceCascades=next.radianceCascades&&next.hardware&&!classic&&hardwareSupported()&&width*next.resolution>=96&&height*next.resolution>=96;auto lightingNext=next,lightingPrevious=rayParameters_;lightingNext.showProbes=lightingPrevious.showProbes=false;if(lightingNext!=lightingPrevious){resetHistory();resetDiagnostics();}rayParameters_=next;displaySize_=glm::vec2(width,height);width=std::max(1,int(std::round(width*next.resolution)));height=std::max(1,int(std::round(height*next.resolution)));texels_[68]=glm::floatBitsToUint(glm::vec4(next.samples,next.bounces,float(next.reuse),float(next.denoise)));
         const bool selected=next.hardware&&hardwareSupported();
         if(selected!=hardwareSelected_){resetHistory();reflectionAllocated_=false;diagnostics_.reset();}
@@ -184,6 +188,7 @@ public:
         const bool basicScene=classic||std::all_of(entries.begin(),entries.end(),[this](const Entry& e){return !e.settings||(hardwareSelected_?basicRayMaterial(*e.settings):!e.settings->advanced());});
 #if defined(ENGINE_VULKAN_RT)
         if(hardwareSelected_&&hardware_){
+            hardware_->SetSampleHdr(sampleHdr_);
             const bool soft=angularDiameter>0||std::any_of(lights.begin(),lights.end(),[](const auto& light){return light.radius>0;});
             try{if(!hardware_->Prepare(basicScene,traceTransmission,classic,soft,next.radianceCascades,next.bounces>=2,next.spatialProbeLod)){resetHistory();return false;}}
             catch(const std::exception& e){if(dynamic_cast<const HardwareRayTracing::DeviceLostError*>(&e)){hardwareError_=e.what();restore.forgetTexture(image_);hardware_.reset();hardwareSelected_=false;ready_=false;reflectionAllocated_=false;image_=0;throw;}std::cerr<<"Ray shader fallback: "<<e.what()<<'\n';hardwareError_=e.what();restore.forgetTexture(image_);hardware_.reset();hardwareSelected_=false;reflectionAllocated_=false;image_=0;}
@@ -344,14 +349,15 @@ public:
             else if(basicScene)activeShader=std::make_unique<Shader>(path_/"RayTracing"/"Tracing"/"RayReflections.glsl",std::initializer_list<std::string>{"ReflectionBasic"});
             else activeShader=std::make_unique<Shader>(path_/"RayTracing"/"Tracing"/"RayReflections.glsl",std::initializer_list<std::string>{"Reflection","Transmission"});
         }
+        if(sampleHdr_&&traceTransmission&&!hdrShader_)hdrShader_=loadHdrShader();
         auto& indirectShader=classic?classicIndirectShader_:basicScene?basicIndirectShader_:indirectShader_;
         if(!indirectShader)indirectShader=loadGIShader({classic?"IndirectClassic":basicScene?"IndirectBasic":"Indirect"});
         const std::array<const char*,3> passes=classic?std::array<const char*,3>{"ReflectionClassic","IndirectClassic",""}:basicScene?std::array<const char*,3>{"ReflectionBasic","IndirectBasic",""}:std::array<const char*,3>{"Reflection","Indirect","Transmission"};const int frame=frameIndex_++;
         std::unique_ptr<RayGpuTimer::Scope> indirectTiming;
         for(int iteration=0;iteration<(traceTransmission?3:2);++iteration){
         const int pass=iteration;
-        const char* passName=passes[pass];
-        auto* passShader=pass==1?indirectShader.get():activeShader.get();
+        const char* passName=pass==2&&sampleHdr_?"Transmission":passes[pass];
+        auto* passShader=pass==2&&sampleHdr_?hdrShader_.get():pass==1?indirectShader.get():activeShader.get();
         std::unique_ptr<RayGpuTimer::Scope> passTiming;
         if(pass==1){if(!indirectTiming)indirectTiming=std::make_unique<RayGpuTimer::Scope>(diagnostics_.timer(RayTracingDiagnostics::Indirect));}
         else passTiming=std::make_unique<RayGpuTimer::Scope>(diagnostics_.timer(pass==0?RayTracingDiagnostics::Reflection:RayTracingDiagnostics::Transmission));
@@ -618,7 +624,7 @@ private:
     void resetMaterialCache(){
         for(auto& [key,surface]:terrainSurfaces_)surface.offset=-1;
         texels_.resize(staticTexels_);samplingOffset_=samplingCapacity_=0;samplingTableDirty_=false;textureOffsets_.clear();sampledTextures_.clear();sampledTexturesDirty_=true;materials_.clear();materialUpdates_.clear();materialDirty_=false;texturesDirty_=true;
-        geometry_.clear();terrainGeometryCache_.clear();nodeSlots_.clear();triangleSlots_.clear();nodes_.clear();triangles_.clear();ranges_.clear();instanceCache_.clear();instances_.clear();top_.clear();
+        hdrPlanes_.clear();geometry_.clear();terrainGeometryCache_.clear();nodeSlots_.clear();triangleSlots_.clear();nodes_.clear();triangles_.clear();ranges_.clear();instanceCache_.clear();instances_.clear();top_.clear();
         geometryDirty_=softwareGeometryDirty_=softwareInstancesDirty_=true;cascadeGridValid_=false;changedRoots_.clear();resetHistory();
 #if defined(ENGINE_VULKAN_RT)
         hardwareTexturesDirty_=hardwareGeometryDirty_=true;hardwareChangedRoots_.clear();
@@ -879,6 +885,7 @@ private:
             geometryDirty_=true;
         }
         softwareInstancesDirty_|=dirty||layoutDirty||instanceCache_.size()!=entries.size();
+        bool contactBoundsDirty=dirty||layoutDirty||instanceCache_.size()!=entries.size();
         instanceCache_.resize(entries.size());instances_.resize(entries.size()*10);
         for(std::size_t i=0;i<entries.size();++i){
             const auto& e=entries[i];const auto& g=geometry_.at(keys[i]);auto& cached=instanceCache_[i];
@@ -888,11 +895,33 @@ private:
             if(transformChanged||cached.root!=g.root||cached.classic!=e.classicSurface||instances_[i*10+9].w!=identityShadow){
                 auto inv=transformChanged?glm::inverse(e.matrix):glm::mat4(instances_[i*10],instances_[i*10+1],instances_[i*10+2],instances_[i*10+3]);
                 for(int j=0;j<4;++j){instances_[i*10+j]=inv[j];instances_[i*10+5+j]=e.matrix[j];}
-                instances_[i*10+4]=glm::vec4(1,1,1,float(g.root));instances_[i*10+9]=glm::vec4(e.classicSurface,0,identityShadow);
+                contactBoundsDirty=true;
+                instances_[i*10+4]=glm::vec4(1,0,0,float(g.root));instances_[i*10+9]=glm::vec4(e.classicSurface,0,identityShadow);
                 softwareInstancesDirty_=true;
             }
-            if(boundsChanged){cached.world={};for(int c=0;c<8;++c)cached.world.add(glm::vec3(e.matrix*glm::vec4(c&1?g.bounds.high.x:g.bounds.low.x,c&2?g.bounds.high.y:g.bounds.low.y,c&4?g.bounds.high.z:g.bounds.low.z,1)));softwareInstancesDirty_=true;}
+            if(boundsChanged){contactBoundsDirty=true;cached.world={};for(int c=0;c<8;++c)cached.world.add(glm::vec3(e.matrix*glm::vec4(c&1?g.bounds.high.x:g.bounds.low.x,c&2?g.bounds.high.y:g.bounds.low.y,c&4?g.bounds.high.z:g.bounds.low.z,1)));softwareInstancesDirty_=true;}
+            glm::vec2 planeRecord(0);
+            if(sampleHdr_&&e.settings&&!e.settings->unlit&&e.settings->alphaMode==0&&e.settings->transmission>=.999f&&e.metallic<=.001f&&e.roughness<=.12f&&e.settings->clearcoat<=.001f&&e.settings->volumeScatter<=.001f&&!g.gpuPose){
+                bool textured=false;for(const auto* texture:e.maps)textured|=texture!=nullptr;for(const auto& image:e.settings->images)textured|=bool(image);textured|=e.baseTexture!=nullptr;
+                if(!textured){
+                    const auto key=std::make_pair(e.mesh,g.revision);auto found=hdrPlanes_.find(key);
+                    if(found==hdrPlanes_.end()){
+                        const auto& planes=hdrRecognition_.get(e.mesh,g.revision,[&]{return hdrConvexPlanes(g.packed);});glm::vec2 record(0);
+                        if(!planes.empty()&&texels_.size()+planes.size()<textureTableLimit_){record=glm::vec2(float(planes.size()),float(texels_.size()));for(auto plane:planes)appendFloat(plane);}
+                        found=hdrPlanes_.emplace(key,record).first;
+                    }
+                    planeRecord=found->second;
+                }
+            }
+            if(instances_[i*10+4].y!=planeRecord.x||instances_[i*10+4].z!=planeRecord.y){instances_[i*10+4].y=planeRecord.x;instances_[i*10+4].z=planeRecord.y;softwareInstancesDirty_=true;}
             cached.matrix=e.matrix;cached.classic=e.classicSurface;cached.root=g.root;cached.local=g.bounds;
+        }
+        if(contactBoundsDirty){
+            std::vector<RayContactBounds> bounds;bounds.reserve(instanceCache_.size());
+            for(const auto& cached:instanceCache_)bounds.push_back({{cached.world.low.x,cached.world.low.y,cached.world.low.z},{cached.world.high.x,cached.world.high.y,cached.world.high.z}});
+            const auto contacts=rayContactCandidates(bounds);
+            for(std::size_t i=0;i<contacts.size();++i)instances_[i*10+4].x=contacts[i];
+            softwareInstancesDirty_=true;
         }
     }
     // Vulkan consumes instance data directly. Build the software top-level BVH
@@ -1070,6 +1099,18 @@ private:
         auto control=glm::uintBitsToFloat(texels_[3]);control.y=float(samplingOffset_);control.z=environmentSamplingAverage_;control.w=1;texels_[3]=glm::floatBitsToUint(control);
     }
     float environmentSamplingAverage_=0;
+    std::unique_ptr<Shader> loadHdrShader(){
+        std::ifstream base(path_/"RayTracing"/"Tracing"/"RayReflections.glsl"),extension(path_/"RayTracing"/"Tracing"/"RayHdrTransmission.glsl");
+        if(!base||!extension)throw std::runtime_error("Missing HDR transmission shader");
+        std::ostringstream a,b;a<<base.rdbuf();b<<extension.rdbuf();auto source=a.str();
+        const std::string marker="// Weighted reservoir resampling adapted from RobotTraining_Physx.";
+        source.insert(source.find(marker),b.str()+"\n");
+        const std::string oldCall="value+=smoothGlass?traceGlassTransmission(";
+        source.replace(source.find(oldCall),oldCall.size(),"value+=traceHdrTransmission(");
+        const std::string tail="):tracePath(GlassRayOrigin(position.xyz,geometric,ray),ray,footprint,surface.front?ior:1.0,absorption,absorptionDistance,channel,false,true);";
+        source.replace(source.find(tail),tail.size(),");");
+        auto shader=std::make_unique<Shader>();shader->loadSource(source,{"Transmission"},"HDR transmission");return shader;
+    }
     std::unique_ptr<Shader> loadGIShader(std::initializer_list<std::string> passes){
         std::ifstream base(path_/"RayTracing"/"GI"/"RayProbeGI.glsl"),sampling(path_/"RayTracing"/"GI"/"RayLightSampling.glsl");
         if(!base||!sampling)throw std::runtime_error("Missing GI light sampling shader");std::ostringstream source;source<<"#define ENABLE_NEE_GI 1\n"<<base.rdbuf()<<'\n'<<sampling.rdbuf();
@@ -1121,6 +1162,9 @@ private:
     std::unique_ptr<Shader> probeDebugShader_;
     std::unique_ptr<Shader> shader_,basicShader_,classicShader_,indirectShader_,basicIndirectShader_,classicIndirectShader_;Shader denoise_;std::array<GLuint,5> buffers_{},bufferTextures_{};GLuint framebuffer_=0,depth_=0,vao_=0,softwareImage_=0,image_=0;int width_=0,height_=0,softwareLayers_=0;bool ready_=false,geometryDirty_=true,softwareGeometryDirty_=true,softwareAllocated_=false,reflectionAllocated_=false;
     std::array<GLuint,7> reflectionTargets_{};std::array<GLuint,2> filterImages_{},historyImages_{};int denoiseSignals_=0,denoiseWidth_=0,denoiseHeight_=0;int currentBank_=0;glm::mat4 previousVP_{1};glm::vec3 previousSun_{0},previousRadiance_{0};float previousEnvironmentStrength_=-1;int frameIndex_=0,historyFrames_=0;bool denoiseHistoryValid_=false;int lightingRefreshFrames_=0,nrdLightingFrames_=0;bool historyValid_=false,sceneChanged_=false;std::size_t previousPose_=0,probeLodSignature_=0;RayProbeUpdates probeUpdates_;std::uint32_t worldEpoch_=1;
+    std::unique_ptr<Shader> hdrShader_;
+    HdrConvexGeometryCache hdrRecognition_;
+    bool sampleHdr_=false;std::map<std::pair<const Mesh*,std::uint64_t>,glm::vec2> hdrPlanes_;
     std::vector<InstanceCache> instanceCache_;bool softwareInstancesDirty_=true;
     std::map<std::pair<std::uintptr_t,int>,Geometry,KeyLess> geometry_;RayGeometryCache<std::pair<std::uintptr_t,int>,Geometry,KeyLess> terrainGeometryCache_;uint64_t nextTerrainIdentity_=0;bool gpuPoseChanged_=false;std::vector<glm::vec4> nodes_,triangles_,instances_,top_;RayGeometrySlots nodeSlots_,triangleSlots_;std::map<int,std::pair<uint32_t,uint32_t>> ranges_;std::vector<int> changedRoots_;
 #if defined(ENGINE_VULKAN_RT)
