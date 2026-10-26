@@ -7,7 +7,7 @@ out=a.output.resolve()
 if out.is_relative_to(ROOT):p.error('Use an external output directory')
 out.mkdir(parents=True,exist_ok=True);exe=out/'contact-bounds.exe';obj=out/'contact-bounds.obj'
 try:
- subprocess.run(['cl','/nologo','/std:c++20','/EHsc','/O2','/I'+str(ROOT/'src'),str(ROOT/'AI Builder/Tests/RayContactBoundsTest.cpp'),'/Fo'+str(obj),'/Fe'+str(exe)],cwd=out,check=True)
+ subprocess.run(['cl','/nologo','/TP','/std:c++20','/EHsc','/O2','/I'+str(ROOT/'src'),str(ROOT/'AI Builder/Tests/RayContactBoundsTest.h'),'/Fo'+str(obj),'/Fe'+str(exe)],cwd=out,check=True)
  subprocess.run([str(exe)],cwd=out,check=True)
 finally:
  exe.unlink(missing_ok=True);obj.unlink(missing_ok=True)

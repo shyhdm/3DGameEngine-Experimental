@@ -1,5 +1,6 @@
 #pragma once
 #include "Scene/Scene.h"
+#include "Scene/SpecialObjectProviders.h"
 #include "Scene/TerrainStreaming.h"
 #include "Scene/Prefab.h"
 #include "Scripting/LuaScript.h"
@@ -27,11 +28,12 @@ public:
         if(!std::filesystem::exists(scripts/"Config"/"Prefabs.lua"))scripts=ShaderAssets::rootFromLighting(shaderPath).parent_path()/"Scripts";
         Prefab::ensureLoaded(scripts/"Config"/"Prefabs.lua",scripts.parent_path());
         physics_=std::make_unique<PhysicsWorld>(useGpu);settings_.useGpu=useGpu;
+        if(!scriptPath_.empty())SpecialObjectProviders::install(*this,SceneDataFiles::home(scriptPath_));
         ensureDefaults();watchPrefabAssets();
     }
     void setRenderResources(const std::shared_ptr<SceneRenderResources>& resources) override {renderer_.setRenderResources(resources);}
     void releaseRenderSceneResources() override {renderer_.resetRayTracingScene();}
-    ~StandardScene() override { sceneSaveJob_.wait();LiveFiles::forget(this);onExit();objects_.clear(); }
+    ~StandardScene() override { sceneSaveJob_.wait();LiveFiles::forget(this);onExit();objects_.clear();clearSpecialObjectTypes(); }
     void onEnter() override { if(!loadScript({}))throw std::runtime_error(scriptError()); }
     void onExit() noexcept override {
         setPlayerView(0);
@@ -133,7 +135,7 @@ public:
     void update(float dt) override {
         for(auto& terrain:terrainStreaming_)terrain->update();
         script_.input(dt);
-        if(!paused())script_.update(dt);
+        if(!paused()){script_.update(dt);updateSpecialObjects(dt);}
         for(const auto& object:objects_)if(object->assembly)object->assembly->sync();
         for(const auto& object:objects_)object->forEachCollisionBody([](RigidBody& body){body.pollCollision();});
         if(paused()!=physicsPaused_) {

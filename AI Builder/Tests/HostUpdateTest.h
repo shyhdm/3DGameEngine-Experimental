@@ -1,5 +1,5 @@
 #define WinMain EngineHostTestUnusedEntry
-#include "Core/EngineHost.cpp"
+#include "Core/EngineHost.h"
 #undef WinMain
 #include <thread>
 #include <iostream>

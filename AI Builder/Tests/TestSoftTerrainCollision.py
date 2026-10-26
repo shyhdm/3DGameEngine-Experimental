@@ -18,13 +18,13 @@ def main():
     if out.is_relative_to(ROOT):raise ValueError('Use an output directory outside the project')
     out.mkdir(parents=True,exist_ok=True)
     commands=json.loads((build/'compile_commands.json').read_text(encoding='utf-8'))
-    main=next(row for row in commands if Path(row['file']).name=='main.cpp');configured=windows_args(main['command'])
+    main=next(row for row in commands if Path(row['file']).name=='main.h');configured=windows_args(main['command'])
     flags=[arg for arg in configured[1:] if arg.startswith(('-I','-external:I','-D')) and 'EXPORTS' not in arg]
     ninja=(build/'build.ninja').read_text(encoding='utf-8');start=ninja.index('build bin\\EngineRuntime.dll ');block=ninja[start:ninja.index('\n# ===',start)]
     libraries=windows_args('link '+re.search(r'^  LINK_LIBRARIES = (.*)$',block,re.M).group(1))[1:]
     libraries=[str(build/lib) if (build/lib).exists() else lib for lib in libraries]
-    exe=out/'soft-terrain-collision.exe';obj=out/'soft-terrain-collision.obj';source=ROOT/'AI Builder/Tests/SoftTerrainCollisionTest.cpp'
-    command=[configured[0],'/nologo','/std:c++20','/EHsc','/Od','/Gy','/Gw','/DNDEBUG','/MT','/utf-8','/bigobj','/external:W0','-I'+str(ROOT/'src'),*flags,str(source),'/Fo'+str(obj),'/Fe'+str(exe),'/link','/OPT:REF','/INCREMENTAL:NO',*libraries]
+    exe=out/'soft-terrain-collision.exe';obj=out/'soft-terrain-collision.obj';source=ROOT/'AI Builder/Tests/SoftTerrainCollisionTest.h'
+    command=[configured[0],'/nologo','/TP','/std:c++20','/EHsc','/Od','/Gy','/Gw','/DNDEBUG','/MT','/utf-8','/bigobj','/external:W0','-I'+str(ROOT/'src'),*flags,str(source),'/Fo'+str(obj),'/Fe'+str(exe),'/link','/OPT:REF','/INCREMENTAL:NO',*libraries]
     try:
         subprocess.run(command,cwd=out,check=True)
         env=dict(os.environ);env['PATH']=str(build/'bin')+os.pathsep+env.get('PATH','')

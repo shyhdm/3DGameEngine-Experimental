@@ -342,7 +342,7 @@ float TerrainHeightValue(vec2 uv,float layer,TerrainPatternData pattern,vec3 lod
     comp=out/'curved-pom.comp';spv=out/'curved-pom.spv';comp.write_text(prefix+vertexSeed+geometry+dual+stubs+production+evaluate+constants+'const float expectedDistance[8]=float[8]('+','.join(format(x,'.9f') for x in distances)+');\n'+suffix,encoding='utf-8')
     subprocess.run([str(sdk/'Bin/glslangValidator.exe'),'-V','--target-env','vulkan1.2','-o',str(spv),str(comp)],check=True)
     subprocess.run([str(sdk/'Bin/spirv-val.exe'),'--target-env','vulkan1.2',str(spv)],check=True)
-    harness=(ROOT/'AI Builder/Tests/RadianceCascadeLodTest.cpp').read_text(encoding='utf-8').replace('constexpr int cases=15;','constexpr int cases=156;')
+    harness=(ROOT/'AI Builder/Tests/RadianceCascadeLodTest.h').read_text(encoding='utf-8').replace('constexpr int cases=15;','constexpr int cases=156;')
     a=harness.index('    const char* names[]=');b=harness.index('    vkDestroyCommandPool',a)
     checks='''    for(int test=0;test<cases;++test){float error=values[test*4];
         std::cout<<"curved terrain case "<<test<<": error "<<error<<"\\n";
@@ -351,7 +351,7 @@ float TerrainHeightValue(vec2 uv,float layer,TerrainPatternData pattern,vec3 lod
 '''
     cpp=out/'curved-pom.cpp';exe=out/'curved-pom.exe';cpp.write_text(harness[:a]+checks+harness[b:],encoding='utf-8')
     try:
-        subprocess.run(['cl','/nologo','/std:c++20','/EHsc','/O2',str(cpp),'/I'+str(sdk/'Include'),'/Fo'+str(out/'curved-pom.obj'),'/Fe'+str(exe),'/link','/LIBPATH:'+str(sdk/'Lib'),'vulkan-1.lib'],check=True)
+        subprocess.run(['cl','/nologo','/TP','/std:c++20','/EHsc','/O2',str(cpp),'/I'+str(sdk/'Include'),'/Fo'+str(out/'curved-pom.obj'),'/Fe'+str(exe),'/link','/LIBPATH:'+str(sdk/'Lib'),'vulkan-1.lib'],check=True)
         subprocess.run([str(exe),str(spv)],check=True)
     finally:exe.unlink(missing_ok=True)
 

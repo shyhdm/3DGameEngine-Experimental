@@ -7,7 +7,7 @@ def main():
     if out.is_relative_to(ROOT):raise ValueError('Use a directory outside the project')
     out.mkdir(parents=True,exist_ok=True);exe=out/'raster-diagnostics.exe'
     try:
-        subprocess.run(['cl','/nologo','/std:c++20','/EHsc','/utf-8','/MT','/O2',str(ROOT/'AI Builder/Tests/RasterDiagnosticsTest.cpp'),'/I'+str(ROOT/'src'),'/Fo'+str(out/'raster-diagnostics.obj'),'/Fe'+str(exe)],cwd=out,check=True)
+        subprocess.run(['cl','/nologo','/TP','/std:c++20','/EHsc','/utf-8','/MT','/O2',str(ROOT/'AI Builder/Tests/RasterDiagnosticsTest.h'),'/I'+str(ROOT/'src'),'/Fo'+str(out/'raster-diagnostics.obj'),'/Fe'+str(exe)],cwd=out,check=True)
         subprocess.run([str(exe)],cwd=out,check=True)
     finally:exe.unlink(missing_ok=True)
 if __name__=='__main__':main()

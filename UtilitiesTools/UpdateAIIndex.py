@@ -82,6 +82,11 @@ def test_catalog():
 
 def validate(index, catalog):
     errors = []
+    # Keep the project-owned header implementation rule enforceable at the entry.
+    for folder in ('src', 'Assets/Scripts/Scene', 'AI Builder/Tests', 'UtilitiesTools'):
+        for source in (ROOT / folder).rglob('*'):
+            if source.is_file() and source.suffix.lower() in {'.cpp', '.cc', '.cxx'}:
+                errors.append('Project-owned C++ implementation must use .h: ' + source.relative_to(ROOT).as_posix())
     ids = set()
     names = {test['name'] for test in catalog['ctest_declarations']}
     cmake = (ROOT / 'CMakeLists.txt').read_text(encoding='utf-8')

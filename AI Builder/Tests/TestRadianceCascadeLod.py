@@ -111,7 +111,7 @@ for name,body in [('args',args),('trace',trace),('integrate',integrate+'\natomic
     path.write_text(common+'\nvoid main(){int index=0;\n'+body+'\n}\n',encoding='utf-8')
     subprocess.run([validator,'-V','--target-env','vulkan1.2','-o',str(path.with_suffix('.spv')),str(path)],check=True)
 
-cpp=(repo/'AI Builder/Tests/RadianceCascadeLodTest.cpp').read_text(encoding='utf-8')
+cpp=(repo/'AI Builder/Tests/RadianceCascadeLodTest.h').read_text(encoding='utf-8')
 cpp=cpp.replace('require(argc==2,"shader path required");','require(argc==4,"three shader paths required");')
 cpp=cpp.replace('info.usage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;', 'info.usage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;')
 cpp=cpp.replace('constexpr int cases=15;auto output=allocate(cases*3*64*4*sizeof(float));auto stats=allocate(cases*80*sizeof(uint32_t));','''std::array<uint32_t,7> countsInput{1025,17,1,0,2,3,3};
@@ -151,8 +151,8 @@ cpp=cpp.replace('vkDestroyPipeline(device,pipeline,nullptr);vkDestroyShaderModul
 
 def run_test(source, name, shaders):
     exe=out/(name+'.exe')
-    subprocess.run(['cl','/nologo','/EHsc','/std:c++20','/I'+str(sdk/'Include'),str(source),'/Fe:'+str(exe),'/Fo:'+str(out/(name+'.obj')),'/link','/LIBPATH:'+str(sdk/'Lib'),'vulkan-1.lib'],check=True)
+    subprocess.run(['cl','/nologo','/EHsc','/TP','/std:c++20','/I'+str(sdk/'Include'),str(source),'/Fe:'+str(exe),'/Fo:'+str(out/(name+'.obj')),'/link','/LIBPATH:'+str(sdk/'Lib'),'vulkan-1.lib'],check=True)
     subprocess.run([str(exe)]+[str(out/shader) for shader in shaders],check=True)
 
-run_test(repo/'AI Builder/Tests/RadianceCascadeLodTest.cpp','resolve_test',['resolve_test.spv'])
+run_test(repo/'AI Builder/Tests/RadianceCascadeLodTest.h','resolve_test',['resolve_test.spv'])
 run_test(out/'dispatch_test.cpp','dispatch_test',['dispatch_args.spv','dispatch_trace.spv','dispatch_integrate.spv'])

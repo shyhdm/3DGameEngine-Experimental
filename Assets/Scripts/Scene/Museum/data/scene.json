@@ -4231,6 +4231,89 @@
           1.0
         ]
       }
+    },
+    {
+      "assembly": null,
+      "batchGenerator": null,
+      "camera": null,
+      "disableMultiSelection": false,
+      "id": 127,
+      "index": 7,
+      "light": null,
+      "mesh": null,
+      "name": "钻石生成器",
+      "parentId": 0,
+      "persistentId": "museum:diamond-generator:c94b891f827d4fb1b8fa5d55d9909c3e",
+      "player": null,
+      "playerMotion": null,
+      "playerView": null,
+      "pointLight": null,
+      "rigidBody": null,
+      "rigidParameters": null,
+      "rigidSourceTransform": {
+        "position": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rotationDegrees": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "softBody": null,
+      "softRestState": null,
+      "softSource": null,
+      "softSourceRenderer": null,
+      "softSourceState": null,
+      "softSourceTransform": {
+        "position": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rotationDegrees": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "softState": null,
+      "spotLight": null,
+      "transform": {
+        "position": [
+          0,
+          7,
+          0
+        ],
+        "rotationDegrees": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          8.7,
+          2.9,
+          8.2
+        ]
+      },
+      "specialType": "museum.diamond-generator",
+      "specialData": {
+        "count": 32,
+        "mixSizes": false
+      },
+      "specialBox": true
     }
   ],
   "playerView": 0,

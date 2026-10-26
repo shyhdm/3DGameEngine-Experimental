@@ -46,12 +46,12 @@ void main(){int test=scenario();vec3 direction=vec3(0,test==0?-1:1,0);Hit hit;
 '''
  comp=out/'occlusion.comp';spv=out/'occlusion.spv';comp.write_text(prefix+helper+suffix,encoding='utf-8')
  for cmd in [[sdk/'Bin/glslangValidator.exe','-V','--target-env','vulkan1.2','-o',spv,comp],[sdk/'Bin/spirv-val.exe','--target-env','vulkan1.2',spv]]:subprocess.run([str(x) for x in cmd],check=True)
- harness=(ROOT/'AI Builder/Tests/RadianceCascadeLodTest.cpp').read_text(encoding='utf-8').replace('constexpr int cases=15;','constexpr int cases=8;');start=harness.index('    const char* names[]=');end=harness.index('    vkDestroyCommandPool',start)
+ harness=(ROOT/'AI Builder/Tests/RadianceCascadeLodTest.h').read_text(encoding='utf-8').replace('constexpr int cases=15;','constexpr int cases=8;');start=harness.index('    const char* names[]=');end=harness.index('    vkDestroyCommandPool',start)
  checks='''    for(int i=0;i<cases*64;++i)require(std::isfinite(values[i*4])&&values[i*4]<.0001f,"POM GI back-face acceptance regression");
     std::cout<<"PASS: 512 production ray acceptance samples: front/back, real blocker retained, hit distance, non-terrain, POM off, double-sided, mirrored transform\\n";
 '''
  cpp=out/'occlusion.cpp';exe=out/'occlusion.exe';cpp.write_text(harness[:start]+checks+harness[end:],encoding='utf-8')
  try:
-  subprocess.run(['cl','/nologo','/std:c++20','/EHsc','/O2',str(cpp),'/I'+str(sdk/'Include'),'/Fo'+str(out/'occlusion.obj'),'/Fe'+str(exe),'/link','/LIBPATH:'+str(sdk/'Lib'),'vulkan-1.lib'],check=True);subprocess.run([str(exe),str(spv)],check=True)
+  subprocess.run(['cl','/nologo','/TP','/std:c++20','/EHsc','/O2',str(cpp),'/I'+str(sdk/'Include'),'/Fo'+str(out/'occlusion.obj'),'/Fe'+str(exe),'/link','/LIBPATH:'+str(sdk/'Lib'),'vulkan-1.lib'],check=True);subprocess.run([str(exe),str(spv)],check=True)
  finally:exe.unlink(missing_ok=True)
 if __name__=='__main__':main()

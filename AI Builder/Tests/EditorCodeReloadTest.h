@@ -1,5 +1,5 @@
 #define WinMain EngineHostTestUnusedEntry
-#include "Core/EngineHost.cpp"
+#include "Core/EngineHost.h"
 #undef WinMain
 #include "Scene/Scene.h"
 #include "Core/EditorPresentation.h"
@@ -17,14 +17,14 @@ int main(int argc,char** argv)try{
  fs::copy_file(source/"EditorCode.dll",test/"EditorCode.dll",fs::copy_options::overwrite_existing);
  Host host;host.root=ENGINE_SOURCE_DIR;
  const auto stamp=fs::file_time_type::clock::now();
- host.files={{host.root/"src/EditorCode/Parameters.cpp",stamp}};
+ host.files={{host.root/"src/EditorCode/Parameters.h",stamp}};
  auto changed=host.files;changed.begin()->second+=std::chrono::seconds(1);host.changedFiles(changed);require(!host.engineDirty,"Editor change requested full reload");
  changed[host.root/"src/Core/EditorCodeApi.h"]=stamp;host.changedFiles(changed);require(host.engineDirty,"ABI edit did not request full reload");
  host.engineDirty=false;host.files={{host.root/"src/EditorCode/Removed.cpp",stamp}};host.changedFiles({});require(!host.engineDirty,"Editor deletion requested full reload");
  host.files={{host.root/"src/Rendering/Removed.h",stamp}};host.changedFiles({});require(host.engineDirty,"Engine deletion was missed");
 
  host.hostDirty=false;host.engineDirty=false;host.files={};
- host.changedFiles({{host.root/"src/Core/EngineHost.cpp",stamp}});
+ host.changedFiles({{host.root/"src/Core/EngineHost.h",stamp}});
  require(host.hostDirty&&host.engineDirty,"Host source did not request a staged launcher build");
  host.hostDirty=false;host.engineDirty=false;
  host.changedFiles({{host.root/"src/EditorCode/Presentation/TerrainPanel.inl",stamp}});

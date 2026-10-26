@@ -1,0 +1,81 @@
+#include "../../Assets/Scripts/Scene/Museum/DiamondGenerator.h"
+#include "Editor/SceneArchive.h"
+#include "Editor/ObjectDuplicator.h"
+#include "Imgui/ObjectPanels.h"
+#include "Editor/SceneObjectGizmos.h"
+#include <iostream>
+#include <set>
+using namespace engine;
+namespace {
+int checks=0;
+void require(bool value,const char* message){++checks;if(!value)throw std::runtime_error(message);}
+class Fixture final:public Scene {
+public:PhysicsWorld world{false};~Fixture(){objects_.clear();}PhysicsWorld* editorPhysicsWorld()noexcept override{return &world;}void render(float,int,int)override{}
+};
+struct CounterRuntime final:SpecialObjectRuntime {};
+SpecialObjectType counterType(){
+    SpecialObjectType type;type.id="test.counter";type.name="独有移动物体";
+    type.create=[](Scene&,glm::vec3 position){auto object=std::make_unique<Object>("Counter");Transform t;t.position=position;object->setTransform(t);object->specialData={{"phase",0}};return object;};
+    type.restore=[](Scene&,Object& object){object.specialRuntime=std::make_shared<CounterRuntime>();};
+    type.update=[](Scene&,Object& object,float dt){object.specialData["phase"]=object.specialData.at("phase").get<float>()+dt;auto t=object.transform();t.position.x+=dt;object.setTransform(t);};
+    type.actions["reset"]=[](Scene&,Object& object,const nlohmann::json&)->nlohmann::json {object.specialData["phase"]=0;return true;};return type;
+}
+}
+int main()try{
+    ImGui::CreateContext();auto& io=ImGui::GetIO();io.IniFilename=nullptr;io.DisplaySize={1200,900};io.DeltaTime=1.f/60;io.ConfigInputTrickleEventQueue=false;
+    unsigned char* pixels;int w,h;io.Fonts->GetTexDataAsRGBA32(&pixels,&w,&h);
+    Prefab largePrefab;largePrefab.name="大钻石";largePrefab.modelName="Cube";largePrefab.initialScale={2,1.2f,2};largePrefab.material.transmission=1;largePrefab.material.dispersion=2;largePrefab.initializeParameters();
+    auto smallPrefab=largePrefab;smallPrefab.name="小钻石";smallPrefab.initialScale={.9f,.65f,.9f};
+    EditorState::restorePrefabCache({{largePrefab,smallPrefab},{}});
+    Fixture scene,other;SpecialObjectProviders::install(scene,"Assets/Scripts/Scene/Museum");SpecialObjectProviders::install(other,"Assets/Scripts/Scene/Default");
+    require(scene.specialObjectTypes().size()==1&&other.specialObjectTypes().empty(),"Types leaked to another scene");
+    bool failed=false;try{other.createSpecialObject(museum::DiamondGeneratorType);}catch(...){failed=true;}require(failed,"Foreign scene created a private type");
+    auto& generator=scene.createSpecialObject(museum::DiamondGeneratorType,{},glm::vec3(0,7,0));const auto id=generator.id();scene.selectObject(&generator);
+    require(!generator.batchGenerator&&!generator.meshRenderer&&!generator.body&&generator.specialBox,"Unique object became a generic generator");
+    require(generator.specialData.at("count")==32&&generator.transform().scale==glm::vec3(8.7f,2.9f,8.2f),"Default state or dimensions changed");
+    generator.specialData["count"]=8;
+    EditorHistory history;
+    const auto generate=[&]{ImGui::NewFrame();history.beginFrame(&scene);require(scene.specialObjectAction(*scene.findObject(id),"generate")==8,"Wrong spawn count");history.endFrame();ImGui::Render();};
+    require(!generator.specialData.at("mixSizes").get<bool>(),"Mixed sizes must default off");
+    generator.specialData.erase("mixSizes");
+    generate();for(std::size_t i=1;i<scene.objectCount();++i)require(scene.objectAt(i)->name=="大钻石","Disabled/legacy option generated small diamonds");
+    require(history.undo()&&scene.objectCount()==1,"Default large-only generation did not undo");
+    scene.findObject(id)->specialData["mixSizes"]=true;
+    generate();require(scene.objectCount()==9&&scene.selectedObject()->id()==id,"Generation lost selection or objects");
+    std::vector<MaterialSettings> materials;std::set<float> distances;int largeCount=0,smallCount=0;
+    for(std::size_t i=1;i<scene.objectCount();++i){const auto& object=*scene.objectAt(i);const auto& material=object.meshRenderer->material;materials.push_back(material);distances.insert(material.attenuationDistance);largeCount+=object.name=="大钻石";smallCount+=object.name=="小钻石";
+        require(material.attenuationDistance>=7&&material.attenuationDistance<=15,"Absorption distance outside 7..15");
+        require(glm::all(glm::greaterThanEqual(material.attenuationColor,glm::vec3(0)))&&glm::all(glm::lessThanEqual(material.attenuationColor,glm::vec3(1))),"Invalid absorption color");
+        const auto color=material.attenuationColor;const float low=std::min({color.r,color.g,color.b}),high=std::max({color.r,color.g,color.b});require(high==1.f&&(low==0.f||low==1.f),"Absorption must be fully saturated/full value or white");
+        require(material.transmission==1&&material.dispersion==2&&object.specialType.empty(),"Spawned prefab/material identity changed");
+    }
+    require(largeCount==4&&smallCount==4&&distances.size()>1,"Missing mixture or random absorption");
+    generate();require(scene.objectCount()==17,"Repeated action replaced a batch");require(history.undo()&&scene.objectCount()==9,"Undo latest batch failed");require(history.undo()&&scene.objectCount()==1,"Undo first batch failed");
+    require(history.redo()&&scene.objectCount()==9,"Redo first batch failed");for(std::size_t i=1;i<scene.objectCount();++i)require(scene.objectAt(i)->meshRenderer->material==materials[i-1],"Redo rerolled random materials");
+    auto copy=ObjectDuplicator::copy(scene,*scene.findObject(id));require(copy->id()!=id&&copy->specialType==museum::DiamondGeneratorType&&copy->specialData==scene.findObject(id)->specialData&&!copy->batchGenerator&&copy->specialRuntime,"Copy lost unique state/runtime");
+    copy->specialData["count"]=2;require(scene.findObject(id)->specialData.at("count")==8,"Copy shares mutable state");
+    const auto fingerprint=SceneArchive::fingerprint(scene);scene.findObject(id)->specialData["count"]=3;require(SceneArchive::fingerprint(scene)!=fingerprint,"Unique state absent from dirty tracking");
+    SceneArchive::CaptureCache cache;auto archive=SceneArchive::capture(scene,&cache);scene.findObject(id)->specialData["count"]=4;archive=SceneArchive::capture(scene,&cache);require(cache.rebuilt==1,"Unique edit invalidates all scene records");
+    Fixture restored;SpecialObjectProviders::install(restored,"Assets/Scripts/Scene/Museum");SceneArchive::restore(restored,archive);Object* saved=nullptr;for(const auto& o:restored.objects())if(!o->specialType.empty())saved=o.get();require(saved&&saved->specialData.at("count")==4&&saved->specialData.at("mixSizes")==true&&saved->specialRuntime&&!saved->batchGenerator,"Roundtrip lost unique state/runtime");
+    SceneArchiveCodec codec;auto legacy=codec.encode(EditorState::object(*scene.findObject(id),0,false));legacy.erase("specialType");legacy.erase("specialData");legacy.erase("specialBox");require(codec.decode<EditorState::ObjectData>(legacy).specialType.empty(),"Legacy object compatibility failed");
+    scene.registerSpecialObjectType(counterType());auto& counter=scene.createSpecialObject("test.counter",{},glm::vec3(3));require(!counter.batchGenerator&&!counter.specialBox,"Non-generator extension was forced to generator");scene.updateSpecialObjects(.5f);require(counter.specialData.at("phase")==.5f&&counter.transform().position.x==3.5f,"Custom update did not run");require(scene.specialObjectAction(counter,"reset")==true&&counter.specialData.at("phase")==0,"Custom action failed");
+    // Draw and click the actual special inspector; only its own code supplies parameters.
+    scene.selectObject(scene.findObject(id));scene.findObject(id)->specialData["count"]=4;EditorHistory uiHistory;ImVec2 button;
+    const auto panel=[&](bool down){io.AddMousePosEvent(button.x,button.y);io.AddMouseButtonEvent(0,down);ImGui::NewFrame();uiHistory.beginFrame(&scene);ImGui::SetNextWindowPos({0,0});ImGui::SetNextWindowSize({650,750});ImGui::Begin("Properties",nullptr,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_NoSavedSettings);const auto origin=ImGui::GetCursorScreenPos();button={origin.x+10,origin.y+7*ImGui::GetFrameHeightWithSpacing()+ImGui::GetFrameHeight()*.5f};ObjectPanels::drawProperties(&scene);ImGui::End();uiHistory.endFrame();ImGui::Render();};
+    panel(false);panel(false);const auto initial=scene.objectCount();panel(true);panel(false);require(scene.objectCount()==initial+4,"Unique inspector button did not generate");require(uiHistory.undo()&&scene.objectCount()==initial,"Unique inspector generation did not undo");
+    {
+        Fixture menuScene;SpecialObjectProviders::install(menuScene,"Assets/Scripts/Scene/Museum");EditorHistory menuHistory;io.ClearEventsQueue();io.ClearInputKeys();io.ClearInputMouse();
+        const auto menuFrame=[&](ImVec2 pos,bool right,bool left){io.AddMousePosEvent(pos.x,pos.y);io.AddMouseButtonEvent(1,right);io.AddMouseButtonEvent(0,left);ImGui::NewFrame();menuHistory.beginFrame(&menuScene);ImGui::SetNextWindowPos({0,0});ImGui::SetNextWindowSize({650,750});ImGui::Begin("Hierarchy",nullptr,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_NoSavedSettings);ObjectPanels::drawHierarchy(&menuScene,"Museum");ImGui::End();menuHistory.endFrame();ImGui::Render();};
+        menuFrame({200,200},false,false);menuFrame({200,200},true,false);menuFrame({200,200},false,false);
+        require(ImGui::GetCurrentContext()->OpenPopupStack.Size==1,"Hierarchy context menu did not open");
+        auto* parent=ImGui::GetCurrentContext()->OpenPopupStack[0].Window;const ImVec2 hover{parent->Pos.x+parent->WindowPadding.x+4,parent->Pos.y+parent->WindowPadding.y+ImGui::GetFontSize()*.5f};
+        for(int i=0;i<40;++i)menuFrame(hover,false,false);
+        require(ImGui::GetCurrentContext()->OpenPopupStack.Size>=2,"Create submenu did not open");auto* submenu=ImGui::GetCurrentContext()->OpenPopupStack[1].Window;
+        require(submenu->DC.CursorMaxPos.y-submenu->DC.CursorStartPos.y<4.5f*(ImGui::GetFontSize()+ImGui::GetStyle().ItemSpacing.y),"Scene-private types leaked into hierarchy create menu");
+        const ImVec2 item{submenu->Pos.x+submenu->WindowPadding.x+12,submenu->Pos.y+submenu->WindowPadding.y+3*(ImGui::GetFontSize()+ImGui::GetStyle().ItemSpacing.y)+ImGui::GetFontSize()*.5f};
+        menuFrame(item,false,false);menuFrame(item,false,true);menuFrame(item,false,false);
+        require(menuScene.objectCount()==1&&menuScene.selectedObject()->specialType.empty()&&menuScene.selectedObject()->batchGenerator,"Common batch-generator menu entry changed");
+        require(menuHistory.undo()&&menuScene.objectCount()==0&&menuHistory.redo()&&menuScene.objectCount()==1,"Common creation undo/redo failed");
+    }
+    ImGui::DestroyContext();std::cout<<"PASS "<<checks<<" special-object checks: scene isolation, arbitrary type/update/action, mixed spawning, random absorption, inspector, copy, undo/redo, incremental save and legacy loading; no engine window.\n";
+}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

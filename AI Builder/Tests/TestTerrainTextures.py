@@ -49,9 +49,9 @@ def main():
     with tempfile.TemporaryDirectory(prefix='terrain-textures-') as temporary:
         folder = Path(temporary)
         executable = folder / 'TerrainTextureTests.exe'
-        command = [compiler, '/nologo', '/std:c++20', '/EHsc', '/utf-8', '/O2', '/MT',
+        command = [compiler, '/nologo', '/TP','/std:c++20', '/EHsc', '/utf-8', '/O2', '/MT',
                    '/I' + str(root / 'src'), '/I' + str(triplet / 'include'),
-                   str(Path(__file__).with_name('TerrainTextureTests.cpp')),
+                   str(Path(__file__).with_name('TerrainTextureTests.h')),
                    '/Fe' + str(executable), '/Fo' + str(folder / 'test.obj'),
                    '/link', '/LIBPATH:' + str(triplet / 'lib'),
                    'lua.lib', 'ole32.lib', 'windowscodecs.lib']

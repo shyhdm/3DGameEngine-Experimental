@@ -19,7 +19,7 @@ struct Host {
  std::map<fs::path,fs::file_time_type> files;std::chrono::steady_clock::time_point next{},changed{};
  ~Host(){if(process){WaitForSingleObject(process,INFINITE);CloseHandle(process);}}
  std::map<fs::path,fs::file_time_type> scan(){std::map<fs::path,fs::file_time_type> out;std::error_code ec;
-  for(const auto& folder:{root/"src",root/"cmake",root/"Assets/Shaders"})if(fs::exists(folder))for(const auto& f:fs::recursive_directory_iterator(folder,fs::directory_options::skip_permission_denied,ec)){
+  for(const auto& folder:{root/"src",root/"cmake",root/"Assets/Shaders",root/"Assets/Scripts/Scene"})if(fs::exists(folder))for(const auto& f:fs::recursive_directory_iterator(folder,fs::directory_options::skip_permission_denied,ec)){
    auto ext=f.path().extension();if(f.is_regular_file()&&(ext==".h"||ext==".cpp"||ext==".inl"||ext==".hpp"||ext==".cmake"||ext==".hlsl"))out[f.path()]=f.last_write_time();
   }out[root/"CMakeLists.txt"]=fs::last_write_time(root/"CMakeLists.txt",ec);return out;
  }
@@ -30,7 +30,7 @@ struct Host {
  bool editorFile(const fs::path& path)const {if(path.lexically_normal()==root/"src/Imgui/RenderConfig.h")return true;auto relative=path.lexically_relative(root/"src/EditorCode");return !relative.empty()&&*relative.begin()!=L"..";}
  bool hostFile(const fs::path& path)const {
   const auto p=path.lexically_normal();
-  for(const auto* name:{"EngineHost.cpp","EngineHostBridge.h","EditorCodeApi.h","EditorCodeModule.h","ErrorText.h","ExitConfirmation.h"})if(p==root/"src/Core"/name)return true;
+  for(const auto* name:{"EngineHost.h","EngineHostBridge.h","EditorCodeApi.h","EditorCodeModule.h","ErrorText.h","ExitConfirmation.h"})if(p==root/"src/Core"/name)return true;
   return false; // Build configuration changes update the runtime, never the outer window.
  }
  void markChanged(const fs::path& path){if(!editorFile(path))engineDirty=true;if(hostFile(path))hostDirty=true;if(path.lexically_normal()==root/"src/Core/EngineHostBridge.h")hostAbiPending=true;}

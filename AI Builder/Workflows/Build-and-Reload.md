@@ -1,6 +1,6 @@
 # 构建、测试与热重载
 
-构建真相来源：`CMakeLists.txt`、`CMakePresets.json`、`src/Core/EngineHost.cpp`。本说明变化时同步更新索引。
+构建真相来源：`CMakeLists.txt`、`CMakePresets.json`、`src/Core/EngineHost.h`。本说明变化时同步更新索引。
 
 ## Windows 构建
 
@@ -17,7 +17,7 @@ cmake --build out/build/windows-release --target 3DGameEngineDemo -j 2
 
 宿主会后台启动构建。手动构建前先确认该构建目录没有自动 Ninja/MSVC 构建，避免两个写入者。头文件改动可能重编多个大型消费者；这与窗口是否重启是不同问题。
 
-保存后仍自动后台增量编译，窗口继续运行。生产对象由 Ninja 记录实际包含的头文件，不再把全部引擎头文件绑定给所有对象；`cmake/MsvcDeps.cmake` 从 MSVC `/sourceDependencies` 的 UTF-8 JSON 读取实际包含文件，转成 Ninja 的 ASCII 依赖前缀，避免中文语言包和控制台代码页导致依赖丢失（需要 VS 2019 16.7+）。切换后第一次构建需要重编以建立正确依赖记录，后续只编译实际受影响的对象。头文件中的大型引擎实现仍会重编 main.cpp，不能保证任意修改瞬时完成。
+保存后仍自动后台增量编译，窗口继续运行。生产对象由 Ninja 记录实际包含的头文件，不再把全部引擎头文件绑定给所有对象；`cmake/MsvcDeps.cmake` 从 MSVC `/sourceDependencies` 的 UTF-8 JSON 读取实际包含文件，转成 Ninja 的 ASCII 依赖前缀，避免中文语言包和控制台代码页导致依赖丢失（需要 VS 2019 16.7+）。切换后第一次构建需要重编以建立正确依赖记录，后续只编译实际受影响的对象。头文件中的大型引擎实现仍会重编 main.h，不能保证任意修改瞬时完成。
 
 `cmake/RuntimeAssets.cmake` 为资源与授权文件逐一建立输出依赖，`EngineRuntimeAssets` 只同步新增、变更或缺失的文件；C++ 链接后不再全量复制资源。光追 SPIR-V 的源目录发布也按文件增量执行。新增资源通过 CONFIGURE_DEPENDS 自动发现；通用构建资产同步仍不清理已删除源文件的旧副本。场景编辑另由SceneScriptMirror在启动及场景文件操作/撤销重做后即时同步运行目录的受管Scene Lua和Game.lua，按清单清理删除/重命名副本；与当前源内容完全相同的旧重命名副本可迁移清理，未知部署独有内容保留。同步不触发引擎重载，失败在Scene面板提示。离线回归：`python "AI Builder/Tests/TestIncrementalAssets.py"`；在 x64 开发环境运行 `python "AI Builder/Tests/TestIncrementalDependencies.py"` 检查中文头文件依赖、无关文件不重编和错误保留。两者可指定 --cmake 和 --ninja，不创建引擎窗口。
 
@@ -27,7 +27,7 @@ cmake --build out/build/windows-release --target 3DGameEngineDemo -j 2
 | --- | --- | --- |
 | `src/EditorCode/**`、`src/Imgui/RenderConfig.h` | `EngineEditorCode`，帧边界替换 | 保留窗口与现有场景；共享数据接口不能随意改布局 |
 | 其他引擎源码、普通 CMake 配置 | `3DGameEngineDemo`，重新加载 EngineRuntime | 保留外层窗口；场景可重新初始化，不能保证相机/对象/物理状态保留 |
-| `src/Core/EngineHost.cpp`、`EngineHostBridge.h`、`EditorCodeApi.h`、`EditorCodeModule.h`、`ErrorText.h`、`ExitConfirmation.h` | `EngineHostUpdate` 暂存宿主 | 不主动关闭窗口；用户正常退出后安装，下次手动启动生效 |
+| `src/Core/EngineHost.h`、`EngineHostBridge.h`、`EditorCodeApi.h`、`EditorCodeModule.h`、`ErrorText.h`、`ExitConfirmation.h` | `EngineHostUpdate` 暂存宿主 | 不主动关闭窗口；用户正常退出后安装，下次手动启动生效 |
 | GLSL/贴图/材质等资源 | 资源各自的文件监听与重编/重载 | 按资源实现处理；并非所有 GPU 缓存都能仅靠保存即时刷新 |
 | 场景 Lua | 场景重初始化 | 不等同于保留场景的 UI 替换 |
 | 本导航/索引/测试文件 | 不属于当前宿主源码扫描目录 | 测试须手动构建运行；仅文档变化无需更新引擎 |
@@ -36,7 +36,7 @@ cmake --build out/build/windows-release --target 3DGameEngineDemo -j 2
 
 硬件光追着色器在共享 HardwareRayTracing 创建时冻结 SPIR-V。SceneRenderer::resetScene 仅重置场景数据并保留健康管线，切换/重进场景不能证明新二进制已加载。修改这类着色器后，先完成 EngineRayTracingShader 构建，再通过现有 EngineRuntime 模块热重载重建共享渲染资源；保留主窗口，确认现场 session 已变化，并要求 RayInputs 实际出现及 hardware_ray_tracing 为 true。首次驱动管线编译可能超过普通预热时限，超时不能当画面通过。
 
-当前宿主扫描 src、cmake、Assets/Shaders 中选定源码扩展和根 CMakeLists.txt。改根 CMake 仍可能触发一次引擎模块重载；测试路径迁移不需要改宿主规则。
+宿主扫描 src、cmake、Assets/Shaders、Assets/Scripts/Scene 中选定源码扩展和根 CMakeLists.txt。场景目录内原生cpp由CMake自动编入EngineRuntime，与该场景的data和资源同目录管理；不额外增加空Lua。新增场景源码监听属于宿主更新，通过EngineHostUpdate暂存并在下次正常启动安装，旧宿主运行期间仍可手动构建模块，保留当前窗口。改根 CMake 仍可能触发一次引擎模块重载；测试路径迁移不需要改宿主规则。
 
 ## 测试
 
@@ -58,7 +58,7 @@ python "AI Builder/Tests/TestShadowHistory.py"
 
 ## 编辑器面板约束
 
-- `src/EditorCode/Parameters.cpp` 管通用属性标签、范围和步长；`Panels.cpp` 管已接入分组的顺序；`Presentation/*.inl` 管展示规则。统一渲染配置绘制在 `src/Imgui/RenderConfig.h`，经 RenderConfigBridge 借用设置与 ImGui 上下文。
+- `src/EditorCode/Parameters.h` 管通用属性标签、范围和步长；`Panels.h` 管已接入分组的顺序；`Presentation/*.inl` 管展示规则。统一渲染配置绘制在 `src/Imgui/RenderConfig.h`，经 RenderConfigBridge 借用设置与 ImGui 上下文。
 - 展示规则第一列是稳定查找键，不随显示文字改名；原控件 ID 应保留。文字跨 DLL 复制最多 255 字节；数值范围不得突破对象校验，动态上限继续由引擎提供。调整编辑范围不会自动改写已有对象的值。
 - 借用指针只在同步调用期间有效；编辑器模块不能保留这些指针、注册指向自身代码的持久回调或改变场景所有权。
 - 尚未独立的 ImGui 面板新增控件、对象写入、撤销或枚举语义变化仍可能需要引擎重载。不能声称任意面板 C++ 修改都保留场景。
@@ -66,7 +66,7 @@ python "AI Builder/Tests/TestShadowHistory.py"
 
 ## 已知构建缺口
 
-`ENGINE_BUILD_GRAPHICS_TESTS` 的旧分支引用当前仓库不存在的 `tests/GraphicsTests.cpp`。不要将该遗留开关当作通用测试入口；独立 AO、GI、SSR、AA、CSM 和资源测试使用各自的开关。修复该分支前先确认原测试预期覆盖范围。
+`ENGINE_BUILD_GRAPHICS_TESTS` 的旧分支引用当前仓库不存在的 `tests/GraphicsTests.h`。不要将该遗留开关当作通用测试入口；独立 AO、GI、SSR、AA、CSM 和资源测试使用各自的开关。修复该分支前先确认原测试预期覆盖范围。
 
 ## AI Builder 执行前检查
 
@@ -83,3 +83,9 @@ run 使用独占文件锁防止本工具重复执行，并在执行前检查全�
 日常 windows-debug/windows-release 构建目录只用于原有引擎启动，不得为 AI 复测在其中开启 ENGINE_BUILD_*TESTS 或添加测试启动项。需要独立编译的测试放到项目外的专用测试构建目录，完成后删除临时测试 EXE；不新增引擎启动配置。 现有测试命令中的测试开关和 --test-dir 应指向该专用目录；不要重新污染日常缓存。
 
 玩家角色控制器使用SDK原生PxCapsuleController；CCT及质量/网格重叠扩展源码随engine_physx_drag使用引擎CRT编译，无需额外SDK DLL或/MD静态扩展库。无窗口回归 `python "AI Builder/Tests/TestPlayerController.py" --build-dir out/build/windows-release --output <项目外目录>`，需x64开发环境；不改变日常构建测试开关。
+
+## C++ 头文件实现约定
+
+项目自有实现与测试统一使用 `.h`；根构建对目标中的头文件入口显式设置 `LANGUAGE CXX` 与 `HEADER_FILE_ONLY FALSE`，保留原来的独立编译边界。普通被包含头文件不作为额外编译入口，跨入口共享定义使用 inline 或类内实现。独立 MSVC 测试命令使用 `/TP`。
+
+场景独有实现全部放在对应场景目录，各类型头文件直接参与构建并自行注册，无需场景统一入口，不在引擎中硬编码具体场景类型。新增或删除类型头文件由 CONFIGURE_DEPENDS 触发重新配置；修改被包含头文件由编译器依赖追踪触发增量构建。第三方库的原始 C++ 源码和构建输出不迁移。

@@ -31,7 +31,7 @@ namespace engine::gl {inline void UseProgram(unsigned){}}
 ''',encoding='utf-8')
  exe=out/'scene-catalog-live.exe'
  try:
-  subprocess.run(['cl','/nologo','/std:c++20','/EHsc','/utf-8','/MT','/O2','/I'+str(stub),'/I'+str(ROOT/'src'),str(ROOT/'AI Builder/Tests/SceneCatalogLiveTest.cpp'),'/Fo'+str(out/'live.obj'),'/Fe'+str(exe)],check=True)
+  subprocess.run(['cl','/nologo','/TP','/std:c++20','/EHsc','/utf-8','/MT','/O2','/I'+str(stub),'/I'+str(ROOT/'src'),str(ROOT/'AI Builder/Tests/SceneCatalogLiveTest.h'),'/Fo'+str(out/'live.obj'),'/Fe'+str(exe)],check=True)
   subprocess.run([str(exe),str(out/'files')],check=True)
  finally:exe.unlink(missing_ok=True)
 if __name__=='__main__':main()

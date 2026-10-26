@@ -40,7 +40,7 @@ public:
                 const auto family=PrefabAssembly::newCollisionFamily(maxFamily);
                 for(auto& part:state.assembly->parts){part.rigidBody.desc.collisionFamily=family;part.rigidBody.values.velocity=part.rigidBody.values.angularVelocity=glm::vec3(0);}
             }
-            auto next=EditorState::instantiateObject(scene,state);EditorState::restoreSoftAssembly(*next,state);
+            auto next=EditorState::instantiateObject(scene,state);EditorState::restoreSoftAssembly(*next,state);scene.restoreSpecialObject(*next);
             if(next->softSource)next->softSource->SetRigidReplacement(next->body.get(),true);
             copies.push_back(std::move(next));
         }

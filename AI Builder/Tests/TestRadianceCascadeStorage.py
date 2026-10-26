@@ -40,5 +40,5 @@ void main(){
 (out/'allocation.comp').write_text(shader,encoding='utf-8')
 subprocess.run([str(sdk/'Bin/glslangValidator.exe'),'-V','--target-env','vulkan1.2','-o',str(out/'allocation.spv'),str(out/'allocation.comp')],check=True)
 subprocess.run([str(sdk/'Bin/spirv-val.exe'),'--target-env','vulkan1.2',str(out/'allocation.spv')],check=True)
-subprocess.run(['cl','/nologo','/std:c++20','/EHsc','/O2','/utf-8','/I'+str(sdk/'Include'),str(repo/'AI Builder/Tests/RadianceCascadeStorageTest.cpp'),'/Fo'+str(out/'test.obj'),'/Fe'+str(out/'test.exe'),'/link','/LIBPATH:'+str(sdk/'Lib'),'vulkan-1.lib'],check=True)
+subprocess.run(['cl','/nologo','/TP','/std:c++20','/EHsc','/O2','/utf-8','/I'+str(sdk/'Include'),str(repo/'AI Builder/Tests/RadianceCascadeStorageTest.h'),'/Fo'+str(out/'test.obj'),'/Fe'+str(out/'test.exe'),'/link','/LIBPATH:'+str(sdk/'Lib'),'vulkan-1.lib'],check=True)
 subprocess.run([str(out/'test.exe'),str(out/'allocation.spv')],check=True)

@@ -68,7 +68,7 @@ void main(){
     comp.write_text(prefix+source[begin:end]+suffix, encoding='utf-8')
     subprocess.run([str(sdk/'Bin/glslangValidator.exe'), '-V', '--target-env', 'vulkan1.2', '-o', str(spv), str(comp)], check=True)
     subprocess.run([str(sdk/'Bin/spirv-val.exe'), '--target-env', 'vulkan1.2', str(spv)], check=True)
-    harness = (ROOT/'AI Builder/Tests/RadianceCascadeLodTest.cpp').read_text(encoding='utf-8')
+    harness = (ROOT/'AI Builder/Tests/RadianceCascadeLodTest.h').read_text(encoding='utf-8')
     harness = harness.replace('constexpr int cases=15;', 'constexpr int cases=19;')
     start = harness.index('    const char* names[]='); end = harness.index('    vkDestroyCommandPool', start)
     checks = '''
@@ -83,7 +83,7 @@ void main(){
     cpp = out/'raster-shadow.cpp'; exe = out/'raster-shadow.exe'
     cpp.write_text(harness, encoding='utf-8')
     try:
-        subprocess.run(['cl', '/nologo', '/std:c++20', '/EHsc', '/O2', str(cpp), '/I'+str(sdk/'Include'),
+        subprocess.run(['cl', '/nologo', '/TP','/std:c++20', '/EHsc', '/O2', str(cpp), '/I'+str(sdk/'Include'),
                         '/Fo'+str(out/'raster-shadow.obj'), '/Fe'+str(exe), '/link',
                         '/LIBPATH:'+str(sdk/'Lib'), 'vulkan-1.lib'], check=True)
         subprocess.run([str(exe), str(spv)], check=True)

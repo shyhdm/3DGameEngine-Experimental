@@ -59,14 +59,14 @@ void main(){
     comp=out/'terrain.comp';spv=out/'terrain.spv';comp.write_text(prefix+production+suffix,encoding='utf-8')
     subprocess.run([str(sdk/'Bin/glslangValidator.exe'),'-V','--target-env','vulkan1.2','-o',str(spv),str(comp)],check=True)
     subprocess.run([str(sdk/'Bin/spirv-val.exe'),'--target-env','vulkan1.2',str(spv)],check=True)
-    harness=(ROOT/'AI Builder/Tests/RadianceCascadeLodTest.cpp').read_text(encoding='utf-8').replace('constexpr int cases=15;','constexpr int cases=8;')
+    harness=(ROOT/'AI Builder/Tests/RadianceCascadeLodTest.h').read_text(encoding='utf-8').replace('constexpr int cases=15;','constexpr int cases=8;')
     start=harness.index('    const char* names[]=');end=harness.index('    vkDestroyCommandPool',start)
     checks='''    for(int i=0;i<cases*64;++i){if(!std::isfinite(values[i*4])||values[i*4]>.0001f){std::cerr<<"terrain case "<<i/64<<" pixel "<<i%64<<" error "<<values[i*4]<<"\\n";return 1;}}
     std::cout<<"PASS: 512 secondary terrain samples: missing material, blank paint, partial/multiple layers, sRGB, roughness clamp, normal strength and slope; zero POM marching\\n";
 '''
     cpp=out/'terrain.cpp';exe=out/'terrain.exe';cpp.write_text(harness[:start]+checks+harness[end:],encoding='utf-8')
     try:
-        subprocess.run(['cl','/nologo','/std:c++20','/EHsc','/O2',str(cpp),'/I'+str(sdk/'Include'),'/Fo'+str(out/'terrain.obj'),'/Fe'+str(exe),'/link','/LIBPATH:'+str(sdk/'Lib'),'vulkan-1.lib'],check=True)
+        subprocess.run(['cl','/nologo','/TP','/std:c++20','/EHsc','/O2',str(cpp),'/I'+str(sdk/'Include'),'/Fo'+str(out/'terrain.obj'),'/Fe'+str(exe),'/link','/LIBPATH:'+str(sdk/'Lib'),'vulkan-1.lib'],check=True)
         subprocess.run([str(exe),str(spv)],check=True)
     finally:exe.unlink(missing_ok=True)
 if __name__=='__main__':main()

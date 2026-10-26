@@ -8,7 +8,7 @@ def main():
     if out.is_relative_to(ROOT):raise ValueError('Use an output directory outside the project')
     deps=a.build_dir/'vcpkg_installed/x64-windows-static';exe=out/'scene-documents.exe'
     try:
-        subprocess.run(['cl','/nologo','/std:c++20','/EHsc','/utf-8','/MT','/O2',str(ROOT/'AI Builder/Tests/SceneDocumentFileTest.cpp'),'/I'+str(ROOT/'src'),'/I'+str(deps/'include'),'/Fo'+str(out/'scene-documents.obj'),'/Fe'+str(exe),'/link',str(deps/'lib/lua.lib')],check=True)
+        subprocess.run(['cl','/nologo','/TP','/std:c++20','/EHsc','/utf-8','/MT','/O2',str(ROOT/'AI Builder/Tests/SceneDocumentFileTest.h'),'/I'+str(ROOT/'src'),'/I'+str(deps/'include'),'/Fo'+str(out/'scene-documents.obj'),'/Fe'+str(exe),'/link',str(deps/'lib/lua.lib')],check=True)
         subprocess.run([str(exe),str(out/'fixtures')],check=True)
     finally:exe.unlink(missing_ok=True)
 if __name__=='__main__':main()

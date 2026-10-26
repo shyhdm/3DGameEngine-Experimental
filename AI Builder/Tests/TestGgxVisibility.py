@@ -50,7 +50,7 @@ void main(){
 ''',encoding='utf-8')
     subprocess.run([str(sdk/'Bin/glslangValidator.exe'),'-V','--target-env','vulkan1.2','-o',str(spv),str(comp)],check=True)
     subprocess.run([str(sdk/'Bin/spirv-val.exe'),'--target-env','vulkan1.2',str(spv)],check=True)
-    harness=(ROOT/'AI Builder/Tests/RadianceCascadeLodTest.cpp').read_text(encoding='utf-8').replace('constexpr int cases=15;',f'constexpr int cases={len(cases)};')
+    harness=(ROOT/'AI Builder/Tests/RadianceCascadeLodTest.h').read_text(encoding='utf-8').replace('constexpr int cases=15;',f'constexpr int cases={len(cases)};')
     a=harness.index('    const char* names[]=');b=harness.index('    vkDestroyCommandPool',a)
     checks='''    float maximum=0;
     for(int test=0;test<cases;++test){float actual=values[test*4],error=values[test*4+2];
@@ -59,7 +59,7 @@ void main(){
 '''
     cpp=out/'ggx.cpp';exe=out/'ggx.exe';cpp.write_text(harness[:a]+checks+harness[b:],encoding='utf-8')
     try:
-        subprocess.run(['cl','/nologo','/std:c++20','/EHsc','/O2',str(cpp),'/I'+str(sdk/'Include'),'/Fo'+str(out/'ggx.obj'),'/Fe'+str(exe),'/link','/LIBPATH:'+str(sdk/'Lib'),'vulkan-1.lib'],check=True)
+        subprocess.run(['cl','/nologo','/TP','/std:c++20','/EHsc','/O2',str(cpp),'/I'+str(sdk/'Include'),'/Fo'+str(out/'ggx.obj'),'/Fe'+str(exe),'/link','/LIBPATH:'+str(sdk/'Lib'),'vulkan-1.lib'],check=True)
         subprocess.run([str(exe),str(spv)],check=True)
     finally:exe.unlink(missing_ok=True)
 

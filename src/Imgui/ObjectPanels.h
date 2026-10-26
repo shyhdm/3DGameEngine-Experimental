@@ -499,6 +499,15 @@ private:
         ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x*EditorPresentation::number("presentation/ObjectPanels/PushItemWidth/layout/width/3",0.60f));
         EditWidgets::InputText(EditorPresentation::label("presentation/ObjectPanels/text/名称","名称").c_str(),&object.name);
         readOnlyText("ID",id.c_str());
+        if(!object.specialType.empty()){
+            readOnlyText("类型","特有类型");if(object.parentId())detachControl(*scene);
+            auto transform=object.transform();bool changed=editVector("位置",transform.position);changed|=editVector("旋转（度）",transform.rotationDegrees);
+            const auto* type=scene->specialObjectType(object.specialType);changed|=editVector(type?type->scaleLabel.c_str():"缩放",transform.scale,.1f);
+            if(changed){transform.scale=glm::clamp(transform.scale,glm::vec3(.001f),glm::vec3(1000000));object.setTransform(transform);}
+            if(type&&type->drawParameters){const auto draw=type->drawParameters;try{draw(*scene,object);}catch(const std::exception& e){ImGui::TextWrapped("%s",e.what());}}
+            else if(!type)ImGui::TextUnformatted("场景未注册此特有类型");
+            ImGui::PopItemWidth();ImGui::PopID();return;
+        }
         if(object.batchGenerator){generatorProperties(*scene,object);ImGui::PopItemWidth();ImGui::PopID();return;}
         if(object.player)readOnlyText("类型","玩家控制器");
         if(!object.body&&!object.softBody&&scene->physicalType(object)!=-2){

@@ -4,6 +4,7 @@
 #include "Physics/SoftBody/SoftBody.h"
 #include "Scene/PrefabAssembly.h"
 #include "Scene/Components.h"
+#include "Scene/SpecialObjectType.h"
 #include "Tools/Camera.h"
 #include "Rendering/Lights/DirectionalLight.h"
 #include "Rendering/Lights/PunctualLight.h"
@@ -157,6 +158,11 @@ public:
     std::optional<RigidBody::Properties> rigidParameters;
     std::shared_ptr<const SoftBody::Snapshot> softRestState;
 
+    std::string specialType;
+    nlohmann::json specialData=nlohmann::json::object();
+    bool specialBox=false;
+    std::shared_ptr<SpecialObjectRuntime> specialRuntime;
+    bool boxDebugGizmo()const noexcept{return batchGenerator.has_value()||specialBox;}
     std::optional<BatchGeneratorSettings> batchGenerator;
     std::unique_ptr<PlayerController> player;
     std::unique_ptr<SceneCamera> camera;

@@ -23,10 +23,10 @@ for library in libraries:
 with tempfile.TemporaryDirectory(prefix='engine-nrd-') as directory:
     out = Path(directory)
     exe = out/'nrd-test.exe'
-    subprocess.run(['cl', '/nologo', '/EHsc', '/std:c++20', '/MT', '/O2', '/utf-8',
+    subprocess.run(['cl', '/nologo', '/EHsc', '/TP','/std:c++20', '/MT', '/O2', '/utf-8',
                     '/I'+str(repo/'src'), '/I'+str(sdk/'Include'),
                     '/I'+str(build/'vcpkg_installed/x64-windows-static/include'),
-                    str(repo/'AI Builder/Tests/RayNrdDenoiserTest.cpp'), '/Fe:'+str(exe),
+                    str(repo/'AI Builder/Tests/RayNrdDenoiserTest.h'), '/Fe:'+str(exe),
                     '/Fo:'+str(out/'test.obj'), '/Fd:'+str(out/'test.pdb'), '/link',
                     *map(str, libraries)], check=True, cwd=out)
     for extra in ([], ["specular"], ["transmission"], ["rc-fallback"]):

@@ -2,6 +2,7 @@
 #include "Rendering/Graphics/RenderCommon.h"
 #include "Physics/PhysicsWorld/PhysicsWorld.h"
 #include "Scene/Object.h"
+#include "Scene/SpecialObjectType.h"
 #include "Diagnostics/RasterDiagnostics.h"
 #include "Rendering/TerrainRaycast.h"
 #include "Rendering/SceneRenderResources.h"
@@ -222,6 +223,27 @@ public:
     void makeSoft(Object& object);
 
     Object& createObject(std::string name) { return addObject(std::make_unique<Object>(std::move(name))); }
+    void registerSpecialObjectType(SpecialObjectType type) {
+        if(type.id.empty()||type.id.size()>128||type.name.empty()||specialObjectType(type.id)||!type.create)throw std::invalid_argument("Invalid or duplicate scene special type");
+        specialObjectTypes_.push_back(std::move(type));
+    }
+    const SpecialObjectType* specialObjectType(std::string_view id)const noexcept {for(const auto& type:specialObjectTypes_)if(type.id==id)return &type;return nullptr;}
+    const std::vector<SpecialObjectType>& specialObjectTypes()const noexcept{return specialObjectTypes_;}
+    void clearSpecialObjectTypes()noexcept{specialObjectTypes_.clear();}
+    Object& createSpecialObject(std::string_view id,std::string name={},glm::vec3 position={0,2,0}) {
+        const auto* type=specialObjectType(id);if(!type)throw std::invalid_argument("Special type is not registered in this scene");
+        const auto typeId=type->id;const auto create=type->create;auto object=create(*this,position);if(!object)throw std::runtime_error("Special object factory returned no object");
+        object->specialType=typeId;if(!name.empty())object->name=std::move(name);return addObject(std::move(object));
+    }
+    void restoreSpecialObject(Object& object) {if(const auto* type=specialObjectType(object.specialType);type&&type->restore){const auto restore=type->restore;restore(*this,object);}}
+    nlohmann::json specialObjectAction(Object& object,const std::string& action,const nlohmann::json& args=nlohmann::json::object()) {
+        const auto* type=specialObjectType(object.specialType);if(!type||!type->actions.contains(action))throw std::invalid_argument("Scene special action is unavailable");
+        const auto invoke=type->actions.at(action);return invoke(*this,object,args);
+    }
+    void updateSpecialObjects(float dt) {
+        std::vector<Object::Id> ids;for(const auto& object:objects_)if(!object->specialType.empty())ids.push_back(object->id());
+        for(auto id:ids)if(auto* object=findObject(id)){const auto* type=specialObjectType(object->specialType);if(type&&type->update){const auto update=type->update;update(*this,*object,dt);}}
+    }
     Object& createBatchGenerator(std::string name="批量生成器",glm::vec3 position={0,2,0}) {
         auto object=std::make_unique<Object>(std::move(name));object->batchGenerator.emplace();
         Transform transform;transform.position=position;transform.scale={5.9f,2.9f,4.2f};object->setTransform(transform);
@@ -476,6 +498,7 @@ private:
     bool toolsVisible_=true,showIcons_=true;
     nlohmann::json renderOverrides_=nlohmann::json::object();
     RenderSettings renderSettings_;
+    std::vector<SpecialObjectType> specialObjectTypes_;
     bool wireframe_=false,paused_=false,editing_=false;
 };
 } // namespace engine

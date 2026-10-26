@@ -92,7 +92,7 @@ p.write_text(prefix+fragment+suffix,encoding='utf-8')
 run([validator,'-V','--target-env','vulkan1.2','-S','comp','-o',out/'shadow_history.spv',p])
 run([spirv,'--target-env','vulkan1.2',out/'shadow_history.spv'])
 
-harness=(repo/'AI Builder/Tests/RadianceCascadeLodTest.cpp').read_text(encoding='utf-8')
+harness=(repo/'AI Builder/Tests/RadianceCascadeLodTest.h').read_text(encoding='utf-8')
 harness=harness.replace('constexpr int cases=15;', 'constexpr int cases=20;')
 start=harness.index('    const char* names[]=')
 end=harness.index('    vkDestroyCommandPool',start)
@@ -113,7 +113,7 @@ harness=harness[:start]+'''
 print('Shader compilation passed; GPU regression sources prepared.',flush=True)
 
 sdk=Path(os.environ['VULKAN_SDK'])
-run(['cl','/nologo','/std:c++20','/EHsc','/O2',out/'shadow_history.cpp',
+run(['cl','/nologo','/TP','/std:c++20','/EHsc','/O2',out/'shadow_history.cpp',
      '/I'+str(sdk/'Include'),'/Fo'+str(out/'shadow_history.obj'),
      '/Fe'+str(out/'shadow_history.exe'),'/link','/LIBPATH:'+str(sdk/'Lib'),'vulkan-1.lib'])
 run([out/'shadow_history.exe',out/'shadow_history.spv'])

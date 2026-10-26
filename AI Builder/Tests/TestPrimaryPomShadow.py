@@ -26,11 +26,11 @@ suffix='''void main(){int s=scenario();dimensions=ivec4(8,8,s==5?1:0,0);vec3 bas
 with tempfile.TemporaryDirectory(prefix='pom-primary-shadow-') as d:
  out=Path(d);comp=out/'test.comp';spv=out/'test.spv';comp.write_text(prefix+body+suffix,encoding='utf-8')
  for cmd in [[sdk/'Bin/glslangValidator.exe','-V','--target-env','vulkan1.2','-o',spv,comp],[sdk/'Bin/spirv-val.exe','--target-env','vulkan1.2',spv]]:subprocess.run([str(x) for x in cmd],check=True)
- h=(r/'AI Builder/Tests/RadianceCascadeLodTest.cpp').read_text(encoding='utf-8').replace('constexpr int cases=15;','constexpr int cases=8;')
+ h=(r/'AI Builder/Tests/RadianceCascadeLodTest.h').read_text(encoding='utf-8').replace('constexpr int cases=15;','constexpr int cases=8;')
  a=h.index('    const char* names[]=');b=h.index('    vkDestroyCommandPool',a)
  h=h[:a]+'''    for(int i=0;i<cases*64;++i)require(std::isfinite(values[i*4])&&values[i*4]<.00001f,"primary POM shadow origin mismatch");
     std::cout<<"PASS: 512 primary shadow origin GPU cases: zero/positive PDO, motion invalid, transmission layer offset.\\n";
 '''+h[b:]
  cpp=out/'test.cpp';exe=out/'test.exe';cpp.write_text(h,encoding='utf-8')
- subprocess.run(['cl','/nologo','/std:c++20','/EHsc','/O2',str(cpp),'/I'+str(sdk/'Include'),'/Fo'+str(out/'test.obj'),'/Fe'+str(exe),'/link','/LIBPATH:'+str(sdk/'Lib'),'vulkan-1.lib'],check=True)
+ subprocess.run(['cl','/nologo','/TP','/std:c++20','/EHsc','/O2',str(cpp),'/I'+str(sdk/'Include'),'/Fo'+str(out/'test.obj'),'/Fe'+str(exe),'/link','/LIBPATH:'+str(sdk/'Lib'),'vulkan-1.lib'],check=True)
  subprocess.run([str(exe),str(spv)],check=True)

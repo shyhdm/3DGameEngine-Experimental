@@ -21,19 +21,19 @@ class IndexTests(unittest.TestCase):
         self.repo = Path(self.temp.name)
         self.nav = self.repo/'AI Builder/Navigation'
         self.nav.mkdir(parents=True)
-        for path in ('src/a.h', 'AI Builder/Tests/SampleTests.cpp',
+        for path in ('src/a.h', 'AI Builder/Tests/SampleTests.h',
                      'AI Builder/README.md'):
             file = self.repo/path
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_text('sample\n', encoding='utf-8')
         (self.repo/'CMakeLists.txt').write_text('''option(ENGINE_BUILD_SAMPLE_TESTS "sample" OFF)
 foreach(_test Sample)
-add_executable(SampleTarget "${ENGINE_TEST_SOURCE_DIR}/${_test}Tests.cpp")
+add_executable(SampleTarget "${ENGINE_TEST_SOURCE_DIR}/${_test}Tests.h")
 endforeach()
 add_test(NAME Sample.Test COMMAND SampleTarget)
 ''', encoding='utf-8')
         self.data = dict(features=[dict(id='sample', title='示例', keywords=['阴影'],
-            entry=['src/a.h'], related=[], test_files=['AI Builder/Tests/SampleTests.cpp'],
+            entry=['src/a.h'], related=[], test_files=['AI Builder/Tests/SampleTests.h'],
             ctest=['Sample.Test'], cmake_options=['ENGINE_BUILD_SAMPLE_TESTS'], notes='')])
         self.save_index()
         self.addCleanup(patch.stopall)
@@ -58,7 +58,23 @@ add_test(NAME Sample.Test COMMAND SampleTarget)
         self.assertEqual(before, {p.name: (p.stat().st_mtime_ns, p.read_bytes()) for p in files})
         self.assertEqual(index.test_catalog()['ctest_declarations'][0]['target'], 'SampleTarget')
         self.assertEqual(index.test_catalog()['sources'],
-                         [dict(target='SampleTarget', path='AI Builder/Tests/SampleTests.cpp')])
+                         [dict(target='SampleTarget', path='AI Builder/Tests/SampleTests.h')])
+
+    def test_reject_cpp_implementation_but_allow_vendor_and_generated(self):
+        for folder in ('src', 'Assets/Scripts/Scene/Museum', 'AI Builder/Tests', 'UtilitiesTools'):
+            with self.subTest(folder=folder):
+                source = self.repo/folder/'Legacy.cpp'
+                source.parent.mkdir(parents=True, exist_ok=True)
+                source.write_text('int legacy;')
+                code, output = self.run_mode('--refresh')
+                self.assertEqual(code, 2)
+                self.assertIn('must use .h', output)
+                source.unlink()
+        for folder in ('ThirdParty/Library', 'out/generated'):
+            source = self.repo/folder/'Generated.cpp'
+            source.parent.mkdir(parents=True, exist_ok=True)
+            source.write_text('int vendor;')
+        self.assertEqual(self.run_mode('--refresh')[0], 0)
 
     def test_added_changed_removed_source_detection(self):
         self.run_mode('--refresh')

@@ -77,7 +77,7 @@ if args.convex_acceleration:
  needle='outputData[layers*64+int(gl_LocalInvocationIndex)]=vec4(value.x,float(wrongTarget),float(falseTir),float(totalTir));'
  suffix=suffix.replace(needle, 'uint originalQueries=traceCount;testRng=1u+uint(layers)*194521u+gl_LocalInvocationIndex*7341u;traceCount=0u;accelerate=true;vec3 optimized=traceGlassTransmission(origin,ray,.001,1.5,vec3(1),0,-1,layers<12?1^int(gl_LocalInvocationIndex&1u):0,0);counters[layers*80+int(gl_LocalInvocationIndex)]=originalQueries-traceCount;outputData[layers*64+int(gl_LocalInvocationIndex)]=vec4(abs(value-optimized),optimized.r);')
 comp=out/'test.comp';spv=out/'test.spv';comp.write_text(prefix+body+suffix,encoding='utf-8');sdk=Path(os.environ['VULKAN_SDK']);subprocess.run([str(sdk/'Bin/glslangValidator.exe'),'-V','--target-env','vulkan1.2','-o',str(spv),str(comp)],check=True)
-h=(r/'AI Builder/Tests/RadianceCascadeLodTest.cpp').read_text(encoding='utf-8').replace('constexpr int cases=15;','constexpr int cases=28;');a=h.index('    const char* names[]=');b=h.index('    vkDestroyCommandPool',a);h=h[:a]+'''    for(int test=0;test<cases;++test){auto* v=values+test*64*4;for(int lane=0;lane<64;++lane){const auto* sample=v+lane*4;require(std::isfinite(sample[0])&&sample[0]>.98f&&sample[0]<1.001f,"lost glass energy");if(sample[1]!=0.f||sample[2]!=0.f)std::cerr<<"case "<<test<<" lane "<<lane<<" target "<<sample[1]<<" falseTIR "<<sample[2]<<"\\n";require(sample[1]==0.f&&sample[2]==0.f,"incorrect medium or false TIR");require(test>=3||sample[3]>0.f,"real TIR was removed or overlap still reflects");}std::cout<<"CASE "<<test+1<<" radiance="<<v[0]<<" wrongTarget="<<v[1]<<" falseTIR="<<v[2]<<" totalTIR="<<v[3]<<"\\n";}
+h=(r/'AI Builder/Tests/RadianceCascadeLodTest.h').read_text(encoding='utf-8').replace('constexpr int cases=15;','constexpr int cases=28;');a=h.index('    const char* names[]=');b=h.index('    vkDestroyCommandPool',a);h=h[:a]+'''    for(int test=0;test<cases;++test){auto* v=values+test*64*4;for(int lane=0;lane<64;++lane){const auto* sample=v+lane*4;require(std::isfinite(sample[0])&&sample[0]>.98f&&sample[0]<1.001f,"lost glass energy");if(sample[1]!=0.f||sample[2]!=0.f)std::cerr<<"case "<<test<<" lane "<<lane<<" target "<<sample[1]<<" falseTIR "<<sample[2]<<"\\n";require(sample[1]==0.f&&sample[2]==0.f,"incorrect medium or false TIR");require(test>=3||sample[3]>0.f,"real TIR was removed or overlap still reflects");}std::cout<<"CASE "<<test+1<<" radiance="<<v[0]<<" wrongTarget="<<v[1]<<" falseTIR="<<v[2]<<" totalTIR="<<v[3]<<"\\n";}
 '''+h[b:]
 if args.colored_furnace:
  h=h.replace('constexpr int cases=28;', 'constexpr int cases=64;')
@@ -96,7 +96,7 @@ if args.convex_acceleration:
 """+h[end:]
 cpp=out/'test.cpp';exe=out/'test.exe';cpp.write_text(h,encoding='utf-8')
 try:
- subprocess.run(['cl','/nologo','/std:c++20','/EHsc','/O2',str(cpp),'/I'+str(sdk/'Include'),'/Fo'+str(out/'test.obj'),'/Fe'+str(exe),'/link','/LIBPATH:'+str(sdk/'Lib'),'vulkan-1.lib'],check=True);subprocess.run([str(exe),str(spv)],check=True)
+ subprocess.run(['cl','/nologo','/TP','/std:c++20','/EHsc','/O2',str(cpp),'/I'+str(sdk/'Include'),'/Fo'+str(out/'test.obj'),'/Fe'+str(exe),'/link','/LIBPATH:'+str(sdk/'Lib'),'vulkan-1.lib'],check=True);subprocess.run([str(exe),str(spv)],check=True)
 finally:exe.unlink(missing_ok=True)
 
 

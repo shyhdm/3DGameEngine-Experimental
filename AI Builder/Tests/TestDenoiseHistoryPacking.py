@@ -60,7 +60,7 @@ for signals in [2,3]:
     if signals==2:args+=['-DNO_TRANSMISSION=1']
     run(args+['-o',path.with_suffix('.spv'),path])
     run([sdk/'Bin/spirv-val.exe','--target-env','vulkan1.2',path.with_suffix('.spv')])
-cpp=(repo/'AI Builder/Tests/RadianceCascadeLodTest.cpp').read_text(encoding='utf-8')
+cpp=(repo/'AI Builder/Tests/RadianceCascadeLodTest.h').read_text(encoding='utf-8')
 cpp=cpp.replace('require(argc==2,"shader path required");','require(argc==3,"shader path and signal count required");\n    int signals=std::stoi(argv[2]);')
 cpp=cpp.replace('constexpr int cases=15','constexpr int cases=1')
 a=cpp.index('    const char* names[]=');b=cpp.index('    vkDestroyCommandPool',a)
@@ -79,5 +79,5 @@ cpp=cpp[:a]+'''
 '''+cpp[b:]
 path=out/'history.cpp';path.write_text(cpp,encoding='utf-8')
 exe=out/'history.exe'
-run(['cl','/nologo','/std:c++20','/EHsc','/O2','/I'+str(sdk/'Include'),path,'/Fo'+str(out/'history.obj'),'/Fe'+str(exe),'/link','/LIBPATH:'+str(sdk/'Lib'),'vulkan-1.lib'])
+run(['cl','/nologo','/TP','/std:c++20','/EHsc','/O2','/I'+str(sdk/'Include'),path,'/Fo'+str(out/'history.obj'),'/Fe'+str(exe),'/link','/LIBPATH:'+str(sdk/'Lib'),'vulkan-1.lib'])
 for signals in [2,3]:run([exe,out/f'temporal-{signals}.spv',signals])

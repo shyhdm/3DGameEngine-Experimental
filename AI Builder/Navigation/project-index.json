@@ -18,10 +18,10 @@
         "关闭窗口"
       ],
       "entry": [
-        "src/Core/EngineHost.cpp"
+        "src/Core/EngineHost.h"
       ],
       "related": [
-        "src/Core/main.cpp",
+        "src/Core/main.h",
         "src/Core/EngineHostBridge.h",
         "src/Core/EditorCodeModule.h",
         "src/Core/EditorCodeApi.h",
@@ -30,11 +30,11 @@
         "src/Core/ExitConfirmation.h"
       ],
       "test_files": [
-        "AI Builder/Tests/HostUpdateTest.cpp",
-        "AI Builder/Tests/HostInputTest.cpp",
-        "AI Builder/Tests/EditorCodeReloadTest.cpp",
-        "AI Builder/Tests/EditorCodeVariant.cpp",
-        "AI Builder/Tests/ErrorTextTest.cpp"
+        "AI Builder/Tests/HostUpdateTest.h",
+        "AI Builder/Tests/HostInputTest.h",
+        "AI Builder/Tests/EditorCodeReloadTest.h",
+        "AI Builder/Tests/EditorCodeVariant.h",
+        "AI Builder/Tests/ErrorTextTest.h"
       ],
       "ctest": [
         "Editor.HostUpdate",
@@ -45,7 +45,7 @@
       "cmake_options": [
         "ENGINE_BUILD_HOST_INPUT_TESTS"
       ],
-      "notes": "UI DLL、引擎 DLL、宿主 EXE 是不同边界；普通更新不得关闭用户窗口。详见 Workflows/Build-and-Reload.md。 ESC与窗口叉号使用Windows原生确定/取消退出确认框，默认取消；弹框叉号与ESC均取消退出并保持窗口，程序主动Window.close不弹框。宿主WM_CLOSE处理更新须下次正常启动生效，不主动重启当前窗口。"
+      "notes": "UI DLL、引擎 DLL、宿主 EXE 是不同边界；普通更新不得关闭用户窗口。详见 Workflows/Build-and-Reload.md。 ESC与窗口叉号使用Windows原生确定/取消退出确认框，默认取消；弹框叉号与ESC均取消退出并保持窗口，程序主动Window.close不弹框。宿主WM_CLOSE处理更新须下次正常启动生效，不主动重启当前窗口。 项目自有实现与测试统一使用.h；根CMake显式按C++编译目标的头文件入口，不建立.cpp转发壳。"
     },
     {
       "id": "settings-ui",
@@ -70,17 +70,17 @@
         "src/Imgui/SettingsPanel.h",
         "src/Imgui/RenderConfigBridge.h",
         "src/Core/EditorRenderPanelApi.h",
-        "src/EditorCode/RenderPanel.cpp",
-        "src/EditorCode/Panels.cpp",
-        "src/EditorCode/Parameters.cpp",
-        "src/EditorCode/Presentation.cpp",
+        "src/EditorCode/RenderPanel.h",
+        "src/EditorCode/Panels.h",
+        "src/EditorCode/Parameters.h",
+        "src/EditorCode/Presentation.h",
         "src/EditorCode/Presentation",
         "src/Rendering/TextureFiltering.h",
         "src/Imgui/DebugPanel.h",
         "src/Core/Application.h"
       ],
       "test_files": [
-        "AI Builder/Tests/EditorCodeReloadTest.cpp",
+        "AI Builder/Tests/EditorCodeReloadTest.h",
         "AI Builder/Tests/TestRayEffectsPanel.py"
       ],
       "ctest": [
@@ -146,14 +146,14 @@
         "AI Builder/Tests/TestMuseumEnvironment.py"
       ],
       "test_files": [
-        "AI Builder/Tests/ResourceReloadTest.cpp",
-        "AI Builder/Tests/TextureFilteringTests.cpp",
+        "AI Builder/Tests/ResourceReloadTest.h",
+        "AI Builder/Tests/TextureFilteringTests.h",
         "AI Builder/Tests/TestTextureFiltering.py",
         "AI Builder/Tests/TestGgxVisibility.py",
-        "AI Builder/Tests/SceneInstanceBatchPlanTest.cpp",
+        "AI Builder/Tests/SceneInstanceBatchPlanTest.h",
         "AI Builder/Tests/TestSceneInstanceBatchPlan.py",
-        "AI Builder/Tests/TerrainCheckerTilingTest.cpp",
-        "AI Builder/Tests/SceneArchiveCodecTest.cpp"
+        "AI Builder/Tests/TerrainCheckerTilingTest.h",
+        "AI Builder/Tests/SceneArchiveCodecTest.h"
       ],
       "ctest": [
         "Graphics.ResourceReload"
@@ -207,11 +207,11 @@
         "src/Rendering/Graphics/RenderCommon.h"
       ],
       "test_files": [
-        "AI Builder/Tests/DirectionalShadowViewTest.cpp",
-        "AI Builder/Tests/CascadedShadowSamplingTests.cpp",
-        "AI Builder/Tests/CascadedShadowSceneTests.cpp",
+        "AI Builder/Tests/DirectionalShadowViewTest.h",
+        "AI Builder/Tests/CascadedShadowSamplingTests.h",
+        "AI Builder/Tests/CascadedShadowSceneTests.h",
         "AI Builder/Tests/TestRasterShadowSampling.py",
-        "AI Builder/Tests/TerrainPomFieldTest.cpp",
+        "AI Builder/Tests/TerrainPomFieldTest.h",
         "AI Builder/Tests/TestTerrainPomField.py"
       ],
       "ctest": [
@@ -253,8 +253,8 @@
         "src/Rendering/Graphics/RenderSettings.h"
       ],
       "test_files": [
-        "AI Builder/Tests/AmbientOcclusionTests.cpp",
-        "AI Builder/Tests/ScreenSpaceResolutionTests.cpp"
+        "AI Builder/Tests/AmbientOcclusionTests.h",
+        "AI Builder/Tests/ScreenSpaceResolutionTests.h"
       ],
       "ctest": [
         "Graphics.AmbientOcclusion",
@@ -287,9 +287,9 @@
         "src/Rendering/Graphics/RenderSettings.h"
       ],
       "test_files": [
-        "AI Builder/Tests/ScreenSpaceGITests.cpp",
-        "AI Builder/Tests/ScreenSpaceGIVisibilityTests.cpp",
-        "AI Builder/Tests/ScreenSpaceResolutionTests.cpp"
+        "AI Builder/Tests/ScreenSpaceGITests.h",
+        "AI Builder/Tests/ScreenSpaceGIVisibilityTests.h",
+        "AI Builder/Tests/ScreenSpaceResolutionTests.h"
       ],
       "ctest": [
         "Graphics.ScreenSpaceGI",
@@ -321,9 +321,9 @@
         "src/Rendering/Graphics/RenderSettings.h"
       ],
       "test_files": [
-        "AI Builder/Tests/ScreenSpaceReflectionsTests.cpp",
-        "AI Builder/Tests/ScreenSpaceReflectionVisibilityTests.cpp",
-        "AI Builder/Tests/ScreenSpaceResolutionTests.cpp"
+        "AI Builder/Tests/ScreenSpaceReflectionsTests.h",
+        "AI Builder/Tests/ScreenSpaceReflectionVisibilityTests.h",
+        "AI Builder/Tests/ScreenSpaceResolutionTests.h"
       ],
       "ctest": [
         "Graphics.ScreenSpaceReflections",
@@ -361,8 +361,8 @@
         "src/Rendering/Effects/OutlineMaskBatch.h"
       ],
       "test_files": [
-        "AI Builder/Tests/AntiAliasingTests.cpp",
-        "AI Builder/Tests/AntiAliasingSceneTests.cpp",
+        "AI Builder/Tests/AntiAliasingTests.h",
+        "AI Builder/Tests/AntiAliasingSceneTests.h",
         "AI Builder/Tests/TestSelectionOutlineLive.py"
       ],
       "ctest": [
@@ -421,9 +421,9 @@
       "test_files": [
         "AI Builder/Tests/TestEnvironmentDiffuse.py",
         "AI Builder/Tests/TestEnvironmentFilterLive.py",
-        "AI Builder/Tests/FogVolumeInputsTest.cpp",
+        "AI Builder/Tests/FogVolumeInputsTest.h",
         "AI Builder/Tests/TestFogVolumeInputs.py",
-        "AI Builder/Tests/SkyEnvironmentTest.cpp",
+        "AI Builder/Tests/SkyEnvironmentTest.h",
         "AI Builder/Tests/TestSkyEnvironment.py",
         "AI Builder/Tests/TestCartoonEnvironment.py",
         "AI Builder/Tests/TestMuseumEnvironment.py"
@@ -502,8 +502,8 @@
         "Assets/Shaders/RayTracing/Tracing/RayHdrTransmission.glsl"
       ],
       "test_files": [
-        "AI Builder/Tests/RayGeometrySlotsTest.cpp",
-        "AI Builder/Tests/RayNrdDenoiserTest.cpp",
+        "AI Builder/Tests/RayGeometrySlotsTest.h",
+        "AI Builder/Tests/RayNrdDenoiserTest.h",
         "AI Builder/Tests/TestNrdDiffuse.py",
         "AI Builder/Tests/TestShadowHistory.py",
         "AI Builder/Tests/TestProbeDependencies.py",
@@ -515,14 +515,14 @@
         "AI Builder/Tests/TestPomRayOcclusion.py",
         "AI Builder/Tests/TestPrimaryPomShadow.py",
         "AI Builder/Tests/TestDirectShadowOrigin.py",
-        "AI Builder/Tests/RayTerrainRevisionTest.cpp",
+        "AI Builder/Tests/RayTerrainRevisionTest.h",
         "AI Builder/Tests/TestRayTerrainRevision.py",
         "AI Builder/Tests/TestGlassMediumTransitions.py",
         "AI Builder/Tests/TestGlassPopulationLive.py",
         "AI Builder/Tests/TestGlassVisibilityMask.py",
-        "AI Builder/Tests/RayContactBoundsTest.cpp",
+        "AI Builder/Tests/RayContactBoundsTest.h",
         "AI Builder/Tests/TestRayContactBounds.py",
-        "AI Builder/Tests/HdrTransmissionGeometryTest.cpp",
+        "AI Builder/Tests/HdrTransmissionGeometryTest.h",
         "AI Builder/Tests/TestHdrTransmission.py",
         "AI Builder/Tests/TestConvexTransmissionLive.py"
       ],
@@ -665,36 +665,35 @@
         "Assets/Scripts/Scene/TerrainDemo/data/terrain-world-main.json",
         "src/Rendering/TerrainTextureMapping.h",
         "src/Rendering/SceneRenderer.h",
-        "src/Rendering/TerrainMesh.h",
         "src/Rendering/Preview/PrefabPreviewRenderer.h",
         "UtilitiesTools/GenerateBoundaryHills.py",
         "Assets/Textures/terrain/spongebob_beach.tex",
         "src/Scene/TerrainResolutionLimits.h"
       ],
       "test_files": [
-        "AI Builder/Tests/TerrainTests.cpp",
-        "AI Builder/Tests/TerrainMaterialTest.cpp",
-        "AI Builder/Tests/TerrainTextureTests.cpp",
+        "AI Builder/Tests/TerrainTests.h",
+        "AI Builder/Tests/TerrainMaterialTest.h",
+        "AI Builder/Tests/TerrainTextureTests.h",
         "AI Builder/Tests/TestTerrainTextures.py",
         "AI Builder/Tests/TestTerrainSurfaceShaders.py",
         "AI Builder/Tests/TestTerrainPattern.py",
         "AI Builder/Tests/TestTerrainPixelDepth.py",
         "AI Builder/Tests/TestTerrainPomFiltering.py",
         "AI Builder/Tests/TestTerrainPomBounds.py",
-        "AI Builder/Tests/TerrainResolutionTest.cpp",
+        "AI Builder/Tests/TerrainResolutionTest.h",
         "AI Builder/Tests/TestTerrainBoundsCache.py",
         "AI Builder/Tests/TestRayPomVisibility.py",
         "AI Builder/Tests/TestTerrainCurvedPom.py",
-        "AI Builder/Tests/TerrainSurfaceHistoryTest.cpp",
+        "AI Builder/Tests/TerrainSurfaceHistoryTest.h",
         "AI Builder/Tests/TestTerrainSurfaceHistory.py",
-        "AI Builder/Tests/TerrainPomFieldTest.cpp",
+        "AI Builder/Tests/TerrainPomFieldTest.h",
         "AI Builder/Tests/TestTerrainPomField.py",
-        "AI Builder/Tests/TerrainBaseTextureTest.cpp",
+        "AI Builder/Tests/TerrainBaseTextureTest.h",
         "AI Builder/Tests/TestTerrainBaseTexture.py",
-        "AI Builder/Tests/TerrainCheckerTilingTest.cpp",
+        "AI Builder/Tests/TerrainCheckerTilingTest.h",
         "AI Builder/Tests/TestTerrainCheckerTiling.py",
         "AI Builder/Tests/TestBoundaryHills.py",
-        "AI Builder/Tests/TerrainResolutionLimitTest.cpp",
+        "AI Builder/Tests/TerrainResolutionLimitTest.h",
         "AI Builder/Tests/TestTerrainResolutionLimit.py"
       ],
       "ctest": [
@@ -807,7 +806,7 @@
         "src/Scene/SceneGroup.h",
         "src/Scene/SceneManager.h",
         "src/Imgui/ScenePanel.h",
-        "src/Core/main.cpp",
+        "src/Core/main.h",
         "Assets/Scripts/Config/Game.lua",
         "src/Editor/SceneFileCatalog.h",
         "src/Core/LiveFiles.h",
@@ -817,18 +816,18 @@
         "Assets/Scripts/Scene/Museum/data"
       ],
       "test_files": [
-        "AI Builder/Tests/LuaReloadTest.cpp",
+        "AI Builder/Tests/LuaReloadTest.h",
         "AI Builder/Tests/TestSceneSwitchPhysics.py",
-        "AI Builder/Tests/SceneGroupTest.cpp",
+        "AI Builder/Tests/SceneGroupTest.h",
         "AI Builder/Tests/TestSceneGroups.py",
-        "AI Builder/Tests/SceneFileCatalogTest.cpp",
+        "AI Builder/Tests/SceneFileCatalogTest.h",
         "AI Builder/Tests/TestSceneFileCatalog.py",
         "AI Builder/Tests/ScenePanelTestRegistry.h",
-        "AI Builder/Tests/ScenePanelFilesTest.cpp",
+        "AI Builder/Tests/ScenePanelFilesTest.h",
         "AI Builder/Tests/TestScenePanelFiles.py",
-        "AI Builder/Tests/SceneCatalogLiveTest.cpp",
+        "AI Builder/Tests/SceneCatalogLiveTest.h",
         "AI Builder/Tests/TestSceneCatalogLive.py",
-        "AI Builder/Tests/TerrainSurfaceHistoryTest.cpp",
+        "AI Builder/Tests/TerrainSurfaceHistoryTest.h",
         "AI Builder/Tests/TestTerrainSurfaceHistory.py"
       ],
       "ctest": [
@@ -912,23 +911,23 @@
         "Assets/Models/BrilliantDiamond.obj"
       ],
       "test_files": [
-        "AI Builder/Tests/PrefabLivePreviewTest.cpp",
-        "AI Builder/Tests/PhysicsTypeSwitchTest.cpp",
+        "AI Builder/Tests/PrefabLivePreviewTest.h",
+        "AI Builder/Tests/PhysicsTypeSwitchTest.h",
         "AI Builder/Tests/TestSelectionOutlineLive.py",
-        "AI Builder/Tests/TerrainSurfaceHistoryTest.cpp",
+        "AI Builder/Tests/TerrainSurfaceHistoryTest.h",
         "AI Builder/Tests/TestTerrainSurfaceHistory.py",
-        "AI Builder/Tests/TerrainCheckerTilingTest.cpp",
+        "AI Builder/Tests/TerrainCheckerTilingTest.h",
         "AI Builder/Tests/TestTerrainCheckerTiling.py",
-        "AI Builder/Tests/CartoonRoadModelTest.cpp",
+        "AI Builder/Tests/CartoonRoadModelTest.h",
         "AI Builder/Tests/TestCartoonRoadModel.py",
-        "AI Builder/Tests/RoadPrefabScaleTest.cpp",
+        "AI Builder/Tests/RoadPrefabScaleTest.h",
         "AI Builder/Tests/TestRoadPrefabScale.py",
-        "AI Builder/Tests/ObjectDuplicateTest.cpp",
+        "AI Builder/Tests/ObjectDuplicateTest.h",
         "AI Builder/Tests/TestObjectDuplicate.py",
-        "AI Builder/Tests/ShortcutInputTest.cpp",
+        "AI Builder/Tests/ShortcutInputTest.h",
         "AI Builder/Tests/ShortcutInputStub/Core/Window.h",
         "AI Builder/Tests/TestShortcutInput.py",
-        "AI Builder/Tests/SceneArchiveCodecTest.cpp"
+        "AI Builder/Tests/SceneArchiveCodecTest.h"
       ],
       "ctest": [
         "Editor.PrefabLivePreview",
@@ -986,7 +985,7 @@
         "src/Physics/RigidBody/HeightFieldCollision.h",
         "src/Physics/SoftBody/SoftBody.h",
         "src/Physics/SoftBody/ImportedSoftMesh.h",
-        "src/Physics/SoftBody/SoftTransform.cpp",
+        "src/Physics/SoftBody/SoftTransformImplementation.h",
         "src/Physics/Joints/HingeJoint.h",
         "cmake/PhysX.cmake",
         "cmake/ConvexDecomposition.cmake",
@@ -995,18 +994,18 @@
         "src/Scene/StandardScene.h"
       ],
       "test_files": [
-        "AI Builder/Tests/SoftBodyPortTest.cpp",
-        "AI Builder/Tests/SoftBodyBatchCacheTest.cpp",
-        "AI Builder/Tests/ImportedSoftBodyTest.cpp",
-        "AI Builder/Tests/ImportedSoftHingeTest.cpp",
-        "AI Builder/Tests/SoftAssemblyCollisionTest.cpp",
-        "AI Builder/Tests/SoftRigidAssemblyCollisionTest.cpp",
-        "AI Builder/Tests/SoftAssemblyDynamicDragTest.cpp",
-        "AI Builder/Tests/StaticImportedSoftImpactTest.cpp",
-        "AI Builder/Tests/BenchmarkSoftBodies.cpp",
-        "AI Builder/Tests/SoftTerrainCollisionTest.cpp",
+        "AI Builder/Tests/SoftBodyPortTest.h",
+        "AI Builder/Tests/SoftBodyBatchCacheTest.h",
+        "AI Builder/Tests/ImportedSoftBodyTest.h",
+        "AI Builder/Tests/ImportedSoftHingeTest.h",
+        "AI Builder/Tests/SoftAssemblyCollisionTest.h",
+        "AI Builder/Tests/SoftRigidAssemblyCollisionTest.h",
+        "AI Builder/Tests/SoftAssemblyDynamicDragTest.h",
+        "AI Builder/Tests/StaticImportedSoftImpactTest.h",
+        "AI Builder/Tests/BenchmarkSoftBodies.h",
+        "AI Builder/Tests/SoftTerrainCollisionTest.h",
         "AI Builder/Tests/TestSoftTerrainCollision.py",
-        "AI Builder/Tests/PhysicsLaunchInputTest.cpp",
+        "AI Builder/Tests/PhysicsLaunchInputTest.h",
         "AI Builder/Tests/TestPhysicsLaunchInput.py"
       ],
       "ctest": [
@@ -1061,8 +1060,8 @@
       ],
       "test_files": [
         "AI Builder/Tests/BenchmarkRayTextureSampling.ps1",
-        "AI Builder/Tests/BenchmarkSoftBodies.cpp",
-        "AI Builder/Tests/RasterDiagnosticsTest.cpp",
+        "AI Builder/Tests/BenchmarkSoftBodies.h",
+        "AI Builder/Tests/RasterDiagnosticsTest.h",
         "AI Builder/Tests/TestRasterDiagnostics.py"
       ],
       "ctest": [],
@@ -1187,7 +1186,7 @@
       "related": [
         "src/Core/RuntimeProbeProtocol.h",
         "src/Core/Application.h",
-        "src/Core/main.cpp",
+        "src/Core/main.h",
         "UtilitiesTools/AIBuilder.py",
         "AI Builder/Profiles",
         "src/Imgui/AITakeoverOverlay.h",
@@ -1195,7 +1194,7 @@
       ],
       "test_files": [
         "AI Builder/Tests/TestLiveProbe.py",
-        "AI Builder/Tests/RuntimeProbeProtocolTests.cpp",
+        "AI Builder/Tests/RuntimeProbeProtocolTests.h",
         "AI Builder/Tests/TestLiveTakeover.py"
       ],
       "ctest": [
@@ -1266,13 +1265,13 @@
         "src/Scripting/SceneDefinition.h"
       ],
       "test_files": [
-        "AI Builder/Tests/CenteredDialogTest.cpp",
+        "AI Builder/Tests/CenteredDialogTest.h",
         "AI Builder/Tests/TestCenteredDialog.py",
-        "AI Builder/Tests/SceneDocumentFileTest.cpp",
-        "AI Builder/Tests/SceneArchiveCodecTest.cpp",
+        "AI Builder/Tests/SceneDocumentFileTest.h",
+        "AI Builder/Tests/SceneArchiveCodecTest.h",
         "AI Builder/Tests/TestSceneArchive.py",
         "AI Builder/Tests/TestSceneDocumentFiles.py",
-        "AI Builder/Tests/TerrainCheckerTilingTest.cpp"
+        "AI Builder/Tests/TerrainCheckerTilingTest.h"
       ],
       "ctest": [],
       "cmake_options": [],
@@ -1334,7 +1333,7 @@
         "src/Physics/DebugTools/MousePicker.h"
       ],
       "test_files": [
-        "AI Builder/Tests/PlayerControllerTest.cpp",
+        "AI Builder/Tests/PlayerControllerTest.h",
         "AI Builder/Tests/TestPlayerController.py"
       ],
       "ctest": [],
@@ -1376,7 +1375,7 @@
         "src/Editor/SceneInteraction.h"
       ],
       "test_files": [
-        "AI Builder/Tests/BatchGeneratorTest.cpp",
+        "AI Builder/Tests/BatchGeneratorTest.h",
         "AI Builder/Tests/TestBatchGenerator.py"
       ],
       "ctest": [],
@@ -1387,7 +1386,57 @@
           "kind": "manual"
         }
       ],
-      "notes": "层级右键创建批量生成器：无网格/碰撞的场景对象，绿色旋转长方体线框和四格图标。Transform.scale为全长生成尺寸，属性保持通用位置/旋转并将缩放显示为生成尺寸。生成器参数首行生成按钮，其后预制件精确名称和数量；缺失显示预制件不存在并禁用生成。以预制件初始缩放及完整可见子部件变换后的局部包围盒计算保守三维规则网格容量，数量按容量限制，不宣称任意形状最优装箱。均匀分配单批对象，校正偏心模型原点，随生成框旋转；复用Prefab实例化和物理类型逻辑，不改变预制件大小，每次点击追加独立可撤销/重做的一批，保持生成器选中，失败回滚该批已建对象。仅保证同一批包围盒互不重叠，连续点击独立生成可占用相同位置，不扫描其他场景对象。EditorState及SceneArchive保存组件，旧场景缺失该字段时按无组件读取；增量保存指纹包含预制件名/数量。无窗口CPU PhysX/ImGui回归覆盖容量、偏心多部件、旋转、连续生成、撤销重做、复制、增量缓存和旧格式兼容；不另启引擎窗口。 生成器接入SceneInteraction的移动/旋转/缩放资格，缩放只改变范围不改变已生成实例；预制件包围盒按不可变资源身份/初始缩放缓存，避免属性面板每帧扫描大型网格。 新建生成器默认全长尺寸为X=5.9、Y=2.9、Z=4.2米，仅影响新建入口，不覆盖已有/归档/复制对象的尺寸。 数量上限仅通过生成物数量控件的动态范围限制，不另显示最多可生成数量；预制件不存在提示紧随生成物预制件输入框，位于数量控件之前。 生成物数量拖动速度为0.1（原1的十分之一），保留整数累积、直接输入和动态容量范围限制。"
+      "notes": "层级右键创建批量生成器：无网格/碰撞的场景对象，绿色旋转长方体线框和四格图标。Transform.scale为全长生成尺寸，属性保持通用位置/旋转并将缩放显示为生成尺寸。生成器参数首行生成按钮，其后预制件精确名称和数量；缺失显示预制件不存在并禁用生成。以预制件初始缩放及完整可见子部件变换后的局部包围盒计算保守三维规则网格容量，数量按容量限制，不宣称任意形状最优装箱。均匀分配单批对象，校正偏心模型原点，随生成框旋转；复用Prefab实例化和物理类型逻辑，不改变预制件大小，每次点击追加独立可撤销/重做的一批，保持生成器选中，失败回滚该批已建对象。仅保证同一批包围盒互不重叠，连续点击独立生成可占用相同位置，不扫描其他场景对象。EditorState及SceneArchive保存组件，旧场景缺失该字段时按无组件读取；增量保存指纹包含预制件名/数量。无窗口CPU PhysX/ImGui回归覆盖容量、偏心多部件、旋转、连续生成、撤销重做、复制、增量缓存和旧格式兼容；不另启引擎窗口。 生成器接入SceneInteraction的移动/旋转/缩放资格，缩放只改变范围不改变已生成实例；预制件包围盒按不可变资源身份/初始缩放缓存，避免属性面板每帧扫描大型网格。 新建生成器默认全长尺寸为X=5.9、Y=2.9、Z=4.2米，仅影响新建入口，不覆盖已有/归档/复制对象的尺寸。 数量上限仅通过生成物数量控件的动态范围限制，不另显示最多可生成数量；预制件不存在提示紧随生成物预制件输入框，位于数量控件之前。 生成物数量拖动速度为0.1（原1的十分之一），保留整数累积、直接输入和动态容量范围限制。 批量布局新增混合预制件池接口，使用所有来源的边界包络保守排布，每个实例按自身中心对齐；生成工具接受可选逐实例配置回调并在失败时回滚整批。不含任何场景/独有类型判断。场景独有对象接口和Museum业务见scene-special-objects。"
+    },
+    {
+      "id": "scene-special-objects",
+      "title": "场景独有类型与本地C++扩展",
+      "keywords": [
+        "特有类型",
+        "独有类型",
+        "场景特有对象",
+        "独有资源",
+        "钻石生成器",
+        "special object",
+        "scene local C++"
+      ],
+      "entry": [
+        "src/Scene/SpecialObjectType.h",
+        "src/Scene/SpecialObjectProviders.h",
+        "Assets/Scripts/Scene/Museum/DiamondGenerator.h"
+      ],
+      "related": [
+        "src/Scene/Scene.h",
+        "src/Scene/Object.h",
+        "src/Scene/StandardScene.h",
+        "src/Imgui/ObjectPanels.h",
+        "src/Editor/EditorState.h",
+        "src/Editor/SceneArchiveCodec.h",
+        "src/Editor/SceneArchive.h",
+        "src/Editor/ObjectDuplicator.h",
+        "src/Editor/SceneInteraction.h",
+        "src/Editor/SceneObjectGizmos.h",
+        "src/Editor/BatchGenerator.h",
+        "src/Core/RuntimeProbe.h",
+        "src/Core/EngineHost.h",
+        "CMakeLists.txt",
+        "Assets/Scripts/Scene/Museum/DiamondGenerator.h",
+        "Assets/Scripts/Scene/Museum/data/scene.json"
+      ],
+      "test_files": [
+        "AI Builder/Tests/SpecialObjectTypesTest.h",
+        "AI Builder/Tests/TestBatchGenerator.py",
+        "AI Builder/Tests/BatchGeneratorTest.h"
+      ],
+      "ctest": [],
+      "cmake_options": [],
+      "script_tests": [
+        {
+          "path": "AI Builder/Tests/TestBatchGenerator.py",
+          "kind": "manual"
+        }
+      ],
+      "notes": "引擎仅提供通用扩展接口，不含场景名、钻石业务或生成器限制。每个独有类型的C++实现、属性面板、动作、运行行为及专属资源逻辑放在所属Assets/Scripts/Scene/<场景>/目录；CMake直接发现场景目录内.h文件并按C++编入EngineRuntime，每个类型在自身头文件中注册，无需统一入口文件。源码通过__FILE__所属Scene相对目录注册提供者，运行/部署目录使用同一相对目录匹配，避免不同嵌套场景同名泄漏。定义提供任意工厂、属性绘制、更新、恢复和JSON动作回调；specialRuntime为场景对象持有的非持久运行资源，可派生SpecialObjectRuntime，保存只记录specialType/specialData/specialBox，旧档缺省普通对象。回调定义由Scene拥有，未注册类型保存状态且显示不可用，不变成通用生成器。独有对象仅通过场景代码创建或场景数据恢复，不向层级面板右键创建菜单追加类型；所有独有对象统一显示特有类型；基本变换与可选调试盒为通用接口，类型的参数UI回调完全在场景代码中。编辑器值快照、指纹、增量捕获、复制、撤销重做及恢复钩子保留独有JSON状态；复制重新建立运行资源，不共享可变状态。更新按ID快照遍历，允许回调创建/销毁对象，暂停时停止。Museum的DiamondGenerator.h独立注册钻石生成器，不使用BatchGeneratorSettings组件；仅复用通用保守混合排布和预制件生成工具。默认8.7×2.9×8.2米、32颗，Museum预放生成器同步使用此默认尺寸与数量，参数含生成按钮、生成钻石数量和大小钻石混合开关；混合默认关闭（旧数据缺省关闭），关闭只生成大钻石且不依赖小钻石预制件，开启才交替混合大/小钻石，mixSizes随specialData保存、复制及撤销重做，按最大边界包络限制数量并对齐各自中心，旋转沿生成器局部轴，整批失败回滚。随机吸收色为全色相HSV S=1/V=1的纯色或白色（白色概率1/8），不随机灰暗及低饱和色；距离7..15，继承色散玻璃其余参数，生成后为普通动态钻石；重复点击追加，整批撤销重做保留原随机值。特殊类型数据/代码归属场景，不写额外Lua。TestBatchGenerator.py --special-types编译真实场景头文件并用CPU PhysX/ImGui验证场景隔离、非生成器自定义对象、更新/动作、混合生成、随机范围、通用创建菜单不泄漏独有类型、独有属性面板、复制/撤销、增量保存和旧档；不启动窗口。当前窗口inspect提供special_types与special_type/special_data。宿主新增监听场景原生源码并通过EngineHostUpdate暂存，保持原窗口，新宿主需下次正常启动安装。 特有类型可通过drawIcon提供场景自有的编辑器图标；Museum钻石生成器使用浅蓝色切面钻石轮廓，与通用批量生成器四格图标区分，图标绘制实现保留在DiamondGenerator.h。"
     }
   ]
 }

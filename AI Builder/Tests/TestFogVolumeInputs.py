@@ -7,7 +7,7 @@ def main():
     out=args.output or Path(tempfile.mkdtemp(prefix='fog-cache-'));out.mkdir(parents=True,exist_ok=True)
     exe=out/'fog-inputs.exe'
     try:
-        subprocess.run(['cl','/nologo','/std:c++20','/EHsc','/utf-8','/I'+str(ROOT/'src'),'/I'+str(args.build_dir/'vcpkg_installed/x64-windows-static/include'),str(ROOT/'AI Builder/Tests/FogVolumeInputsTest.cpp'),'/Fo'+str(out/'fog-inputs.obj'),'/Fe'+str(exe)],check=True)
+        subprocess.run(['cl','/nologo','/TP','/std:c++20','/EHsc','/utf-8','/I'+str(ROOT/'src'),'/I'+str(args.build_dir/'vcpkg_installed/x64-windows-static/include'),str(ROOT/'AI Builder/Tests/FogVolumeInputsTest.h'),'/Fo'+str(out/'fog-inputs.obj'),'/Fe'+str(exe)],check=True)
         subprocess.run([str(exe)],check=True)
     finally:
         exe.unlink(missing_ok=True)

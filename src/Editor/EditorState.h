@@ -77,7 +77,8 @@ public:
     };
     struct Assembly {PhysicsWorld* world=nullptr;std::vector<Part> parts;std::shared_ptr<SoftBody> anchor;std::optional<SoftBody::Snapshot> anchorState;};
     struct ObjectData {
-        Object::Id id=0,parentId=0;std::size_t index=0;std::string name,persistentId;Transform transform;bool disableMultiSelection=false;
+        Object::Id id=0,parentId=0;std::size_t index=0;std::string name,persistentId,specialType;Transform transform;bool disableMultiSelection=false;
+        Json specialData=Json::object();bool specialBox=false;
         std::optional<BatchGeneratorSettings> batchGenerator;
         std::optional<MeshRenderer> mesh;
         std::optional<SceneCamera> camera;
@@ -98,7 +99,7 @@ public:
     };
     static ObjectData object(const Object& o,std::size_t index=0,bool buildKey=true) {
         ObjectData r;r.parentId=o.parentId_;r.id=o.id();r.index=index;r.name=o.name;r.persistentId=o.persistentId;r.transform=o.transform_;r.disableMultiSelection=o.disableMultiSelection_;
-        r.batchGenerator=o.batchGenerator;
+        r.batchGenerator=o.batchGenerator;r.specialType=o.specialType;r.specialData=o.specialData;r.specialBox=o.specialBox;
         Json mesh=nullptr,camera=nullptr,light=nullptr,parts=Json::array();
         if(o.meshRenderer) {
             r.mesh=*o.meshRenderer;if(o.player)r.mesh->importedModel.reset();r.mesh->animationPose.reset();r.mesh->groundGpu.reset();r.mesh->terrainGpu.reset();r.mesh->terrainLodGpu.reset();r.mesh->terrainGpuSource.reset();const auto& m=*r.mesh;if(buildKey){Json slots=Json::array();for(const auto& s:m.materialSlots)slots.push_back(slot(s));
@@ -127,6 +128,7 @@ public:
         if(!buildKey)return r;
 
         r.key=Json::array({reinterpret_cast<std::uintptr_t>(r.softBody.get()),r.softBody?r.softBody->GetMass():0,r.softBody?r.softBody->IsStatic():false,r.softBody?r.softBody->GetBaseStiffness():0,r.softBody?r.softBody->GetPhysicalMaterial().getPoissons():0,r.softBody?r.softBody->GetActor().getLinearDamping():0,r.softBody?r.softBody->GetPhysicalMaterial().getDynamicFriction():0,r.softBody?r.softBody->GetPhysicalMaterial().getElasticityDamping():0,r.disableMultiSelection,r.parentId,r.name,vector(r.transform.position),vector(r.transform.rotationDegrees),vector(r.transform.scale),mesh,camera,light,point,spot,r.rigidBody?r.rigidBody->key:Json(nullptr),parts});
+        r.key.push_back(Json::array({r.specialType,r.specialData,r.specialBox}));
         if(r.batchGenerator)r.key.push_back(Json::array({r.batchGenerator->prefab,r.batchGenerator->count}));
         if(r.player){const auto& p=*r.player;r.key.push_back(Json::array({p.radius,p.height,p.speed,p.jumpHeight,p.gravity,p.slopeLimit,p.stepOffset,p.skinWidth,p.eyeHeight,p.sensitivity,p.density,p.proxyScale,p.volumeGrowth,p.invisibleWallHeight,p.queryJumpHeight,p.minMoveDistance,p.climbingMode,p.nonWalkableMode,p.slopeLimitEnabled,p.customGravityEnabled,p.physicsMode}));}
         if(r.playerView)r.key.push_back(Json::array({r.playerView->yaw,r.playerView->pitch,r.playerView->thirdPerson}));
@@ -137,7 +139,7 @@ public:
     static std::unique_ptr<Object> instantiateObject(Scene& scene,const ObjectData& data,Object::Id restoredId=0) {
         const auto* s=&data;const auto id=restoredId?restoredId:data.id;
         auto next=std::make_unique<Object>(s->name);next->persistentId=s->persistentId;next->id_=id;next->parentId_=s->parentId;next->transform_=s->transform;next->disableMultiSelection_=s->disableMultiSelection;
-        next->batchGenerator=s->batchGenerator;
+        next->batchGenerator=s->batchGenerator;next->specialType=s->specialType;next->specialData=s->specialData;next->specialBox=s->specialBox;
         auto* world=scene.editorPhysicsWorld();if(!world&&s->assembly)world=s->assembly->world;
         if(s->mesh){next->meshRenderer=std::make_unique<MeshRenderer>(*s->mesh);
             if(auto* current=scene.findObject(id);current&&current->meshRenderer&&current->meshRenderer->importedModel==s->mesh->importedModel)next->meshRenderer->animationPose=current->meshRenderer->animationPose;
@@ -183,7 +185,7 @@ public:
             const auto pos=std::min(s->index,scene.objects_.size());restored=next.get();scene.objects_.insert(scene.objects_.begin()+pos,std::move(next));
         }
         restoreSoftAssembly(*restored,*s);
-        scene.resolveParents();if(restored->softSource){restored->softSource->SetSceneEnabled(false);restored->softSource->SetRigidReplacement(restored->body.get(),true);}restored->setSceneEnabled(true);
+        scene.resolveParents();if(restored->softSource){restored->softSource->SetSceneEnabled(false);restored->softSource->SetRigidReplacement(restored->body.get(),true);}restored->setSceneEnabled(true);scene.restoreSpecialObject(*restored);
     }
     struct SceneData {std::vector<Scene::SelectionItem> selectionItems;std::vector<Object::Id> selectedIds;std::map<Object::Id,ObjectData> objects;Object::Id selected=0,activeCamera=0,activeLight=0;std::size_t node=Scene::noNode;std::pair<Object::Id,Object::Id> defaults;};
     static SceneData selection(Scene& scene) {

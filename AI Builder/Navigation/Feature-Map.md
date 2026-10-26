@@ -4,7 +4,7 @@
 
 | 功能 / id | 关键词 | 首读入口 | 测试 |
 | --- | --- | --- | --- |
-| 启动、后台构建与热重载<br>`host-reload` | 窗口重启、启动器、热更新、DLL、宿主、后台编译、退出确认、ESC、关闭窗口 | [`src/Core/EngineHost.cpp`](../../src/Core/EngineHost.cpp) | Editor.HostUpdate<br>Editor.HostInput<br>Editor.CodeReload<br>Editor.ErrorText |
+| 启动、后台构建与热重载<br>`host-reload` | 窗口重启、启动器、热更新、DLL、宿主、后台编译、退出确认、ESC、关闭窗口 | [`src/Core/EngineHost.h`](../../src/Core/EngineHost.h) | Editor.HostUpdate<br>Editor.HostInput<br>Editor.CodeReload<br>Editor.ErrorText |
 | 渲染配置与编辑器面板<br>`settings-ui` | ImGui、面板、参数、渲染标签、光照标签、图形标签、各向异性过滤、纹理过滤、天空盒、天空下拉 | [`src/Imgui/RenderConfig.h`](../../src/Imgui/RenderConfig.h)<br>[`src/Rendering/Graphics/RenderSettings.h`](../../src/Rendering/Graphics/RenderSettings.h) | Editor.CodeReload |
 | 普通渲染、材质与资源<br>`raster` | PBR、材质、贴图、曝光、光照、着色器、shader、各向异性过滤、纹理过滤、GGX掠射角、高光黑条、Smith visibility | [`src/Rendering/SceneRenderer.h`](../../src/Rendering/SceneRenderer.h) | Graphics.ResourceReload |
 | 太阳级联阴影与局部光阴影<br>`shadows` | CSM、阴影、模糊、覆盖、远处阴影、近层、shadow | [`src/Rendering/DirectionalShadowView.h`](../../src/Rendering/DirectionalShadowView.h)<br>[`src/Rendering/ShadowMap.h`](../../src/Rendering/ShadowMap.h) | Graphics.DirectionalShadow<br>Graphics.CascadedShadowSampling<br>Graphics.CascadedShadowRoom<br>Graphics.CascadedShadowTerrain |
@@ -25,5 +25,6 @@
 | 编辑/测试模式与场景实例持久化<br>`scene-document` | 模式、保存场景、Ctrl+S、未保存、星号、场景数据、实例属性、scene_instances、保存卡顿、超大地形保存、地形分块归档、materialRef | [`src/Core/Application.h`](../../src/Core/Application.h)<br>[`src/Editor/SceneArchive.h`](../../src/Editor/SceneArchive.h) | 见结构化索引中的脚本/说明 |
 | 玩家对象与第一/第三人称角色控制器<br>`player-controller` | 玩家、角色控制器、第一人称、CCT、PxCapsuleController、台阶、坡度、跳跃、第三人称 | [`src/Physics/Player/PlayerController.h`](../../src/Physics/Player/PlayerController.h)<br>[`src/Editor/PlayerViewSession.h`](../../src/Editor/PlayerViewSession.h)<br>[`src/Tools/Camera.h`](../../src/Tools/Camera.h) | 见结构化索引中的脚本/说明 |
 | 批量生成器<br>`batch-generator` | 批量生成器、生成物数量、生成尺寸、prefab、batch generator、packing、撤销生成 | [`src/Editor/BatchGenerator.h`](../../src/Editor/BatchGenerator.h)<br>[`src/Imgui/ObjectPanels.h`](../../src/Imgui/ObjectPanels.h) | 见结构化索引中的脚本/说明 |
+| 场景独有类型与本地C++扩展<br>`scene-special-objects` | 特有类型、独有类型、场景特有对象、独有资源、钻石生成器、special object、scene local C++ | [`src/Scene/SpecialObjectType.h`](../../src/Scene/SpecialObjectType.h)<br>[`src/Scene/SpecialObjectProviders.h`](../../src/Scene/SpecialObjectProviders.h)<br>[`Assets/Scripts/Scene/Museum/DiamondGenerator.h`](../../Assets/Scripts/Scene/Museum/DiamondGenerator.h) | 见结构化索引中的脚本/说明 |
 
 关联实现、着色器、测试文件、构建开关与限制见 project-index.json。

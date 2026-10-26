@@ -30,24 +30,25 @@ public:
         for(const auto& object:scene.objects()) {
             const auto transform=object->transform();
             const auto* light=object->spotLight?static_cast<const PointLight*>(object->spotLight.get()):object->pointLight.get();
-            if(object->batchGenerator)debugGenerator(*draw,vp,size,viewport->Pos,*object,dpi);
+            if(object->boxDebugGizmo())debugGenerator(*draw,vp,size,viewport->Pos,*object,dpi);
             if(light&&light->debugGrid)debugLight(*draw,vp,size,viewport->Pos,*object,dpi);
             if(!scene.showIcons()||!hasIcon(*object))continue;
             glm::vec2 screen;if(!TranslationGizmo::project(vp,transform.position,size,screen))continue;
             if(screen.x<-16*dpi||screen.y<-16*dpi||screen.x>size.x+16*dpi||screen.y>size.y+16*dpi)continue;
             const ImVec2 center{viewport->Pos.x+screen.x,viewport->Pos.y+screen.y};
-            icon(*draw,*object,center,dpi,scene.isSelected(object->id()));
+            icon(scene,*draw,*object,center,dpi,scene.isSelected(object->id()));
         }
         draw->PopClipRect();
     }
 private:
-    static void icon(ImDrawList& draw,const Object& object,ImVec2 center,float dpi,bool selected) {
+    static void icon(const Scene& scene,ImDrawList& draw,const Object& object,ImVec2 center,float dpi,bool selected) {
         const auto point=[&](float x,float y){return ImVec2(center.x+x*dpi,center.y+y*dpi);};
-        const auto color=selected?IM_COL32(255,245,185,255):object.batchGenerator?IM_COL32(80,230,120,255):object.camera?IM_COL32(195,215,235,255):IM_COL32(245,200,85,255);
+        const auto color=selected?IM_COL32(255,245,185,255):object.boxDebugGizmo()?IM_COL32(80,230,120,255):object.camera?IM_COL32(195,215,235,255):IM_COL32(245,200,85,255);
         draw.AddCircleFilled(center,12*dpi,IM_COL32(25,28,32,145),20);
         if(selected)draw.AddCircle(center,12*dpi,IM_COL32(255,235,145,230),24,1.3f*dpi);
+        if(!object.specialType.empty())if(const auto* type=scene.specialObjectType(object.specialType);type&&type->drawIcon){type->drawIcon(draw,{center.x,center.y},dpi,selected);return;}
         const auto line=[&](float x,float y,float a,float b){draw.AddLine(point(x,y),point(a,b),color,1.7f*dpi);};
-        if(object.batchGenerator) {
+        if(object.boxDebugGizmo()) {
             for(int y=-1;y<=1;y+=2)for(int x=-1;x<=1;x+=2)draw.AddRect(point(x*5-3,y*5-3),point(x*5+3,y*5+3),color,0,0,1.5f*dpi);
         } else if(object.pointLight) {
             draw.AddCircle(point(0,-2),5*dpi,color,20,1.7f*dpi);

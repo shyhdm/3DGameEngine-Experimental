@@ -17,7 +17,7 @@ def main():
     obj=out/'cartoon-road.obj'
     includes=args.build_dir.resolve()/'vcpkg_installed/x64-windows-static/include'
     try:
-        subprocess.run(['cl','/nologo','/std:c++20','/EHsc','/utf-8','/MT','/I'+str(ROOT/'src'),'/I'+str(includes),str(ROOT/'AI Builder/Tests/CartoonRoadModelTest.cpp'),'/Fo'+str(obj),'/Fe'+str(exe)],cwd=out,check=True)
+        subprocess.run(['cl','/nologo','/TP','/std:c++20','/EHsc','/utf-8','/MT','/I'+str(ROOT/'src'),'/I'+str(includes),str(ROOT/'AI Builder/Tests/CartoonRoadModelTest.h'),'/Fo'+str(obj),'/Fe'+str(exe)],cwd=out,check=True)
         subprocess.run([str(exe),str(ROOT/'Assets/Models/SpongeBobRoad/SpongeBobRoad.glb')],cwd=out,check=True)
     finally:
         exe.unlink(missing_ok=True)

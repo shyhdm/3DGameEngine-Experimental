@@ -10,11 +10,11 @@ suffix='void main(){int test=int(gl_GlobalInvocationID.z);vec3 a=vec3(0),b=vec3(
 with tempfile.TemporaryDirectory(prefix='pom-primary-shadow-') as d:
  out=Path(d);comp=out/'test.comp';spv=out/'test.spv';comp.write_text(prefix+body+suffix,encoding='utf-8')
  for cmd in [[sdk/'Bin/glslangValidator.exe','-V','--target-env','vulkan1.2','-o',spv,comp],[sdk/'Bin/spirv-val.exe','--target-env','vulkan1.2',spv]]:subprocess.run([str(x) for x in cmd],check=True)
- h=(r/'AI Builder/Tests/RadianceCascadeLodTest.cpp').read_text(encoding='utf-8').replace('constexpr int cases=15;','constexpr int cases=8;')
+ h=(r/'AI Builder/Tests/RadianceCascadeLodTest.h').read_text(encoding='utf-8').replace('constexpr int cases=15;','constexpr int cases=8;')
  a=h.index('    const char* names[]=');b=h.index('    vkDestroyCommandPool',a)
  h=h[:a]+'''    for(int i=0;i<cases*64;++i)require(std::isfinite(values[i*4])&&values[i*4]<.0001f,"smooth shadow origin mismatch");
     std::cout<<"PASS: 512 smooth shadow origin GPU cases: flat, vertex, concave, convex, translation, scale, mirror, bound.\\n";
 '''+h[b:]
  cpp=out/'test.cpp';exe=out/'test.exe';cpp.write_text(h,encoding='utf-8')
- subprocess.run(['cl','/nologo','/std:c++20','/EHsc','/O2',str(cpp),'/I'+str(sdk/'Include'),'/Fo'+str(out/'test.obj'),'/Fe'+str(exe),'/link','/LIBPATH:'+str(sdk/'Lib'),'vulkan-1.lib'],check=True)
+ subprocess.run(['cl','/nologo','/TP','/std:c++20','/EHsc','/O2',str(cpp),'/I'+str(sdk/'Include'),'/Fo'+str(out/'test.obj'),'/Fe'+str(exe),'/link','/LIBPATH:'+str(sdk/'Lib'),'vulkan-1.lib'],check=True)
  subprocess.run([str(exe),str(spv)],check=True)

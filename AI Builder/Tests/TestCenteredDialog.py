@@ -7,7 +7,7 @@ def main():
  if out.is_relative_to(ROOT):raise ValueError('Use an output directory outside the project')
  out.mkdir(parents=True,exist_ok=True);exe=out/'centered-dialog.exe'
  try:
-  subprocess.run(['cl','/nologo','/std:c++20','/EHsc','/utf-8','/MT',str(ROOT/'AI Builder/Tests/CenteredDialogTest.cpp'),'/I'+str(ROOT/'src'),'/Fo'+str(out/'centered-dialog.obj'),'/Fe'+str(exe),'/link','user32.lib'],check=True)
+  subprocess.run(['cl','/nologo','/TP','/std:c++20','/EHsc','/utf-8','/MT',str(ROOT/'AI Builder/Tests/CenteredDialogTest.h'),'/I'+str(ROOT/'src'),'/Fo'+str(out/'centered-dialog.obj'),'/Fe'+str(exe),'/link','user32.lib'],check=True)
   subprocess.run([str(exe)],check=True,timeout=20)
  finally:exe.unlink(missing_ok=True)
 if __name__=='__main__':main()

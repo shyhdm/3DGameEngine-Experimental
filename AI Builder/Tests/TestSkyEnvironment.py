@@ -6,6 +6,6 @@ def main():
     p=argparse.ArgumentParser();p.add_argument('--build-dir',type=Path,default=ROOT/'out/build/windows-release');a=p.parse_args()
     with tempfile.TemporaryDirectory(prefix='sky-environment-') as folder:
         out=Path(folder);exe=out/'sky.exe'
-        subprocess.run(['cl','/nologo','/std:c++20','/EHsc','/utf-8','/I'+str(ROOT/'src'),'/I'+str(a.build_dir/'vcpkg_installed/x64-windows-static/include'),str(ROOT/'AI Builder/Tests/SkyEnvironmentTest.cpp'),'/Fo'+str(out/'sky.obj'),'/Fe'+str(exe)],check=True)
+        subprocess.run(['cl','/nologo','/TP','/std:c++20','/EHsc','/utf-8','/I'+str(ROOT/'src'),'/I'+str(a.build_dir/'vcpkg_installed/x64-windows-static/include'),str(ROOT/'AI Builder/Tests/SkyEnvironmentTest.h'),'/Fo'+str(out/'sky.obj'),'/Fe'+str(exe)],check=True)
         subprocess.run([str(exe),str(ROOT/'Assets/Environments/SpongeBob/spongebob.hdr'),str(out/'bad.hdr')],check=True)
 if __name__=='__main__':main()

@@ -1,5 +1,5 @@
 #define WinMain EngineHostTestUnusedEntry
-#include "Core/EngineHost.cpp"
+#include "Core/EngineHost.h"
 #undef WinMain
 #include "Tools/Camera.h"
 #define GLFW_EXPOSE_NATIVE_WIN32

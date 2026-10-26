@@ -20,14 +20,15 @@ def main():
         used.write_text('#define VALUE 1\n', encoding='utf-8')
         unused = source / 'unused.h'
         unused.write_text('// unused\n', encoding='utf-8')
-        (source / 'a.cpp').write_text('#include "依赖.h"\nint a(){return VALUE;}\n', encoding='utf-8')
-        (source / 'b.cpp').write_text('int b(){return 2;}\n', encoding='utf-8')
+        (source / 'a.h').write_text('#include "依赖.h"\nint a(){return VALUE;}\n', encoding='utf-8')
+        (source / 'b.h').write_text('int b(){return 2;}\n', encoding='utf-8')
         (source / 'CMakeLists.txt').write_text(
             'cmake_minimum_required(VERSION 3.24)\nproject(DepsTest CXX)\n'
             f'list(PREPEND CMAKE_CXX_COMPILER_LAUNCHER "${{CMAKE_COMMAND}}" -P "{launcher.as_posix()}" --)\n'
             'set(CMAKE_CL_SHOWINCLUDES_PREFIX "Note: including file:")\n'
             'set(CMAKE_CXX_CL_SHOWINCLUDES_PREFIX "Note: including file:")\n'
-            'add_library(Objects OBJECT a.cpp b.cpp)\ntarget_compile_options(Objects PRIVATE /utf-8)\n', encoding='utf-8')
+            'set_source_files_properties(a.h b.h PROPERTIES LANGUAGE CXX HEADER_FILE_ONLY FALSE)\n'
+            'add_library(Objects OBJECT a.h b.h)\ntarget_compile_options(Objects PRIVATE /utf-8)\n', encoding='utf-8')
 
         def run(*command, success=True):
             result = subprocess.run(command, capture_output=True, encoding='utf-8', errors='replace')
@@ -41,10 +42,10 @@ def main():
         run(args.cmake, '-S', str(source), '-B', str(build), '-G', 'Ninja',
             f'-DCMAKE_MAKE_PROGRAM={args.ninja}', '-DCMAKE_CXX_COMPILER=cl')
         initial = compile()
-        a = build / 'CMakeFiles/Objects.dir/a.cpp.obj'
-        b = build / 'CMakeFiles/Objects.dir/b.cpp.obj'
+        a = build / 'CMakeFiles/Objects.dir/a.h.obj'
+        b = build / 'CMakeFiles/Objects.dir/b.h.obj'
         stamp_a, stamp_b = a.stat().st_mtime_ns, b.stat().st_mtime_ns
-        deps = run(args.ninja, '-C', str(build), '-t', 'deps', 'CMakeFiles/Objects.dir/a.cpp.obj')
+        deps = run(args.ninja, '-C', str(build), '-t', 'deps', 'CMakeFiles/Objects.dir/a.h.obj')
         assert used.name in deps, 'Localized header dependency was not recorded:\n' + initial + '\n' + deps
         assert 'no work to do' in compile()
         time.sleep(1.1)

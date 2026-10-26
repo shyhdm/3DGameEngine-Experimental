@@ -13,9 +13,9 @@ out.mkdir(parents=True, exist_ok=True)
 sdk = Path(os.environ['VULKAN_SDK'])
 exe = out/'geometry.exe'
 try:
-    subprocess.run(['cl', '/nologo', '/std:c++20', '/EHsc', '/O2',
+    subprocess.run(['cl', '/nologo', '/TP','/std:c++20', '/EHsc', '/O2',
         '/I'+str(ROOT/'src'), '/I'+str(a.build_dir.resolve()/'vcpkg_installed/x64-windows-static/include'),
-        str(ROOT/'AI Builder/Tests/HdrTransmissionGeometryTest.cpp'),
+        str(ROOT/'AI Builder/Tests/HdrTransmissionGeometryTest.h'),
         '/Fo'+str(out/'geometry.obj'), '/Fe'+str(exe)], check=True, cwd=out)
     for model in ('BrilliantDiamond', 'LowPolyDiamond'):
         subprocess.run([str(exe), str(ROOT/f'Assets/Models/{model}.obj'),
@@ -30,7 +30,7 @@ router = out/'routing.cpp'
 router.write_text('#include <stdexcept>\n#include <iostream>\nstruct Router {bool sampleHdr_=false;\n'+hardware[start:end]+'\n};\nint main(){for(bool museum:{false,true})for(bool basic:{false,true})for(bool classic:{false,true}){\n Router r;r.sampleHdr_=museum;\n if(r.MainPipelineIndex(0,basic,classic)!=(classic?5:basic?3:0))throw std::runtime_error("reflection changed");\n if(r.MainPipelineIndex(1,basic,classic)!=(classic?6:basic?4:1))throw std::runtime_error("GI changed");\n if(r.MainPipelineIndex(2,basic,false)!=(museum?26:basic?25:2))throw std::runtime_error("transmission scene leak");\n }std::cout<<"PASS production pipeline routing: HDR switch affects transmission only; reflection/GI selectors unchanged\\n";}\n', encoding='utf-8')
 exe = out/'routing.exe'
 try:
-    subprocess.run(['cl','/nologo','/std:c++20','/EHsc',str(router),'/Fo'+str(out/'routing.obj'),'/Fe'+str(exe)],check=True,cwd=out)
+    subprocess.run(['cl','/nologo','/TP','/std:c++20','/EHsc',str(router),'/Fo'+str(out/'routing.obj'),'/Fe'+str(exe)],check=True,cwd=out)
     subprocess.run([str(exe)],check=True)
 finally:
     exe.unlink(missing_ok=True)
@@ -88,7 +88,7 @@ comp, spv = out/'test.comp', out/'test.spv'
 comp.write_text(prefix+helpers+walker+suffix, encoding='utf-8')
 subprocess.run([str(sdk/'Bin/glslangValidator.exe'), '-V', '--target-env', 'vulkan1.2',
                 '-o', str(spv), str(comp)], check=True)
-h = (ROOT/'AI Builder/Tests/RadianceCascadeLodTest.cpp').read_text(encoding='utf-8')
+h = (ROOT/'AI Builder/Tests/RadianceCascadeLodTest.h').read_text(encoding='utf-8')
 start, end = h.index('    const char* names[]='), h.index('    vkDestroyCommandPool')
 h = h[:start]+'''    for(int test=0;test<15;++test)for(int lane=0;lane<64;++lane){
  const auto* v=values+(test*64+lane)*4;
@@ -100,7 +100,7 @@ h = h[:start]+'''    for(int test=0;test<15;++test)for(int lane=0;lane<64;++lane
 cpp, exe = out/'gpu.cpp', out/'gpu.exe'
 cpp.write_text(h, encoding='utf-8')
 try:
-    subprocess.run(['cl', '/nologo', '/std:c++20', '/EHsc', '/O2', str(cpp),
+    subprocess.run(['cl', '/nologo', '/TP','/std:c++20', '/EHsc', '/O2', str(cpp),
         '/I'+str(sdk/'Include'), '/Fo'+str(out/'gpu.obj'), '/Fe'+str(exe),
         '/link', '/LIBPATH:'+str(sdk/'Lib'), 'vulkan-1.lib'], check=True, cwd=out)
     subprocess.run([str(exe), str(spv)], check=True)

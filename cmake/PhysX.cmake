@@ -38,7 +38,7 @@ endfunction()
 
 # Compile the local SDK helpers with the engine's runtime library.
 add_library(engine_physx_drag STATIC
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/Physics/SoftBody/SoftTransform.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/Physics/SoftBody/SoftTransformImplementation.h"
     "${PHYSX_ROOT}/source/physxextensions/src/ExtD6Joint.cpp"
     "${PHYSX_ROOT}/source/physxextensions/src/ExtJoint.cpp")
 target_include_directories(engine_physx_drag PRIVATE
