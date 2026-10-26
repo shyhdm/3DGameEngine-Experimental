@@ -54,6 +54,28 @@ inline std::vector<glm::vec4> hdrConvexPlanes(std::span<const glm::vec4> packed)
     }
     return planes.size()>=4&&planes.size()<=128?planes:std::vector<glm::vec4>{};
 }
+// Per-facet triangle ranges retain exact barycentrics, vertex colors and normal
+// bounds. Records begin with one (first,count) per plane, followed by local IDs.
+inline std::vector<glm::vec4> convexFacetTriangles(std::span<const glm::vec4> packed,std::span<const glm::vec4> planes){
+    if(packed.empty()||planes.empty())return {};
+    std::vector<std::vector<int>> groups(planes.size());
+    for(std::size_t i=0;i<packed.size();i+=16){
+        if(packed[i+9].w!=packed[9].w)return {};
+        const auto a=glm::vec3(packed[i]),b=glm::vec3(packed[i+1]),c=glm::vec3(packed[i+2]);
+        const auto normal=glm::normalize(glm::cross(b-a,c-a));bool found=false;
+        for(std::size_t facet=0;facet<planes.size();++facet){const auto plane=planes[facet];
+            if(glm::dot(normal,glm::vec3(plane))>.999999f&&std::abs(glm::dot(glm::vec3(plane),a)-plane.w)<=std::max(std::abs(plane.w)*1e-5f,1e-7f)){groups[facet].push_back(int(i/16));found=true;break;}
+        }
+        if(!found)return {};
+    }
+    std::vector<glm::vec4> result(planes.size());
+    for(std::size_t facet=0;facet<groups.size();++facet){
+        if(groups[facet].empty())return {};
+        result[facet]=glm::vec4(float(result.size()),float(groups[facet].size()),0,0);
+        for(auto triangle:groups[facet])result.emplace_back(float(triangle),0,0,0);
+    }
+    return result;
+}
 // CPU recognition survives material-table rebuilds. GPU offsets have a separate
 // cache because those offsets become invalid when the texture table is rebuilt.
 // Cache rejection as well as success; revision changes retire the old result.

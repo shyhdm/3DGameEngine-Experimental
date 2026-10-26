@@ -36,7 +36,14 @@ int main(int argc,char** argv){
  auto duplicate=packed;duplicate.insert(duplicate.end(),packed.begin(),packed.begin()+16);require(hdrConvexPlanes(duplicate).empty());
  auto disconnected=packed;const auto original=disconnected.size();disconnected.insert(disconnected.end(),packed.begin(),packed.end());for(std::size_t i=original;i<disconnected.size();i+=16)for(int v=0;v<3;++v)disconnected[i+v].x+=10;require(hdrConvexPlanes(disconnected).empty());
  std::vector<glm::vec4> excessive(2049*16);require(hdrConvexPlanes(excessive).empty());
- auto planes=hdrConvexPlanes(packed);require(planes.size()>=4);std::ofstream out(argv[2]);out.precision(9);for(auto p:planes)out<<p.x<<' '<<p.y<<' '<<p.z<<' '<<p.w<<'\n';
+ auto planes=hdrConvexPlanes(packed);require(planes.size()>=4);
+ auto facets=convexFacetTriangles(packed,planes);require(facets.size()==planes.size()+packed.size()/16);
+ std::vector<bool> mapped(packed.size()/16,false);
+ for(std::size_t i=0;i<planes.size();++i)for(std::size_t j=0;j<std::size_t(facets[i].y);++j){const auto triangle=std::size_t(facets[std::size_t(facets[i].x)+j].x);const auto first=triangle*16;require(first<packed.size()&&!mapped[triangle]);mapped[triangle]=true;auto n=glm::normalize(glm::cross(glm::vec3(packed[first+1]-packed[first]),glm::vec3(packed[first+2]-packed[first])));require(glm::dot(n,glm::vec3(planes[i]))>.999999f);}
+ for(bool value:mapped)require(value);
+ auto varied=packed;varied[2].w=1;varied[15].x=.1f;require(convexFacetTriangles(varied,planes)==facets);
+ auto material=packed;material[9].w=1;require(convexFacetTriangles(material,planes).empty());
+ std::ofstream out(argv[2]);out.precision(9);for(auto p:planes)out<<p.x<<' '<<p.y<<' '<<p.z<<' '<<p.w<<'\n';
  glm::vec3 center(0);for(auto p:vertices)center+=p;center/=float(vertices.size());
  std::mt19937 rng(1971);std::uniform_real_distribution<float> value(-1,1);
  for(int sample=0;sample<5000;++sample){auto ray=glm::normalize(glm::vec3(value(rng),value(rng),value(rng)));float convex=1e30f,triangles=1e30f;

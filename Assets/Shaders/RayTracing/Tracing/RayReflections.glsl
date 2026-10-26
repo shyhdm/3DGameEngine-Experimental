@@ -894,6 +894,33 @@ int transmissionBranchSamples(int samples,vec3 throughput){
 }
 // The dominant transmission owns its receiver guide. One weighted reflected
 // representative replaces the branch queue; both continuations are bounded.
+// Only replace internal intersection when current inflated world bounds are
+// isolated. Contact/overlap still uses scene traversal and its medium handling.
+// After leaving the solid the caller has no active medium and traces the scene.
+bool convexTransmissionHit(vec3 origin,vec3 ray,int instance,out Hit hit){
+    if(instance<0)return false;
+    vec4 geometry=instanceAt(instance*10+4);int count=int(geometry.y),offset=int(geometry.z);
+    if(geometry.x>=0.0||count<4||dataFloat(offset+count).x<0.0)return false;
+    mat4 inverse=instanceInverse(instance);vec3 o=(inverse*vec4(origin,1)).xyz,d=(inverse*vec4(ray,0)).xyz;
+    float distance=10000.0;int facet=-1;
+    RAY_LOOP for(int index=0;index<count;++index){
+        vec4 plane=dataFloat(offset+index);float remaining=plane.w-dot(plane.xyz,o);
+        if(remaining<0.0)return false;
+        float denominator=dot(plane.xyz,d);if(denominator<=1e-12)continue;
+        float t=remaining/denominator;if(t>.0001&&t<distance){distance=t;facet=index;}
+    }
+    if(facet<0)return false;
+    vec4 range=dataFloat(offset+count+facet);int base=int(instanceAt(instance*10+9).z);bool found=false;hit.t=10000.0;
+    RAY_LOOP for(int index=0;index<int(range.y);++index){
+        int triangle=base+int(dataFloat(offset+count+int(range.x)+index).x),p=triangle*16;
+        vec3 a=triangleAt(p).xyz,e=triangleAt(p+1).xyz-a,f=triangleAt(p+2).xyz-a,q=cross(d,f);float determinant=dot(e,q);
+        if(abs(determinant)<1e-8)continue;
+        vec3 delta=o-a;float u=dot(delta,q)/determinant;vec3 r=cross(delta,e);float v=dot(d,r)/determinant,t=dot(f,r)/determinant;
+        if(u<-.000001||v<-.000001||u+v>1.000001||t<=.0001||t>=hit.t)continue;
+        hit.t=t;hit.instanceIndex=instance;hit.triangleIndex=triangle;hit.bary=max(vec2(u,v),vec2(0));hit.bary/=max(1.0,hit.bary.x+hit.bary.y);found=true;
+    }
+    return found;
+}
 float glassMediumIor(int material,int channel){if(material<0)return 1.0;float value=max(dataFloat(material+4).w,1.0);return channel>=0?SpectralIor(value,dataFloat(material+6).y,channel):value;}
 vec4 glassMediumAbsorption(int material){return material>=0?dataFloat(material+5):vec4(1,1,1,0);}
 vec3 traceGlassTransmission(vec3 origin,vec3 ray,float footprint,float initialIor,vec3 initialAbsorption,float initialDistance,int spectralChannel,int initialInstance,int initialMaterial){
@@ -919,7 +946,7 @@ vec3 traceGlassTransmission(vec3 origin,vec3 ray,float footprint,float initialIo
             for(int medium=0;medium<activeCount;++medium)activeMedia[medium]=reflectedMedia[medium];
         }
     RAY_LOOP for(int segment=0;segment<128;++segment){
-        Hit hit;if(!trace(origin,ray,hit)){if(phase==0)recordTransmissionReceiver(origin+ray*10000.0,65504.0,transmissionKey(pathKey,0xffffffffu),throughput,vec3(0),-1.0,ray,vec3(1));result+=throughput*environmentRadiance(ray,0.0);break;}
+        Hit hit;int internal=activeCount>0?activeMedia[activeCount-1].x:-1;if(!convexTransmissionHit(origin,ray,internal,hit)&&!trace(origin,ray,hit)){if(phase==0)recordTransmissionReceiver(origin+ray*10000.0,65504.0,transmissionKey(pathKey,0xffffffffu),throughput,vec3(0),-1.0,ray,vec3(1));result+=throughput*environmentRadiance(ray,0.0);break;}
         pathLength+=hit.t;
         RaySurface surface=loadSurface(hit,origin,ray,footprint+hit.t*.002);if(surface.s.trans>.001&&surface.s.r<=.12&&!surface.unlit)surface.s.N=ConsistentGlassNormal(hit,surface.s.N,surface.geometric,ray);Surface s=surface.s;
         bool smoothGlass=s.trans>=.999&&s.metal<=.001&&s.r<=.12&&s.coat<=.001&&s.scatterWeight<=.001&&surface.alphaMode<1.5&&!surface.unlit;

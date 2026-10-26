@@ -74,7 +74,7 @@ public:
 #if defined(ENGINE_VULKAN_RT)
         if(hardwareSelected_&&hardware_)text+=hardware_->TimingText();
 #endif
-        if(sampleHdr_&&hardwareSelected_){std::size_t count=0;for(std::size_t i=0;i<instances_.size()/10;++i)if(instances_[i*10+4].y>=4)++count;text+="\nTransmission HDR sampling: ON | convex accelerated "+std::to_string(count)+" instances | local convex facets -> HDR";}
+        {std::size_t count=0,isolated=0;for(std::size_t i=0;i<instances_.size()/10;++i){const auto geometry=instances_[i*10+4];if(geometry.y<4)continue;++count;const auto facet=std::size_t(geometry.z+geometry.y);if(geometry.x<0&&facet<texels_.size()&&glm::uintBitsToFloat(texels_[facet]).x>=0)++isolated;}text+="\nTransmission exit: "+std::string(sampleHdr_?"HDR":"scene tracing")+" | convex eligible "+std::to_string(count)+" instances | isolated accelerated "+std::to_string(isolated);}
         text+=std::string("\nRay texture sampling: ")+(sampledTexturesActive_?"GPU textures":"packed buffer");
         text+="\nRay texture table: "+std::to_string(textureOffsets_.size())+" textures | max "+std::to_string(textureMaximumSize_)+" px | "+std::to_string(texels_.size())+" / "+std::to_string(textureTableLimit_)+" records";
         if(!nrdError_.empty())text+="\nNRD unavailable: "+nrdError_;
@@ -901,13 +901,13 @@ private:
             }
             if(boundsChanged){contactBoundsDirty=true;cached.world={};for(int c=0;c<8;++c)cached.world.add(glm::vec3(e.matrix*glm::vec4(c&1?g.bounds.high.x:g.bounds.low.x,c&2?g.bounds.high.y:g.bounds.low.y,c&4?g.bounds.high.z:g.bounds.low.z,1)));softwareInstancesDirty_=true;}
             glm::vec2 planeRecord(0);
-            if(sampleHdr_&&e.settings&&!e.settings->unlit&&e.settings->alphaMode==0&&e.settings->transmission>=.999f&&e.metallic<=.001f&&e.roughness<=.12f&&e.settings->clearcoat<=.001f&&e.settings->volumeScatter<=.001f&&!g.gpuPose){
+            if(e.settings&&!e.settings->unlit&&e.settings->alphaMode==0&&e.settings->transmission>=.999f&&e.metallic<=.001f&&e.roughness<=.12f&&e.settings->clearcoat<=.001f&&e.settings->volumeScatter<=.001f&&!g.gpuPose){
                 bool textured=false;for(const auto* texture:e.maps)textured|=texture!=nullptr;for(const auto& image:e.settings->images)textured|=bool(image);textured|=e.baseTexture!=nullptr;
                 if(!textured){
                     const auto key=std::make_pair(e.mesh,g.revision);auto found=hdrPlanes_.find(key);
                     if(found==hdrPlanes_.end()){
                         const auto& planes=hdrRecognition_.get(e.mesh,g.revision,[&]{return hdrConvexPlanes(g.packed);});glm::vec2 record(0);
-                        if(!planes.empty()&&texels_.size()+planes.size()<textureTableLimit_){record=glm::vec2(float(planes.size()),float(texels_.size()));for(auto plane:planes)appendFloat(plane);}
+                        if(!planes.empty()&&texels_.size()+planes.size()*2+g.packed.size()/16<textureTableLimit_){record=glm::vec2(float(planes.size()),float(texels_.size()));for(auto plane:planes)appendFloat(plane);const auto facets=convexFacetTriangles(g.packed,planes);if(facets.empty()){for(std::size_t facet=0;facet<planes.size();++facet)appendFloat(glm::vec4(-1,0,0,0));}else for(auto facet:facets)appendFloat(facet);}
                         found=hdrPlanes_.emplace(key,record).first;
                     }
                     planeRecord=found->second;
