@@ -216,7 +216,7 @@
     "Assets/Shaders/RayTracing/Tracing/RaySkinning.glsl": "05a85dbb0535705346fd29f03f8f2e2ecee227db9a32a62fb26b029bde35f328",
     "cmake/ConvexDecomposition.cmake": "0a61c02e4d69d94eae8427f4433ebc1083e8fa0d09734fd1a3e5b3ef117cdd9a",
     "cmake/MsvcDeps.cmake": "f778407f8d3dd348c328a2993fdf6af215b5793315033ed4942def8b99739d07",
-    "cmake/Nrd.cmake": "a32baf775751517a2e58cb4c45f2a1ab2458c2be842b121e878c874535b6bc1d",
+    "cmake/Nrd.cmake": "9865783d9455c2477e1fc620cfdd19e400364a99ed6dbdf9953c08f05674cc36",
     "cmake/PhysX.cmake": "636d6a8d7d70188e778ecca6cc6308da8d65f9b6576df8a7f870d202851f4a85",
     "cmake/RayTracing.cmake": "ac593b3cfd04bf6169c00d662fc3913b593ea2fbe97118b31743c46fb3514112",
     "cmake/RuntimeAssets.cmake": "baa71bf4a1df7677eb9f6b82f3d7cb096965415bcdb83e6416253c3b14ffdce1",
@@ -483,7 +483,7 @@
     "vcpkg.json": "f2ea76fc9ffd973f58f7a73cdfc377602ff3e379bdc7db16b443c1f90d84ba7e"
   },
   "documents": {
-    "AI Builder/Navigation/project-index.json": "ef8230e8c4f1424be6da8ff242b60ebc5186d3f8a97028c9f22bbd9141d1892e",
+    "AI Builder/Navigation/project-index.json": "9ebc8887b8888cfea01ff7eb8c9bc368fc649c24f3863af0b6b7c3102f4c5a47",
     "AI Builder/README.md": "623aa9777f6abe11e676de8183f6a131af426c8230e46ef000390ef6550fe2c8",
     "AI Builder/Workflows/Build-and-Reload.md": "30e94c232b9bcc7d74aba65cf3af4595975f090c8565dfd14abbc46d90bacebe"
   },
