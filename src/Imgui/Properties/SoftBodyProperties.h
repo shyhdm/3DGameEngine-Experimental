@@ -3,10 +3,27 @@
 #include "Imgui/Properties/PropertyWidgets.h"
 #include "Imgui/ScaleEditor.h"
 #include "Scene/Scene.h"
+#include "Physics/SoftBody/SoftMaterialPreset.h"
 #include <string_view>
 
 namespace engine {
 class SoftBodyProperties final : private PropertyWidgets {
+    static void drawMaterial(SoftBody& body){
+        const auto& material=body.GetPhysicalMaterial();
+        const auto* current=findSoftMaterial(body.GetBaseStiffness(),material.getPoissons(),material.getElasticityDamping());
+        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x*.60f);
+        if(ImGui::BeginCombo("物理材质",current?current->name:"自定义")){
+            for(const auto& preset:softMaterialPresets){
+                if(ImGui::Selectable(preset.name,current==&preset)&&current!=&preset){
+                    EditorHistory::touch();
+                    preset.apply(body);
+                }
+                if(current==&preset)ImGui::SetItemDefaultFocus();
+            }
+            ImGui::EndCombo();
+        }
+        if(ImGui::IsItemHovered())ImGui::SetTooltip("预设只修改硬度、泊松比和弹性阻尼。手动调整可自定义。");
+    }
 public:
     static bool draw(Scene& scene,Object& object,std::string& scaleError,void (*holdScale)(Scene&,Object&)) {
         return drawBody(*object.softBody,scaleError,[&]{holdScale(scene,object);});
@@ -19,6 +36,7 @@ public:
         if(scaling||scaleChanged){holdScale();transform.rotationDegrees=body.GetRotation();}
         changed|=scaleChanged;
         const bool physicsOpen=ImGui::CollapsingHeader(EditorPresentation::label("presentation/SoftBodyProperties/text/物理参数","物理参数").c_str(),ImGuiTreeNodeFlags_DefaultOpen);
+        if(physicsOpen)drawMaterial(body);
         try {if(changed)body.SetTransform(transform.position,transform.rotationDegrees,transform.scale);if(physicsOpen&&!EditorCode::draw){float mass=body.GetMass();if(editFloat("质量（kg）",mass,.001f,1000000.f,.1f))body.SetMass(mass);}scaleError.clear();}
         catch(const std::exception& e){scaleError=e.what();}
         if(!scaleError.empty())ImGui::TextWrapped("%s",scaleError.c_str());

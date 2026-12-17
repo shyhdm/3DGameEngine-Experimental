@@ -58,6 +58,7 @@
     "AI Builder/Tests/SoftAssemblyDynamicDragTest.h",
     "AI Builder/Tests/SoftBodyBatchCacheTest.h",
     "AI Builder/Tests/SoftBodyPortTest.h",
+    "AI Builder/Tests/SoftReboundTest.h",
     "AI Builder/Tests/SoftRigidAssemblyCollisionTest.h",
     "AI Builder/Tests/SoftTerrainCollisionTest.h",
     "AI Builder/Tests/SpecialObjectTypesTest.h",

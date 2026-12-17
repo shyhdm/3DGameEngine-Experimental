@@ -11,7 +11,9 @@ struct Soft {
  ~Soft(){actor.reset();for(auto* p:{sim,vel,coll,rest})if(p)PX_EXT_PINNED_MEMORY_FREE(*cuda,p);ctx->returnSoftMaterial(material);}
 };
 static void check(bool v,const char* message){if(!v)throw std::runtime_error(message);}
-int main()try{
+#include "SoftReboundTest.h"
+int main(int argc,char** argv)try{
+ if(argc==2&&std::string_view(argv[1])=="--rebound"){testSoftRebound();return 0;}
  // Rigid terrain retains its CPU contact path; deformable contacts must stay on GPU.
  PxPairFlags flags;const PxFilterData terrainTag(0,0,0,HeightFieldCollision::filterTag);
  physics_detail::Filter(PxFilterObjectAttributes(PxFilterObjectType::eDEFORMABLE_VOLUME),{},PxFilterObjectAttributes(PxFilterObjectType::eRIGID_STATIC),terrainTag,flags,nullptr,0);check(!flags.isSet(PxPairFlag::eMODIFY_CONTACTS),"Soft terrain pair routed to CPU");
