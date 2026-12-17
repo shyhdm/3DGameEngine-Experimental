@@ -194,11 +194,11 @@ public:
         return name;
     }
     std::string suggestedName()const{
-        const auto s=snapshot();for(int n=1;n<10000;++n){const std::string name="新场景"+(n==1?std::string{}:std::to_string(n));bool used=false;for(const auto& e:s.game.scenes)used|=lower(e.name)==lower(name);if(!used&&!std::filesystem::exists(folder()/fromUtf8(name+".lua"))&&!std::filesystem::exists(folder()/fromUtf8(name)))return name;}throw std::runtime_error("请手动输入新场景名称。");
+        const auto s=snapshot();for(int n=1;n<10000;++n){const std::string name="新场景"+(n==1?std::string{}:std::to_string(n));bool used=false;for(const auto& e:s.game.scenes)used|=lower(e.name)==lower(name);if(!used&&!std::filesystem::exists(folder()/fromUtf8(name+".lua"))&&!std::filesystem::exists(folder()/fromUtf8(name))&&!std::filesystem::exists(folder()/"Standard"/fromUtf8(name))&&!std::filesystem::exists(folder()/"Test"/fromUtf8(name)))return name;}throw std::runtime_error("请手动输入新场景名称。");
     }
     std::string create(std::string name,SceneGroup group){
         Lock lock(config_);const auto s=snapshot();name=normalizeName(std::move(name));uniqueName(s,name);
-        const auto home=folder()/fromUtf8(name),target=home/"data/scene.json";if(std::filesystem::exists(home)||std::filesystem::exists(folder()/fromUtf8(name+".lua")))throw std::runtime_error("同名场景已存在。");
+        const auto home=folder()/sceneGroupName(group)/fromUtf8(name),target=home/"data/scene.json";if(std::filesystem::exists(home)||std::filesystem::exists(folder()/fromUtf8(name+".lua")))throw std::runtime_error("同名场景已存在。");
         const nlohmann::json definition={{"format","scene-definition"},{"version",1},{"sceneGroup",sceneGroupName(group)},{"construction",nlohmann::json::array({{{"call","set_camera"},{"args",nlohmann::json::array({{{"$object","camera"}},{{"position",{0,3,8}},{"target",{0,0,0}},{"fov",60}}})}}})}};
         const auto close=s.layout.close;const auto& tokens=s.layout.tokens;const bool comma=close>0&&tokens[close-1].text!="{"&&tokens[close-1].text!=","&&tokens[close-1].text!=";";
         std::vector<Edit> edits{{tokens[close].begin,tokens[close].begin,(comma?",":"")+std::string("\n        {name = ")+quote(name)+", file = "+quote(utf8(target.lexically_relative(LuaPaths::scripts(config_))))+"},\n    "}};
@@ -211,7 +211,7 @@ public:
     std::string rename(const std::string& oldName,std::string name,const std::string& current){
         Lock lock(config_);const auto s=snapshot();const auto i=index(s,oldName);unshared(s,i);name=normalizeName(std::move(name));uniqueName(s,name,oldName);
         if(s.game.scenes[i].script.extension()==".json"){
-            const auto old=managed(s.game.scenes[i]),target=folder()/fromUtf8(name)/"data/scene.json";const auto& entry=s.layout.entries[i];
+            const auto old=managed(s.game.scenes[i]),target=SceneDataFiles::home(old).parent_path()/fromUtf8(name)/"data/scene.json";const auto& entry=s.layout.entries[i];
             std::vector<Edit> edits{replaceToken(s.layout,entry.nameToken,quote(name)),replaceToken(s.layout,entry.scriptToken,quote(utf8(target.lexically_relative(LuaPaths::scripts(config_)))))};
             if(s.game.startup==oldName)edits.push_back(replaceToken(s.layout,s.layout.startup,quote(name)));
             SceneDataFiles::Move move(old,target);ConfigWrite cfg(config_,s.source);cfg.publish(patched(s.source,std::move(edits)));cfg.commit();move.commit();return current==oldName?name:current;

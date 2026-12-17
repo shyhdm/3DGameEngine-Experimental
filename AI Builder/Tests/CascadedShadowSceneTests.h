@@ -11,7 +11,7 @@ static void ppm(const std::filesystem::path& path,const std::vector<unsigned cha
 int main(int argc,char** argv)try{
  require(argc>=3,"Expected assets and outputs");const std::filesystem::path assets=argv[1],out=argv[2];std::filesystem::create_directories(out);const bool terrain=argc>3;
  WindowConfig config;config.visible=false;config.vsync=false;config.width=1440;config.height=900;Window window(config);ImGuiSystem ui(window);DrawCalls calls;
- StandardScene scene(ShaderAssets::lighting(assets/"Shaders"),assets/"Scripts/Scene"/(terrain?"TerrainDemo.lua":"GITestRoom.lua"),false);scene.onEnter();
+ StandardScene scene(ShaderAssets::lighting(assets/"Shaders"),assets/"Scripts/Scene/Test"/(terrain?"TerrainDemo":"GITestRoom")/"data/scene.json",false);scene.onEnter();
  if(terrain){scene.light()->elevation=8;scene.light()->azimuth=90;scene.camera()->position.y+=60;scene.camera()->pitch=-8;}
  RenderSettings settings;settings.antiAliasing.mode=AntiAliasingMode::Off;settings.ambientOcclusion.enabled=false;settings.screenSpaceGI.enabled=false;settings.screenSpaceReflections.enabled=false;settings.volumetricFog.enabled=false;settings.bloom.enabled=false;settings.lensFlare.enabled=false;
  auto frame=[&](int w=1440,int h=900){glfwPollEvents();ui.beginFrame();calls.beginFrame();scene.setRenderSettings(settings);const auto start=std::chrono::steady_clock::now();scene.update(0);scene.render(0,w,h);glFinish();require(glGetError()==GL_NO_ERROR,"CSM scene GL error");calls.endFrame();ImGui::EndFrame();return std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();};

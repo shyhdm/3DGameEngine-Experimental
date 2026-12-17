@@ -19,10 +19,10 @@ if out.is_relative_to(ROOT):
     p.error('Use an external output directory')
 out.mkdir(parents=True, exist_ok=False)
 name = '__ConvexTransmission_' + uuid.uuid4().hex[:10]
-folder = ROOT/'Assets/Scripts/Scene'/name
+folder = ROOT/'Assets/Scripts/Scene/Test'/name
 catalog = ROOT/'Assets/Scripts/Config/Game.lua'
 original = catalog.read_bytes()
-line = f'        {{name = "{name}", file = "Scene/{name}/data/scene.json"}},\n'
+line = f'        {{name = "{name}", file = "Scene/Test/{name}/data/scene.json"}},\n'
 records = []
 
 def call(function, args, result=None):
@@ -87,6 +87,6 @@ finally:
         catalog.write_bytes(original)
     elif generated:
         catalog.write_text(current.decode('utf-8').replace('\r\n', '\n').replace(line, ''), encoding='utf-8')
-    assert folder.resolve().parent == (ROOT/'Assets/Scripts/Scene').resolve()
+    assert folder.resolve().parent == (ROOT/'Assets/Scripts/Scene/Test').resolve()
     if folder.exists():
         shutil.rmtree(folder)

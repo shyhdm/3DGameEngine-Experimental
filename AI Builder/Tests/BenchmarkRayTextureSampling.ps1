@@ -37,7 +37,7 @@ int main(int argc,char** argv)try{
  std::filesystem::path output=argv[1],root=std::filesystem::path(argv[2])/"Assets";std::ofstream csv(output/"frames.csv");csv<<"block,mode,resolution,frame,frame_wall_ms,render_cpu_wall_ms,ray_gpu_ms,reflection_gpu_ms,gi_gpu_ms,transmission_gpu_ms,triangles\n";
  std::cout<<"GPU "<<glGetString(GL_RENDERER)<<"; benchmark display 1440x900, trace 360x225, 1 sample, 1 bounce, frozen animations/seeds, reuse/denoise disabled"<<std::endl;
  {
- engine::StandardScene scene(engine::ShaderAssets::lighting(root/"Shaders"),root/"Scripts/Scene/Examples.lua",true);scene.onEnter();scene.setDebugOptions(false,true);scene.light()->angularDiameter=0;
+ engine::StandardScene scene(engine::ShaderAssets::lighting(root/"Shaders"),root/"Scripts/Scene/Test/Examples/data/scene.json",true);scene.onEnter();scene.setDebugOptions(false,true);scene.light()->angularDiameter=0;
  engine::RenderSettings settings;settings.rayTracing=true;settings.rayParameters.hardware=true;settings.rayParameters.resolution=.25f;settings.rayParameters.samples=1;settings.rayParameters.bounces=1;settings.rayParameters.reuse=false;settings.rayParameters.denoise=false;settings.volumetricFog.enabled=false;settings.bloom.enabled=false;settings.lensFlare.enabled=false;
  engine::DrawCalls calls;std::vector<uint8_t> reference;uint64_t expectedTriangles=0;
  #if defined(BENCH_ORIGINAL_ONLY)

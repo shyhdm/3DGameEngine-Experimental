@@ -26,6 +26,7 @@ class ScenePanel final {
     Action action_=Action::None;
     SceneGroup group_=SceneGroup::Test,contextGroup_=SceneGroup::Test;
     std::string selected_,error_,syncError_;
+    std::string highlightedScene_,lastCurrentScene_;
     std::array<char,256> name_{};
     bool open_=false,focus_=false,inputActive_=false,inputDrawn_=false;
     void prepare(Action action,SceneGroup group,const std::string& scene={}) {
@@ -116,15 +117,30 @@ public:
         ImGui::PopStyleVar();
         if(visible) {
             ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,ImVec2(EditorPresentation::number("presentation/ScenePanel/ImVec2/layout/x/3",8)*scale,EditorPresentation::number("presentation/ScenePanel/ImVec2/layout/y/3",2)*scale));
-            ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding,4*scale);
-            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,ImVec2(EditorPresentation::number("presentation/ScenePanel/ImVec2/layout/x/4",8)*scale,EditorPresentation::number("presentation/ScenePanel/ImVec2/layout/y/4",6)*scale));
+            const float font=ImGui::GetFontSize();
+            const float indent=ImGui::GetTreeNodeToLabelSpacing();
+            const float rowHeight=std::max(ImGui::GetFrameHeight(),EditorPresentation::number("presentation/ScenePanel/ImVec2/layout/y/5",22)*scale);
+            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,ImVec2(EditorPresentation::number("presentation/ScenePanel/ImVec2/layout/x/4",8)*scale,EditorPresentation::number("presentation/ScenePanel/ImVec2/layout/y/4",2)*scale));
             const auto names=scenes.names();
+            if(lastCurrentScene_!=scenes.currentName()||std::find(names.begin(),names.end(),highlightedScene_)==names.end()){
+                lastCurrentScene_=scenes.currentName();
+                highlightedScene_=lastCurrentScene_;
+            }
             const auto mouse=ImGui::GetMousePos();bool overControl=false;
             std::array<float,2> regionStart{},regionEnd{};
             std::array<bool,2> regionOpen{};
             for(const auto group:{SceneGroup::Standard,SceneGroup::Test}) {
                 if(action_==Action::Create&&group_==group)ImGui::SetNextItemOpen(true);
-                const bool expanded=ImGui::CollapsingHeader(sceneGroupName(group),ImGuiTreeNodeFlags_DefaultOpen);
+                const auto origin=ImGui::GetCursorScreenPos();
+                const auto* folder=sceneGroupName(group);
+                const bool expanded=ImGui::TreeNodeEx(folder,ImGuiTreeNodeFlags_DefaultOpen|ImGuiTreeNodeFlags_SpanAvailWidth|
+                    ImGuiTreeNodeFlags_NoTreePushOnOpen|ImGuiTreeNodeFlags_FramePadding,"%s","");
+                const ImVec2 icon{origin.x+indent,origin.y+(ImGui::GetItemRectSize().y-font)*.5f};
+                auto* list=ImGui::GetWindowDrawList();
+                const auto gold=ImGui::GetColorU32(ImVec4(.94f,.74f,.38f,1));
+                list->AddRectFilled({icon.x,icon.y+.16f*font},{icon.x+.44f*font,icon.y+.5f*font},gold,2*scale);
+                list->AddRectFilled({icon.x,icon.y+.32f*font},{icon.x+font,icon.y+.9f*font},gold,2*scale);
+                list->AddText({icon.x+font+5*scale,icon.y},ImGui::GetColorU32(ImGuiCol_Text),folder);
                 const int region=group==SceneGroup::Standard?0:1;
                 if(region)regionEnd[region-1]=ImGui::GetItemRectMin().y;
                 regionStart[region]=ImGui::GetItemRectMax().y;
@@ -132,25 +148,40 @@ public:
                 regionOpen[region]=expanded;
                 overControl|=ImGui::IsMouseHoveringRect(ImGui::GetItemRectMin(),ImGui::GetItemRectMax());
                 ImGui::PushID(static_cast<int>(group));
+                if(files_&&ImGui::BeginPopupContextItem("FolderActions")){
+                    if(ImGui::MenuItem("创建新场景"))prepare(Action::Create,group);
+                    ImGui::EndPopup();
+                }
                 const bool hasScenes=std::any_of(names.begin(),names.end(),[&](const auto& name){return scenes.group(name)==group;});
                 if(!expanded||(!hasScenes&&!(action_==Action::Create&&group_==group))){ImGui::PopID();continue;}
                 ImGui::BeginChild("SceneGroupContents",ImVec2(0,0),ImGuiChildFlags_AutoResizeY|ImGuiChildFlags_AlwaysAutoResize,ImGuiWindowFlags_NoScrollbar|ImGuiWindowFlags_NoScrollWithMouse);
                 const float available=ImGui::GetContentRegionAvail().x;
-                const float right=ImGui::GetCursorScreenPos().x+available;
-                bool first=true;
+                const float labelOffset=indent+font+5*scale;
+                const float width=std::max(1.f,available-labelOffset);
                 for(const auto& name:names) {
                     if(scenes.group(name)!=group)continue;
                     const bool editing=action_==Action::Rename&&selected_==name;
-                    const float width=std::min(available,std::max(80*scale,ImGui::CalcTextSize(name.c_str()).x+16*scale));
-                    if(!first&&ImGui::GetItemRectMax().x+ImGui::GetStyle().ItemSpacing.x+width<=right)ImGui::SameLine();
                     ImGui::PushID(name.c_str());
-                    if(editing)nameInput(scenes,width);
-                    else{
+                    if(editing){
+                        ImGui::SetCursorPosX(ImGui::GetCursorPosX()+labelOffset);
+                        nameInput(scenes,width);
+                    }else{
                         const bool current=name==scenes.currentName();
-                        if(current)ImGui::PushStyleColor(ImGuiCol_Button,ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
-                        const bool switchScene=ImGui::Button(name.c_str(),ImVec2(width,EditorPresentation::number("presentation/ScenePanel/ImVec2/layout/y/5",22)*scale));
-                        if(current)ImGui::PopStyleColor();
-                        if(switchScene)scenes.requestSwitch(name,current);
+                        const auto start=ImGui::GetCursorScreenPos();
+                        const bool selected=highlightedScene_==name;
+                        ImGui::Selectable("##SceneRow",selected,ImGuiSelectableFlags_AllowDoubleClick,ImVec2(0,rowHeight));
+                        if(ImGui::IsItemClicked(ImGuiMouseButton_Left)){
+                            highlightedScene_=name;
+                            if(selected&&ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+                                scenes.requestSwitch(name,current);
+                        }
+                        const float x=start.x+indent,y=start.y+(rowHeight-font)*.5f;
+                        auto* row=ImGui::GetWindowDrawList();
+                        const auto ink=current?ImGui::GetColorU32(ImVec4(.42f,.84f,1,1)):ImGui::GetColorU32(selected?ImGuiCol_Text:ImGuiCol_TextDisabled);
+                        row->AddRect({x+font*.14f,y+font*.08f},{x+font*.86f,y+font*.92f},ink,2*scale);
+                        for(float line:{.38f,.6f})row->AddLine({x+font*.3f,y+font*line},{x+font*.7f,y+font*line},ink);
+                        row->AddText({start.x+labelOffset,y},ImGui::GetColorU32(ImGuiCol_Text),name.c_str());
+                        if(ImGui::IsItemHovered()&&ImGui::CalcTextSize(name.c_str()).x>width)ImGui::SetTooltip("%s",name.c_str());
                         if(files_&&ImGui::BeginPopupContextItem("SceneActions")){
                             if(ImGui::MenuItem("重命名"))prepare(Action::Rename,group,name);
                             if(ImGui::MenuItem("删除"))prepare(Action::Delete,group,name);
@@ -158,11 +189,10 @@ public:
                         }
                     }
                     overControl|=ImGui::IsMouseHoveringRect(ImGui::GetItemRectMin(),ImGui::GetItemRectMax());
-                    ImGui::PopID();first=false;
+                    ImGui::PopID();
                 }
                 if(action_==Action::Create&&group_==group){
-                    const float width=std::min(available,std::max(80*scale,ImGui::CalcTextSize(name_.data()).x+16*scale));
-                    if(!first&&ImGui::GetItemRectMax().x+ImGui::GetStyle().ItemSpacing.x+width<=right)ImGui::SameLine();
+                    ImGui::SetCursorPosX(ImGui::GetCursorPosX()+labelOffset);
                     ImGui::PushID("CreateScene");nameInput(scenes,width);ImGui::PopID();
                     overControl|=ImGui::IsMouseHoveringRect(ImGui::GetItemRectMin(),ImGui::GetItemRectMax());
                 }
@@ -186,7 +216,7 @@ public:
                 if(ImGui::MenuItem("创建新场景"))prepare(Action::Create,contextGroup_);
                 ImGui::EndPopup();
             }
-            ImGui::PopStyleVar(3);
+            ImGui::PopStyleVar(2);
             if(files_)dialog(scenes);
         }
         ImGui::End();

@@ -12,10 +12,10 @@ out = args.output.resolve()
 if out.is_relative_to(ROOT):
     parser.error('Use an output directory outside the project')
 out.mkdir(parents=True, exist_ok=True)
-scene = json.loads((ROOT/'Assets/Scripts/Scene/Museum/data/scene.json').read_text(encoding='utf-8'))
+scene = json.loads((ROOT/'Assets/Scripts/Scene/Test/Museum/data/scene.json').read_text(encoding='utf-8'))
 assert scene['format'] == 'scene-definition' and scene['sceneGroup'] == 'Test'
 assert sum(r['call'] == 'spawn' and r['args'][0] == '大钻石' for r in scene['construction']) == 1
-assert not (ROOT/'Assets/Scripts/Scene/Museum/main.lua').exists()
+assert not (ROOT/'Assets/Scripts/Scene/Test/Museum/main.lua').exists()
 floor = next(r for r in scene['construction'] if r['call'] == 'spawn' and r['result'] == 'object3')
 assert floor['args'][0] == 'Ground' and floor['args'][2] == 0
 floor_material = next(r['args'] for r in scene['construction'] if r['call'] == 'set_material' and r['args'][0].get('$object') == 'object3')
@@ -75,7 +75,7 @@ int main(int argc,char** argv) try {
  RenderSettings settings;require(settings.skyEnvironment==SkyEnvironment::Sky);
  for(int i:{0,1,2}){RenderSettingsCodec::apply(settings,{{"skyEnvironment",i}});require(int(settings.skyEnvironment)==i);}
  bool rejected=false;try{RenderSettingsCodec::apply(settings,{{"skyEnvironment",3}});}catch(...){rejected=true;}require(rejected);
- std::ifstream in(root/"Assets/Scripts/Scene/Museum/data/settings-overrides.json");nlohmann::json patch;in>>patch;
+ std::ifstream in(root/"Assets/Scripts/Scene/Test/Museum/data/settings-overrides.json");nlohmann::json patch;in>>patch;
  const auto& overrides=patch.at("render");
  require(overrides.size()==2&&overrides.at("skybox")==true&&overrides.at("skyEnvironment")==2);
  RenderSettingsLayers layers;

@@ -28,6 +28,6 @@ def main():
     try:
         subprocess.run(command,cwd=out,check=True)
         env=dict(os.environ);env['PATH']=str(build/'bin')+os.pathsep+env.get('PATH','')
-        subprocess.run([str(exe),str(ROOT/"Assets/Scripts/Scene/PlayerTest/data/scene.json")]+(["--motion-only"] if args.motion_only else []),cwd=out,env=env,check=True)
+        subprocess.run([str(exe),str(ROOT/"Assets/Scripts/Scene/Test/PlayerTest/data/scene.json")]+(["--motion-only"] if args.motion_only else []),cwd=out,env=env,check=True)
     finally:exe.unlink(missing_ok=True)
 if __name__=='__main__':main()

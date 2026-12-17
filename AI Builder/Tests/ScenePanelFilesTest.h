@@ -35,14 +35,14 @@ int main(int argc,char** argv)try {
     const auto rightClick=[&](int group,bool blank){
         frame();auto list=children();check(!list.empty(),"Expected populated scene content area");auto* child=group==1?list.back():list.front();
         const auto* header=ImGui::FindWindowByName("Scene");
-        const auto point=group==0&&blank?ImVec2(header->DC.CursorStartPos.x+150.f,header->DC.CursorStartPos.y+ImGui::GetFontSize()+7.f):ImVec2(child->DC.CursorStartPos.x+(blank?150.f:20.f),child->DC.CursorStartPos.y+8.f);
+        const auto point=group==0&&blank?ImVec2(header->DC.CursorStartPos.x+150.f,header->DC.CursorStartPos.y+8.f):ImVec2(child->DC.CursorStartPos.x+(blank?150.f:20.f),child->DC.CursorStartPos.y+8.f);
         io.AddMousePosEvent(point.x,point.y);frame();io.AddMouseButtonEvent(1,true);frame();io.AddMouseButtonEvent(1,false);frame();frame();
         check(!GImGui->OpenPopupStack.empty(),"Right click did not open context menu");
     };
     const auto clickBesideInput=[&](int group){
         frame();auto list=children();const auto* child=group==1?list.back():list.front();
-        // x+90 is outside the natural 80px button, inside the old forced 160px field.
-        io.AddMousePosEvent(child->DC.CursorStartPos.x+90.f,child->DC.CursorStartPos.y+8.f);frame();
+        // Click the icon gutter outside the text field.
+        io.AddMousePosEvent(child->DC.CursorStartPos.x+8.f,child->DC.CursorStartPos.y+8.f);frame();
         io.AddMouseButtonEvent(0,true);frame();io.AddMouseButtonEvent(0,false);frame();frame();
     };
     const auto key=[&](ImGuiKey k){frame();io.AddKeyEvent(k,true);frame();io.AddKeyEvent(k,false);frame();};
@@ -53,15 +53,17 @@ int main(int argc,char** argv)try {
     {
         auto* win=ImGui::FindWindowByName("Scene");
         rightAt({win->DC.CursorStartPos.x+50.f,win->DC.CursorStartPos.y+8.f});
-        check(GImGui->OpenPopupStack.empty(),"Group header must not expose creation menu");
+        check(!GImGui->OpenPopupStack.empty(),"Standard folder creation missing");
+        frame([]{ImGui::ClosePopupToLevel(0,true);});frame();
         rightAt({win->DC.CursorStartPos.x+50.f,win->DC.CursorStartPos.y+ImGui::GetFontSize()+18.f});
-        check(GImGui->OpenPopupStack.empty(),"Test header must not expose creation menu");
+        check(!GImGui->OpenPopupStack.empty(),"Test folder creation missing");
+        frame([]{ImGui::ClosePopupToLevel(0,true);});frame();
         // A collapsed collection owns no creation region, even below its header.
         win->StateStorage.SetInt(win->GetID("Test"),0);frame();frame();
         rightAt({win->Pos.x+win->Size.x*.5f,win->Pos.y+win->Size.y-10.f});
         check(GImGui->OpenPopupStack.empty(),"Collapsed Test collection responded below its header");
         win->StateStorage.SetInt(win->GetID("Standard"),0);frame();frame();
-        rightAt({win->DC.CursorStartPos.x+150.f,win->DC.CursorStartPos.y+ImGui::GetFontSize()+7.f});
+        rightAt({win->DC.CursorStartPos.x+150.f,win->DC.CursorStartPos.y+ImGui::GetFontSize()*2+16.f});
         check(GImGui->OpenPopupStack.empty(),"Collapsed Standard collection responded in its former region");
         rightAt({win->Pos.x+win->Size.x*.5f,win->Pos.y+win->Size.y-10.f});
         check(GImGui->OpenPopupStack.empty(),"Collapsed collections leaked a panel-wide creation region");
@@ -93,26 +95,32 @@ int main(int argc,char** argv)try {
     check(reloads==2&&manager.currentName()=="Created","Create did not open new scene");
     const auto game=LuaGameConfig::load(config);check(game.scenes.size()==2&&game.scenes.back().group==SceneGroup::Standard,"Create ignored clicked group");
     rightClick(0,false);activate("删除");check(ImGui::GetTopMostPopupModal()!=nullptr,"Delete confirmation missing");
-    check(fs::exists(folder/"Created.lua")&&reloads==2,"Delete happened before confirmation");activate("取消");
-    check(fs::exists(folder/"Created.lua")&&reloads==2,"Cancel delete changed files");
+    check(fs::exists(folder/"Standard/Created/data/scene.json")&&reloads==2,"Delete happened before confirmation");activate("取消");
+    check(fs::exists(folder/"Standard/Created/data/scene.json")&&reloads==2,"Cancel delete changed files");
     rightClick(0,false);activate("删除");key(ImGuiKey_Escape);
-    check(fs::exists(folder/"Created.lua")&&reloads==2&&ImGui::GetTopMostPopupModal()==nullptr,"Escape did not cancel delete confirmation");
+    check(fs::exists(folder/"Standard/Created/data/scene.json")&&reloads==2&&ImGui::GetTopMostPopupModal()==nullptr,"Escape did not cancel delete confirmation");
     rightClick(0,false);activate("删除");key(ImGuiKey_Enter);
-    check(reloads==3&&!fs::exists(folder/"Created.lua")&&manager.currentName()=="Renamed","Confirmed delete failed");
+    check(reloads==3&&!fs::exists(folder/"Standard/Created/data/scene.json")&&manager.currentName()=="Renamed","Confirmed delete failed");
     check(edits.size()==3,"Create/rename/delete did not each record one undo entry");
-    edits[2].first();check(fs::exists(folder/"Created.lua")&&manager.currentName()=="Created","Delete undo failed to restore file/current scene");
-    const auto createdText=[](const auto& p){std::ifstream in(p,std::ios::binary);return std::string{std::istreambuf_iterator<char>(in),{}};}(folder/"Created.lua");
-    edits[1].first();check(!fs::exists(folder/"Created.lua")&&manager.currentName()=="Renamed","Creation undo failed");
+    edits[2].first();check(fs::exists(folder/"Standard/Created/data/scene.json")&&manager.currentName()=="Created","Delete undo failed to restore file/current scene");
+    const auto createdText=[](const auto& p){std::ifstream in(p,std::ios::binary);return std::string{std::istreambuf_iterator<char>(in),{}};}(folder/"Standard/Created/data/scene.json");
+    edits[1].first();check(!fs::exists(folder/"Standard/Created/data/scene.json")&&manager.currentName()=="Renamed","Creation undo failed");
     edits[0].first();check(fs::exists(folder/"Original.lua")&&!fs::exists(folder/"Renamed.lua")&&manager.currentName()=="Alias","Rename undo failed");
     edits[0].second();edits[1].second();
-    check(fs::exists(folder/"Created.lua")&&manager.currentName()=="Created","Create redo failed");
-    {std::ifstream in(folder/"Created.lua",std::ios::binary);check(std::string{std::istreambuf_iterator<char>(in),{}}==createdText,"Redo did not preserve exact Lua bytes");}
-    edits[2].second();check(!fs::exists(folder/"Created.lua"),"Delete redo failed");
+    check(fs::exists(folder/"Standard/Created/data/scene.json")&&manager.currentName()=="Created","Create redo failed");
+    {std::ifstream in(folder/"Standard/Created/data/scene.json",std::ios::binary);check(std::string{std::istreambuf_iterator<char>(in),{}}==createdText,"Redo did not preserve exact Lua bytes");}
+    edits[2].second();check(!fs::exists(folder/"Standard/Created/data/scene.json"),"Delete redo failed");
     check(edits.size()==3,"Undo/redo recursively recorded commands");
-    // The gap between scene buttons belongs to the same root blank-space menu.
+    // Verify the second row is below the first and clickable across its width.
     {SceneFileCatalog catalog(config);catalog.create("Other",SceneGroup::Test);manager.load(config,"Renamed");frame();frame();
-        const auto* child=children().back();rightAt({child->DC.CursorStartPos.x+84.f,child->DC.CursorStartPos.y+8.f});
-        check(!GImGui->OpenPopupStack.empty(),"Gap between buttons missed creation menu");activate("创建新场景");
+        const auto* child=children().back();check(child->Size.y>=44.f,"Two scenes did not take two rows");
+        io.AddMousePosEvent(child->DC.CursorStartPos.x+180.f,child->DC.CursorStartPos.y+32.f);frame();
+        io.AddMouseButtonEvent(0,true);frame();io.AddMouseButtonEvent(0,false);frame();frame();
+        check(manager.currentName()=="Renamed","Single click switched scenes");
+        io.AddMouseButtonEvent(0,true);frame();io.AddMouseButtonEvent(0,false);frame();frame();
+        check(manager.currentName()=="Other","Double click on second scene did not switch");
+        rightAt({child->DC.CursorStartPos.x+84.f,child->Pos.y+child->Size.y+8.f});
+        check(!GImGui->OpenPopupStack.empty(),"Blank below rows missed creation menu");activate("创建新场景");
         replaceName("GapCreated");key(ImGuiKey_Enter);
         const auto entries=LuaGameConfig::load(config).scenes;check(entries.back().name=="GapCreated"&&entries.back().group==SceneGroup::Test,"Blank-space menu selected wrong group");
     }
@@ -122,13 +130,13 @@ int main(int argc,char** argv)try {
     int confirmations=0;bool confirmDelete=false;
     panel.setDeleteConfirmation([&](const std::string& name){check(!GImGui->WithinFrameScope,"native confirmation ran inside ImGui frame");check(name=="Native","native confirmation selected wrong scene");++confirmations;return confirmDelete;});
     rightClick(0,false);activate("删除");check(ImGui::GetTopMostPopupModal()==nullptr&&confirmations==0,"native delete incorrectly opened ImGui modal or ran immediately");
-    panel.processPendingDialogs(manager);check(confirmations==1&&fs::exists(folder/"Native.lua"),"native cancellation deleted scene");
+    panel.processPendingDialogs(manager);check(confirmations==1&&fs::exists(folder/"Standard/Native/data/scene.json"),"native cancellation deleted scene");
     confirmDelete=true;rightClick(0,false);activate("删除");panel.processPendingDialogs(manager);
-    check(confirmations==2&&!fs::exists(folder/"Native.lua"),"native acceptance did not delete scene");
-    edits.back().first();check(fs::exists(folder/"Native.lua"),"native deletion undo failed");
+    check(confirmations==2&&!fs::exists(folder/"Standard/Native/data/scene.json"),"native acceptance did not delete scene");
+    edits.back().first();check(fs::exists(folder/"Standard/Native/data/scene.json"),"native deletion undo failed");
     panel.setLeaveGuard([]{return false;});rightClick(0,false);activate("删除");panel.processPendingDialogs(manager);
-    check(confirmations==3&&fs::exists(folder/"Native.lua"),"native deletion ignored unsaved leave guard");
-    panel.setLeaveGuard({});edits.back().second();check(!fs::exists(folder/"Native.lua"),"native deletion redo failed");
-    ImGui::DestroyContext();std::cout<<"PASS: "<<checks<<" production ScenePanel right-click/natural width/click-away commit/inline input/blank preservation/Escape/delete confirmation checks with real file transactions, CPU ImGui only\n";
+    check(confirmations==3&&fs::exists(folder/"Standard/Native/data/scene.json"),"native deletion ignored unsaved leave guard");
+    panel.setLeaveGuard({});edits.back().second();check(!fs::exists(folder/"Standard/Native/data/scene.json"),"native deletion redo failed");
+    ImGui::DestroyContext();std::cout<<"PASS: "<<checks<<" production ScenePanel right-click/folder rows/click-away commit/inline input/blank preservation/Escape/delete confirmation checks with real file transactions, CPU ImGui only\n";
     return 0;
 }catch(const std::exception& e){std::cerr<<"ScenePanel UI test: "<<e.what()<<'\n';return 1;}

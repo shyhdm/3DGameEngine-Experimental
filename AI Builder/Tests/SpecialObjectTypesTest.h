@@ -1,4 +1,4 @@
-#include "../../Assets/Scripts/Scene/Museum/DiamondGenerator.h"
+#include "../../Assets/Scripts/Scene/Test/Museum/DiamondGenerator.h"
 #include "Editor/SceneArchive.h"
 #include "Editor/ObjectDuplicator.h"
 #include "Imgui/ObjectPanels.h"
@@ -27,7 +27,7 @@ int main()try{
     Prefab largePrefab;largePrefab.name="大钻石";largePrefab.modelName="Cube";largePrefab.initialScale={2,1.2f,2};largePrefab.material.transmission=1;largePrefab.material.dispersion=2;largePrefab.initializeParameters();
     auto smallPrefab=largePrefab;smallPrefab.name="小钻石";smallPrefab.initialScale={.9f,.65f,.9f};
     EditorState::restorePrefabCache({{largePrefab,smallPrefab},{}});
-    Fixture scene,other;SpecialObjectProviders::install(scene,"Assets/Scripts/Scene/Museum");SpecialObjectProviders::install(other,"Assets/Scripts/Scene/Default");
+    Fixture scene,other;SpecialObjectProviders::install(scene,"Assets/Scripts/Scene/Test/Museum");SpecialObjectProviders::install(other,"Assets/Scripts/Scene/Test/Default");
     require(scene.specialObjectTypes().size()==1&&other.specialObjectTypes().empty(),"Types leaked to another scene");
     bool failed=false;try{other.createSpecialObject(museum::DiamondGeneratorType);}catch(...){failed=true;}require(failed,"Foreign scene created a private type");
     auto& generator=scene.createSpecialObject(museum::DiamondGeneratorType,{},glm::vec3(0,7,0));const auto id=generator.id();scene.selectObject(&generator);
@@ -56,7 +56,7 @@ int main()try{
     copy->specialData["count"]=2;require(scene.findObject(id)->specialData.at("count")==8,"Copy shares mutable state");
     const auto fingerprint=SceneArchive::fingerprint(scene);scene.findObject(id)->specialData["count"]=3;require(SceneArchive::fingerprint(scene)!=fingerprint,"Unique state absent from dirty tracking");
     SceneArchive::CaptureCache cache;auto archive=SceneArchive::capture(scene,&cache);scene.findObject(id)->specialData["count"]=4;archive=SceneArchive::capture(scene,&cache);require(cache.rebuilt==1,"Unique edit invalidates all scene records");
-    Fixture restored;SpecialObjectProviders::install(restored,"Assets/Scripts/Scene/Museum");SceneArchive::restore(restored,archive);Object* saved=nullptr;for(const auto& o:restored.objects())if(!o->specialType.empty())saved=o.get();require(saved&&saved->specialData.at("count")==4&&saved->specialData.at("mixSizes")==true&&saved->specialRuntime&&!saved->batchGenerator,"Roundtrip lost unique state/runtime");
+    Fixture restored;SpecialObjectProviders::install(restored,"Assets/Scripts/Scene/Test/Museum");SceneArchive::restore(restored,archive);Object* saved=nullptr;for(const auto& o:restored.objects())if(!o->specialType.empty())saved=o.get();require(saved&&saved->specialData.at("count")==4&&saved->specialData.at("mixSizes")==true&&saved->specialRuntime&&!saved->batchGenerator,"Roundtrip lost unique state/runtime");
     SceneArchiveCodec codec;auto legacy=codec.encode(EditorState::object(*scene.findObject(id),0,false));legacy.erase("specialType");legacy.erase("specialData");legacy.erase("specialBox");require(codec.decode<EditorState::ObjectData>(legacy).specialType.empty(),"Legacy object compatibility failed");
     scene.registerSpecialObjectType(counterType());auto& counter=scene.createSpecialObject("test.counter",{},glm::vec3(3));require(!counter.batchGenerator&&!counter.specialBox,"Non-generator extension was forced to generator");scene.updateSpecialObjects(.5f);require(counter.specialData.at("phase")==.5f&&counter.transform().position.x==3.5f,"Custom update did not run");require(scene.specialObjectAction(counter,"reset")==true&&counter.specialData.at("phase")==0,"Custom action failed");
     // Draw and click the actual special inspector; only its own code supplies parameters.
@@ -64,7 +64,7 @@ int main()try{
     const auto panel=[&](bool down){io.AddMousePosEvent(button.x,button.y);io.AddMouseButtonEvent(0,down);ImGui::NewFrame();uiHistory.beginFrame(&scene);ImGui::SetNextWindowPos({0,0});ImGui::SetNextWindowSize({650,750});ImGui::Begin("Properties",nullptr,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_NoSavedSettings);const auto origin=ImGui::GetCursorScreenPos();button={origin.x+10,origin.y+7*ImGui::GetFrameHeightWithSpacing()+ImGui::GetFrameHeight()*.5f};ObjectPanels::drawProperties(&scene);ImGui::End();uiHistory.endFrame();ImGui::Render();};
     panel(false);panel(false);const auto initial=scene.objectCount();panel(true);panel(false);require(scene.objectCount()==initial+4,"Unique inspector button did not generate");require(uiHistory.undo()&&scene.objectCount()==initial,"Unique inspector generation did not undo");
     {
-        Fixture menuScene;SpecialObjectProviders::install(menuScene,"Assets/Scripts/Scene/Museum");EditorHistory menuHistory;io.ClearEventsQueue();io.ClearInputKeys();io.ClearInputMouse();
+        Fixture menuScene;SpecialObjectProviders::install(menuScene,"Assets/Scripts/Scene/Test/Museum");EditorHistory menuHistory;io.ClearEventsQueue();io.ClearInputKeys();io.ClearInputMouse();
         const auto menuFrame=[&](ImVec2 pos,bool right,bool left){io.AddMousePosEvent(pos.x,pos.y);io.AddMouseButtonEvent(1,right);io.AddMouseButtonEvent(0,left);ImGui::NewFrame();menuHistory.beginFrame(&menuScene);ImGui::SetNextWindowPos({0,0});ImGui::SetNextWindowSize({650,750});ImGui::Begin("Hierarchy",nullptr,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_NoSavedSettings);ObjectPanels::drawHierarchy(&menuScene,"Museum");ImGui::End();menuHistory.endFrame();ImGui::Render();};
         menuFrame({200,200},false,false);menuFrame({200,200},true,false);menuFrame({200,200},false,false);
         require(ImGui::GetCurrentContext()->OpenPopupStack.Size==1,"Hierarchy context menu did not open");

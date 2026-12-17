@@ -65,7 +65,7 @@ int main(int argc,char** argv)try{
     check(files.suggestedName()=="新场景2");
     auto game=LuaGameConfig::load(config);check(game.scenes.size()==3&&game.startup=="Alias");
     check(game.scenes.back().name=="新场景"&&game.scenes.back().group==SceneGroup::Standard);
-    check(fs::exists(scenes/path("新场景/data/scene.json")));
+    check(fs::exists(scenes/path("Standard/新场景/data/scene.json")));
     check(read(config).find("preserve this comment")!=std::string::npos);
     check(read(config).find("keep-me")!=std::string::npos&&read(config).find("keep-entry")!=std::string::npos);
     check(read(config).find("preserve entry comment")!=std::string::npos);
@@ -109,18 +109,18 @@ int main(int argc,char** argv)try{
     check(read(scenes/path("O'Brien.lua"))==original);
     const auto beforeCreate=files.capture();files.create("UndoCreate",SceneGroup::Standard);const auto created=files.capture();
     const auto createChange=SceneFileCatalog::difference(beforeCreate,created);
-    files.restore(createChange,false);check(!fs::exists(scenes/"UndoCreate/data/scene.json"));check(read(config)==beforeCreate.config);
-    files.restore(createChange,true);check(read(config)==created.config&&fs::exists(scenes/"UndoCreate/data/scene.json"));
-    const auto createText=read(scenes/"UndoCreate/data/scene.json");files.erase("UndoCreate","UndoCreate");const auto deleted=files.capture();
+    files.restore(createChange,false);check(!fs::exists(scenes/"Standard/UndoCreate/data/scene.json"));check(read(config)==beforeCreate.config);
+    files.restore(createChange,true);check(read(config)==created.config&&fs::exists(scenes/"Standard/UndoCreate/data/scene.json"));
+    const auto createText=read(scenes/"Standard/UndoCreate/data/scene.json");files.erase("UndoCreate","UndoCreate");const auto deleted=files.capture();
     const auto deleteChange=SceneFileCatalog::difference(created,deleted);
-    files.restore(deleteChange,false);check(read(scenes/"UndoCreate/data/scene.json")==createText&&read(config)==created.config);
-    write(scenes/"UndoCreate/data/scene.json","external content");rejected([&]{files.restore(deleteChange,true);});check(read(scenes/"UndoCreate/data/scene.json")=="external content");
-    write(scenes/"UndoCreate/data/scene.json",createText);files.restore(deleteChange,true);check(!fs::exists(scenes/"UndoCreate/data/scene.json"));
-    write(config,read(config)+"-- external edit\n");rejected([&]{files.restore(deleteChange,false);});check(!fs::exists(scenes/"UndoCreate/data/scene.json"));
+    files.restore(deleteChange,false);check(read(scenes/"Standard/UndoCreate/data/scene.json")==createText&&read(config)==created.config);
+    write(scenes/"Standard/UndoCreate/data/scene.json","external content");rejected([&]{files.restore(deleteChange,true);});check(read(scenes/"Standard/UndoCreate/data/scene.json")=="external content");
+    write(scenes/"Standard/UndoCreate/data/scene.json",createText);files.restore(deleteChange,true);check(!fs::exists(scenes/"Standard/UndoCreate/data/scene.json"));
+    write(config,read(config)+"-- external edit\n");rejected([&]{files.restore(deleteChange,false);});check(!fs::exists(scenes/"Standard/UndoCreate/data/scene.json"));
     for(const auto& e:fs::directory_iterator(scenes))check(e.path().filename().string().find(".scene-")==std::string::npos);
-    files.create("BehaviorScene",SceneGroup::Standard);const auto behavior=scenes/"BehaviorScene/main.lua";SceneDataFiles::write(behavior,"function on_update(dt) end\n");
+    files.create("BehaviorScene",SceneGroup::Standard);const auto behavior=scenes/"Standard/BehaviorScene/main.lua";SceneDataFiles::write(behavior,"function on_update(dt) end\n");
     const auto behaviorBefore=files.capture();files.rename("BehaviorScene","BehaviorRenamed","");const auto behaviorAfter=files.capture();
-    check(fs::exists(scenes/"BehaviorRenamed/data/scene.json")&&read(scenes/"BehaviorRenamed/main.lua")=="function on_update(dt) end\n"&&!fs::exists(scenes/"BehaviorScene"));
+    check(fs::exists(scenes/"Standard/BehaviorRenamed/data/scene.json")&&read(scenes/"Standard/BehaviorRenamed/main.lua")=="function on_update(dt) end\n"&&!fs::exists(scenes/"Standard/BehaviorScene"));
     const auto behaviorChange=SceneFileCatalog::difference(behaviorBefore,behaviorAfter);files.restore(behaviorChange,false);check(fs::exists(behavior)&&!fs::exists(scenes/"BehaviorRenamed"));files.restore(behaviorChange,true);files.erase("BehaviorRenamed","");check(!fs::exists(scenes/"BehaviorRenamed"));
     // Source edits and undo/redo must immediately update only managed deployment copies.
     const auto mirrorSource=root/"mirror-source/Scripts",mirrorDest=root/"mirror-bin/assets/Scripts";
@@ -137,9 +137,9 @@ int main(int argc,char** argv)try{
     check(read(mirrorDest/"Config/Game.lua")==read(mirrorConfig));
     const auto unchangedTime=fs::last_write_time(mirrorDest/"Scene/Other.lua");mirror.sync();check(fs::last_write_time(mirrorDest/"Scene/Other.lua")==unchangedTime);
     SceneFileCatalog mirrorFiles(mirrorConfig);mirrorFiles.create("中文新建",SceneGroup::Standard);mirror.sync();
-    const auto deployedNew=mirrorDest/"Scene"/path("中文新建/data/scene.json");check(fs::exists(deployedNew));
+    const auto deployedNew=mirrorDest/"Scene"/path("Standard/中文新建/data/scene.json");check(fs::exists(deployedNew));
     const auto beforeErase=mirrorFiles.capture();mirrorFiles.erase("中文新建","Current");const auto eraseChange=SceneFileCatalog::difference(beforeErase,mirrorFiles.capture());mirror.sync();check(!fs::exists(deployedNew));
-    mirrorFiles.restore(eraseChange,false);mirror.sync();check(read(deployedNew)==read(mirrorSource/"Scene"/path("中文新建/data/scene.json")));
+    mirrorFiles.restore(eraseChange,false);mirror.sync();check(read(deployedNew)==read(mirrorSource/"Scene"/path("Standard/中文新建/data/scene.json")));
     mirrorFiles.restore(eraseChange,true);mirror.sync();check(!fs::exists(deployedNew));
     const auto beforeRename=mirrorFiles.capture();mirrorFiles.rename("Current","Renamed","Current");const auto renameChange=SceneFileCatalog::difference(beforeRename,mirrorFiles.capture());mirror.sync();
     check(!fs::exists(mirrorDest/"Scene/Current.lua")&&read(mirrorDest/"Scene/Renamed.lua")==original);

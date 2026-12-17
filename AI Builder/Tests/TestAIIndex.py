@@ -61,7 +61,7 @@ add_test(NAME Sample.Test COMMAND SampleTarget)
                          [dict(target='SampleTarget', path='AI Builder/Tests/SampleTests.h')])
 
     def test_reject_cpp_implementation_but_allow_vendor_and_generated(self):
-        for folder in ('src', 'Assets/Scripts/Scene/Museum', 'AI Builder/Tests', 'UtilitiesTools'):
+        for folder in ('src', 'Assets/Scripts/Scene/Test/Museum', 'AI Builder/Tests', 'UtilitiesTools'):
             with self.subTest(folder=folder):
                 source = self.repo/folder/'Legacy.cpp'
                 source.parent.mkdir(parents=True, exist_ok=True)

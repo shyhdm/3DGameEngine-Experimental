@@ -18,7 +18,7 @@ int main(int argc,char** argv)try{
     require(argc>=3,"Expected Assets and output directories");const std::filesystem::path assets=argv[1],out=argv[2];std::filesystem::create_directories(out);
     WindowConfig config;config.visible=false;config.vsync=false;config.width=1440;config.height=900;Window window(config);ImGuiSystem ui(window);DrawCalls calls;
     std::cout<<"GPU "<<glGetString(GL_RENDERER)<<'\n';
-    const bool terrain=argc>3&&std::string(argv[3])=="terrain";StandardScene scene(ShaderAssets::lighting(assets/"Shaders"),assets/"Scripts/Scene"/(terrain?"TerrainDemo.lua":"GITestRoom.lua"),false);scene.onEnter();
+    const bool terrain=argc>3&&std::string(argv[3])=="terrain";StandardScene scene(ShaderAssets::lighting(assets/"Shaders"),assets/"Scripts/Scene/Test"/(terrain?"TerrainDemo":"GITestRoom")/"data/scene.json",false);scene.onEnter();
     RenderSettings settings;settings.screenSpaceGI.enabled=false;settings.rayTracing=false;settings.volumetricFog.enabled=false;settings.bloom.enabled=false;settings.lensFlare.enabled=false;
     auto frame=[&](bool enabled,int w=1440,int h=900){
         glfwPollEvents();ui.beginFrame();calls.beginFrame();settings.ambientOcclusion.enabled=enabled;scene.setRenderSettings(settings);

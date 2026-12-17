@@ -46,7 +46,7 @@ def main():
 
     before = inspect()
     (output / 'before.json').write_text(json.dumps(before, ensure_ascii=False, indent=2), encoding='utf-8')
-    base = json.loads((ROOT / 'Assets/Scripts/Scene/Default/data/scene.json').read_text(encoding='utf-8'))
+    base = json.loads((ROOT / 'Assets/Scripts/Scene/Test/Default/data/scene.json').read_text(encoding='utf-8'))
     prototype = next(o for o in base['objects'] if o['name'] == 'Cube' and o.get('mesh'))
     catalog = ROOT / 'Assets/Scripts/Config/Game.lua'
     original = catalog.read_bytes()
@@ -60,7 +60,7 @@ def main():
             nx, nz, ny = {40: (5, 4, 2), 160: (10, 8, 2), 1000: (10, 10, 10)}.get(
                 count, (math.ceil(count ** (1 / 3)),) * 3)
             name = f'__GlassPerf_{token}_{count}'
-            folder = ROOT / 'Assets/Scripts/Scene' / name
+            folder = ROOT / 'Assets/Scripts/Scene/Test' / name
             if folder.exists():
                 raise RuntimeError('Temporary fixture already exists')
             folders.append(folder)
@@ -82,7 +82,7 @@ def main():
                 scene['objects'].append(obj)
             (folder / 'data/scene.json').write_text(json.dumps(scene, ensure_ascii=False), encoding='utf-8')
             names.append((name, count, nx, nz, ny))
-            lines.append(f'        {{name = "{name}", file = "Scene/{name}/data/scene.json"}},\n')
+            lines.append(f'        {{name = "{name}", file = "Scene/Test/{name}/data/scene.json"}},\n')
         source = original.decode('utf-8').replace('\r\n', '\n')
         if source.count('    scenes = {') != 1:
             raise RuntimeError('Cannot identify catalog insertion point')
@@ -128,7 +128,7 @@ def main():
                 text = text.replace(line, '')
             catalog.write_bytes(text.encode('utf-8'))
         for folder in folders:
-            if folder.resolve().parent != (ROOT / 'Assets/Scripts/Scene').resolve():
+            if folder.resolve().parent != (ROOT / 'Assets/Scripts/Scene/Test').resolve():
                 raise RuntimeError('Temporary cleanup escaped the scene directory')
             shutil.rmtree(folder)
 
