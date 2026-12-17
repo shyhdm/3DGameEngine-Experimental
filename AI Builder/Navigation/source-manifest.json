@@ -123,7 +123,7 @@
     "AI Builder/Tests/TestPhysicsLaunchInput.py": "1d296a54ed722d0c00dd208641a964be8351462b3185c5aadcc78b7f20369115",
     "AI Builder/Tests/TestPlayerController.py": "d0ca8a5246cf14dbefc2c270a4adb04710c17428f26d7007ce9f851d52132e24",
     "AI Builder/Tests/TestPomRayOcclusion.py": "a95cd8962c6fd3b25e16859dae6d3156d6902b698b9f9a146b4c853cfef140fc",
-    "AI Builder/Tests/TestPortableCheckout.py": "5f8f36b75373585337fa5ef25c609b7ace24ae3db1df1cbb447d534b86db5b78",
+    "AI Builder/Tests/TestPortableCheckout.py": "c3eb8bca9f9563fed847124bfbeaa59941f9560cad7ca32bebec8db2e0ecc1b4",
     "AI Builder/Tests/TestPrimaryPomShadow.py": "e232ffc9d1e6471c9166dcd3eda0dc6a4aae3e0c7c643aff3cdafe819b1ee1d1",
     "AI Builder/Tests/TestProbeDependencies.py": "c9f56798fb08478b7729da6d3acbd8ab1d7c6789fa0e934f79969480c6420a23",
     "AI Builder/Tests/TestRadianceCascadeLod.py": "7bb731a84f93126dabcd66f8b65843abbb335c58e41a2eed163f45eefd86b3f1",
@@ -483,13 +483,13 @@
     "UtilitiesTools/PackTextureBundle.py": "c6b5afde53277a236870db6c1cf8f192d4fbdee81bafc42addbf53b743694dde",
     "UtilitiesTools/PrefilterEnvironment.py": "37e4551ea60c14b61cd190472c61b976f56f87f5df6c36302c470bb7e8d1dd7d",
     "UtilitiesTools/PrefilterSheen.py": "fbf0f566b454fb9e08b66fa362ce51f593c6829fdae6ff17a43e4df21dba10c5",
-    "UtilitiesTools/Restore-Terrain.ps1": "e0285f4c6acbdcebf1f754b3f9a6a48e7b76a379b09e822baded414214c35d40",
+    "UtilitiesTools/Restore-Terrain.ps1": "2201ea4ae2be2c8b11924b7b1fd3d10e1220bc46a3431d8eb48ff80fa8eb5d41",
     "UtilitiesTools/Setup-Windows.ps1": "31924af0ca3053b4c0707b763a4d02db67fa106ccff831ce7f50957ed7805d9b",
     "UtilitiesTools/UpdateAIIndex.py": "286239a98c5cf6e38225e1635326e9402f481ea008618973fa6e03aed29f36bf",
     "vcpkg.json": "f2ea76fc9ffd973f58f7a73cdfc377602ff3e379bdc7db16b443c1f90d84ba7e"
   },
   "documents": {
-    "AI Builder/Navigation/project-index.json": "c97a4c5186633b82ceb39c70121cfa4cea468544c4292a38dcc7cb4d0dca611b",
+    "AI Builder/Navigation/project-index.json": "543f2a5e7b7780d8cba1bec00f1d65610182a97f8795f992ad9ea1a4de4a9142",
     "AI Builder/README.md": "623aa9777f6abe11e676de8183f6a131af426c8230e46ef000390ef6550fe2c8",
     "AI Builder/Workflows/Build-and-Reload.md": "9d6fc400a264c7428b87b01b7b24c21147c521c66f058fa8d2c26034dac50fa8"
   },

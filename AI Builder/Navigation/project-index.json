@@ -1095,6 +1095,7 @@
         "Git LFS",
         "PhysX SDK",
         "Download ZIP",
+        "地形并行下载与断点续传",
         "WinGet",
         "免编译"
       ],
@@ -1128,7 +1129,7 @@
       ],
       "ctest": [],
       "cmake_options": [],
-      "notes": "MSVC 14.52 的 frexp 返回值带 nodiscard，MathLib 只取指数。仅 NRD 目标私有禁用 C4834，保留 /WX。用 windows-release 完整构建验证。C++20，MSVC + Ninja + vcpkg；大部分实现在头文件。测试路径含空格必须加引号。ENGINE_BUILD_GRAPHICS_TESTS 的旧 GraphicsTests.cpp 在当前仓库缺失，见 Workflows/Build-and-Reload.md，不把该遗留开关当作通用测试入口。 MsvcDeps从MSVC /sourceDependencies UTF-8 JSON读取真实包含文件并输出ASCII前缀（VS2019 16.7+），不依赖英文语言包和控制台代码页；生产对象不再绑定全部引擎头文件。首次迁移会重编以建立记录。RuntimeAssets按文件同步资源/授权；光追SPIR-V发布同样增量，删除源资源不清理旧部署副本。两个增量回归需CMake/Ninja；依赖回归还需x64 MSVC开发环境，均无引擎窗口，可传--cmake/--ninja。后台编译、标题栏和主循环行为未改。 新克隆由 UtilitiesTools/Build.cmd 定位 VS，检查 LFS 并调用 EngineHost 构建。默认从仓库校验解压 PhysX 5.10.0 及 V-HACD，外部 SDK 显式覆盖仍支持。RasterOnly 关闭 Vulkan 检测。 源码 ZIP 用 P.cmd 检查 WinGet 环境并按 SHA-256 还原地形。PackageWindows.py 从干净 Release 目录生成带 portable.flag 的包，禁止使用开发机工程路径。",
+      "notes": "MSVC 14.52 的 frexp 返回值带 nodiscard，MathLib 只取指数。仅 NRD 目标私有禁用 C4834，保留 /WX。用 windows-release 完整构建验证。C++20，MSVC + Ninja + vcpkg；大部分实现在头文件。测试路径含空格必须加引号。ENGINE_BUILD_GRAPHICS_TESTS 的旧 GraphicsTests.cpp 在当前仓库缺失，见 Workflows/Build-and-Reload.md，不把该遗留开关当作通用测试入口。 MsvcDeps从MSVC /sourceDependencies UTF-8 JSON读取真实包含文件并输出ASCII前缀（VS2019 16.7+），不依赖英文语言包和控制台代码页；生产对象不再绑定全部引擎头文件。首次迁移会重编以建立记录。RuntimeAssets按文件同步资源/授权；光追SPIR-V发布同样增量，删除源资源不清理旧部署副本。两个增量回归需CMake/Ninja；依赖回归还需x64 MSVC开发环境，均无引擎窗口，可传--cmake/--ninja。后台编译、标题栏和主循环行为未改。 新克隆由 UtilitiesTools/Build.cmd 定位 VS，检查 LFS 并调用 EngineHost 构建。默认从仓库校验解压 PhysX 5.10.0 及 V-HACD，外部 SDK 显式覆盖仍支持。RasterOnly 关闭 Vulkan 检测。 源码 ZIP 用 P.cmd 检查 WinGet 环境并由 Restore-Terrain.ps1 默认四路并发下载，显示速度与剩余时间，保留 LFS 断点，按大小和 SHA-256 验证后替换指针。TestPortableCheckout.py 使用本地 HTTP 服务测试断点和重试。PackageWindows.py 从干净 Release 目录生成带 portable.flag 的包，禁止使用开发机工程路径。",
       "script_tests": [
         {
           "path": "AI Builder/Tests/TestIncrementalAssets.py",
