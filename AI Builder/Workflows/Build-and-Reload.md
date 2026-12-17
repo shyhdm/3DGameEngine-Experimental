@@ -4,7 +4,7 @@
 
 ## Windows 构建
 
-使用 x64 Visual Studio C++ 开发环境；CMake 3.24+、C++20、Ninja，vcpkg 清单依赖见 `vcpkg.json`。无 Git 的 ZIP 解压后可双击 P.cmd 补齐开发工具与 LFS，安装系统软件前会提示确认。portable.flag 让发布版只读写相邻资源，不连接编译目录。新克隆推荐 `Build.cmd -Run`，可用 `-RasterOnly` 跳过 Vulkan。PhysX 与 V-HACD 从仓库内固定包解压，Git LFS 需先安装。构建入口和外部 SDK 覆盖见根 README。
+使用 x64 Visual Studio C++ 开发环境；CMake 3.24+、C++20、Ninja，vcpkg 清单依赖见 `vcpkg.json`。无 Git 的 ZIP 解压后可双击 P.cmd 补齐开发工具与 LFS，安装系统软件前会提示确认。portable.flag 让发布版只读写相邻资源，不连接编译目录。新克隆推荐 `UtilitiesTools\Build.cmd -Run`，可用 `-RasterOnly` 跳过 Vulkan。PhysX 与 V-HACD 从仓库内固定包解压，Git LFS 需先安装。构建入口和外部 SDK 覆盖见根 README。
 
 在项目根目录运行：
 

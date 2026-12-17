@@ -25,6 +25,12 @@ class PortableCheckout(unittest.TestCase):
         self.assertIn('blast/source/sdk/extensions/authoring/VHACD/public/VHACD.h',names)
         self.assertNotRegex(cmake, r'[A-Za-z]:/')
 
+    def test_windows_entry_points(self):
+        self.assertEqual({p.name for p in ROOT.glob('*.cmd')}, {'P.cmd'})
+        for name in ('Build.cmd', 'Build.ps1'):
+            self.assertFalse((ROOT/name).exists())
+            self.assertTrue((ROOT/'UtilitiesTools'/name).is_file())
+
     def test_windows_bootstrap(self):
         import subprocess
         if not sys.platform.startswith('win'):

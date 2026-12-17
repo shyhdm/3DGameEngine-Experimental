@@ -79,4 +79,4 @@ foreach ($match in [regex]::Matches($config,'file\s*=\s*"(Scene/[^"]+/data/scene
     }
 }
 if (!(Test-Path -LiteralPath '.git')) { & "$PSScriptRoot\Restore-Terrain.ps1" }
-& "$root\Build.ps1" -Run:(!$BuildOnly) -RasterOnly:$RasterOnly
+& "$PSScriptRoot\Build.ps1" -Run:(!$BuildOnly) -RasterOnly:$RasterOnly

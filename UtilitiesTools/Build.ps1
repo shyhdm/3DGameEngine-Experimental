@@ -6,7 +6,8 @@ param(
     [switch]$RasterOnly
 )
 $ErrorActionPreference='Stop'
-Push-Location -LiteralPath $PSScriptRoot
+$projectRoot=Split-Path -Parent $PSScriptRoot
+Push-Location -LiteralPath $projectRoot
 try {
     $vswhere=Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
     if (!(Test-Path -LiteralPath $vswhere)) { throw 'Install Visual Studio with Desktop development with C++.' }
@@ -29,7 +30,7 @@ try {
     if ($LASTEXITCODE) { throw 'CMake configure failed.' }
     cmake --build --preset $Preset --target EngineHost --parallel $Jobs
     if ($LASTEXITCODE) { throw 'Build failed.' }
-    $exe=Join-Path $PSScriptRoot "out/build/$Preset/bin/3DGameEngine.exe"
+    $exe=Join-Path $projectRoot "out/build/$Preset/bin/3DGameEngine.exe"
     Write-Host "Built $exe"
     if ($Run) { Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) }
 } finally {
