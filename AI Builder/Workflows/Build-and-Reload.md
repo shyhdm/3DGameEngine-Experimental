@@ -4,7 +4,7 @@
 
 ## Windows 构建
 
-使用 x64 Visual Studio C++ 开发环境；CMake 3.24+、C++20、Ninja，vcpkg 清单依赖见 `vcpkg.json`。PhysX、Vulkan/NRD 等额外路径见 `cmake`，不要硬编码当前电脑 SDK 路径到新增工具。
+使用 x64 Visual Studio C++ 开发环境；CMake 3.24+、C++20、Ninja，vcpkg 清单依赖见 `vcpkg.json`。新克隆推荐 `Build.cmd -Run`，可用 `-RasterOnly` 跳过 Vulkan。PhysX 与 V-HACD 从仓库内固定包解压，Git LFS 需先安装。构建入口和外部 SDK 覆盖见根 README。
 
 在项目根目录运行：
 

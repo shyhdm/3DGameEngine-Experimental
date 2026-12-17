@@ -123,6 +123,7 @@
     "AI Builder/Tests/TestPhysicsLaunchInput.py": "1d296a54ed722d0c00dd208641a964be8351462b3185c5aadcc78b7f20369115",
     "AI Builder/Tests/TestPlayerController.py": "d0ca8a5246cf14dbefc2c270a4adb04710c17428f26d7007ce9f851d52132e24",
     "AI Builder/Tests/TestPomRayOcclusion.py": "a95cd8962c6fd3b25e16859dae6d3156d6902b698b9f9a146b4c853cfef140fc",
+    "AI Builder/Tests/TestPortableCheckout.py": "2747e8e86f65f54be854c6010493c59b03c00ebbe7d0923859bf45e817492f0c",
     "AI Builder/Tests/TestPrimaryPomShadow.py": "e232ffc9d1e6471c9166dcd3eda0dc6a4aae3e0c7c643aff3cdafe819b1ee1d1",
     "AI Builder/Tests/TestProbeDependencies.py": "c9f56798fb08478b7729da6d3acbd8ab1d7c6789fa0e934f79969480c6420a23",
     "AI Builder/Tests/TestRadianceCascadeLod.py": "7bb731a84f93126dabcd66f8b65843abbb335c58e41a2eed163f45eefd86b3f1",
@@ -142,7 +143,7 @@
     "AI Builder/Tests/TestSceneGroups.py": "66edb04ba2bc87342b837919463094e7e66914660e683b63be3f5ec36cae45ce",
     "AI Builder/Tests/TestSceneInstanceBatchPlan.py": "921b57e9d2f358991cee70ce29f4ec591c6bb5e329d705d9f97c0a122f12fd5e",
     "AI Builder/Tests/TestScenePanelFiles.py": "30d89aea8170ece184257fcbf70b846ab4d45eb5ddf37b8457060e87d6f20ddd",
-    "AI Builder/Tests/TestSceneSwitchPhysics.py": "7cf7b9c6460c05b6b1bbe02c031f5ba87d6a29702a07869cfd77cc7ba9f90506",
+    "AI Builder/Tests/TestSceneSwitchPhysics.py": "ccd4b4ec754f9b6c019fc01fa301dc8cd7dfb7056ed86ea00c4b7aa512926e5a",
     "AI Builder/Tests/TestSelectionOutlineLive.py": "bc85d82cd668cc5eb826f276c452e9faea0050bb64f1a1cf7006a7f892d2214c",
     "AI Builder/Tests/TestShadowHistory.py": "b8bd8ea1559ca58397f4ef9832bed4ec2ec48e52b858c612770a5b4121e7c694",
     "AI Builder/Tests/TestShortcutInput.py": "05ff02ed9350f37850c3963df92b26f9800ad4a6582a2284a4dba4202326786f",
@@ -214,16 +215,17 @@
     "Assets/Shaders/RayTracing/Tracing/RayHdrTransmission.glsl": "019b29b3d74a8cc38828d5eb4c36ee072fd7d78c5e68576eec1f1d13f855fec7",
     "Assets/Shaders/RayTracing/Tracing/RayReflections.glsl": "8362d4b97aea4dcc74913bd21480383b8d2b3351b11d0ecae6b1bd2e7777af2e",
     "Assets/Shaders/RayTracing/Tracing/RaySkinning.glsl": "05a85dbb0535705346fd29f03f8f2e2ecee227db9a32a62fb26b029bde35f328",
+    "cmake/CheckTerrainAssets.cmake": "c7b375079eeb3cf5fee3ac857b2928241fe3e6035c4cf97679a45e52f0b005ed",
     "cmake/ConvexDecomposition.cmake": "0a61c02e4d69d94eae8427f4433ebc1083e8fa0d09734fd1a3e5b3ef117cdd9a",
     "cmake/MsvcDeps.cmake": "f778407f8d3dd348c328a2993fdf6af215b5793315033ed4942def8b99739d07",
-    "cmake/Nrd.cmake": "9865783d9455c2477e1fc620cfdd19e400364a99ed6dbdf9953c08f05674cc36",
-    "cmake/PhysX.cmake": "636d6a8d7d70188e778ecca6cc6308da8d65f9b6576df8a7f870d202851f4a85",
+    "cmake/Nrd.cmake": "e840b3a0b184a50f063e02dcfc68bb7e8071efd497bb672d8e50535ecb403963",
+    "cmake/PhysX.cmake": "17d2ef023a5ac87aeb8239cbd71926d7ea673fac69ed55401e8bb8f6d2df9094",
     "cmake/RayTracing.cmake": "ac593b3cfd04bf6169c00d662fc3913b593ea2fbe97118b31743c46fb3514112",
     "cmake/RuntimeAssets.cmake": "baa71bf4a1df7677eb9f6b82f3d7cb096965415bcdb83e6416253c3b14ffdce1",
     "cmake/vcpkg-overlays/glfw3/glfw3Config.cmake": "229b319f1c77185a689fb6c86f5c30c1ea0194ef09fc8a38fd979d8bfd7e532d",
     "cmake/vcpkg-overlays/glfw3/portfile.cmake": "45a3df3c29b81ee3d34652e64f64ee576a012f948a5bb3ba99b5c794a793588b",
     "cmake/vcpkg-overlays/glfw3/vcpkg.json": "30b8ab12b6bd89416fea9516d0040ba84a0f4e4527af63106143a66fa24f0c72",
-    "CMakeLists.txt": "39e5a60391158aaf6e71879b6104249348ad020862c9c793e9c1c0c2d6db3c8c",
+    "CMakeLists.txt": "d98abb6443e6a22f5cd0d553d9f695ebbc09378596577a5dff9cc0d803e46e8f",
     "CMakePresets.json": "41271d61cb39900092a245efdb56c5630ba064a334d308e4b70b2276d8159485",
     "src/Animation/AnimationData.h": "5d6d4bfe4e7b95b9fe2eb90b1573204ba0d64e05187ac9d5ec6a551f6cdb8bf9",
     "src/Animation/SkeletalAnimation.h": "73906d14b10275f45c3f58cadde24183a9d6054836bc18861763d405a928787a",
@@ -483,9 +485,9 @@
     "vcpkg.json": "f2ea76fc9ffd973f58f7a73cdfc377602ff3e379bdc7db16b443c1f90d84ba7e"
   },
   "documents": {
-    "AI Builder/Navigation/project-index.json": "8a2484d944aa1520866e571ee345dd8b92d91c58ecd1108c9b40f82b955a1dc2",
+    "AI Builder/Navigation/project-index.json": "4007969c7ea25f0f1ea8bbb4f7d6993c413712019c3719763a03216249c8741e",
     "AI Builder/README.md": "623aa9777f6abe11e676de8183f6a131af426c8230e46ef000390ef6550fe2c8",
-    "AI Builder/Workflows/Build-and-Reload.md": "30e94c232b9bcc7d74aba65cf3af4595975f090c8565dfd14abbc46d90bacebe"
+    "AI Builder/Workflows/Build-and-Reload.md": "711efba542caab537cf3d9e22c808c8f55a550f7910f5b50cbe5214aaf3ce599"
   },
   "semantic_review": "Refresh certifies a snapshot, not semantic accuracy or test success."
 }

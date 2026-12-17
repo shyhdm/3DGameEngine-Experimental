@@ -5,7 +5,7 @@
       "label": "Build 3DGameEngine",
       "type": "cmake",
       "command": "build",
-      "targets": ["3DGameEngineDemo"],
+      "targets": ["EngineHost"],
       "group": { "kind": "build", "isDefault": true },
       "problemMatcher": []
     }

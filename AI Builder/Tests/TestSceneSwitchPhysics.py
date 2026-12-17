@@ -1,6 +1,8 @@
 from pathlib import Path
 import subprocess
-repo=Path(__file__).resolve().parents[2];out=repo/'out/scene-switch-tests';out.mkdir(parents=True,exist_ok=True)
+import tempfile
+import shutil
+repo=Path(__file__).resolve().parents[2]
 code=r'''
 #include "Physics/PhysicsWorld/PhysicsWorld.h"
 #include <iostream>
@@ -14,9 +16,14 @@ int main()try{
  std::cout<<"GPU PhysX: 64 scene creation/simulation/destruction cycles; PASS\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 1;}
 '''
-(out/'physics.cpp').write_text(code,encoding='utf-8');vcpkg=repo/'out/build/windows-release/vcpkg_installed/x64-windows-static';physx=Path(r'D:/Dev/.cpp/_Library/PhysX-main/physx');lib=physx/'bin/win.x86_64.vc143.md/release'
-subprocess.run(['cl','/nologo','/std:c++20','/EHsc','/O2','/DNDEBUG','/MT','/utf-8',out/'physics.cpp','/I'+str(repo/'src'),'/I'+str(vcpkg/'include'),'/I'+str(physx/'include'),'/Fo'+str(out/'physics.obj'),'/Fe'+str(out/'physics.exe'),'/link','/LIBPATH:'+str(lib),'PhysX_64.lib','PhysXCommon_64.lib','PhysXFoundation_64.lib','PhysXCooking_64.lib'],check=True)
-for name in ['PhysX','PhysXCommon','PhysXFoundation','PhysXCooking','PhysXGpu']:
- import shutil
- shutil.copy2(lib/(name+'_64.dll'),out/(name+'_64.dll'))
-result=subprocess.run([out/'physics.exe'],capture_output=True,text=True,encoding='utf-8',errors='replace');print(result.stdout,flush=True);print(result.stderr,flush=True);result.check_returncode();assert 'PhysX [32]' not in result.stderr,'GPU physics reported internal errors'
+vcpkg=repo/'out/build/windows-release/vcpkg_installed/x64-windows-static';cache=repo/'out/build/windows-release/CMakeCache.txt'
+paths=dict(line.split('=',1) for line in cache.read_text(encoding='utf8').splitlines() if ':PATH=' in line)
+physx=Path(paths.get('PHYSX_ROOT:PATH',cache.parent/'_deps/px510/physx'))
+lib=Path(paths.get('PHYSX_BINARY_DIR:PATH',physx/'bin/win.x86_64.vc143.md/release'))
+with tempfile.TemporaryDirectory(prefix='PhysX-') as directory:
+    out=Path(directory)
+    (out/'physics.h').write_text(code,encoding='utf-8')
+    subprocess.run(['cl','/TP','/nologo','/std:c++20','/EHsc','/O2','/DNDEBUG','/MT','/utf-8',out/'physics.h','/I'+str(repo/'src'),'/I'+str(vcpkg/'include'),'/I'+str(physx/'include'),'/Fo'+str(out/'physics.obj'),'/Fe'+str(out/'physics.exe'),'/link',cache.parent/'engine_physx_drag.lib','/LIBPATH:'+str(lib),'PhysX_64.lib','PhysXCommon_64.lib','PhysXFoundation_64.lib','PhysXCooking_64.lib'],check=True)
+    for name in ['PhysX','PhysXCommon','PhysXFoundation','PhysXCooking','PhysXGpu']:
+        shutil.copy2(lib/(name+'_64.dll'),out/(name+'_64.dll'))
+    result=subprocess.run([out/'physics.exe'],capture_output=True,text=True,encoding='utf-8',errors='replace');print(result.stdout,flush=True);print(result.stderr,flush=True);result.check_returncode();assert 'PhysX [32]' not in result.stderr,'GPU physics reported internal errors'

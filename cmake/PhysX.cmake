@@ -1,5 +1,20 @@
-# Use the same local SDK as Opengl_Physx; no download and no vcpkg dependency.
-set(PHYSX_ROOT "D:/Dev/.cpp/_Library/PhysX-main/physx" CACHE PATH "PhysX SDK directory containing include and bin")
+# A fresh checkout uses the matching source subset and release DLLs shipped together.
+# Explicit PHYSX_ROOT / PHYSX_BINARY_DIR overrides still support SDK development.
+if(NOT PHYSX_ROOT)
+    set(_px_archive "${CMAKE_CURRENT_LIST_DIR}/../ThirdParty/PhysX/PhysX-5.10.0-win64.tar.xz")
+    set(_px_hash "fed7aa5392db86be5806538d01af3d7a5dd583bc8e7e346446380081eab9e47b")
+    set(_px_dir "${CMAKE_BINARY_DIR}/_deps/px510")
+    if(NOT EXISTS "${_px_dir}/${_px_hash}.ready")
+        file(SHA256 "${_px_archive}" _px_actual)
+        if(NOT _px_actual STREQUAL _px_hash)
+            message(FATAL_ERROR "Invalid PhysX package. Restore ${_px_archive} from Git.")
+        endif()
+        message(STATUS "Extracting pinned PhysX 5.10 and V-HACD")
+        file(ARCHIVE_EXTRACT INPUT "${_px_archive}" DESTINATION "${_px_dir}")
+        file(TOUCH "${_px_dir}/${_px_hash}.ready")
+    endif()
+    set(PHYSX_ROOT "${_px_dir}/physx")
+endif()
 set(PHYSX_BINARY_DIR "${PHYSX_ROOT}/bin/win.x86_64.vc143.md/release" CACHE PATH "Directory containing the PhysX DLLs and import libraries")
 if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "This local PhysX integration requires Windows x64.")

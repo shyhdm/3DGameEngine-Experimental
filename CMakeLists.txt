@@ -3,6 +3,7 @@ cmake_minimum_required(VERSION 3.24)
 # GLFW must recognize keyboard focus on the render child of the persistent host.
 list(APPEND VCPKG_OVERLAY_PORTS "${CMAKE_CURRENT_SOURCE_DIR}/cmake/vcpkg-overlays")
 
+include(cmake/CheckTerrainAssets.cmake)
 project(3DGameEngine VERSION 0.1.0 LANGUAGES CXX)
 
 # Regression sources and fixtures live together; always quote this path.
