@@ -4,7 +4,7 @@ $root=Split-Path $PSScriptRoot
 $files=@(Get-ChildItem -LiteralPath "$root\Assets\Textures\terrain" -Filter '*.tex' -File | Where-Object Length -lt 1024)
 if (!$files.Count) { return }
 $cache=Join-Path $root 'out\zip-lfs'
-$origin='https://github.com/shyhdm/3DGameEngine.git'
+$origin='https://github.com/shyhdm/3DGameEngine-Experimental.git'
 if (!(Test-Path -LiteralPath "$cache\.git")) {
     git init -q "$cache"
     if ($LASTEXITCODE) { throw 'Cannot create the temporary LFS repository.' }

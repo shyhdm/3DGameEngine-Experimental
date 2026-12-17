@@ -482,7 +482,7 @@
     "UtilitiesTools/PackTextureBundle.py": "c6b5afde53277a236870db6c1cf8f192d4fbdee81bafc42addbf53b743694dde",
     "UtilitiesTools/PrefilterEnvironment.py": "37e4551ea60c14b61cd190472c61b976f56f87f5df6c36302c470bb7e8d1dd7d",
     "UtilitiesTools/PrefilterSheen.py": "fbf0f566b454fb9e08b66fa362ce51f593c6829fdae6ff17a43e4df21dba10c5",
-    "UtilitiesTools/Restore-Terrain.ps1": "2ca02630537215d45c8c2eb3b9f40791e48e8fe2ce2546881d9cede3c5156d76",
+    "UtilitiesTools/Restore-Terrain.ps1": "e0285f4c6acbdcebf1f754b3f9a6a48e7b76a379b09e822baded414214c35d40",
     "UtilitiesTools/Setup-Windows.ps1": "2a92728fde6f5f32b19f0904fce344d741f7036b24da8aa98629063b1dc76fb1",
     "UtilitiesTools/UpdateAIIndex.py": "286239a98c5cf6e38225e1635326e9402f481ea008618973fa6e03aed29f36bf",
     "vcpkg.json": "f2ea76fc9ffd973f58f7a73cdfc377602ff3e379bdc7db16b443c1f90d84ba7e"

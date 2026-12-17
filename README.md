@@ -1,8 +1,15 @@
-# 3DGameEngine
+# 3D游戏引擎（实验版）
 
-Windows x64 的 C++20 编辑器和实时渲染引擎。首次构建会从项目内校验并解压 PhysX，使用 Visual Studio 自带的 vcpkg 安装其余基础依赖。
+## 下载与启动（Windows 64 位）
 
-## 下载 ZIP 后运行
+1. 点击 [下载 ZIP](https://github.com/shyhdm/3DGameEngine-Experimental/archive/refs/heads/main.zip)，或选择 **Code → Download ZIP**。
+2. 将压缩包完整解压到本地文件夹。
+3. 双击 **P.cmd**，按提示确认安装，等待引擎自动启动。
+
+首次运行需要联网下载依赖和资源，并编译引擎。以后双击 **P.cmd** 即可启动。
+
+<details>
+<summary>安装说明与开发者指南</summary>
 
 **只想体验**：如果拿到的是免编译 ZIP，先完整解压到可写目录，再双击 `P.cmd` 或 `3DGameEngine.exe`。保留 portable.flag 和旁边所有文件，不需要 Git、Visual Studio 或 Vulkan SDK。需要 Windows x64、支持 OpenGL 和 Vulkan 的显卡及驱动，GPU 物理使用 NVIDIA CUDA。
 
@@ -21,8 +28,8 @@ Windows x64 的 C++20 编辑器和实时渲染引擎。首次构建会从项目�
 
 ```powershell
 git lfs install
-git -c lfs.concurrenttransfers=3 -c lfs.activitytimeout=300 clone https://github.com/shyhdm/3DGameEngine.git
-cd 3DGameEngine
+git -c lfs.concurrenttransfers=3 -c lfs.activitytimeout=300 clone https://github.com/shyhdm/3DGameEngine-Experimental.git
+cd 3DGameEngine-Experimental
 .\Build.cmd -Run
 ```
 
@@ -41,3 +48,5 @@ cd 3DGameEngine
 [PhysX 5.10.0 与 V-HACD](ThirdParty/PhysX/README.md) 使用固定版本，基础库由 [vcpkg 清单](vcpkg.json) 指定。旧工作区的 CMakeCache 可能保留本机 SDK 设置，迁移时建议使用新克隆或新的构建目录。项目使用 Windows x64 的 MSVC ABI，不支持直接在 macOS 或 Linux 上构建。
 
 完整性检查可运行 `git lfs fsck` 和 `python "AI Builder/Tests/TestPortableCheckout.py"`。Python 仅用于额外检查，不是构建脚本的依赖。
+
+</details>
