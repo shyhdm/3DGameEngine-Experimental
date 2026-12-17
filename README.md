@@ -2,7 +2,18 @@
 
 Windows x64 的 C++20 编辑器和实时渲染引擎。首次构建会从项目内校验并解压 PhysX，使用 Visual Studio 自带的 vcpkg 安装其余基础依赖。
 
-## 首次运行
+## 下载 ZIP 后运行
+
+**只想体验**：如果拿到的是免编译 ZIP，先完整解压到可写目录，再双击 `P.cmd` 或 `3DGameEngine.exe`。保留 portable.flag 和旁边所有文件，不需要 Git、Visual Studio 或 Vulkan SDK。需要 Windows x64、支持 OpenGL 和 Vulkan 的显卡及驱动，GPU 物理使用 NVIDIA CUDA。
+
+**从 GitHub 下载源码**：选择 Code → Download ZIP，完整解压到较短的本地路径，双击 `P.cmd`。请勿在压缩包内运行。
+
+- 使用 Windows 的 WinGet 检查和安装缺少的 Git、Git LFS、Visual Studio Community（或补齐已有 IDE 的 C++ 工具）和 Vulkan SDK。已有完整 C++ 编译工具链时不重复安装 IDE。按提示确认安装、系统权限和相关许可。如果要求重启，重启后再次双击。
+- 安装 App Installer 才能使用 WinGet。安装软件、下载约 3.4 GB 的纹理和首次构建需要联网，建议预留几十 GB 空间。私有仓库需要 GitHub 读取权限。
+- 没有 .git 的源码 ZIP 也支持从原仓库补齐 LFS 文件，下载后核对大小和 SHA-256。全部就绪后自动编译并启动。后续双击 P.cmd 直接启动已有版本。更新源码后可用 Build.cmd -Run 重新构建。也可以直接运行 `out/build/windows-release/bin/3DGameEngine.exe`。
+- 可选命令：`P.cmd -CheckOnly` 仅检查环境，`P.cmd -BuildOnly` 仅准备环境并构建，`P.cmd -RasterOnly` 跳过 Vulkan SDK。开发者可在 x64 开发者终端完成 Release 构建后运行 `python UtilitiesTools/PackageWindows.py 3DGameEngine-Windows-x64.zip`，从干净的构建目录打包，发布前请检查资源许可。
+
+## Git 克隆方式
 
 1. 安装 Git for Windows 和 Git LFS，确保当前账号有仓库读取权限。
 2. 在 Visual Studio Installer 中安装“使用 C++ 的桌面开发”，包含 MSVC x64 工具、Windows SDK、适用于 Windows 的 C++ CMake 工具（CMake 3.24+ 和 Ninja）以及 vcpkg。运行时使用支持 OpenGL 的独显和合适的驱动，GPU 物理需要支持 CUDA 的 NVIDIA 显卡。建议使用较短的本地目录。

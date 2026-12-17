@@ -15,10 +15,11 @@ namespace fs=std::filesystem;
 struct Host {
  HWND window=nullptr;HANDLE process=nullptr;bool quit=false,reload=false,dirty=false,runtimeVisible=false;std::string error,currentScene;std::wstring message=L"Loading engine...";
  EditorCodeModule editorCode;bool engineDirty=false,buildingEngine=false,hostDirty=false,buildingHost=false,hostUpdatePending=false,hostAbiPending=false,runtimeRunning=false;
+ bool packaged=false;
  fs::path binary,root=ENGINE_SOURCE_DIR,build=ENGINE_BUILD_DIR,log;unsigned generation=0;
  std::map<fs::path,fs::file_time_type> files;std::chrono::steady_clock::time_point next{},changed{};
  ~Host(){if(process){WaitForSingleObject(process,INFINITE);CloseHandle(process);}}
- std::map<fs::path,fs::file_time_type> scan(){std::map<fs::path,fs::file_time_type> out;std::error_code ec;
+ std::map<fs::path,fs::file_time_type> scan(){std::map<fs::path,fs::file_time_type> out;if(packaged)return out;std::error_code ec;
   for(const auto& folder:{root/"src",root/"cmake",root/"Assets/Shaders",root/"Assets/Scripts/Scene"})if(fs::exists(folder))for(const auto& f:fs::recursive_directory_iterator(folder,fs::directory_options::skip_permission_denied,ec)){
    auto ext=f.path().extension();if(f.is_regular_file()&&(ext==".h"||ext==".cpp"||ext==".inl"||ext==".hpp"||ext==".cmake"||ext==".hlsl"))out[f.path()]=f.last_write_time();
   }out[root/"CMakeLists.txt"]=fs::last_write_time(root/"CMakeLists.txt",ec);return out;
@@ -116,7 +117,10 @@ LRESULT CALLBACK windowProc(HWND hwnd,UINT msg,WPARAM w,LPARAM l){auto* host=rei
 }
 int WINAPI WinMain(HINSTANCE instance,HINSTANCE,LPSTR arguments,int){
  if(std::string(arguments).find("--reload-smoke")!=std::string::npos)SetEnvironmentVariableA("ENGINE_RELOAD_SMOKE","1");
- SetProcessDPIAware();Host host;wchar_t path[32768];GetModuleFileNameW(nullptr,path,32768);host.binary=fs::path(path).parent_path();host.files=host.scan();
+ SetProcessDPIAware();Host host;wchar_t path[32768];GetModuleFileNameW(nullptr,path,32768);host.binary=fs::path(path).parent_path();
+ host.packaged=fs::is_regular_file(host.binary/"portable.flag");
+ if(host.packaged){host.root=host.binary;host.build=host.binary;}
+ host.files=host.scan();
  WNDCLASSW wc{};wc.hInstance=instance;wc.lpfnWndProc=windowProc;wc.lpszClassName=L"EnginePersistentHost";wc.hCursor=LoadCursor(nullptr,IDC_ARROW);wc.hbrBackground=reinterpret_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));RegisterClassW(&wc);
  // Place the persistent outer window, not the GLFW child that is recreated on reload.
  const DWORD style=WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN;

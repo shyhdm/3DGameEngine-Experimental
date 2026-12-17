@@ -123,7 +123,7 @@
     "AI Builder/Tests/TestPhysicsLaunchInput.py": "1d296a54ed722d0c00dd208641a964be8351462b3185c5aadcc78b7f20369115",
     "AI Builder/Tests/TestPlayerController.py": "d0ca8a5246cf14dbefc2c270a4adb04710c17428f26d7007ce9f851d52132e24",
     "AI Builder/Tests/TestPomRayOcclusion.py": "a95cd8962c6fd3b25e16859dae6d3156d6902b698b9f9a146b4c853cfef140fc",
-    "AI Builder/Tests/TestPortableCheckout.py": "2747e8e86f65f54be854c6010493c59b03c00ebbe7d0923859bf45e817492f0c",
+    "AI Builder/Tests/TestPortableCheckout.py": "da7db595c63c09bf06194cb2985e54781c4a831cfc8f6ed5a2d2743cee601435",
     "AI Builder/Tests/TestPrimaryPomShadow.py": "e232ffc9d1e6471c9166dcd3eda0dc6a4aae3e0c7c643aff3cdafe819b1ee1d1",
     "AI Builder/Tests/TestProbeDependencies.py": "c9f56798fb08478b7729da6d3acbd8ab1d7c6789fa0e934f79969480c6420a23",
     "AI Builder/Tests/TestRadianceCascadeLod.py": "7bb731a84f93126dabcd66f8b65843abbb335c58e41a2eed163f45eefd86b3f1",
@@ -237,12 +237,12 @@
     "src/Core/EditorPresentation.h": "5bd96a91747d5a122a23f6d2459de30561f2fe7fc31828fea80c9326801d3279",
     "src/Core/EditorRenderPanelApi.h": "f9c61974ae82573c2b13bba98a1913a616f7d7146dac4faa721b695ecbddeeaf",
     "src/Core/Engine.h": "e4005d944c01bd6d49c2e31542086e23ffb44656141297d932fe02674e79fdad",
-    "src/Core/EngineHost.h": "b31f05eada16dfadc3f532ae5d1fbc507da412842355f309d5d750404690eb70",
+    "src/Core/EngineHost.h": "731fac4de3264f46dbe6e7f5e5a5d1675475f11d681f8eb6ed81481bd86f571f",
     "src/Core/EngineHostBridge.h": "472c6fc183f1682de9aa62c6804b0a664bafcbfaeccb4259eb6243d16d26bde7",
     "src/Core/ErrorText.h": "228d2f5e509b678cf4bb350c292fe1bcfaf10aff3b5be4d66d1eb7a141fe8395",
     "src/Core/ExitConfirmation.h": "aba113301e346d69ac61f832d3d7a39c9cd8f779c3f1c86f0061af69881ee8ad",
     "src/Core/LiveFiles.h": "b91914608673501dc67f99a4aa3381fe36a1968c742949eeb8ac01e44887ed56",
-    "src/Core/main.h": "3d7672f47a75ccfea322a4f097f8193e03dc1f680d905e93a131dc53525568c6",
+    "src/Core/main.h": "808f644278c34b70f7ca07999ceed533d2577b614673c589c0d5a6e6b37905c5",
     "src/Core/RuntimeProbe.h": "124d7bf0f32f9b9ec677f7cf39c9bf3028ed9e86185203791604495a25dc521a",
     "src/Core/RuntimeProbeProtocol.h": "82f99821c678ceb9cbba1e66d9c421ae8b4da9485aca3ad71f6b76f035b30b10",
     "src/Core/Window.h": "7aefd0fa56d82dbbc07bd858a4d9a26454e915a0e4d0b28441c0279db58a99a3",
@@ -478,16 +478,19 @@
     "UtilitiesTools/BuildMuseumEnvironment.py": "7cafa6a0fed9941a2b09b791e37ee4cafae2d03900a1be38a6c20a78d10bf645",
     "UtilitiesTools/GenerateBoundaryHills.py": "6faa6f5edb19819292d214cc8bced7c64ca7016c931931521d71a6b1046da5f0",
     "UtilitiesTools/LiveProbe.py": "e3ddd47ec60697f7813d693e9be02d107e1abea54ac89a50d4ccf8ba9a7fb411",
+    "UtilitiesTools/PackageWindows.py": "bd05adafe20aee0913c556cc08ffdaffc5bd596a68af26c9aaeaaa1a6c69ea0b",
     "UtilitiesTools/PackTextureBundle.py": "c6b5afde53277a236870db6c1cf8f192d4fbdee81bafc42addbf53b743694dde",
     "UtilitiesTools/PrefilterEnvironment.py": "37e4551ea60c14b61cd190472c61b976f56f87f5df6c36302c470bb7e8d1dd7d",
     "UtilitiesTools/PrefilterSheen.py": "fbf0f566b454fb9e08b66fa362ce51f593c6829fdae6ff17a43e4df21dba10c5",
+    "UtilitiesTools/Restore-Terrain.ps1": "2ca02630537215d45c8c2eb3b9f40791e48e8fe2ce2546881d9cede3c5156d76",
+    "UtilitiesTools/Setup-Windows.ps1": "2a92728fde6f5f32b19f0904fce344d741f7036b24da8aa98629063b1dc76fb1",
     "UtilitiesTools/UpdateAIIndex.py": "286239a98c5cf6e38225e1635326e9402f481ea008618973fa6e03aed29f36bf",
     "vcpkg.json": "f2ea76fc9ffd973f58f7a73cdfc377602ff3e379bdc7db16b443c1f90d84ba7e"
   },
   "documents": {
-    "AI Builder/Navigation/project-index.json": "4007969c7ea25f0f1ea8bbb4f7d6993c413712019c3719763a03216249c8741e",
+    "AI Builder/Navigation/project-index.json": "e269879f408e9240dccf97e933c2ecd35fc7dc5b401836a60f7e2cdf2683f8b7",
     "AI Builder/README.md": "623aa9777f6abe11e676de8183f6a131af426c8230e46ef000390ef6550fe2c8",
-    "AI Builder/Workflows/Build-and-Reload.md": "711efba542caab537cf3d9e22c808c8f55a550f7910f5b50cbe5214aaf3ce599"
+    "AI Builder/Workflows/Build-and-Reload.md": "22c73ae8dde7f0beb1bfcf46517389ac7f5221362e261d5c2badd7dacf455418"
   },
   "semantic_review": "Refresh certifies a snapshot, not semantic accuracy or test success."
 }

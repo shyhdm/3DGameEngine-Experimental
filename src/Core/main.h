@@ -40,11 +40,10 @@ int main() {
             assets = std::filesystem::path(executable).parent_path() / "assets";
         }
 #endif
-        const auto deployedScripts=assets/"Scripts";
-        if(std::filesystem::is_directory(ENGINE_ASSET_DIR))assets=ENGINE_ASSET_DIR;
-        // Development scripts take precedence over packaged scripts.
-        auto scripts=std::filesystem::path(ENGINE_ASSET_DIR)/"Scripts";
-        if(!std::filesystem::exists(scripts/"Config"/"Game.lua"))scripts=assets/"Scripts";
+        const bool packaged=std::filesystem::is_regular_file(assets.parent_path()/"portable.flag");
+        const auto deployedScripts=packaged?std::filesystem::path{}:assets/"Scripts";
+        if(!packaged&&std::filesystem::is_directory(ENGINE_ASSET_DIR))assets=ENGINE_ASSET_DIR;
+        const auto scripts=assets/"Scripts";
         const auto game=engine::LuaGameConfig::load(scripts/"Config"/"Game.lua");
         const auto shader=engine::ShaderAssets::lighting(assets/"Shaders");
         const auto renderResources=app.scenes().renderResources();
@@ -60,7 +59,12 @@ int main() {
         if(host->initialScene)for(const auto& entry:game.scenes)if(entry.name==host->initialScene)startup=entry.name;
 #endif
         if(!startup.empty())app.scenes().requestSwitch(startup);
-        if(std::filesystem::is_directory(ENGINE_ASSET_DIR))app.enableAutomation(std::filesystem::path(ENGINE_ASSET_DIR).parent_path()/"out/runtime-probe");
+        if(!packaged&&std::filesystem::is_directory(ENGINE_ASSET_DIR))
+            app.enableAutomation(assets.parent_path()/"out/runtime-probe");
+#ifdef _WIN32
+        if(packaged&&GetEnvironmentVariableW(L"ENGINE_PACKAGE_TEST",nullptr,0)>0)
+            app.enableAutomation(assets.parent_path()/"out/runtime-probe");
+#endif
 
 
         return app.run();

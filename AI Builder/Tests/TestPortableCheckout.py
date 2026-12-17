@@ -5,6 +5,8 @@ import json
 import re
 import tarfile
 import unittest
+import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -22,6 +24,26 @@ class PortableCheckout(unittest.TestCase):
         self.assertIn('physx/include/PxPhysicsAPI.h',names)
         self.assertIn('blast/source/sdk/extensions/authoring/VHACD/public/VHACD.h',names)
         self.assertNotRegex(cmake, r'[A-Za-z]:/')
+
+    def test_windows_bootstrap(self):
+        import subprocess
+        if not sys.platform.startswith('win'):
+            self.skipTest('Requires Windows PowerShell')
+        with tempfile.TemporaryDirectory() as scratch:
+            root=Path(scratch)
+            tools=root/'UtilitiesTools'
+            tools.mkdir()
+            terrain=root/'Assets/Textures/terrain'
+            terrain.mkdir(parents=True)
+            file=terrain/'bad.tex'
+            file.write_bytes(b'not a git lfs pointer')
+            restore=tools/'Restore-Terrain.ps1'
+            restore.write_bytes((ROOT/'UtilitiesTools'/restore.name).read_bytes())
+            proc=subprocess.run(['powershell.exe','-NoProfile','-ExecutionPolicy','Bypass','-File',str(restore)],
+                                capture_output=True)
+            self.assertNotEqual(proc.returncode,0)
+            self.assertIn(b'Invalid LFS pointer',proc.stderr)
+            self.assertEqual(file.read_bytes(),b'not a git lfs pointer')
 
     def test_assets(self):
         scripts = ROOT/'Assets/Scripts'
