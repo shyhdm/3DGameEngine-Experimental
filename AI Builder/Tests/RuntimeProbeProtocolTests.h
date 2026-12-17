@@ -8,6 +8,10 @@ int main(){
  auto reject=[&](Json bad){bool rejected=false;try{engine::probe::validate(bad);}catch(...){rejected=true;}if(!rejected)throw std::runtime_error("Malformed request was accepted");++checked;};
  auto bad=request;bad["id"]="../write";reject(bad);
  bad=request;bad["command"]="execute";reject(bad);
+ bad=request;bad["profile"]["preview_prefab"]={{"name","CarConcept"},{"position",{0,0,0}}};
+ engine::probe::validate(bad);++checked;
+ bad["profile"]["pause_simulation"]=false;reject(bad);
+ bad["profile"]["pause_simulation"]=true;bad["profile"]["preview_prefab"]["position"]={0};reject(bad);
  bad=request;bad["profile"]["sample_frames"]=16.5;reject(bad);
  bad=request;bad["profile"]["timeout_seconds"]=10000;reject(bad);
  bad=request;bad["profile"]["camera"]["position"]={0,1};reject(bad);

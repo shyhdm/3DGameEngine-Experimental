@@ -1,3 +1,4 @@
+#include "Rendering/Models/StaticModelBatches.h"
 #include "Rendering/SceneInstanceBatches.h"
 #include <iostream>
 #include <random>
@@ -17,6 +18,33 @@ class SceneInstanceBatchPlanTest {
     }
 public:
     static void run(){
+        {
+            StaticModelBatches batches;
+            Object prop("compact");
+            prop.meshRenderer=std::make_unique<MeshRenderer>();
+            auto model=std::make_shared<ModelData>(),triangle=std::make_shared<ModelData>();
+            triangle->vertices.resize(3);
+            triangle->vertices[0].position={0,0,0};
+            triangle->vertices[1].position={1,0,0};
+            triangle->vertices[2].position={0,1,0};
+            for(float x:{0.f,4.f}){
+                ImportedPart part;part.mesh=triangle;part.transform=glm::translate(glm::mat4(1),glm::vec3(x,0,0));
+                model->parts.push_back(part);
+            }
+            prop.meshRenderer->importedModel=model;
+            auto& slots=prop.meshRenderer->materialSlots;slots.resize(2);
+            const auto& groups=*batches.get(prop);
+            check(groups.size()==1&&groups[0].mesh->indices.size()==6,"Compact prop did not merge across cells");
+            slots[1].material.roughness=.8f;
+            check(batches.get(prop)->size()==2,"Different materials were merged");
+            slots[1]=slots[0];slots[0].material.alphaMode=slots[1].material.alphaMode=1;
+            check(batches.get(prop)->size()==2,"Masked parts were merged");
+            slots[0].material.alphaMode=slots[1].material.alphaMode=0;
+            auto transform=prop.transform();transform.scale=glm::vec3(10);prop.setTransform(transform);
+            check(batches.get(prop)->size()==2,"Large model lost spatial culling");
+            transform.scale=glm::vec3(1);prop.setTransform(transform);
+            check(batches.get(prop)->size()==1,"Stale groups after scale edit");
+        }
         Mesh mesh,other;mesh.updateProceduralBounds(glm::vec3(-.5f),glm::vec3(.5f));other.updateProceduralBounds(glm::vec3(-.8f),glm::vec3(.8f));
         std::vector<std::unique_ptr<Object>> objects;std::vector<MaterialSettings> materials(1000);std::vector<SceneMeshDraw> draws;
         for(int i=0;i<1000;++i){objects.push_back(std::make_unique<Object>("Cube"));SceneMeshDraw draw;draw.object=objects.back().get();draw.mesh=&mesh;draw.settings=&materials[i];draw.color=glm::vec3(i%2?.3f:.7f);draw.canInstance=true;draw.matrix=glm::translate(glm::mat4(1),glm::vec3(i*2.f,0,0));draws.push_back(draw);}

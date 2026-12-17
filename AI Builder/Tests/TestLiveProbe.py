@@ -21,6 +21,14 @@ class LiveTests(unittest.TestCase):
         self.root=Path(self.temp.name)
         self.profile=json.loads((root/'AI Builder/Profiles/ssr-room.json').read_text(encoding='utf-8'))
 
+    def test_preview_prefab(self):
+        self.profile.update(preview_prefab=dict(name='CarConcept',position=[0,1,2]),pause_simulation=True)
+        live.validate_profile(self.profile)
+        self.profile['pause_simulation']=False
+        with self.assertRaises(ValueError):live.validate_profile(self.profile)
+        self.profile.update(pause_simulation=True,preview_prefab=dict(name='x',position=[0]))
+        with self.assertRaises(ValueError):live.validate_profile(self.profile)
+
     def test_pom_shadow_boolean(self):
         for value in (True,False):live.validate_settings({'terrain_pom_shadows':value})
         for value in (0,1,0.0,'false',None):

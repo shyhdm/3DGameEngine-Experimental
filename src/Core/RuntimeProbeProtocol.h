@@ -44,9 +44,15 @@ inline Json pathCamera(const Json& points,double time){
 inline void validate(const Json& r){
  require(r.is_object(),"Request must be object");require(validId(r.at("id").get<std::string>()),"Invalid request id");require(r.at("session").is_string(),"Missing session");
  const auto command=r.at("command").get<std::string>();require(command=="run"||command=="cancel"||command=="inspect","Unsupported command");if(command!="run")return;
- const auto& p=r.at("profile");const std::set<std::string> fields={"scene","camera","settings","settings_base","objects","sample_frames","warmup_frames","warmup_seconds","timeout_seconds","variants","comparison","fixed_time","pause_simulation","require_stable_image"};for(auto i=p.begin();i!=p.end();++i)require(fields.contains(i.key()),"Unsupported profile field");const auto scene=p.at("scene").get<std::string>();require(!scene.empty()&&scene.size()<128,"Invalid scene");camera(p.at("camera"));
+ const auto& p=r.at("profile");const std::set<std::string> fields={"scene","camera","settings","settings_base","objects","sample_frames","warmup_frames","warmup_seconds","timeout_seconds","variants","comparison","fixed_time","pause_simulation","require_stable_image","preview_prefab"};for(auto i=p.begin();i!=p.end();++i)require(fields.contains(i.key()),"Unsupported profile field");const auto scene=p.at("scene").get<std::string>();require(!scene.empty()&&scene.size()<128,"Invalid scene");camera(p.at("camera"));
  require(p.at("sample_frames").is_number_integer(),"sample_frames must be integer");number(p.at("sample_frames"),16,3000);require(p.at("warmup_frames").is_number_integer(),"warmup_frames must be integer");number(p.at("warmup_frames"),8,3000);number(p.at("warmup_seconds"),.1,10);number(p.at("timeout_seconds"),2,180);
  if(p.contains("settings"))settings(p.at("settings"));if(p.contains("objects"))materials(p.at("objects"));
+ if(p.contains("preview_prefab")){
+    const auto& preview=p.at("preview_prefab");
+    require(p.value("pause_simulation",true)&&preview.is_object()&&preview.size()==2,"Preview requires paused simulation, name and position");
+    const auto name=preview.at("name").get<std::string>();
+    require(!name.empty()&&name.size()<128,"Invalid preview prefab");vector3(preview.at("position"));
+ }
  if(p.contains("settings_base"))require(p.at("settings_base")=="current"||p.at("settings_base")=="defaults","Invalid settings_base");
  if(p.contains("pause_simulation"))require(p.at("pause_simulation").is_boolean(),"pause_simulation must be boolean");if(p.contains("require_stable_image"))require(p.at("require_stable_image").is_boolean(),"require_stable_image must be boolean");if(p.contains("fixed_time")&&!p.at("fixed_time").is_null())number(p.at("fixed_time"),0,1e6);
  const auto& variants=p.at("variants");require(variants.is_array()&&!variants.empty()&&variants.size()<=8,"Expected 1 to 8 variants");std::set<std::string> names;

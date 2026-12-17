@@ -44,7 +44,13 @@ class RuntimeProbe final {
 #endif
  }
  static Json camera(const Camera& c){return{{"position",{c.position.x,c.position.y,c.position.z}},{"yaw",c.yaw},{"pitch",c.pitch},{"fov",c.fieldOfView}};}
+ // Keep the preview out of the saved document and remove it on every exit path.
+ Object::Id previewId_=0;
  void restore(SceneManager& scenes){
+  if(previewId_){
+   if(scenes.current()&&scenes.activationRevision()==activation_)scenes.current()->destroyObject(previewId_);
+   previewId_=0;
+  }
   if(scenes.currentName()==profile_.value("scene",std::string{})&&scenes.current())restoreTerrain(*scenes.current());
   if(scenes.currentName()==profile_.value("scene",std::string{})&&scenes.current())for(const auto& saved:materials_)for(const auto& o:scenes.current()->objects())if(o->id()==saved.id&&o->meshRenderer){o->meshRenderer->material=saved.material;o->meshRenderer->color=saved.color;o->meshRenderer->materialSlots=saved.slots;}
   materials_.clear();
@@ -149,7 +155,15 @@ public:
  }
  void beforeScene(Scene& scene,SceneManager& scenes){
   if(!active_){if(restoreCamera_&&scenes.currentName()==originalScene_&&scene.camera()){static_cast<Camera&>(*scene.camera())=originalCamera_;scene.camera()->reset();restoreCamera_=false;}return;}if(switchPending_)return;probe::require(scenes.currentName()==profile_.at("scene").get<std::string>(),"Scene changed during capture");
-  if(!prepared_){activation_=scenes.activationRevision();prepared_=true;resetPhase();}
+  if(!prepared_){
+   activation_=scenes.activationRevision();prepared_=true;
+   if(profile_.contains("preview_prefab")){
+    const auto& preview=profile_.at("preview_prefab");const auto& p=preview.at("position");
+    auto* object=scene.spawnPrefab(preview.at("name").get<std::string>(),{p[0].get<float>(),p[1].get<float>(),p[2].get<float>()},1.f,false);
+    probe::require(object!=nullptr,"Preview prefab unavailable");previewId_=object->id();
+   }
+   resetPhase();
+  }
   probe::require(activation_==scenes.activationRevision(),"Scene was reloaded during capture");
   const auto& variant=profile_["variants"][variant_];
   if(appliedVariant_!=variant_){

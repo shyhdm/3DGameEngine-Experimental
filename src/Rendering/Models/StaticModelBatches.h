@@ -33,9 +33,15 @@ public:
         }
         seen_.insert(object.id());
         auto& entry=entries_[object.id()];
-        if(entry.source==source&&entry.slots==renderer.materialSlots&&entry.surface==renderer.surface)return &entry.groups;
+        // Classify in world space, including prefab scale. Rebuild only on tier changes.
+        const auto compactFor=[&](const Bounds& box){
+            const auto span=box.high-box.low;
+            const auto m=glm::mat3(object.matrix());
+            return glm::length(m[0])*span.x+glm::length(m[1])*span.y+glm::length(m[2])*span.z<=12.f;
+        };
+        if(entry.source==source&&entry.compact==compactFor(entry.modelBounds)&&entry.slots==renderer.materialSlots&&entry.surface==renderer.surface)return &entry.groups;
         // Equal prefab instances share the baked mesh resources as well as source geometry.
-        for(const auto& [id,cached]:entries_)if(id!=object.id()&&cached.source==source&&
+        for(const auto& [id,cached]:entries_)if(id!=object.id()&&cached.source==source&&cached.compact==compactFor(cached.modelBounds)&&
             cached.slots==renderer.materialSlots&&cached.surface==renderer.surface) {
             entry=cached;return &entry.groups;
         }
@@ -55,6 +61,8 @@ public:
             }
         }
         const auto& bounds=next.bounds;const auto& modelBounds=next.modelBounds;
+        // Small props can share geometry across cells. Large buildings retain cell culling.
+        next.compact=compactFor(modelBounds);
         const auto extent=modelBounds.high-modelBounds.low;
         const float longest=std::max({extent.x,extent.y,extent.z,.0001f});
         glm::vec3 cellSize=glm::max(extent,glm::vec3(longest*.001f));
@@ -73,10 +81,10 @@ public:
             auto found=buckets.size();
             if(eligible)for(std::size_t j=runStart;j<buckets.size();++j) {
                 const auto& bucket=buckets[j];
-                if(!bucket.eligible||bucket.cell!=cell||!bucket.slot.renderEquivalent(settings))continue;
+                if(!bucket.eligible||(!next.compact&&bucket.cell!=cell)||!bucket.slot.renderEquivalent(settings))continue;
                 const auto size=glm::max(bucket.bounds.high,bounds[i].high)-glm::min(bucket.bounds.low,bounds[i].low);
                 // A batch cannot span the entire building and defeat frustum culling.
-                if(glm::any(glm::greaterThan(size,cellSize)))continue;
+                if(!next.compact&&glm::any(glm::greaterThan(size,cellSize)))continue;
                 found=j;break;
             }
             if(found==buckets.size())buckets.push_back({{},settings,{},cell,eligible});
@@ -137,6 +145,7 @@ private:
         std::shared_ptr<const ModelData> source;
         std::vector<MaterialSlot> slots;
         glm::vec2 surface{0};
+        bool compact=false;
         std::vector<Group> groups;
         std::vector<Bounds> bounds;Bounds modelBounds;
         std::map<std::vector<std::size_t>,std::shared_ptr<const ModelData>> baked;

@@ -245,6 +245,13 @@ void main() {vec3 local=GetPosition();gl_Position=terrainBatch?TerrainMatrix(14)
 #elif defined(PASS_SELECTION)
 uniform mat4 mvp;
 void main() {vec3 local=GetPosition();gl_Position=terrainBatch?TerrainMatrix(14)*vec4(local,1.0):(indexedTransforms?GetIndexedModel():mvp)*SkinMatrix()*vec4(local,1.0);}
+#elif defined(PASS_AOOPAQUE)
+uniform mat4 mvp;
+out vec3 aoWorld;
+void main() {
+    aoWorld=(model*vec4(position,1.0)).xyz;
+    gl_Position=mvp*vec4(position,1.0);
+}
 #elif defined(PASS_SHADOW)
 out vec2 shadowUV0,shadowUV1,shadowUV2;out float shadowAlpha;out vec3 shadowWorldPosition;
 layout(location=1) in vec3 normal;out vec3 shadowWorldNormal,shadowSurfaceUV;
@@ -758,6 +765,11 @@ void main()
     if(edge<0.5) discard;
     outputColor=vec4(outlineColor,1.0);
 }
+#elif defined(PASS_AOOPAQUE)
+in vec3 aoWorld;
+uniform mat4 aoViewMatrix;
+layout(location=0) out float aoLinearDepth;
+void main() { aoLinearDepth=max(-(aoViewMatrix*vec4(aoWorld,1.0)).z,0.0); }
 #elif defined(PASS_SHADOW)
 in vec2 shadowUV0,shadowUV1,shadowUV2;in float shadowAlpha;in vec3 shadowWorldPosition;
 in vec3 shadowWorldNormal,shadowSurfaceUV;uniform mat4 lightSpaceMatrix;

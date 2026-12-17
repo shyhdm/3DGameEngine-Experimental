@@ -67,14 +67,25 @@ public:
     void setLitPass(bool advanced,bool pbr=true){litPass_=pbr?(advanced?"Lit":"LitBasic"):"LitClassic";}
     void clearUniform(const std::string& name){uniforms_.erase(name);}
     void clearTexture(const std::string& name) { textures_.erase(name); }
-    void use(const std::string& pass="Default") {
+    // Valid only for an uninterrupted run of ordinary rigid draws in a single pass.
+    struct BindingCache {
+        struct Entry { std::uint64_t identity=0; GLuint sampler=0; };
+        std::array<Entry,32> units{};
+    };
+    void use(const std::string& pass="Default",BindingCache* cache=nullptr) {
         const std::string& selected=punctualLighting_?(litPass_=="LitBasic"?basicPunctualPass_:litPass_=="LitClassic"?classicPunctualPass_:litPass_):litPass_;
         shader_.usePass(pass=="Lit"&&shader_.passes().contains(Shader::normalizePassName(selected))?selected:pass);
         auto batch=shader_.uniformBatch();
         for (const auto& [name,value] : uniforms_) std::visit([&](const auto& v) { apply(name,v); },value);
         for (const auto& [name,binding] : textures_) {
             if(!shader_.hasUniform(name))continue;
-            binding.texture->bind(binding.unit);gl::BindSampler(binding.unit,binding.sampler); shader_.setInt(name,static_cast<int>(binding.unit));
+            auto* last=cache&&binding.unit<cache->units.size()?&cache->units[binding.unit]:nullptr;
+            const auto id=binding.texture->identity();
+            if(!last||!id||last->identity!=id||last->sampler!=binding.sampler){
+                binding.texture->bind(binding.unit);gl::BindSampler(binding.unit,binding.sampler);
+                if(last)*last={id,binding.sampler};
+            }
+            shader_.setInt(name,static_cast<int>(binding.unit));
         }
     }
 private:

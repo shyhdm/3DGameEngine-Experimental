@@ -523,7 +523,7 @@ private:
     }
     static std::shared_ptr<Shader> acquireLighting(const std::shared_ptr<SceneRenderResources>& resources,const std::filesystem::path& path) {
         if(resources&&resources->lighting&&resources->lightingPath==path)return resources->lighting;
-        auto shader=std::make_shared<Shader>(path,std::initializer_list<std::string>{"Lit","LitBasic","LitBasicPunctual","LitClassic","LitClassicPunctual","Shadow","AODepth","GIInputs","ReflectionInputs","AAInputs","Wireframe","Scatter","ScatterDepth","RayInputs"});
+        auto shader=std::make_shared<Shader>(path,std::initializer_list<std::string>{"Lit","LitBasic","LitBasicPunctual","LitClassic","LitClassicPunctual","Shadow","AODepth","AOOpaque","GIInputs","ReflectionInputs","AAInputs","Wireframe","Scatter","ScatterDepth","RayInputs"});
         if(resources&&!resources->lighting){resources->lightingPath=path;resources->lighting=shader;}
         return shader;
     }
@@ -627,11 +627,25 @@ private:
         }
         }
         if(rayInputs){auto& motion=aaInputs?taaMotion_:rayMotion_;motion.prepare(bodyDraws_);if(!aaInputs)reflections_->setMotionTransforms(motion.texture(),motion.count(),motion.records());material_.set("rayMotionLookup",9);gl::ActiveTexture(gl::Texture0+9);glBindTexture(0x8C2A,motion.texture());gl::BindSampler(9,0);}
+        const MaterialSettings* lastLit=nullptr;
+        glm::vec3 lastColor{0};
+        Material::BindingCache bindings;
+        bool fastDepthBound=false;
         const MaterialSettings* terrainMaterial=nullptr;glm::vec3 terrainColor{0};
         instanceBatches_.draw(graphics_,bodyDraws_,shadow,[&](const SceneMeshDraw& draw,GpuDrawBatch* batch,std::string_view sources) {
             const auto& settings=*draw.settings;
             const bool terrain=(pass=="Lit"||rayInputs||aoDepth||giInputs||reflectionInputs)&&!batch&&draw.mesh->procedural()&&draw.object->meshRenderer->groundSlab&&draw.object->meshRenderer->terrainEnabled&&settings.volumeScatter<=0;
-            const bool reuse=terrain&&terrainMaterial==draw.settings&&terrainColor==draw.color;
+            // Skinning, terrain, soft meshes, instancing and alpha tests need the full path.
+            const bool ordinary=(aoDepth||pass=="Lit")&&!batch&&!draw.mesh->procedural()&&
+                !draw.mesh->skinned()&&!draw.mesh->gpuDeformed()&&settings.alphaMode==0&&
+                settings.volumeScatter<=0&&settings.transmission<=0&&draw.object->meshRenderer->importedModel;
+            const bool fastDepth=aoDepth&&ordinary;
+            const bool cacheLit=!aoDepth&&ordinary;
+            const bool reuseLit=cacheLit&&lastLit&&lastColor==draw.color&&
+                (lastLit==&settings||lastLit->renderEquivalent(settings));
+            if(!cacheLit&&lastLit)bindings={};
+            lastLit=cacheLit?&settings:nullptr;lastColor=draw.color;
+            const bool reuse=reuseLit||(terrain&&terrainMaterial==draw.settings&&terrainColor==draw.color);
             terrainMaterial=terrain?draw.settings:nullptr;terrainColor=draw.color;
             if(aaInputs)material_.set("aaReactive",bool(draw.object->softBody)||(draw.object->assembly&&draw.object->assembly->hasSoft()));
             if(rayInputs){material_.set("raySurfaceId",float(draw.raySurfaceId));
@@ -640,7 +654,13 @@ private:
             // Shadows need coverage and transforms, not the full lighting material.
             auto& drawMaterial=shadow?shadowMaterial_:material_;
             if(shadow)materialTextures_.applyShadow(drawMaterial,settings);
-            else if(!reuse)materialTextures_.apply(drawMaterial,settings,draw.color,usesPbr());
+            else if(fastDepth){
+                if(!fastDepthBound){
+                    shader_.usePass("AOOpaque");
+                    shader_.setMatrix4("aoViewMatrix",scene_.camera()->view());
+                }
+            }else if(!reuse)materialTextures_.apply(drawMaterial,settings,draw.color,usesPbr());
+            fastDepthBound=fastDepth;
             if(pass=="Lit"&&usesPbr()&&settings.volumeScatter>0&&settings.thickness>0&&!settings.unlit&&settings.metallic<1) {
                 material_.set("thicknessScale",std::max({glm::length(glm::vec3(draw.matrix[0])),glm::length(glm::vec3(draw.matrix[1])),glm::length(glm::vec3(draw.matrix[2]))}));
                 captureScatterThickness(*draw.mesh,draw.matrix,viewProjection,draw.style);
@@ -649,7 +669,10 @@ private:
             const auto cull=glIsEnabled(GL_CULL_FACE);if(settings.doubleSided)glDisable(GL_CULL_FACE);
             glFrontFace(glm::determinant(glm::mat3(draw.matrix))<0?GL_CW:GL_CCW);
             if(batch)graphics_.DrawMeshInstanced(*draw.mesh,drawMaterial,*batch,viewProjection,pass,draw.style);
-            else if(reuse)graphics_.DrawMesh(*draw.mesh,drawMaterial.shader(),draw.matrix,viewProjection,draw.style);
+            else if(fastDepth||reuse||cacheLit){
+                if(cacheLit&&!reuseLit)drawMaterial.use(pass,&bindings);
+                graphics_.DrawMesh(*draw.mesh,drawMaterial.shader(),draw.matrix,viewProjection,draw.style);
+            }
             else graphics_.DrawMesh(*draw.mesh,drawMaterial,draw.matrix,viewProjection,pass,draw.style);
             glFrontFace(GL_CCW);if(cull)glEnable(GL_CULL_FACE);
         },rayInputs);

@@ -116,7 +116,13 @@ def validate_objects(objects):
 
 def validate_profile(profile):
     if not isinstance(profile,dict):raise ValueError('Profile must be object')
-    fields={'scene','camera','settings','settings_base','objects','sample_frames','warmup_frames','warmup_seconds','timeout_seconds','variants','comparison','fixed_time','pause_simulation','require_stable_image'}
+    fields={'scene','camera','settings','settings_base','objects','sample_frames','warmup_frames','warmup_seconds','timeout_seconds','variants','comparison','fixed_time','pause_simulation','require_stable_image','preview_prefab'}
+    if 'preview_prefab' in profile:
+        preview=profile['preview_prefab']
+        if not profile.get('pause_simulation',True) or not isinstance(preview,dict) or set(preview)!={'name','position'}:
+            raise ValueError('Preview requires paused simulation, name and position')
+        if not isinstance(preview['name'],str) or not 0<len(preview['name'].encode())<128:raise ValueError('Invalid preview prefab')
+        validate_camera(dict(position=preview['position'],yaw=0,pitch=0,fov=60))
     if profile.keys()-fields:raise ValueError('Unsupported profile field')
     if not isinstance(profile['scene'],str) or not 0<len(profile['scene'])<128:raise ValueError('Invalid scene')
     if 'camera' in profile:validate_camera(profile['camera'])
