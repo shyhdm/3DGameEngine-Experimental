@@ -1,4 +1,5 @@
 #pragma once
+#include "Imgui/ContextMenuLayout.h"
 #include "Core/EditorPresentation.h"
 #include "Imgui/PresentationWidgets.h"
 #include "Scene/SceneManager.h"
@@ -148,7 +149,7 @@ public:
                 regionOpen[region]=expanded;
                 overControl|=ImGui::IsMouseHoveringRect(ImGui::GetItemRectMin(),ImGui::GetItemRectMax());
                 ImGui::PushID(static_cast<int>(group));
-                if(files_&&ImGui::BeginPopupContextItem("FolderActions")){
+                if(ContextMenuLayout layout;files_&&ImGui::BeginPopupContextItem("FolderActions")){
                     if(ImGui::MenuItem("创建新场景"))prepare(Action::Create,group);
                     ImGui::EndPopup();
                 }
@@ -182,7 +183,7 @@ public:
                         for(float line:{.38f,.6f})row->AddLine({x+font*.3f,y+font*line},{x+font*.7f,y+font*line},ink);
                         row->AddText({start.x+labelOffset,y},ImGui::GetColorU32(ImGuiCol_Text),name.c_str());
                         if(ImGui::IsItemHovered()&&ImGui::CalcTextSize(name.c_str()).x>width)ImGui::SetTooltip("%s",name.c_str());
-                        if(files_&&ImGui::BeginPopupContextItem("SceneActions")){
+                        if(ContextMenuLayout layout;files_&&ImGui::BeginPopupContextItem("SceneActions")){
                             if(ImGui::MenuItem("重命名"))prepare(Action::Rename,group,name);
                             if(ImGui::MenuItem("删除"))prepare(Action::Delete,group,name);
                             ImGui::EndPopup();
@@ -212,7 +213,7 @@ public:
                 ImGui::IsMouseReleased(ImGuiMouseButton_Right)&&!ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopupId)){
                 contextGroup_=blankGroup;ImGui::OpenPopup("SceneBlankActions");
             }
-            if(files_&&ImGui::BeginPopup("SceneBlankActions")){
+            if(ContextMenuLayout layout;files_&&ImGui::BeginPopup("SceneBlankActions")){
                 if(ImGui::MenuItem("创建新场景"))prepare(Action::Create,contextGroup_);
                 ImGui::EndPopup();
             }

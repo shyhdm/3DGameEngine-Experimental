@@ -862,6 +862,7 @@
       "id": "editor-prefab",
       "title": "选择、撤销、预置件及预览",
       "keywords": [
+        "紧凑无边框右键菜单",
         "编辑器",
         "选择",
         "撤销",
@@ -878,6 +879,7 @@
         "src/Scene/Prefab.h"
       ],
       "related": [
+        "src/Imgui/ContextMenuLayout.h",
         "src/Scene/PrefabAssembly.h",
         "src/Scene/PrefabParameters.h",
         "src/Editor/PrefabPlacement.h",
@@ -1246,6 +1248,7 @@
       "id": "scene-document",
       "title": "编辑/测试模式与场景实例持久化",
       "keywords": [
+        "紧凑无边框右键菜单",
         "模式",
         "保存场景",
         "Ctrl+S",
@@ -1264,6 +1267,7 @@
         "src/Editor/SceneArchive.h"
       ],
       "related": [
+        "src/Imgui/ContextMenuLayout.h",
         "src/Editor/SceneArchiveCodec.h",
         "src/Editor/SceneDocumentFile.h",
         "src/Editor/SceneDocumentTitle.h",

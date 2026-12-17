@@ -1,4 +1,5 @@
 #pragma once
+#include "Imgui/ContextMenuLayout.h"
 #include "Core/EditorPresentation.h"
 #include "Imgui/EditWidgets.h"
 #include "Editor/SelectionGroup.h"
@@ -334,15 +335,6 @@ private:
     inline static std::size_t hierarchySelectedNode_=Scene::noNode;
     inline static ImGuiTextFilter hierarchyFilter_;
     inline static std::string deleteError_;
-    struct ContextMenuLayout {
-        ContextMenuLayout() {
-            const float scale=ImGui::GetFontSize()/16.f;
-            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,ImVec2(EditorPresentation::number("presentation/ObjectPanels/ImVec2/layout/x/1",12)*scale,EditorPresentation::number("presentation/ObjectPanels/ImVec2/layout/y/1",9)*scale));
-            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,ImVec2(EditorPresentation::number("presentation/ObjectPanels/ImVec2/layout/x/2",4)*scale,EditorPresentation::number("presentation/ObjectPanels/ImVec2/layout/y/2",5)*scale));
-            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,ImVec2(EditorPresentation::number("presentation/ObjectPanels/ImVec2/layout/x/3",4)*scale,EditorPresentation::number("presentation/ObjectPanels/ImVec2/layout/y/3",2)*scale));
-        }
-        ~ContextMenuLayout(){ImGui::PopStyleVar(3);}
-    };
     static int createMenu() {
         int kind=0;
         auto* draw=ImGui::GetWindowDrawList();
