@@ -16,5 +16,7 @@ return {
         {name = "PlayerTest", file = "Scene/Test/PlayerTest/data/scene.json"},
         {name = "Museum", file = "Scene/Test/Museum/data/scene.json"},
         {name = "比奇堡", file = "Scene/Standard/比奇堡/data/scene.json"},
+    
+        {name = "新场景", file = "Scene/Test/新场景/data/scene.json"},
     },
 }

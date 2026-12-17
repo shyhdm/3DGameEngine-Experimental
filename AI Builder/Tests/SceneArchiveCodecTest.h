@@ -1,4 +1,5 @@
 #include "Editor/SceneArchive.h"
+#include "Editor/EditorHistory.h"
 #include "Editor/SceneDocumentTitle.h"
 #include "Scripting/LuaScript.h"
 #include "Editor/SceneDocumentFile.h"
@@ -108,32 +109,39 @@ int main()try{
     Fixture movedTerrain;const auto movedFolder=SceneDataFiles::folder(movedPath);SceneArchive::restore(movedTerrain,nlohmann::json::parse(SceneDataFiles::read(movedFolder/"scene.json")),movedFolder);
     require(movedTerrain.objects()[0]->meshRenderer->terrain->heights[0]==3.f,"scene rename retains terrain file associations");
     ImGui::CreateContext();auto& io=ImGui::GetIO();io.IniFilename=nullptr;io.DisplaySize={1440,900};io.DeltaTime=1.f/60.f;unsigned char* pixels;int w,h;io.Fonts->GetTexDataAsRGBA32(&pixels,&w,&h);
-    ModeToolbarState toolbarState;bool toolbarDirty=false;
-    const auto frame=[&](EditorMode mode,ImVec2 mouse,bool down){io.AddMousePosEvent(mouse.x,mouse.y);io.AddMouseButtonEvent(0,down);ImGui::NewFrame();auto action=drawModeToolbar(mode,toolbarDirty,toolbarState);ImGui::Render();return action;};
+    {
+        Fixture view;auto& obj=view.createObject("Camera");obj.camera=std::make_unique<SceneCamera>();view.setActiveCamera(obj.id());
+        auto& cam=*obj.camera;const auto baseline=SceneArchive::fingerprint(view);
+        SceneArchive::CaptureCache viewCache;SceneArchive::capture(view,&viewCache);
+        cam.position={7,8,9};cam.yaw=31;cam.pitch=-15;cam.roll=3;
+        require(SceneArchive::fingerprint(view)==baseline,"viewport navigation marked scene dirty");
+        const auto savedView=SceneArchive::capture(view,&viewCache);
+        Fixture loadedView;SceneArchive::restore(loadedView,savedView);
+        require(loadedView.camera()&&loadedView.camera()->position==cam.position&&loadedView.camera()->yaw==31,"explicit save reused stale camera");
+        EditorHistory history;
+        ImGui::NewFrame();history.beginFrame(&view);
+        EditorHistory::setCameraValue(view,obj,"yaw",&SceneCamera::yaw,53.f);
+        history.endFrame();ImGui::Render();
+        const auto manual=SceneArchive::fingerprint(view);require(manual!=baseline,"manual yaw ignored");
+        cam.yaw=42;cam.position.x+=1;
+        require(SceneArchive::fingerprint(view)==manual,"navigation lost manual edit");
+        require(history.undo()&&cam.yaw==31&&SceneArchive::fingerprint(view)==baseline,"camera undo left dirty scene");
+        require(history.redo()&&SceneArchive::fingerprint(view)==manual,"camera redo lost manual edit");
+        EditorHistory::setCameraValue(view,obj,"position",&SceneCamera::position,glm::vec3(2,3,4));
+        require(SceneArchive::fingerprint(view)!=manual,"manual position ignored");
+        const auto moved=SceneArchive::fingerprint(view);cam.fieldOfView+=5;
+        require(SceneArchive::fingerprint(view)!=moved,"camera parameter ignored");
+    }
+    const auto frame=[&](EditorMode mode,ImVec2 mouse,bool down){io.AddMousePosEvent(mouse.x,mouse.y);io.AddMouseButtonEvent(0,down);ImGui::NewFrame();auto action=drawModeToolbar(mode);ImGui::Render();return action;};
     frame(EditorMode::Test,{-100,-100},false);auto* toolbar=ImGui::FindWindowByName("##ModeToolbar");require(toolbar&&toolbar->Size.x==160&&toolbar->Size.y==40,"toolbar size and default test layout");const auto origin=toolbar->Pos;
     const auto click=[&](EditorMode mode,ImVec2 point){frame(mode,point,false);frame(mode,point,true);return frame(mode,point,false);};
     require(click(EditorMode::Test,{origin.x+21,origin.y+20}).mode==0,"edit button action");require(click(EditorMode::Test,{origin.x+60,origin.y+20}).mode==1,"test button action");require(click(EditorMode::Test,{origin.x+99,origin.y+20}).mode==-1,"play button remains inactive");require(click(EditorMode::Test,{origin.x+138,origin.y+20}).mode==-1,"director button remains inactive");
     const auto settle=[&](EditorMode mode){for(int i=0;i<20;++i)frame(mode,{-100,-100},false);};
-    settle(EditorMode::Edit);require(toolbar->Size.x==160&&toolbar->Pos.x==origin.x,"clean edit hides save button");
-    toolbarDirty=true;frame(EditorMode::Edit,{-100,-100},false);
-    require(toolbar->Size.x>160&&toolbar->Size.x<199,"dirty scene animates save outward over multiple frames");
-    require(std::abs(toolbar->Pos.x+toolbar->Size.x-160-origin.x)<.01f,"mode anchor fixed during save animation");
-    settle(EditorMode::Edit);require(toolbar->Size.x==199,"square save fully extended layout");
-    require(toolbar->Pos.x+39==origin.x&&toolbar->Pos.y==origin.y,"save extends left without moving mode buttons");
+    settle(EditorMode::Edit);require(toolbar->Size.x==160&&toolbar->Pos.x==origin.x,"edit retains fixed toolbar size and position");
+    require(!toolbar->Rect().Contains({origin.x-16,origin.y+20}),"former save area must be outside toolbar");
     require(click(EditorMode::Edit,{origin.x+21,origin.y+20}).mode==0,"edit icon retains original hit region");
     require(click(EditorMode::Edit,{origin.x+60,origin.y+20}).mode==1,"test icon retains original hit region");
-    require(click(EditorMode::Edit,{toolbar->Pos.x+20,toolbar->Pos.y+20}).save,"square save button action");
-    require(click(EditorMode::Edit,{toolbar->Pos.x+37,toolbar->Pos.y+34}).save,"save button covers same 35 by 32 size as mode buttons");
-    toolbarDirty=false;frame(EditorMode::Edit,{-100,-100},false);
-    require(toolbar->Size.x>160&&toolbar->Size.x<199,"successful save animates inward over multiple frames");
-    require(!click(EditorMode::Edit,{origin.x-16,origin.y+20}).save,"retracting clean save cannot be activated");
-    settle(EditorMode::Edit);require(toolbar->Size.x==160&&toolbarState.saveProgress==0,"successful save fully retracts");
-    toolbarDirty=true;settle(EditorMode::Edit);require(toolbarState.saveProgress==1,"new edit extends save again");
-    frame(EditorMode::Edit,{-100,-100},false);require(click(EditorMode::Edit,{toolbar->Pos.x+20,toolbar->Pos.y+20}).save,"dirty save remains available until successful save");
-    toolbarDirty=false;settle(EditorMode::Test);require(toolbar->Pos.x==origin.x&&toolbar->Pos.y==origin.y,"leaving edit retains toolbar anchor");
-    for(int i=0;i<20;++i){ImGui::NewFrame();drawModeToolbar(EditorMode::Edit,false,toolbarState,true);ImGui::Render();}
-    require(toolbarState.saveProgress==1,"save button remains visible during background save even without new edits");
-    ImGui::NewFrame();const auto busyAction=drawModeToolbar(EditorMode::Edit,true,toolbarState,true);ImGui::Render();require(!busyAction.save,"pending save cannot enqueue a duplicate toolbar write");
+    settle(EditorMode::Test);require(toolbar->Pos.x==origin.x&&toolbar->Pos.y==origin.y,"leaving edit retains toolbar anchor");
     ImGui::DestroyContext();
     PhysicsFixture physicsFirst;auto& rigid=physicsFirst.createObject("Rigid");RigidBodyDesc desc;desc.position={2,3,4};desc.size={1,2,3};desc.staticFriction=.71f;desc.dynamicFriction=.52f;desc.restitution=.34f;rigid.body=std::make_unique<RigidBody>(physicsFirst.world,desc);rigid.body->SetMass(6.25f);rigid.body->SetDamping(.12f,.23f);rigid.body->SetVelocity({1,2,3});rigid.body->SetAngularVelocity({.1f,.2f,.3f});
     auto& ground=physicsFirst.createObject("Ground");RigidBodyDesc groundDesc;groundDesc.isStatic=true;groundDesc.size={8,1,8};ground.body=std::make_unique<RigidBody>(physicsFirst.world,groundDesc);ground.meshRenderer=std::make_unique<MeshRenderer>();ground.meshRenderer->groundSlab=true;ground.setTerrain(terrain,true);SceneArchive::identify(physicsFirst);const auto physicsData=SceneArchive::capture(physicsFirst);PhysicsFixture physicsSecond;SceneArchive::restore(physicsSecond,physicsData);Object* savedRigid=nullptr;Object* savedGround=nullptr;for(const auto& o:physicsSecond.objects()){if(o->name=="Rigid")savedRigid=o.get();if(o->name=="Ground")savedGround=o.get();}

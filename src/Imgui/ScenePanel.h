@@ -108,7 +108,7 @@ public:
     void setLeaveGuard(std::function<bool()> guard){leaveGuard_=std::move(guard);}
     void setSyncError(std::string error){syncError_=std::move(error);}
     void configure(const std::filesystem::path& config,Sync sync,Record record={}){files_=std::make_unique<SceneFileCatalog>(config);sync_=std::move(sync);record_=std::move(record);}
-    void draw(SceneManager& scenes) {
+    void draw(SceneManager& scenes,bool documentDirty=false) {
         inputDrawn_=false;
         const float scale=ImGui::GetStyle().FontScaleDpi;
         PresentationWidgets::initialSize("ScenePanel",ImVec2(EditorPresentation::number("presentation/ScenePanel/ImVec2/layout/x/1",300)*scale,EditorPresentation::number("presentation/ScenePanel/ImVec2/layout/y/1",260)*scale));
@@ -181,8 +181,10 @@ public:
                         const auto ink=current?ImGui::GetColorU32(ImVec4(.42f,.84f,1,1)):ImGui::GetColorU32(selected?ImGuiCol_Text:ImGuiCol_TextDisabled);
                         row->AddRect({x+font*.14f,y+font*.08f},{x+font*.86f,y+font*.92f},ink,2*scale);
                         for(float line:{.38f,.6f})row->AddLine({x+font*.3f,y+font*line},{x+font*.7f,y+font*line},ink);
-                        row->AddText({start.x+labelOffset,y},ImGui::GetColorU32(ImGuiCol_Text),name.c_str());
-                        if(ImGui::IsItemHovered()&&ImGui::CalcTextSize(name.c_str()).x>width)ImGui::SetTooltip("%s",name.c_str());
+                        const std::string markedName=current&&documentDirty?name+" *":std::string{};
+                        const auto* label=markedName.empty()?name.c_str():markedName.c_str();
+                        row->AddText({start.x+labelOffset,y},ImGui::GetColorU32(ImGuiCol_Text),label);
+                        if(ImGui::IsItemHovered()&&ImGui::CalcTextSize(label).x>width)ImGui::SetTooltip("%s",label);
                         if(ContextMenuLayout layout;files_&&ImGui::BeginPopupContextItem("SceneActions")){
                             if(ImGui::MenuItem("重命名"))prepare(Action::Rename,group,name);
                             if(ImGui::MenuItem("删除"))prepare(Action::Delete,group,name);

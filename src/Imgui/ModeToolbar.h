@@ -1,13 +1,10 @@
 #pragma once
 #include <imgui.h>
-#include <algorithm>
-#include <cmath>
 
 namespace engine {
 enum class EditorMode {Edit,Test,Play,Director};
-struct ModeToolbarAction {float bottom=0;int mode=-1;bool save=false;};
-struct ModeToolbarState {float saveProgress=0;};
-inline ModeToolbarAction drawModeToolbar(EditorMode mode,bool dirty,ModeToolbarState& state,bool saving=false){
+struct ModeToolbarAction {float bottom=0;int mode=-1;};
+inline ModeToolbarAction drawModeToolbar(EditorMode mode){
     ModeToolbarAction action;
     const auto* viewport=ImGui::GetMainViewport();
     const float dpi=ImGui::GetStyle().FontScaleDpi;
@@ -15,16 +12,8 @@ inline ModeToolbarAction drawModeToolbar(EditorMode mode,bool dirty,ModeToolbarS
     const char* ids[]={"##ModeEdit","##ModeTest","##ModePlay","##ModeDirector"};
     const float iconSize=20*dpi,gap=4*dpi,padding=4*dpi;
     const float buttonWidth=35*dpi,buttonHeight=32*dpi;
-    const bool editing=mode==EditorMode::Edit;
-    const bool showSave=editing&&(dirty||saving);
-    const float step=std::max(0.f,ImGui::GetIO().DeltaTime)/.18f;
-    state.saveProgress=showSave?std::min(1.f,state.saveProgress+step):std::max(0.f,state.saveProgress-step);
-    const float eased=state.saveProgress*state.saveProgress*(3-2*state.saveProgress);
-    const float saveWidth=buttonWidth;
-    const float saveExtension=std::round((saveWidth+gap)*eased);
-    const ImVec2 size{4*buttonWidth+3*gap+2*padding+saveExtension,buttonHeight+2*padding};
-    // Keep the four mode buttons centered; extend only the left edge for Save.
-    ImGui::SetNextWindowPos({viewport->Pos.x+viewport->Size.x*.5f-saveExtension*.5f,viewport->Pos.y},ImGuiCond_Always,{.5f,0});
+    const ImVec2 size{4*buttonWidth+3*gap+2*padding,buttonHeight+2*padding};
+    ImGui::SetNextWindowPos({viewport->Pos.x+viewport->Size.x*.5f,viewport->Pos.y},ImGuiCond_Always,{.5f,0});
     ImGui::SetNextWindowSize(size,ImGuiCond_Always);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,{padding,padding});
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,{gap,0});
@@ -37,21 +26,6 @@ inline ModeToolbarAction drawModeToolbar(EditorMode mode,bool dirty,ModeToolbarS
     ImGui::PushStyleColor(ImGuiCol_ButtonActive,{.31f,.34f,.38f,.92f});
     constexpr auto flags=ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_NoMove|ImGuiWindowFlags_NoSavedSettings|ImGuiWindowFlags_NoDocking|ImGuiWindowFlags_NoFocusOnAppearing;
     ImGui::Begin("##ModeToolbar",nullptr,flags);
-    const auto start=ImGui::GetCursorScreenPos();
-    const ImVec2 modeStart{start.x+saveExtension,start.y};
-    if(saveExtension>gap){
-        const auto p=start;
-        ImGui::PushClipRect(start,{modeStart.x-gap,start.y+buttonHeight},true);
-        ImGui::PushStyleVar(ImGuiStyleVar_Alpha,ImGui::GetStyle().Alpha*eased);
-        ImGui::BeginDisabled(!showSave||saving);
-        action.save=ImGui::Button("##SaveScene",{buttonWidth,buttonHeight});
-        ImGui::EndDisabled();
-        if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))ImGui::SetTooltip("%s",saving?"正在保存场景…":"保存场景 (Ctrl+S)");
-        auto* d=ImGui::GetWindowDrawList();const float x=p.x+(saveWidth-14*dpi)*.5f,y=p.y+(buttonHeight-16*dpi)*.5f;const auto color=IM_COL32(235,239,244,int(255*eased));
-        d->AddRect({x,y},{x+14*dpi,y+16*dpi},color,1*dpi,0,1.4f*dpi);d->AddRect({x+3*dpi,y},{x+10*dpi,y+6*dpi},color);d->AddRect({x+3*dpi,y+10*dpi},{x+11*dpi,y+16*dpi},color);
-        ImGui::PopStyleVar();ImGui::PopClipRect();
-    }
-    ImGui::SetCursorScreenPos(modeStart);
     for(int i=0;i<4;++i){
         if(i)ImGui::SameLine();
         const auto p=ImGui::GetCursorScreenPos();

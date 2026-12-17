@@ -135,8 +135,21 @@ public:
         const T before=object.camera.get()->*member;
         if(before==value)return;
         const auto id=object.id();
-        record("camera:"+std::to_string(id)+":"+key,before,value,[&scene,id,member](const T& restored){
-            if(auto* target=scene.findObject(id);target&&target->camera)target->camera.get()->*member=restored;
+        auto& pose=object.camera->editedPose();
+        const auto previous=pose;
+        if constexpr(std::is_same_v<T,glm::vec3>){
+            if(member==&SceneCamera::position)pose.position=value;
+        }else if constexpr(std::is_same_v<T,float>){
+            if(member==&SceneCamera::yaw)pose.yaw=value;
+            if(member==&SceneCamera::pitch)pose.pitch=value;
+            if(member==&SceneCamera::roll)pose.roll=value;
+        }
+        // Undo restores the viewport value and the authored value from before navigation separately.
+        record("camera:"+std::to_string(id)+":"+key,std::pair{before,previous},std::pair{value,pose},[&scene,id,member](const auto& restored){
+            if(auto* target=scene.findObject(id);target&&target->camera){
+                target->camera.get()->*member=restored.first;
+                target->camera->editedPose()=restored.second;
+            }
         });
         object.camera.get()->*member=value;
     }

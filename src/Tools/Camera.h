@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <optional>
 
 namespace engine {
 class Camera {
@@ -47,6 +48,12 @@ public:
 
 class SceneCamera final : public Camera {
 public:
+    // Editor-only baseline for dirty checks. Live navigation and archive data stay independent.
+    struct EditedPose {glm::vec3 position;float yaw,pitch,roll;};
+    EditedPose& editedPose(){
+        if(!editedPose_)editedPose_=EditedPose{position,yaw,pitch,roll};
+        return *editedPose_;
+    }
     float moveSpeed=2.5f;
     float fastMultiplier=3.0f;
     float mouseSensitivity=0.12f;
@@ -125,6 +132,7 @@ private:
         }
     }
 
+    std::optional<EditedPose> editedPose_;
     float orbitDistance_=3.f;
     bool looking_=false,orbiting_=false,waitForRelease_=false,middleWaitForRelease_=false;
     unsigned int focusRevision_=0;

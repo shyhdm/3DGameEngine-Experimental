@@ -8,6 +8,11 @@ static void require(bool v,const char* m){if(!v)throw std::runtime_error(m);}
 class DuplicateScene final:public Scene{
 public:
  PhysicsWorld physics{false};
+ Object* spawnPrefab(std::string_view name,glm::vec3 position,float size,bool collision)override{
+    if(name!="Ground"||!collision)return nullptr;
+    Prefab ground;ground.name="Ground";ground.model=ModelType::Plane;ground.groundSlab=true;ground.isStatic=true;ground.initializeParameters();
+    return &addObject(std::make_unique<Object>(ground.instantiate(physics,position,glm::vec3(size))));
+ }
  ~DuplicateScene(){objects_.clear();}
  void render(float,int,int)override{}
  PhysicsWorld* editorPhysicsWorld()noexcept override{return &physics;}
@@ -76,6 +81,14 @@ int main(int argc,char** argv)try{
  }
  require(ImGui::GetStyle().PopupBorderSize==2.f,"Menu style leaked into other popups");
  ImGui::GetStyle().PopupBorderSize=originalBorder;
+ // Click the first item in the real hierarchy creation submenu.
+ const ImVec2 groundRow{submenu->Pos.x+submenu->Size.x*.5f,submenu->Pos.y+submenu->WindowPadding.y+ImGui::GetFontSize()*.5f};
+ frame(groundRow,false);io.AddMouseButtonEvent(0,true);frame(groundRow,false);io.AddMouseButtonEvent(0,false);frame(groundRow,false);
+ auto* floorObject=empty.selectedObject();
+ require(empty.objectCount()==1&&floorObject&&floorObject->name=="Ground","Ground menu did not create and select one prefab");
+ const auto groundBody=floorObject->body->GetProperties();
+ require(groundBody.position==glm::vec3(0)&&groundBody.scale.x==20&&groundBody.scale.z==20&&groundBody.isStatic,"Wrong ground position, size or physics");
+ std::cout<<"PASS: hierarchy Ground at origin, 20 x 20, static and selected.\n";
 
  if(ImGui::GetCurrentContext()->OpenPopupStack.Size)ImGui::ClosePopupToLevel(0,true);frame({20,38},false);frame({20,38},true);require(!frame({20,38},false),"Hierarchy menu intercepted the search field");
  if(ImGui::GetCurrentContext()->OpenPopupStack.Size)ImGui::ClosePopupToLevel(0,true);frame({450,200},false);frame({450,200},true);require(!frame({450,200},false),"Hierarchy context menu opened outside its panel");

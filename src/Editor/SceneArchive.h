@@ -148,11 +148,22 @@ public:
         }else if(document.value("pomShadows",false))scene.setTerrainPomShadowsDefault(true);
         restoreSurfaces(document.at("surfaces"));if(activePlayer)scene.setPlayerView(activePlayer);
     }
-    static std::string objectFingerprint(const Object& o){
+    static std::string objectFingerprint(const Object& o,bool dirtyCheck=false){
         document_detail::Signature key;
         const auto soft=[&](const SoftBody& b){key.add(b.GetMass());key.add(b.IsStatic());key.add(b.GetBaseStiffness());key.add(b.GetPhysicalMaterial().getPoissons());key.add(b.GetActor().getLinearDamping());key.add(b.GetPhysicalMaterial().getDynamicFriction());key.add(b.GetPhysicalMaterial().getElasticityDamping());};
-key.add(o.persistentId);key.add(o.name);key.add(o.parentId());key.add(o.transform());key.add(o.multiSelectionDisabled());
-            key.add(bool(o.camera));if(o.camera)key.add(*o.camera);key.add(bool(o.light));if(o.light)key.add(*o.light);key.add(bool(o.pointLight));if(o.pointLight)key.add(*o.pointLight);key.add(bool(o.spotLight));if(o.spotLight)key.add(*o.spotLight);
+        auto transform=o.transform();
+        key.add(o.persistentId);key.add(o.name);key.add(o.parentId());key.add(o.multiSelectionDisabled());
+        key.add(bool(o.camera));
+        if(dirtyCheck&&o.camera){
+            // Object::transform also mirrors the live camera pose. Ignore both copies during navigation.
+            auto camera=*o.camera;
+            const auto& pose=o.camera->editedPose();
+            camera.position=pose.position;camera.yaw=pose.yaw;camera.pitch=pose.pitch;camera.roll=pose.roll;
+            transform.position=pose.position;transform.rotationDegrees={pose.pitch,-pose.yaw-90.f,0};
+            key.add(camera);
+        }else if(o.camera)key.add(*o.camera);
+        key.add(transform);
+            key.add(bool(o.light));if(o.light)key.add(*o.light);key.add(bool(o.pointLight));if(o.pointLight)key.add(*o.pointLight);key.add(bool(o.spotLight));if(o.spotLight)key.add(*o.spotLight);
             key.add(o.specialType);key.add(o.specialData.dump());key.add(o.specialBox);key.add(bool(o.batchGenerator));if(o.batchGenerator)key.add(*o.batchGenerator);
             key.add(bool(o.player));if(o.player){key.add(o.player->settings());key.add(PlayerViewState{o.player->yaw,o.player->pitch,o.player->thirdPerson()});}
             key.add(bool(o.body));if(o.body){key.add(o.body->GetProperties());key.add(o.body->collisionSettings());}
@@ -165,7 +176,7 @@ key.add(o.persistentId);key.add(o.name);key.add(o.parentId());key.add(o.transfor
     // No GPU readbacks or terrain-array traversal in the edit-time change detector.
     static std::string fingerprint(Scene& scene){
         identifyNew(scene);document_detail::Signature key;key.add(scene.objectCount());
-        for(const auto& ptr:scene.objects())key.add(objectFingerprint(*ptr));
+        for(const auto& ptr:scene.objects())key.add(objectFingerprint(*ptr,true));
         for(const auto& s:TerrainSurfaceLibrary::instance().surfaces){key.add(s.id);key.add(s.tileMeters);key.add(s.heightMeters);key.add(s.roughnessScale);key.add(s.roughnessOffset);key.add(s.normalStrength);key.add(s.pom);}
         const auto selected=EditorState::selection(scene);key.add(selected.activeCamera);key.add(selected.activeLight);key.add(scene.playerView());key.add(scene.renderOverrides().dump());return key.result();
     }

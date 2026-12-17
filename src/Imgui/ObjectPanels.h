@@ -42,7 +42,7 @@ public:
         if(ImGui::IsKeyPressed(ImGuiKey_Delete,false))removeSelected(*scene);
     }
     static bool drawHierarchy(Scene* scene,const std::string& sceneName) {
-        bool openProperties=false,clearSelection=false,openContext=false,rowHovered=false;int createKind=0;
+        bool openProperties=false,clearSelection=false,openContext=false,rowHovered=false;auto createKind=CreateKind::None;
         Object::Id deleteId=0,clickedId=0;std::size_t clickedNode=Scene::noNode;
         std::vector<Scene::SelectionItem> visibleObjects;
         std::size_t count=scene?scene->objectCount():0;
@@ -147,13 +147,15 @@ public:
         if(scene&&deleteId) {
             removeSelected(*scene);openProperties=false;
         }
-        if(scene&&createKind) {
-            auto* camera=scene->camera();const auto position=camera?camera->position+camera->forward()*3.f:glm::vec3(0,2,0);
-            auto& object=createKind==4?scene->createBatchGenerator("批量生成器",position):createKind==3?scene->createPlayer("玩家",position):createKind==1?scene->createPointLight("PointLight",position):scene->createSpotLight("SpotLight",position);
-            if(createKind==2&&camera){auto transform=object.transform();transform.rotationDegrees={camera->pitch,-camera->yaw-90.f,0};object.setTransform(transform);}
-            scene->selectObject(&object);openProperties=true;
+        if(scene&&createKind!=CreateKind::None) {
+            hierarchyError_.clear();
+            try {
+                if(auto* object=createHierarchyObject(*scene,createKind)){
+                    scene->selectObject(object);openProperties=true;
+                }else hierarchyError_="无法创建地面，请检查 Ground 预制件。";
+            }catch(const std::exception& e){hierarchyError_=e.what();}
         }
-        if(!deleteError_.empty())ImGui::TextWrapped("%s",deleteError_.c_str());
+        if(!hierarchyError_.empty())ImGui::TextWrapped("%s",hierarchyError_.c_str());
         return openProperties;
     }
     static void drawProperties(Scene* scene) {
@@ -327,16 +329,33 @@ private:
                     scene.destroyObject(detached.id());
                 } else scene.destroyObject(id);
             }
-            deleteError_.clear();
-        } catch(const std::exception& e){deleteError_=e.what();}
+            hierarchyError_.clear();
+        } catch(const std::exception& e){hierarchyError_=e.what();}
     }
     inline static std::uint64_t hierarchyScene_=0,hierarchySelectionRevision_=0;
     inline static Object::Id hierarchySelectedId_=0;
     inline static std::size_t hierarchySelectedNode_=Scene::noNode;
     inline static ImGuiTextFilter hierarchyFilter_;
-    inline static std::string deleteError_;
-    static int createMenu() {
-        int kind=0;
+    inline static std::string hierarchyError_;
+    enum class CreateKind { None, PointLight, SpotLight, Player, BatchGenerator, Ground };
+    static Object* createHierarchyObject(Scene& scene,CreateKind kind) {
+        if(kind==CreateKind::Ground)return scene.spawnPrefab("Ground",{0,0,0},20.f,true);
+        auto* camera=scene.camera();
+        const auto position=camera?camera->position+camera->forward()*3.f:glm::vec3(0,2,0);
+        switch(kind){
+        case CreateKind::PointLight:return &scene.createPointLight("PointLight",position);
+        case CreateKind::SpotLight:{
+            auto& object=scene.createSpotLight("SpotLight",position);
+            if(camera){auto transform=object.transform();transform.rotationDegrees={camera->pitch,-camera->yaw-90.f,0};object.setTransform(transform);}
+            return &object;
+        }
+        case CreateKind::Player:return &scene.createPlayer("玩家",position);
+        case CreateKind::BatchGenerator:return &scene.createBatchGenerator("批量生成器",position);
+        default:return nullptr;
+        }
+    }
+    static CreateKind createMenu() {
+        auto kind=CreateKind::None;
         auto* draw=ImGui::GetWindowDrawList();
         const auto position=ImGui::GetCursorScreenPos();
         const auto color=ImGui::GetColorU32(ImGuiCol_Text);
@@ -352,15 +371,16 @@ private:
         const float x=position.x+labelSize.x+unit*.3f,y=position.y+labelSize.y*.5f;
         draw->AddTriangleFilled(ImVec2(x,y-unit*EditorPresentation::number("presentation/ObjectPanels/ImVec2/layout/y/4",.28f)),ImVec2(x+unit*EditorPresentation::number("presentation/ObjectPanels/ImVec2/layout/x/4",.34f),y),ImVec2(x,y+unit*EditorPresentation::number("presentation/ObjectPanels/ImVec2/layout/y/5",.28f)),color);
         if(open) {
-            if(ImGui::MenuItem(EditorPresentation::label("presentation/ObjectPanels/text/点光源","点光源").c_str()))kind=1;
-            if(ImGui::MenuItem(EditorPresentation::label("presentation/ObjectPanels/text/聚光灯","聚光灯").c_str()))kind=2;
-            if(ImGui::MenuItem("玩家控制器"))kind=3;
-            if(ImGui::MenuItem("批量生成器"))kind=4;
+            if(ImGui::MenuItem("地面"))kind=CreateKind::Ground;
+            if(ImGui::MenuItem(EditorPresentation::label("presentation/ObjectPanels/text/点光源","点光源").c_str()))kind=CreateKind::PointLight;
+            if(ImGui::MenuItem(EditorPresentation::label("presentation/ObjectPanels/text/聚光灯","聚光灯").c_str()))kind=CreateKind::SpotLight;
+            if(ImGui::MenuItem("玩家控制器"))kind=CreateKind::Player;
+            if(ImGui::MenuItem("批量生成器"))kind=CreateKind::BatchGenerator;
             ImGui::EndMenu();
         }
         return kind;
     }
-    static bool hierarchyDeleteMenu(Scene& scene,Object& object,std::size_t node=Scene::noNode,int* createKind=nullptr) {
+    static bool hierarchyDeleteMenu(Scene& scene,Object& object,std::size_t node=Scene::noNode,CreateKind* createKind=nullptr) {
         bool remove=false;
         ImGui::OpenPopupOnItemClick("ObjectContextMenu",ImGuiPopupFlags_MouseButtonRight);
         if(!ImGui::IsPopupOpen("ObjectContextMenu"))return false;

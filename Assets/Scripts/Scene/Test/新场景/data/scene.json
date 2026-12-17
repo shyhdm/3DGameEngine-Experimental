@@ -1,0 +1,586 @@
+{
+  "activeCamera": 57,
+  "activeLight": 58,
+  "defaults": [
+    57,
+    58
+  ],
+  "objects": [
+    {
+      "assembly": null,
+      "batchGenerator": null,
+      "camera": {
+        "farPlane": 100.0,
+        "fastMultiplier": 3.0,
+        "fieldOfView": 60.0,
+        "mouseSensitivity": 0.11999999731779099,
+        "moveSpeed": 2.5,
+        "nearPlane": 0.10000000149011612,
+        "pitch": -25.956392288208008,
+        "position": [
+          3.168701171875,
+          4.623650550842285,
+          8.965041160583496
+        ],
+        "roll": 0.0,
+        "yaw": -108.9801254272461
+      },
+      "disableMultiSelection": false,
+      "id": 57,
+      "index": 0,
+      "light": null,
+      "mesh": null,
+      "name": "Camera",
+      "parentId": 0,
+      "persistentId": "script:0",
+      "player": null,
+      "playerMotion": null,
+      "playerView": null,
+      "pointLight": null,
+      "rigidBody": null,
+      "rigidParameters": null,
+      "rigidSourceTransform": {
+        "position": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rotationDegrees": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "softBody": null,
+      "softRestState": null,
+      "softSource": null,
+      "softSourceRenderer": null,
+      "softSourceState": null,
+      "softSourceTransform": {
+        "position": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rotationDegrees": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "softState": null,
+      "specialBox": false,
+      "specialData": {},
+      "specialType": "",
+      "spotLight": null,
+      "transform": {
+        "position": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rotationDegrees": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "assembly": null,
+      "batchGenerator": null,
+      "camera": null,
+      "disableMultiSelection": false,
+      "id": 58,
+      "index": 1,
+      "light": {
+        "angularDiameter": 0.0,
+        "azimuth": 21.0,
+        "color": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "elevation": 59.0,
+        "intensity": 3.0
+      },
+      "mesh": null,
+      "name": "Light",
+      "parentId": 0,
+      "persistentId": "script:1",
+      "player": null,
+      "playerMotion": null,
+      "playerView": null,
+      "pointLight": null,
+      "rigidBody": null,
+      "rigidParameters": null,
+      "rigidSourceTransform": {
+        "position": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rotationDegrees": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "softBody": null,
+      "softRestState": null,
+      "softSource": null,
+      "softSourceRenderer": null,
+      "softSourceState": null,
+      "softSourceTransform": {
+        "position": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rotationDegrees": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "softState": null,
+      "specialBox": false,
+      "specialData": {},
+      "specialType": "",
+      "spotLight": null,
+      "transform": {
+        "position": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rotationDegrees": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "assembly": null,
+      "batchGenerator": null,
+      "camera": null,
+      "disableMultiSelection": false,
+      "id": 59,
+      "index": 2,
+      "light": null,
+      "mesh": {
+        "animator": {
+          "clip": 0,
+          "loop": true,
+          "playing": true,
+          "seek": 0.0,
+          "seekSerial": 0,
+          "speed": 1.0
+        },
+        "color": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "groundSlab": true,
+        "importedModel": null,
+        "material": {
+          "materialRef": 1
+        },
+        "materialSlots": [],
+        "model": 1,
+        "modelLabel": "Plane",
+        "surface": [
+          0.029999999329447746,
+          8.0
+        ],
+        "terrainDimensions": [
+          20.0,
+          20.0
+        ],
+        "terrainEnabled": true,
+        "terrainLodEnabled": true,
+        "terrainLodStrength": 1.0,
+        "terrainOwner": 59,
+        "terrainSourceFile": ""
+      },
+      "name": "Ground",
+      "parentId": 0,
+      "persistentId": "instance:17975058844709647:99",
+      "player": null,
+      "playerMotion": null,
+      "playerView": null,
+      "pointLight": null,
+      "rigidBody": {
+        "desc": {
+          "authoredHulls": null,
+          "collisionFamily": 0,
+          "collisionGPUData": true,
+          "collisionIndices": [],
+          "collisionMaxVertices": 64,
+          "collisionOffset": [
+            0.0,
+            -0.5,
+            0.0
+          ],
+          "collisionVertices": [],
+          "createCollisionShape": false,
+          "density": 10.0,
+          "dynamicFriction": 0.5,
+          "excludeFamilyContacts": false,
+          "generatedHulls": null,
+          "generation": {
+            "maxHulls": 32,
+            "maxVertices": 64,
+            "mode": 0,
+            "quality": 1
+          },
+          "isStatic": true,
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "primitiveCollision": false,
+          "restitution": 0.15000000596046448,
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "shape": 0,
+          "size": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "staticFriction": 0.6000000238418579,
+          "terrain": null,
+          "triangleCollision": false
+        },
+        "dynamicMemory": {
+          "angularDamping": 0.20000000298023224,
+          "angularVelocity": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "dynamicFriction": 0.5,
+          "isStatic": true,
+          "linearDamping": 0.0,
+          "mass": 0.0,
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "restitution": 0.15000000596046448,
+          "rotationDegrees": [
+            0.0,
+            -0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "sleeping": false,
+          "staticFriction": 0.6000000238418579,
+          "velocity": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "enabled": true,
+        "requested": {
+          "maxHulls": 32,
+          "maxVertices": 64,
+          "mode": 1,
+          "quality": 1
+        },
+        "values": {
+          "angularDamping": 0.20000000298023224,
+          "angularVelocity": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "dynamicFriction": 0.5,
+          "isStatic": true,
+          "linearDamping": 0.0,
+          "mass": 0.0,
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "restitution": 0.15000000596046448,
+          "rotationDegrees": [
+            0.0,
+            -0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "sleeping": false,
+          "staticFriction": 0.6000000238418579,
+          "velocity": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "rigidParameters": null,
+      "rigidSourceTransform": {
+        "position": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rotationDegrees": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "softBody": null,
+      "softRestState": null,
+      "softSource": null,
+      "softSourceRenderer": null,
+      "softSourceState": null,
+      "softSourceTransform": {
+        "position": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rotationDegrees": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "softState": null,
+      "specialBox": false,
+      "specialData": {},
+      "specialType": "",
+      "spotLight": null,
+      "terrainFile": "terrain-instance-696e7374616e63653a31373937353035383834343730393634373a3939.cbor",
+      "transform": {
+        "position": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rotationDegrees": [
+          0.0,
+          -0.0,
+          0.0
+        ],
+        "scale": [
+          20.0,
+          1.0,
+          20.0
+        ]
+      }
+    }
+  ],
+  "playerView": 0,
+  "resourcesFile": "scene-resources.cbor",
+  "sceneGroup": "Test",
+  "surfaces": [
+    {
+      "height": 0.03999999910593033,
+      "id": "farm_soil",
+      "normalStrength": 1.0,
+      "pom": false,
+      "roughnessOffset": 0.0,
+      "roughnessScale": 1.0,
+      "tile": 2.0
+    },
+    {
+      "height": 0.07999999821186066,
+      "id": "dry_river_pebbles",
+      "normalStrength": 1.0,
+      "pom": false,
+      "roughnessOffset": 0.0,
+      "roughnessScale": 1.0,
+      "tile": 2.0
+    },
+    {
+      "height": 0.07999999821186066,
+      "id": "rocky_terrain",
+      "normalStrength": 1.0,
+      "pom": false,
+      "roughnessOffset": 0.0,
+      "roughnessScale": 1.0,
+      "tile": 8.0
+    },
+    {
+      "height": 0.03999999910593033,
+      "id": "farm_furrows",
+      "normalStrength": 1.0,
+      "pom": false,
+      "roughnessOffset": 0.0,
+      "roughnessScale": 1.0,
+      "tile": 2.0
+    },
+    {
+      "height": 0.07999999821186066,
+      "id": "clean_pebbles",
+      "normalStrength": 1.0,
+      "pom": false,
+      "roughnessOffset": 0.0,
+      "roughnessScale": 1.0,
+      "tile": 2.0
+    },
+    {
+      "height": 0.07999999821186066,
+      "id": "large_pebbles",
+      "normalStrength": 1.0,
+      "pom": false,
+      "roughnessOffset": 0.0,
+      "roughnessScale": 1.0,
+      "tile": 2.0
+    },
+    {
+      "height": 0.03999999910593033,
+      "id": "gravel_floor",
+      "normalStrength": 1.0,
+      "pom": false,
+      "roughnessOffset": 0.0,
+      "roughnessScale": 1.0,
+      "tile": 2.0
+    },
+    {
+      "height": 0.03999999910593033,
+      "id": "brown_mud_leaves_01",
+      "normalStrength": 1.0,
+      "pom": false,
+      "roughnessOffset": 0.0,
+      "roughnessScale": 1.0,
+      "tile": 2.0
+    },
+    {
+      "height": 0.03999999910593033,
+      "id": "mud_cracked_dry_03",
+      "normalStrength": 1.0,
+      "pom": false,
+      "roughnessOffset": 0.0,
+      "roughnessScale": 1.0,
+      "tile": 2.0
+    },
+    {
+      "height": 0.03999999910593033,
+      "id": "forest_leaves_04",
+      "normalStrength": 1.0,
+      "pom": false,
+      "roughnessOffset": 0.0,
+      "roughnessScale": 1.0,
+      "tile": 2.0
+    },
+    {
+      "height": 0.03999999910593033,
+      "id": "snow_03",
+      "normalStrength": 1.0,
+      "pom": false,
+      "roughnessOffset": 0.0,
+      "roughnessScale": 1.0,
+      "tile": 2.0
+    },
+    {
+      "height": 0.03999999910593033,
+      "id": "snow_02",
+      "normalStrength": 1.0,
+      "pom": false,
+      "roughnessOffset": 0.0,
+      "roughnessScale": 1.0,
+      "tile": 2.0
+    },
+    {
+      "height": 0.03999999910593033,
+      "id": "brown_mud_03",
+      "normalStrength": 1.0,
+      "pom": false,
+      "roughnessOffset": 0.0,
+      "roughnessScale": 1.0,
+      "tile": 2.0
+    },
+    {
+      "height": 0.03999999910593033,
+      "id": "Grass004",
+      "normalStrength": 1.0,
+      "pom": false,
+      "roughnessOffset": 0.2800000011920929,
+      "roughnessScale": 2.0,
+      "tile": 10.699999809265137
+    },
+    {
+      "height": 0.07699999958276749,
+      "id": "rocky_sand",
+      "normalStrength": 1.0,
+      "pom": false,
+      "roughnessOffset": 0.0,
+      "roughnessScale": 1.0,
+      "tile": 2.0
+    },
+    {
+      "height": 0.0,
+      "id": "spongebob_beach",
+      "normalStrength": 0.25,
+      "pom": false,
+      "roughnessOffset": 0.03999999910593033,
+      "roughnessScale": 1.0,
+      "tile": 4.0
+    }
+  ],
+  "version": 2
+}

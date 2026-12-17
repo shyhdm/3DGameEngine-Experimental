@@ -139,7 +139,7 @@ public:
                 editorUiVisible=showDebug_&&!(probe_&&probe_->active());
                 if(editorUiVisible) {
                     debugPanel_.draw(debuger_.fps(),debuger_.GetText(),imgui_,scenes_.current(),scenes_.currentName(),scenes_.activationRevision());
-                    scenePanel_.draw(scenes_);
+                    scenePanel_.draw(scenes_,documentDirty_);
                     if(debugPanel_.showDebugInfo())debugPanel_.drawCombinedDebug(scenes_.current(),debuger_,width,height);
                 }
                 if(editorUiVisible&&profilerOpen_) profilerPanel_.draw(profilerOpen_,profiler_,debuger_.fps());
@@ -194,8 +194,7 @@ public:
                 }
                 refreshDocument();
                 if(queuedSave&&mode_==EditorMode::Edit)saveSceneDocument(true);
-                const auto modeToolbar=editorUiVisible?drawModeToolbar(mode_,documentDirty_,modeToolbarState_,scenes_.current()&&scenes_.current()->documentSavePending()):ModeToolbarAction{};
-                if(modeToolbar.save)saveRequested_=true;
+                const auto modeToolbar=editorUiVisible?drawModeToolbar(mode_):ModeToolbarAction{};
                 if(modeToolbar.mode>=0&&!(probe_&&probe_->active())){
                     const auto next=static_cast<EditorMode>(modeToolbar.mode);
                     if(confirmSceneLeave()&&!scenes_.currentName().empty()){
@@ -264,7 +263,6 @@ public:
 
 private:
     EditorMode mode_=EditorMode::Test;
-    ModeToolbarState modeToolbarState_;
     bool documentDirty_=false,saveRequested_=false,documentPrompt_=false,deferredHostReload_=false,closeRequested_=false;
     std::uint64_t documentIdentity_=0,documentRevision_=0;
     std::string savedDocumentFingerprint_,pendingDocumentFingerprint_;
