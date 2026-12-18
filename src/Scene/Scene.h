@@ -68,6 +68,7 @@ public:
     virtual bool raycastSurface(glm::vec3 origin,glm::vec3 direction,float& distance) { return false; }
     virtual std::string volumetricFogStatus()const{return {};}
     // Main-view submitted object triangles; excludes editor and auxiliary passes.
+    virtual std::uint64_t shadowTriangleCount()const{return 0;}
     virtual std::uint64_t triangleCount()const{return 0;}
     virtual bool rayTracingHardwareSupported(){return false;}
     virtual bool rayTracingHardwareActive()const noexcept{return false;}
@@ -204,6 +205,7 @@ public:
         }
         SoftBody::ConnectAssembly(bodies,authored,hinges,anchor?std::optional<std::size_t>(0):std::nullopt);
         if(!source.assembly) {
+            source.rigidCollision=source.body->captureCollision();
             selectObject(nullptr);source.rigidParameters=source.body->GetProperties();source.body.reset();source.meshRenderer=std::move(prepared.front()->meshRenderer);
             source.softRestState=prepared.front()->softRestState;source.softBody=std::move(prepared.front()->softBody);selectHierarchyObjects({source.id()});return {source.id()};
         }

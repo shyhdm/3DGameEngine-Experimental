@@ -149,9 +149,11 @@ def validate_profile(profile):
         if 'preview_prefab' in profile or not profile.get('pause_simulation',True) or not isinstance(items,list) or not 1<=len(items)<=1024:
             raise ValueError('Expected 1..1024 temporary prefabs with paused simulation')
         for item in items:
-            if not isinstance(item,dict) or set(item)-{'pbr'}!={'name','position'} or not isinstance(item['name'],str) or not 0<len(item['name'].encode())<128:
+            if not isinstance(item,dict) or set(item)-{'pbr','collision_roundtrip'}!={'name','position'} or not isinstance(item['name'],str) or not 0<len(item['name'].encode())<128:
                 raise ValueError('Invalid temporary prefab')
             validate_camera(dict(position=item['position'],yaw=0,pitch=0,fov=60))
+            if 'collision_roundtrip' in item and (len(items)>12 or item['collision_roundtrip'] not in ('original','rotated','box','convex','compound','none','static')):
+                raise ValueError('Invalid collision check')
             if 'pbr' in item:
                 if not isinstance(item['pbr'],list) or len(item['pbr'])!=5:
                     raise ValueError('Expected [r,g,b,roughness,metallic]')

@@ -1,5 +1,6 @@
 #pragma once
 #include "Core/RuntimeProbeProtocol.h"
+#include "Editor/SceneArchiveCodec.h"
 #include "Rendering/Preview/PrefabPreviewRenderer.h"
 #include "Rendering/TerrainSurfaceLibrary.h"
 #include "Rendering/TerrainSurfaceGpu.h"
@@ -47,6 +48,92 @@ class RuntimeProbe final {
  }
  static Json camera(const Camera& c){return{{"position",{c.position.x,c.position.y,c.position.z}},{"yaw",c.yaw},{"pitch",c.pitch},{"fov",c.fieldOfView}};}
  // Keep the preview out of the saved document and remove it on every exit path.
+ Json collisionChecks_=Json::array();
+ static Json collisionGeometry(const RigidBody& body){
+    using namespace physx;
+    const auto* actor=body.GetActor();Json shapes=Json::array();
+    auto vec=[](PxVec3 v){return Json::array({v.x,v.y,v.z});};
+    auto rot=[](PxQuat q){return Json::array({q.x,q.y,q.z,q.w});};
+    for(PxU32 i=0;i<actor->getNbShapes();++i){
+        PxShape* shape=nullptr;actor->getShapes(&shape,1,i);
+        const auto pose=shape->getLocalPose();
+        const auto& g=shape->getGeometry();
+        Json s={{"offset",vec(pose.p)},{"rotation",rot(pose.q)}};
+        switch(g.getType()){
+        case PxGeometryType::eSPHERE:
+            s["type"]="sphere";s["radius"]=static_cast<const PxSphereGeometry&>(g).radius;break;
+        case PxGeometryType::eBOX:
+            s["type"]="box";s["half"]=vec(static_cast<const PxBoxGeometry&>(g).halfExtents);break;
+        case PxGeometryType::eCAPSULE:{
+            const auto& c=static_cast<const PxCapsuleGeometry&>(g);
+            s["type"]="capsule";s["radius"]=c.radius;s["halfHeight"]=c.halfHeight;break;
+        }
+        case PxGeometryType::eCONVEXMESH:{
+            const auto& c=static_cast<const PxConvexMeshGeometry&>(g);
+            s["type"]="convex";s["scale"]=vec(c.scale.scale);s["orientation"]=rot(c.scale.rotation);
+            const auto& mesh=*c.convexMesh;
+            for(PxU32 k=0;k<mesh.getNbVertices();++k)s["vertices"].push_back(vec(mesh.getVertices()[k]));
+            for(PxU32 k=0;k<mesh.getNbPolygons();++k){
+                PxHullPolygon face;probe::require(mesh.getPolygonData(k,face),"Cannot inspect convex face");
+                const auto* indices=mesh.getIndexBuffer()+face.mIndexBase;
+                s["faces"].push_back(std::vector<unsigned>(indices,indices+face.mNbVerts));
+            }
+            break;
+        }
+        default:throw std::runtime_error("Unsupported round-trip probe geometry");
+        }
+        shapes.push_back(std::move(s));
+    }
+    return shapes;
+ }
+ void roundTrip(Scene& scene,Object& o,const std::string& mode){
+    probe::require(o.body&&!o.assembly&&!o.player&&o.meshRenderer&&!o.meshRenderer->groundSlab,"Expected a single rigid model");
+    auto selection=scene.selectionItems();const bool hierarchy=scene.hierarchySelection();
+    auto restoreSelection=[&]{scene.selectHierarchyItems(selection);if(!hierarchy)scene.markSceneSelection();};
+    if(mode=="rotated"){
+        auto pose=o.transform();pose.rotationDegrees={27,41,73};pose.scale=glm::vec3(1.37f);o.setTransform(pose);
+    }
+    if(mode=="box")o.body->SetCollisionShape(BodyShape::Box);
+    if(mode=="static")o.body->SetStatic(true);
+    if(mode=="convex"||mode=="none"){
+        auto settings=o.body->collisionSettings();
+        settings.mode=mode=="none"?CollisionMode::None:CollisionMode::SingleConvex;
+        o.body->requestCollision(settings);
+    }
+    if(mode=="compound"){
+        auto desc=*o.body->captureCollision();
+        auto hulls=std::make_shared<ConvexDecomposition::Hulls>();
+        for(float center:{-.24f,.24f}){
+            auto& points=hulls->emplace_back();
+            for(float x:{-.16f,.16f})for(float y:{-.2f,.2f})for(float z:{-.2f,.2f})points.emplace_back(center+x,y,z);
+        }
+        desc.generation.mode=CollisionMode::Authored;desc.generatedHulls=desc.authoredHulls=hulls;
+        desc.collisionOffset={.04f,.07f,-.02f};
+        o.body=std::make_unique<RigidBody>(*scene.editorPhysicsWorld(),desc);
+    }
+    auto before=collisionGeometry(*o.body);
+    const auto id=o.id();const auto shape=o.body->collisionShape();
+    const auto generation=o.body->collisionSettings().mode;
+    const bool fixed=o.body->GetProperties().isStatic;
+    Json result={{"name",o.name},{"case",mode},{"shapes",before.size()},
+                 {"type",before.empty()?Json("none"):before.at(0).at("type")}};
+    try{
+        for(int pass=0;pass<2;++pass){
+            scene.setPhysicsType(o,true);
+            probe::require(o.softBody&&o.rigidCollision&&!o.body,"Failed to cache collision");
+            if(pass){
+                SceneArchiveCodec writer,reader;
+                o.rigidCollision=reader.decode<std::shared_ptr<const RigidBodyDesc>>(writer.encode(o.rigidCollision));
+            }
+            scene.setPhysicsType(o,false);
+            probe::require(o.body&&o.id()==id&&!o.softBody,"Rigid conversion failed");
+            const bool same=before==collisionGeometry(*o.body)&&shape==o.body->collisionShape()&&
+                generation==o.body->collisionSettings().mode&&fixed==o.body->GetProperties().isStatic;
+            result["matches"].push_back(same);
+        }
+    }catch(...){restoreSelection();throw;}
+    restoreSelection();collisionChecks_.push_back(std::move(result));
+ }
  std::vector<Object::Id> previewIds_;
  bool pressed_=false,released_=false,editedSurface_=false,movedSurface_=false;
  glm::vec3 probeOrigin_{},probeAim_{};
@@ -256,11 +343,12 @@ public:
  void beforeScene(Scene& scene,SceneManager& scenes){
   if(!active_){if(restoreCamera_&&scenes.currentName()==originalScene_&&scene.camera()){static_cast<Camera&>(*scene.camera())=originalCamera_;scene.camera()->reset();restoreCamera_=false;}return;}if(switchPending_)return;probe::require(scenes.currentName()==profile_.at("scene").get<std::string>(),"Scene changed during capture");
   if(!prepared_){
-   activation_=scenes.activationRevision();prepared_=true;
+   activation_=scenes.activationRevision();prepared_=true;collisionChecks_=Json::array();
    auto spawn=[&](const Json& preview){
     const auto& p=preview.at("position");
-    auto* object=scene.spawnPrefab(preview.at("name").get<std::string>(),{p[0].get<float>(),p[1].get<float>(),p[2].get<float>()},preview.value("ground_size",1.f),false);
+    auto* object=scene.spawnPrefab(preview.at("name").get<std::string>(),{p[0].get<float>(),p[1].get<float>(),p[2].get<float>()},preview.value("ground_size",1.f),preview.contains("collision_roundtrip"));
     probe::require(object!=nullptr,"Preview prefab unavailable");previewIds_.push_back(object->id());
+    if(preview.contains("collision_roundtrip"))roundTrip(scene,*object,preview.at("collision_roundtrip").get<std::string>());
     if(object->meshRenderer)previewMaterial(*object->meshRenderer,preview);
     if(preview.contains("pbr")){
         probe::require(bool(object->meshRenderer),"PBR overrides require a mesh");
@@ -437,8 +525,9 @@ public:
           {"fixed",o->surfaceBody->fixed()},{"single",o->multiSelectionDisabled()},{"scale",pose.scale.x},{"yaw",pose.rotationDegrees.y},{"geometry",o->surfaceBody->verifyGeometry(pose.position)}};
     }
   }
-  results_.push_back({{"surfaces",surfaces},{"raster_cpu",rasterTiming},{"raster_counters",rasterCounters},{"draw_calls",calls.frame().events.size()},{"pass_draws",passStats},{"transparent_batch",{{"batches",batches},{"instances",batchedInstances}}},{"decals",{{"draws",decalDraws},{"instances",decalInstances}}},{"terrain_batch_draws",terrainDraws},{"terrain_patch_instances",terrainInstances},{"scene_triangles",scenes.current()->triangleCount()},{"name",profile_["variants"][variant_]["name"]},{"settings",profile_["variants"][variant_].value("settings",Json::object())},{"observed_passes",passes},{"ray_status",scenes.current()->rayTracingDebugText()},{"hardware_ray_tracing",scenes.current()->rayTracingHardwareActive()},{"width",width_},{"height",height_},{"warmup_frames",warmFrames_},{"stable_frames",stableFrames_},{"samples",samples_.size()},{"camera_end",camera(*scenes.current()->camera())},{"timings",timing},{"anisotropic_filtering",{{"requested",TextureFiltering::requested()},{"effective",TextureFiltering::effective()},{"terrain_actual",TerrainSurfaceGpu::acquire()->appliedFiltering()}}},{"terrain_gpu_uploads",TerrainSurfaceGpu::acquire()->uploads()},{"image",std::to_string(variant_)+".ppm"},{"csv",std::to_string(variant_)+".csv"}});
+  results_.push_back({{"surfaces",surfaces},{"raster_cpu",rasterTiming},{"raster_counters",rasterCounters},{"draw_calls",calls.frame().events.size()},{"pass_draws",passStats},{"transparent_batch",{{"batches",batches},{"instances",batchedInstances}}},{"decals",{{"draws",decalDraws},{"instances",decalInstances}}},{"terrain_batch_draws",terrainDraws},{"terrain_patch_instances",terrainInstances},{"scene_triangles",scenes.current()->triangleCount()},{"shadow_triangles",scenes.current()->shadowTriangleCount()},{"name",profile_["variants"][variant_]["name"]},{"settings",profile_["variants"][variant_].value("settings",Json::object())},{"observed_passes",passes},{"ray_status",scenes.current()->rayTracingDebugText()},{"hardware_ray_tracing",scenes.current()->rayTracingHardwareActive()},{"width",width_},{"height",height_},{"warmup_frames",warmFrames_},{"stable_frames",stableFrames_},{"samples",samples_.size()},{"camera_end",camera(*scenes.current()->camera())},{"timings",timing},{"anisotropic_filtering",{{"requested",TextureFiltering::requested()},{"effective",TextureFiltering::effective()},{"terrain_actual",TerrainSurfaceGpu::acquire()->appliedFiltering()}}},{"terrain_gpu_uploads",TerrainSurfaceGpu::acquire()->uploads()},{"image",std::to_string(variant_)+".ppm"},{"csv",std::to_string(variant_)+".csv"}});
   const auto readbacks=SoftBody::readbackStats();
+  if(!collisionChecks_.empty())results_.back()["collision_roundtrip"]=collisionChecks_;
   results_.back()["volume_readbacks"]={{"calls",readbacks.calls},{"bytes",readbacks.bytes}};
   if(scenes.current())for(const auto& o:scenes.current()->objects())if(o->softBody&&o->meshRenderer){
    const auto& b=*o->softBody;const auto& m=b.GetPhysicalMaterial();const auto [lo,hi]=b.GetBounds();

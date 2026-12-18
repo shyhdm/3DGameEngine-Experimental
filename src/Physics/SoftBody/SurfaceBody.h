@@ -11,6 +11,7 @@
 namespace engine {
 // One closed or open simulation triangle mesh. No tetrahedra or volume actor.
 class SurfaceBody final {
+    friend class SurfaceContactRecovery;
     using V=glm::vec3;
     using U=std::uint32_t;
     using Json=nlohmann::json;
@@ -379,7 +380,8 @@ public:
     void submit(){
         if(!skip_)actor_->markDirty(physx::PxDeformableSurfaceDataFlag::eVELOCITY);
     }
-    static void finish(const std::vector<SurfaceBody*>& bodies){
+    template<class Recovery>
+    static void finish(const std::vector<SurfaceBody*>& bodies,Recovery& recovery){
         std::vector<SoftGpuBuffer::Update> updates;
         for(auto* b:bodies){
             ++b->ticks_;b->queued_=false;
@@ -390,6 +392,7 @@ public:
             b->bounds({a.x,a.y,a.z},{z.x,z.y,z.z});
             updates.push_back({b->graphics_.get(),{{b->actor_->getPositionInvMassBufferD(),0,b->points_.size()*sizeof(physx::PxVec4)}}});
         }
+        recovery.update(bodies);
         SoftGpuBuffer::UpdateBatch(updates);
     }
     void ensureMesh(){

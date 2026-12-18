@@ -203,6 +203,16 @@ public:
         catch(const std::exception& e){collisionJob_={};collisionError_=e.what();}
     }
     std::uint64_t collisionFamily()const noexcept{return sourceDesc_.collisionFamily;}
+    // Own the local-space recipe, including authored/cooked hulls. No actor or world is retained.
+    std::shared_ptr<const RigidBodyDesc> captureCollision()const{
+        auto copy=std::make_shared<RigidBodyDesc>(sourceDesc_);
+        if(collisionJob_.valid()){
+            copy->generatedHulls=collisionJob_.get();
+            copy->generation=requestedCollision_;
+            copy->collisionMaxVertices=static_cast<physx::PxU16>(requestedCollision_.maxVertices);
+        }
+        return copy;
+    }
     BodyShape collisionShape() const {return sourceDesc_.shape;}
     void SetCollisionShape(BodyShape shape) {
         if(!hasPrimitiveCollision()||sourceDesc_.generation.mode!=CollisionMode::Primitive)throw std::logic_error("Base shape is unavailable.");

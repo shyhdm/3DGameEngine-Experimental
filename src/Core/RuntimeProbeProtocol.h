@@ -79,8 +79,12 @@ inline void validate(const Json& r){
     require(!p.contains("preview_prefab")&&p.value("pause_simulation",true)&&items.is_array()&&!items.empty()&&items.size()<=1024,"Invalid temporary prefab batch");
     for(const auto& item:items){
         const auto name=item.at("name").get<std::string>();
-        require(item.is_object()&&item.size()==2+item.count("pbr")&&!name.empty()&&name.size()<128,"Invalid temporary prefab");
+        require(item.is_object()&&item.size()==2+item.count("pbr")+item.count("collision_roundtrip")&&!name.empty()&&name.size()<128,"Invalid temporary prefab");
         vector3(item.at("position"));
+        if(item.contains("collision_roundtrip")){
+            const auto& mode=item.at("collision_roundtrip");
+            require(items.size()<=12&&(mode=="original"||mode=="rotated"||mode=="box"||mode=="convex"||mode=="compound"||mode=="none"||mode=="static"),"Invalid collision check");
+        }
         if(item.contains("pbr")){
             const auto& pbr=item.at("pbr");
             require(pbr.is_array()&&pbr.size()==5,"Expected RGB, roughness and metallic");

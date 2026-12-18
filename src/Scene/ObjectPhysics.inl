@@ -42,17 +42,29 @@ inline void Scene::makeRigid(Object& object,std::unique_ptr<RigidBody> preserved
         soft->restore(current);soft->SetTransform(pose.position,pose.rotationDegrees,pose.scale);
         soft->SetMass(mass);soft->SetStatic(isStatic);soft->SetVelocity(velocity);
     }
-    auto model=object.meshRenderer->importedModel?std::make_shared<ModelData>(*object.meshRenderer->importedModel):std::make_shared<ModelData>(ModelBuilder::Create(object.meshRenderer->model));
-    RigidBodyDesc desc;desc.shape=BodyShape::ConvexMesh;desc.position=pose.position;desc.rotation=glm::quat(glm::radians(pose.rotationDegrees));desc.size=pose.scale;desc.isStatic=isStatic;
-    auto collision=model;
-    if(!object.meshRenderer->importedModel&&object.meshRenderer->model==ModelType::Plane){
-        collision=std::make_shared<ModelData>(ModelBuilder::Create(ModelType::Box));for(auto& v:collision->vertices)v.position.y=v.position.y*.12f-.06f;
+    const bool keep=bool(preserved);
+    std::shared_ptr<ModelData> model;
+    if(keep||!object.rigidCollision)
+        model=object.meshRenderer->importedModel?std::make_shared<ModelData>(*object.meshRenderer->importedModel):std::make_shared<ModelData>(ModelBuilder::Create(object.meshRenderer->model));
+    RigidBodyDesc desc;
+    if(object.rigidCollision){
+        desc=*object.rigidCollision;
+        // Match RigidBody::replacement for a static triangle mesh made dynamic.
+        if(desc.triangleCollision&&!isStatic){desc.triangleCollision=false;desc.shape=BodyShape::ConvexMesh;}
+    }else if(!keep){
+        // Native soft objects and legacy files have no rigid collision recipe.
+        auto collision=model;
+        if(!object.meshRenderer->importedModel&&object.meshRenderer->model==ModelType::Plane){
+            collision=std::make_shared<ModelData>(ModelBuilder::Create(ModelType::Box));for(auto& v:collision->vertices)v.position.y=v.position.y*.12f-.06f;
+        }
+        desc.shape=BodyShape::ConvexMesh;desc.generation.mode=CollisionMode::SingleConvex;
+        desc.collisionIndices=collision->indices;
+        for(const auto& v:collision->vertices)desc.collisionVertices.push_back(v.position);
     }
-    desc.generation.mode=CollisionMode::SingleConvex;desc.collisionIndices=collision->indices;
-    for(const auto& v:collision->vertices)desc.collisionVertices.push_back(v.position);
+    desc.position=pose.position;desc.rotation=glm::quat(glm::radians(pose.rotationDegrees));desc.size=pose.scale;desc.isStatic=isStatic;
     if(object.rigidParameters){desc.staticFriction=object.rigidParameters->staticFriction;desc.restitution=object.rigidParameters->restitution;}
     desc.dynamicFriction=soft->GetPhysicalMaterial().getDynamicFriction();if(!object.rigidParameters)desc.staticFriction=desc.dynamicFriction;
-    const bool keep=bool(preserved);auto rigid=keep?std::move(preserved):std::make_unique<RigidBody>(*world,desc);
+    auto rigid=keep?std::move(preserved):std::make_unique<RigidBody>(*world,desc);
     if(!keep&&!desc.isStatic){rigid->SetMass(soft->GetMass());rigid->SetDamping(soft->GetActor().getLinearDamping(),object.rigidParameters?object.rigidParameters->angularDamping:PhysicsDefaults::angularDamping);
         auto state=soft->capture();glm::vec3 velocity(0);for(auto v:state.velocity)velocity+=glm::vec3(v.x,v.y,v.z);if(!state.velocity.empty())rigid->SetVelocity(velocity/float(state.velocity.size()));}
     const auto initialRigid=Object::fromMatrix(rigid->GetMatrix());
@@ -63,6 +75,7 @@ inline void Scene::makeRigid(Object& object,std::unique_ptr<RigidBody> preserved
         transform(model->vertices);for(auto& part:model->parts){auto mesh=std::make_shared<ModelData>(*part.mesh);transform(mesh->vertices);part.mesh=mesh;}
     }
     object.rigidSourceTransform=initialRigid;
+    object.rigidSourceTransform.scale=rigid->GetProperties().scale;
     auto renderer=std::make_unique<MeshRenderer>(*object.meshRenderer);
     if(keep){renderer->model=ModelType::Imported;renderer->importedModel=model;}
     renderer->animationPose.reset();
@@ -70,31 +83,36 @@ inline void Scene::makeRigid(Object& object,std::unique_ptr<RigidBody> preserved
     // Bind before removing the FEM actor so the current hinge frame is available.
     soft->SetRigidReplacement(rigid.get());soft->SetSceneEnabled(false);
     object.softSource=soft;object.softBody.reset();object.body=std::move(rigid);object.meshRenderer=std::move(renderer);
-    object.body->SetSceneEnabled(true);
+    object.body->SetSceneEnabled(true);object.rigidCollision.reset();
 }
 inline void Scene::makeSoft(Object& object) {
     if(object.softBody||!object.body)return;
     auto* world=editorPhysicsWorld();if(!world||!world->UsesGpu())throw std::runtime_error("Soft bodies require GPU physics.");
     if(object.meshRenderer&&(object.meshRenderer->groundSlab||object.meshRenderer->terrainEnabled))throw std::runtime_error("Ground and terrain must remain rigid.");
-    const auto properties=object.body->GetProperties();object.rigidParameters=properties;
+    if(!object.softSource&&object.meshRenderer&&object.meshRenderer->importedModel){convertToSoft(object);return;}
+    const auto properties=object.body->GetProperties();
+    const auto collision=object.body->captureCollision();
     if(object.softSource) {
         auto soft=object.softSource;const auto old=object.softSourceTransform;
-        const auto target=Object::fromMatrix(object.body->GetMatrix()*glm::inverse(object.rigidSourceTransform.matrix())*old.matrix());
+        auto target=Object::fromMatrix(object.body->GetMatrix()*glm::inverse(object.rigidSourceTransform.matrix())*old.matrix());
+        // Keep exact axis equality for sphere/capsule geometry across repeated rotations.
+        if(old.scale==object.rigidSourceTransform.scale)target.scale=properties.scale;
         soft->SetRigidReplacement(nullptr);
         soft->SetTransform(target.position,target.rotationDegrees,target.scale);
         soft->SetStatic(properties.isStatic);if(!properties.isStatic&&properties.mass>0)soft->SetMass(properties.mass);
         soft->SetDynamicFriction(properties.dynamicFriction);soft->SetLinearDamping(properties.linearDamping);
         soft->SetVelocity(properties.velocity);
         auto restored=std::make_unique<MeshRenderer>(*object.meshRenderer);restored->model=object.softSourceRenderer->model;restored->importedModel=object.softSourceRenderer->importedModel;
+        object.rigidParameters=properties;object.rigidCollision=collision;
         object.body.reset();object.meshRenderer=std::move(restored);object.softBody=std::move(soft);
         object.softSource.reset();object.softSourceRenderer.reset();object.softBody->SetSceneEnabled(true);return;
     }
-    if(object.meshRenderer&&object.meshRenderer->importedModel){convertToSoft(object);return;}
     if(!object.meshRenderer)throw std::runtime_error("Object has no convertible mesh.");
     auto soft=std::make_shared<SoftBody>(*world,object.meshRenderer->model,properties.position,properties.velocity,1.f,properties.mass,4);
     soft->SetTransform(properties.position,properties.rotationDegrees,properties.scale);if(properties.mass>0)soft->SetMass(properties.mass);
     soft->SetStatic(properties.isStatic);soft->SetDynamicFriction(properties.dynamicFriction);soft->SetLinearDamping(properties.linearDamping);
     object.softRestState=std::make_shared<SoftBody::Snapshot>(soft->capture());
+    object.rigidParameters=properties;object.rigidCollision=collision;
     object.body.reset();object.softBody=std::move(soft);
 }
 inline void Scene::setPhysicsType(Object& source,bool soft,std::size_t node) {

@@ -163,6 +163,7 @@ public:
     std::shared_ptr<MeshRenderer> softSourceRenderer;
     Transform softSourceTransform,rigidSourceTransform;
     std::optional<RigidBody::Properties> rigidParameters;
+    std::shared_ptr<const RigidBodyDesc> rigidCollision;
     std::shared_ptr<const SoftBody::Snapshot> softRestState;
 
     std::shared_ptr<SurfaceBody> surfaceBody;

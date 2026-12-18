@@ -317,7 +317,9 @@
         "覆盖",
         "远处阴影",
         "近层",
-        "shadow"
+        "shadow",
+        "prepareReceivers",
+        "shadow_triangles"
       ],
       "entry": [
         "src/Rendering/DirectionalShadowView.h",
@@ -326,6 +328,9 @@
       "related": [
         "src/Rendering/SceneRenderer.h",
         "src/Rendering/PunctualShadowMap.h",
+        "src/Rendering/Mesh.h",
+        "src/Imgui/DebugPanel.h",
+        "src/Core/RuntimeProbe.h",
         "Assets/Shaders/Raster/StandardLighting.glsl",
         "Assets/Shaders/Environment/VolumetricFog.comp",
         "src/Rendering/TerrainPomFieldData.h",
@@ -337,6 +342,7 @@
         "src/Rendering/Graphics/RenderCommon.h"
       ],
       "test_files": [
+        "AI Builder/Tests/TestShadowReceiversLive.py",
         "AI Builder/Tests/DirectionalShadowViewTest.h",
         "AI Builder/Tests/CascadedShadowSamplingTests.h",
         "AI Builder/Tests/CascadedShadowSceneTests.h",
@@ -353,7 +359,7 @@
       "cmake_options": [
         "ENGINE_BUILD_CSM_TESTS"
       ],
-      "notes": "自动级联；近层使用旧 36×36 米覆盖及高分辨率区域。检查矩阵、实际覆盖选择、层间混合、偏移与 PCF；不要只增加总阴影距离。  POM阴影投射现在与相机共用EvaluateTerrainSurface的高度场和交点混合，方向光沿平行光线、点/聚光沿光源光线写入虚拟表面深度；接收端直接使用PDO交点，不再沿光线抬回原平面，避免凹凸幅度增大时原平面遮黑嵌入物体。随机格网在各射线采样位置及最终交点重新求值，保留原种子/频率/偏移范围。阴影追踪最多24步、低角度细分；光照方向高度遮挡为有限步近似，不产生真实几何轮廓，碰撞及硬件光追BVH不变。阴影缓存键包含地形尺寸/幅度/POM开关、权重修订及纹理就绪/GPU上传计数，参数修改重建、静止时复用；点光各面复制同一元数据状态。大面积POM的阴影重建有额外GPU开销，不能按缓存命中帧推断更新峰值。 POM过滤及主画面/阴影的30..50米共用淡出锚点（CPU缓存保守范围30..80米）、过渡区缓存规则，详见terrain条目、EvaluateTerrainSurface与SceneRenderer.shadowStates；点光阴影面只跟踪本面可见的过渡物体。 方向光近处改为4x4连续tent PCF，远处保留原过滤上限和图集边界钳制；略增近处采样成本，不扩阴影贴图。曲面通过插值几何法线导数判定，仅曲面把接收平面深度外推限制在基础bias内，避免掠射角穿过其他面片形成块状自阴影；斜平面保留完整精确梯度校正。已有无曲面参数的采样重载保留旧调用约定。TestRasterShadowSampling无窗口Vulkan执行真实GLSL与合成深度，含曲面误遮挡、真实遮挡保留、斜平面、tent连续性、图集隔离、级联与远处淡出。 凸起地形POM投射与主画面共用实际基础高度格网查询，避免各视角独立局部平面造成的虚假自遮挡；实现与复测边界见terrain条目和TestTerrainCurvedPom.py。 受管地形POM使用TerrainPomFieldData将完整已选择的世界LOD叶节点（含当前视锥外节点）构建共享四叉树和33x33高度样本，按相邻粗LOD步长修整边缘高度；不依赖光栅批次或纹理数组页。TerrainPomField将索引与高度四值打包至一个RGBA32F纹理缓冲（单元45），仅节点布局/边缘/高度源变化时重建和上传，颜色或材质参数不触发高度重传。TerrainWorldLod将同一field传入各TerrainDrawData，单独/批量绘制按field身份绑定，普通绘制清除field启用状态，Shader为新增buffer sampler指定固定单元。片元沿连续米制射线在共享索引内切换叶节点并复用单元四角缓存，搜索限于整片地形真实外框，内部块不再终止或回退为零PDO；真实缺失源立即终止且不伪造交点，相机和阴影均保持累计64步及原细化次数。阴影缓存包含field身份与修订以跟随高度/索引变化。CPU回归覆盖打包偏移、6561个跨块/粗细LOD查询、静止与颜色变化复用、缺失源、边缘拼接；生产GLSL回归覆盖跨叶高度、相机/光线交点与外边界。共享场基于已选LOD节点高度而非完整原始最高分辨率；尚非逐顶点复现所有距离LOD形变，混合材质高度场与时序仍有既有近似。 地形POM阴影默认关闭，POMTest场景默认开启。阴影着色器关闭时直接使用原地形几何深度；缓存状态包含开关以强制开/关后重建方向光及点/聚光阴影。关闭时不把地形绘制权重、POM高度场/材质/上传修订和淡出锚点计入POM阴影缓存依赖，几何/姿态/光源变化仍失效。开启且距离完全淡出时跳过无效材质计算。 POM阴影关闭时，方向光及点/聚光的普通阴影接收位置改用原几何位置，避免PDO凹陷点被自身未位移地形遮黑；主画面着色/PDO位置不变，其他物体投影仍保留。主材质与阴影材质同步上传开关，开启仍按POM交点接收阴影。 开启POM阴影时主画面方向光/点聚光阴影使用已有POM光栅深度图（包含球体等普通物体的投射），不再被基础BVH的光追可见性覆盖；光追开启时也准备相应局部光阴影。关闭时仍使用原光追阴影。反射中的地形保持基础几何阴影，不额外追踪POM。",
+      "notes": "Examples 当前窗口用 TestShadowReceiversLive.py --pid PID --output 新目录交替测试天空和正常视角。方向光逐层按可见深度和雾体积选择投射物，近层不按深度切片。稳定刚体缓存按矩阵和几何修订失效。shadow_triangles 记录当帧阴影提交，含各级与局部光。自动级联；近层使用旧 36×36 米覆盖及高分辨率区域。检查矩阵、实际覆盖选择、层间混合、偏移与 PCF；不要只增加总阴影距离。  POM阴影投射现在与相机共用EvaluateTerrainSurface的高度场和交点混合，方向光沿平行光线、点/聚光沿光源光线写入虚拟表面深度；接收端直接使用PDO交点，不再沿光线抬回原平面，避免凹凸幅度增大时原平面遮黑嵌入物体。随机格网在各射线采样位置及最终交点重新求值，保留原种子/频率/偏移范围。阴影追踪最多24步、低角度细分；光照方向高度遮挡为有限步近似，不产生真实几何轮廓，碰撞及硬件光追BVH不变。阴影缓存键包含地形尺寸/幅度/POM开关、权重修订及纹理就绪/GPU上传计数，参数修改重建、静止时复用；点光各面复制同一元数据状态。大面积POM的阴影重建有额外GPU开销，不能按缓存命中帧推断更新峰值。 POM过滤及主画面/阴影的30..50米共用淡出锚点（CPU缓存保守范围30..80米）、过渡区缓存规则，详见terrain条目、EvaluateTerrainSurface与SceneRenderer.shadowStates；点光阴影面只跟踪本面可见的过渡物体。 方向光近处改为4x4连续tent PCF，远处保留原过滤上限和图集边界钳制；略增近处采样成本，不扩阴影贴图。曲面通过插值几何法线导数判定，仅曲面把接收平面深度外推限制在基础bias内，避免掠射角穿过其他面片形成块状自阴影；斜平面保留完整精确梯度校正。已有无曲面参数的采样重载保留旧调用约定。TestRasterShadowSampling无窗口Vulkan执行真实GLSL与合成深度，含曲面误遮挡、真实遮挡保留、斜平面、tent连续性、图集隔离、级联与远处淡出。 凸起地形POM投射与主画面共用实际基础高度格网查询，避免各视角独立局部平面造成的虚假自遮挡；实现与复测边界见terrain条目和TestTerrainCurvedPom.py。 受管地形POM使用TerrainPomFieldData将完整已选择的世界LOD叶节点（含当前视锥外节点）构建共享四叉树和33x33高度样本，按相邻粗LOD步长修整边缘高度；不依赖光栅批次或纹理数组页。TerrainPomField将索引与高度四值打包至一个RGBA32F纹理缓冲（单元45），仅节点布局/边缘/高度源变化时重建和上传，颜色或材质参数不触发高度重传。TerrainWorldLod将同一field传入各TerrainDrawData，单独/批量绘制按field身份绑定，普通绘制清除field启用状态，Shader为新增buffer sampler指定固定单元。片元沿连续米制射线在共享索引内切换叶节点并复用单元四角缓存，搜索限于整片地形真实外框，内部块不再终止或回退为零PDO；真实缺失源立即终止且不伪造交点，相机和阴影均保持累计64步及原细化次数。阴影缓存包含field身份与修订以跟随高度/索引变化。CPU回归覆盖打包偏移、6561个跨块/粗细LOD查询、静止与颜色变化复用、缺失源、边缘拼接；生产GLSL回归覆盖跨叶高度、相机/光线交点与外边界。共享场基于已选LOD节点高度而非完整原始最高分辨率；尚非逐顶点复现所有距离LOD形变，混合材质高度场与时序仍有既有近似。 地形POM阴影默认关闭，POMTest场景默认开启。阴影着色器关闭时直接使用原地形几何深度；缓存状态包含开关以强制开/关后重建方向光及点/聚光阴影。关闭时不把地形绘制权重、POM高度场/材质/上传修订和淡出锚点计入POM阴影缓存依赖，几何/姿态/光源变化仍失效。开启且距离完全淡出时跳过无效材质计算。 POM阴影关闭时，方向光及点/聚光的普通阴影接收位置改用原几何位置，避免PDO凹陷点被自身未位移地形遮黑；主画面着色/PDO位置不变，其他物体投影仍保留。主材质与阴影材质同步上传开关，开启仍按POM交点接收阴影。 开启POM阴影时主画面方向光/点聚光阴影使用已有POM光栅深度图（包含球体等普通物体的投射），不再被基础BVH的光追可见性覆盖；光追开启时也准备相应局部光阴影。关闭时仍使用原光追阴影。反射中的地形保持基础几何阴影，不额外追踪POM。",
       "script_tests": [
         {
           "path": "AI Builder/Tests/TestRasterShadowSampling.py",
@@ -1193,6 +1199,8 @@
       "id": "physics",
       "title": "物理、刚体、软体与铰链",
       "keywords": [
+        "collision_roundtrip",
+        "rigidCollision",
         "PhysX",
         "碰撞",
         "刚体",
@@ -1201,6 +1209,7 @@
         "铰链",
         "CPU/GPU",
         "体积软体",
+        "表面软体穿透恢复",
         "表面软体",
         "PxDeformableSurface",
         "泡泡",
@@ -1213,6 +1222,9 @@
         "src/Physics/PhysicsWorld/PhysicsWorld.h"
       ],
       "related": [
+        "src/Scene/Scene.h",
+        "src/Editor/EditorState.h",
+        "src/Editor/SceneArchiveCodec.h",
         "src/Scene/ObjectPhysics.inl",
         "src/Physics/RigidBody/RigidBody.h",
         "src/Physics/RigidBody/HeightFieldCollision.h",
@@ -1227,6 +1239,7 @@
         "src/Physics/RigidBody/CollisionLibrary.h",
         "src/Physics/DebugTools/PhysicsLauncher.h",
         "src/Scene/StandardScene.h",
+        "src/Physics/SoftBody/SurfaceContactRecovery.h",
         "src/Physics/SoftBody/SurfaceBody.h",
         "src/Physics/SoftBody/SurfaceKernel.h",
         "src/Physics/SoftBody/SurfaceKernelPtx.h",
@@ -1237,6 +1250,7 @@
         "src/Core/RuntimeProbe.h"
       ],
       "test_files": [
+        "AI Builder/Tests/TestCollisionRoundTripLive.py",
         "AI Builder/Tests/SoftBodyPortTest.h",
         "AI Builder/Tests/SoftBodyBatchCacheTest.h",
         "AI Builder/Tests/ImportedSoftBodyTest.h",
@@ -1268,8 +1282,12 @@
       "cmake_options": [
         "ENGINE_BUILD_SOFTBODY_TESTS"
       ],
-      "notes": "TestSoftMaterialsLive.py 读取 SoftMaterials 暂停及运行两份现场报告，检查材质槽、软体参数及落地。软体物理材质预设（橡胶、果冻（硬度 0.006）、普通海绵和记忆海绵（硬度 0.03、泊松比 0.10、弹性阻尼分别为 0.10 和 0.50））按硬度、泊松比、弹性阻尼识别，其他组合显示自定义；TestSoftTerrainCollision.py --rebound 对 GPU 方块做压缩释放测试。软体测试可能依赖 CUDA/PhysX GPU；切换物理 CPU/GPU 模式会重建物理场景。 地形完整分块保留HeightField；CPU裁剪区域用基础渲染采样的紧凑三角网格保持非均匀边缘格子；GPU裁剪区域按非均匀边格和128格上限拆为精确高度场，供GPU软体碰撞，不随视觉LOD重建。颜色/纹理无高度或范围变化时保留现有形状。 地形接触修改/刚体CCD标记仅用于非软体接触，GPU FEM不走CPU接触修改，否则软体无地形求解响应。软体启用预测CCD以改善高速碰撞。PhysicsLauncher接受启用后/焦点恢复时新发生的首个中键点击，仍屏蔽UI点击和从UI拖出的持续按住；地形编辑模式空闲时允许中键发射，实际笔刷笔划和预制件放置仍阻挡。SoftTerrainCollisionTest无需GL/窗口，在真实GPU PhysX中验证高度场、裁剪边界射线、1300米高程、20/100米每秒冲击及持续6秒落地；PhysicsLaunchInputTest使用输入事件替身和CPU场景计数验证真实发射器路由，不代表现场GPU渲染验证。 StandardScene软体生命周期与刚体一致，仅清理非有限坐标；移除旧调试用p.y<-30和世界原点半径100米的自动销毁，避免TerrainDemo约1300米高程及大型/负坐标世界刚生成软体即被删除。长帧短点击改动已按用户要求撤回，不将其作为本次现场问题原因。 体积软体沿用 SoftBody。表面软体通过 Prefabs.lua 的 Surface 预制件接入 GPU PxDeformableSurface，泡泡有双界面张力、隐式压差、体积约束、浮力与静止空气阻力，仅保留泡泡预制件。重力取自物理场景。surface_test 可选 gasDensity（内部气体密度 kg/m³，默认 1.204，影响浮力与惯性，neutral_density 报告初始体积下的悬浮密度）、tension、linearDamping、collisionLoss、filmStiffness（kPa）、damping、launch（初速度），返回落地后最高点和上行速度。材质按实例复用独占槽位，GPU 以动量变化估算碰撞耗散，报告含休眠、传输、首秒高度与接地时间。Default 运行 TestSurfacePhysicsLive.py --pid 当前PID --output 新目录，验证临时 surface_test 对象回弹、落地、水平减速与清理。 SurfaceKernel.h 通过 BuildSurfaceKernel.py 在 CUDA 12.8 配套的 VS x64 开发环境中生成内嵌 PTX。SurfaceBody 在 GPU 上预计算速度，CUDA 事件控制下一物理步，SoftGpuBuffer 直传渲染。深穿透恢复按需读取碰撞网格。 表面软体使用世界空间网格和动态包围盒中心，创建姿态与运行时位置分离。拾取仅对射线候选读取顶点；拖拽在 CUDA 中施加局部弹簧，自由泡泡附加平动跟随，开放曲面保留固定点。对象和预制件可调线性阻尼、碰撞耗散和薄膜刚度。泡泡面板按类型、物理类型、模型、禁止多选、静态、位置、旋转、三轴缩放、物理参数与材质参数布局。泡泡实例和预制件预览中的物理参数、材质参数默认展开，可手动折叠。动态实例保留挤压测试。静态固定形变顶点，释放时恢复原始逆质量。平移旋转复用原生对象，缩放重建静止网格后迁移形变与速度。",
+      "notes": "刚体转体积软体时 captureCollision 保存原始局部碰撞配置，切回时恢复，旧档无配置时沿用单凸包。TestCollisionRoundTripLive.py --pid 当前PID --output 外部新目录 可在 Default 回归。TestSoftMaterialsLive.py 读取 SoftMaterials 暂停及运行两份现场报告，检查材质槽、软体参数及落地。软体物理材质预设（橡胶、果冻（硬度 0.006）、普通海绵和记忆海绵（硬度 0.03、泊松比 0.10、弹性阻尼分别为 0.10 和 0.50））按硬度、泊松比、弹性阻尼识别，其他组合显示自定义；TestSoftTerrainCollision.py --rebound 对 GPU 方块做压缩释放测试。软体测试可能依赖 CUDA/PhysX GPU；切换物理 CPU/GPU 模式会重建物理场景。 地形完整分块保留HeightField；CPU裁剪区域用基础渲染采样的紧凑三角网格保持非均匀边缘格子；GPU裁剪区域按非均匀边格和128格上限拆为精确高度场，供GPU软体碰撞，不随视觉LOD重建。颜色/纹理无高度或范围变化时保留现有形状。 地形接触修改/刚体CCD标记仅用于非软体接触，GPU FEM不走CPU接触修改，否则软体无地形求解响应。软体启用预测CCD以改善高速碰撞。PhysicsLauncher接受启用后/焦点恢复时新发生的首个中键点击，仍屏蔽UI点击和从UI拖出的持续按住；地形编辑模式空闲时允许中键发射，实际笔刷笔划和预制件放置仍阻挡。SoftTerrainCollisionTest无需GL/窗口，在真实GPU PhysX中验证高度场、裁剪边界射线、1300米高程、20/100米每秒冲击及持续6秒落地；PhysicsLaunchInputTest使用输入事件替身和CPU场景计数验证真实发射器路由，不代表现场GPU渲染验证。 StandardScene软体生命周期与刚体一致，仅清理非有限坐标；移除旧调试用p.y<-30和世界原点半径100米的自动销毁，避免TerrainDemo约1300米高程及大型/负坐标世界刚生成软体即被删除。长帧短点击改动已按用户要求撤回，不将其作为本次现场问题原因。 SurfaceContactRecovery 在 PhysX 求解完成后、提交渲染前处理持续深穿透的封闭表面。候选持续 4 步后用变形三角网格的内部区间确认重叠，仅对活动端局部修正。验证时从相交状态观察是否恢复分离，允许瞬间相交。体积软体沿用 SoftBody。表面软体通过 Prefabs.lua 的 Surface 预制件接入 GPU PxDeformableSurface，泡泡有双界面张力、隐式压差、体积约束、浮力与静止空气阻力，仅保留泡泡预制件。重力取自物理场景。surface_test 可选 gasDensity（内部气体密度 kg/m³，默认 1.204，影响浮力与惯性，neutral_density 报告初始体积下的悬浮密度）、tension、linearDamping、collisionLoss、filmStiffness（kPa）、damping、launch（初速度），返回落地后最高点和上行速度。材质按实例复用独占槽位，GPU 以动量变化估算碰撞耗散，报告含休眠、传输、首秒高度与接地时间。Default 运行 TestSurfacePhysicsLive.py --pid 当前PID --output 新目录，验证临时 surface_test 对象回弹、落地、水平减速与清理。 SurfaceKernel.h 通过 BuildSurfaceKernel.py 在 CUDA 12.8 配套的 VS x64 开发环境中生成内嵌 PTX。SurfaceBody 在 GPU 上预计算速度，CUDA 事件控制下一物理步，SoftGpuBuffer 直传渲染。深穿透恢复按需读取碰撞网格。 表面软体使用世界空间网格和动态包围盒中心，创建姿态与运行时位置分离。拾取仅对射线候选读取顶点；拖拽在 CUDA 中施加局部弹簧，自由泡泡附加平动跟随，开放曲面保留固定点。对象和预制件可调线性阻尼、碰撞耗散和薄膜刚度。泡泡面板按类型、物理类型、模型、禁止多选、静态、位置、旋转、三轴缩放、物理参数与材质参数布局。泡泡实例和预制件预览中的物理参数、材质参数默认展开，可手动折叠。动态实例保留挤压测试。静态固定形变顶点，释放时恢复原始逆质量。平移旋转复用原生对象，缩放重建静止网格后迁移形变与速度。",
       "script_tests": [
+        {
+          "path": "AI Builder/Tests/TestCollisionRoundTripLive.py",
+          "kind": "manual"
+        },
         {
           "path": "AI Builder/Tests/TestSurfacePhysicsLive.py",
           "kind": "manual"
@@ -1442,6 +1460,8 @@
       "id": "runtime-probe",
       "title": "通用现场检查、参数实验与可见 AI 托管",
       "keywords": [
+        "collision_roundtrip",
+        "rigidCollision",
         "ray_diagnostics",
         "光追分项计时",
         "preview_prefab",
@@ -1524,6 +1544,7 @@
         "src/Rendering/SceneRenderer.h"
       ],
       "test_files": [
+        "AI Builder/Tests/TestCollisionRoundTripLive.py",
         "AI Builder/Tests/TestLiveProbe.py",
         "AI Builder/Tests/RuntimeProbeProtocolTests.h",
         "AI Builder/Tests/TestLiveTakeover.py",
@@ -1542,6 +1563,10 @@
         "ENGINE_BUILD_RUNTIME_PROBE_TESTS"
       ],
       "script_tests": [
+        {
+          "path": "AI Builder/Tests/TestCollisionRoundTripLive.py",
+          "kind": "manual"
+        },
         {
           "path": "AI Builder/Tests/TestLiveProbe.py",
           "kind": "python-stdlib"
@@ -1579,7 +1604,7 @@
           "kind": "manual"
         }
       ],
-      "notes": "托管 settings 可选 ray_diagnostics，按变体重置计时并在 ray_status 中返回，检查 hardware_ray_tracing 和 RayInputs 避免把准备期算成硬件结果。支持 ray_samples、ray_gi_samples、ray_bounces、ray_resolution、ray_reuse、ray_denoise 和临时材质 transmission、volume_scatter、clearcoat。报告的 soft_bodies 包含软体材质、导入槽和包围盒。暂停模拟时可临时放置一个无碰撞预制件用于渲染对比，退出托管时移除。 排查与复测默认复用用户当前窗口，先live-status/live-inspect再live；普通实验不另开后台或隐藏引擎。仅窗口生命周期/故障隔离等确需独立进程的测试例外，并说明原因；仅排查不写回原始项目文件。接口未覆盖须如实说明，不等于任意函数或面板均可调用。协议2：inspect只读现场，run按配置修改渲染参数/命名对象材质/相机路线。AI接管时顶部与蓝色渐变边框可见，可结束托管；成功、取消、失败均解除，干净截图排除提示层。SSR、AO及相机路线共用机制。无comparison仅captured，不等于正确；配置断言通过也不自动证明根因。场景切换可能重建对象，不能恢复完整物理状态。 现场 objects 支持临时 terrain 编辑：layer、position、radius、pom；按变体与结束时恢复原始地形数据及POM，不保存资源。 临时terrain编辑支持height_meters（0..2），结束与变体切换时恢复原幅度；inspect的terrain_textures可读取POM状态与幅度。 inspect提供纹理load_starts/decode_loads/disk_loads/last_load_ms和terrain_gpu_uploads，用于证明复用且未重复解码或上传。 现场settings支持anisotropic_filtering=1/2/4/8/16；每阶段返回requested/effective/terrain_actual和GPU上传计数，验证切换后真实采样参数且无重复上传。 terrain临时编辑新增tile_meters、roughness_scale、roughness_offset、normal_strength，客户端和引擎同范围校验；备份并逐阶段/结束恢复全部参数，未指定POM保留原开关。inspect输出上述参数及effective_normal_strength，便于验证幅度联动和无重复GPU上传。 法线联动现为POM固有行为，实验协议不再接受独立联动开关；法线联动状态由pom与实际effective_normal_strength表达。 live-inspect地形geometry提供基础顶点/三角形、实际碰撞三角形/高度场样本及本地渲染表面三角形计数；渲染CPU求值预算上限20万拓扑三角形，超限时不返回渲染计数，世界LOD路径不等同于本地网格计数。 inspect.terrain_height_bounds显式读回GPU驻留高度范围，返回layers/levels/mismatched_levels；保留原纹理绑定和pack布局/PBO，不加入逐帧路径。 settings.terrain_pom_shadows为布尔开关；inspect.settings返回实际值，并通过scene_default_pom_shadows返回场景加载默认。显式切换测试场景时采用目标场景的此默认值，再应用profile和variant覆盖；当前场景测试保留当前选择。 inspect返回terrain_texture_resolution和terrain_streaming的tiles/detailed/pending/error；采集变体结果增加实际draw_calls、terrain_batch_draws、terrain_patch_instances和scene_triangles，便于大面积地形纹理与批处理复测。 live-inspect增加physics只读信息：GPU模式、发射启用/类型/模型/速度/大小/精度、发射器错误/输入路由状态、地形编辑状态和暂停状态。 变体结果提供raster_cpu及raster_counters，按采样帧聚合，不把屏幕120帧滑动均值作为单帧值。 可选 preview_prefab.panel=true 仅在暂停时使用，采样结束后在同一 GL 上下文调用面板渲染器，另存 0-panel.png，与主场景 0.png 人工对照。同一窗口内连续采集复用面板渲染器，闲置十秒后释放。 preview_prefab.panel 报告 variants[].preview_timing 的首次构造标记、着色程序复用状态、准备完成/提交/读回完成的累计毫秒数。不含 ImGui 输入与显示延迟。TestSpecialSurfacePreviewLive.py 可选 --baseline 逐字节核对同条件下两类截图。 TestSpecialSurfacePreviewLive.py --materials --library 在临时对象及面板上测试公共材质。preview_prefab.material 指定预设，lighting_programs 记录已链接程序 ID。 preview_prefab.ground_size 为临时 Ground 和预览指定相同边长，panel 模式返回 ground_tiling。 预览结果 surface_cache 记录 async、requested、ready、compiled、saved、binary_hits、external、tool_error、failed、fallback_draws。程序表只列已安装的变体，预热中部分尚未出现。 TestSpecialSurfacePreviewLive.py --materials --library --require-binaries 在同一驱动的缓存重载后验证命中且无重新编译。 Prefab::loadModel 按路径和文件版本共享只读模型，预览通过 ModelLibrary::beginPreview 跨预制件复用网格，优先淘汰较久未用的非当前网格。LiveProbe 的 preview_geometry 记录本次准备和绘制的解析与上传计数，TestSpecialSurfacePreviewLive.py --materials 检查海绵和钻石复用。 temporary_prefabs 按名称和位置批量临时生成，要求暂停且不与 preview_prefab 同用，退出时清理。variants[].decals 来自实际绘制事件。 preview_prefab.panel_only 仅测面板，prefetch 在准备期提前请求。resources 记录解码和上传、等待与端到端时长，program_cache 记录普通程序，surface_cache 单独记录材质变体。 使用 panel_only 且不传 prefetch 时查看 resources.request_to_readback_ms，其中包含等待和诊断开销，preview_timing.readback_complete_ms 仅涵盖贴图就绪后的绘制与读回。 非光追透明实例化复用相同网格及渲染状态，保留深度顺序，只跨越投影不相交的同类组。逐物体捕获、软体和硬件光追保留原路径。TestTransparentInstancesLive.py --pid PID --output 外部新目录 检查混排大小钻石的 transparent_batch 与焦散计数。 temporary_generator 仅暂停模拟时允许 1..1024 个追加生成的临时对象，使用场景显式注册的 preview_generate、独立生成器及固定种子，不消耗编辑器随机序列。 TestTransparentInstancesLive.py --museum --pid PID --output 外部新目录 在现有 Museum 复测 900 颗随机小钻石的自动合批与清理。 TestPbrInstancesLive.py --pid PID --output 外部新目录 在现有 Museum 分别验证 1000 个随机 PBR Cube 和 Sphere。 temporary_prefabs 的可选 pbr=[R,G,B,roughness,metallic] 每项 0..1，仅暂停时有效。请求小于 256 KiB。pass_draws 记录采样末帧各 pass 的绘制、批次与批内实例数。 体积软体沿用 SoftBody。表面软体通过 Prefabs.lua 的 Surface 预制件接入 GPU PxDeformableSurface，泡泡有双界面张力、隐式压差、体积约束、浮力与静止空气阻力，仅保留泡泡预制件。重力取自物理场景。surface_test 可选 gasDensity（内部气体密度 kg/m³，默认 1.204，影响浮力与惯性，neutral_density 报告初始体积下的悬浮密度）、tension、linearDamping、collisionLoss、filmStiffness（kPa）、damping、launch（初速度），返回落地后最高点和上行速度。材质按实例复用独占槽位，GPU 以动量变化估算碰撞耗散，报告含休眠、传输、首秒高度与接地时间。Default 运行 TestSurfacePhysicsLive.py --pid 当前PID --output 新目录，验证临时 surface_test 对象回弹、落地、水平减速与清理。 volume_readbacks 记录采样期体积软体下载次数及字节，surfaces 中 gpu_launches 和 deferred_frames 区分实际提交和未就绪延迟。 surface_test.interaction 在单个临时对象上测试 drag、edit、drift、freeze、release，走编辑器射线处理路径，不模拟系统鼠标。TestSurfacePhysicsLive.py 核对按下与释放、锚点、运行时中心及 GPU 网格误差。"
+      "notes": "仅暂停的 temporary_prefabs 可用 collision_roundtrip 对临时刚体做两轮切换，核对 PhysX 局部几何，第二轮编解码原始碰撞描述。TestCollisionRoundTripLive.py --pid 当前PID --output 外部新目录 可在 Default 回归。托管 settings 可选 ray_diagnostics，按变体重置计时并在 ray_status 中返回，检查 hardware_ray_tracing 和 RayInputs 避免把准备期算成硬件结果。支持 ray_samples、ray_gi_samples、ray_bounces、ray_resolution、ray_reuse、ray_denoise 和临时材质 transmission、volume_scatter、clearcoat。报告的 soft_bodies 包含软体材质、导入槽和包围盒。暂停模拟时可临时放置一个无碰撞预制件用于渲染对比，退出托管时移除。 排查与复测默认复用用户当前窗口，先live-status/live-inspect再live；普通实验不另开后台或隐藏引擎。仅窗口生命周期/故障隔离等确需独立进程的测试例外，并说明原因；仅排查不写回原始项目文件。接口未覆盖须如实说明，不等于任意函数或面板均可调用。协议2：inspect只读现场，run按配置修改渲染参数/命名对象材质/相机路线。AI接管时顶部与蓝色渐变边框可见，可结束托管；成功、取消、失败均解除，干净截图排除提示层。SSR、AO及相机路线共用机制。无comparison仅captured，不等于正确；配置断言通过也不自动证明根因。场景切换可能重建对象，不能恢复完整物理状态。 现场 objects 支持临时 terrain 编辑：layer、position、radius、pom；按变体与结束时恢复原始地形数据及POM，不保存资源。 临时terrain编辑支持height_meters（0..2），结束与变体切换时恢复原幅度；inspect的terrain_textures可读取POM状态与幅度。 inspect提供纹理load_starts/decode_loads/disk_loads/last_load_ms和terrain_gpu_uploads，用于证明复用且未重复解码或上传。 现场settings支持anisotropic_filtering=1/2/4/8/16；每阶段返回requested/effective/terrain_actual和GPU上传计数，验证切换后真实采样参数且无重复上传。 terrain临时编辑新增tile_meters、roughness_scale、roughness_offset、normal_strength，客户端和引擎同范围校验；备份并逐阶段/结束恢复全部参数，未指定POM保留原开关。inspect输出上述参数及effective_normal_strength，便于验证幅度联动和无重复GPU上传。 法线联动现为POM固有行为，实验协议不再接受独立联动开关；法线联动状态由pom与实际effective_normal_strength表达。 live-inspect地形geometry提供基础顶点/三角形、实际碰撞三角形/高度场样本及本地渲染表面三角形计数；渲染CPU求值预算上限20万拓扑三角形，超限时不返回渲染计数，世界LOD路径不等同于本地网格计数。 inspect.terrain_height_bounds显式读回GPU驻留高度范围，返回layers/levels/mismatched_levels；保留原纹理绑定和pack布局/PBO，不加入逐帧路径。 settings.terrain_pom_shadows为布尔开关；inspect.settings返回实际值，并通过scene_default_pom_shadows返回场景加载默认。显式切换测试场景时采用目标场景的此默认值，再应用profile和variant覆盖；当前场景测试保留当前选择。 inspect返回terrain_texture_resolution和terrain_streaming的tiles/detailed/pending/error；采集变体结果增加实际draw_calls、terrain_batch_draws、terrain_patch_instances和scene_triangles，便于大面积地形纹理与批处理复测。 live-inspect增加physics只读信息：GPU模式、发射启用/类型/模型/速度/大小/精度、发射器错误/输入路由状态、地形编辑状态和暂停状态。 变体结果提供raster_cpu及raster_counters，按采样帧聚合，不把屏幕120帧滑动均值作为单帧值。 可选 preview_prefab.panel=true 仅在暂停时使用，采样结束后在同一 GL 上下文调用面板渲染器，另存 0-panel.png，与主场景 0.png 人工对照。同一窗口内连续采集复用面板渲染器，闲置十秒后释放。 preview_prefab.panel 报告 variants[].preview_timing 的首次构造标记、着色程序复用状态、准备完成/提交/读回完成的累计毫秒数。不含 ImGui 输入与显示延迟。TestSpecialSurfacePreviewLive.py 可选 --baseline 逐字节核对同条件下两类截图。 TestSpecialSurfacePreviewLive.py --materials --library 在临时对象及面板上测试公共材质。preview_prefab.material 指定预设，lighting_programs 记录已链接程序 ID。 preview_prefab.ground_size 为临时 Ground 和预览指定相同边长，panel 模式返回 ground_tiling。 预览结果 surface_cache 记录 async、requested、ready、compiled、saved、binary_hits、external、tool_error、failed、fallback_draws。程序表只列已安装的变体，预热中部分尚未出现。 TestSpecialSurfacePreviewLive.py --materials --library --require-binaries 在同一驱动的缓存重载后验证命中且无重新编译。 Prefab::loadModel 按路径和文件版本共享只读模型，预览通过 ModelLibrary::beginPreview 跨预制件复用网格，优先淘汰较久未用的非当前网格。LiveProbe 的 preview_geometry 记录本次准备和绘制的解析与上传计数，TestSpecialSurfacePreviewLive.py --materials 检查海绵和钻石复用。 temporary_prefabs 按名称和位置批量临时生成，要求暂停且不与 preview_prefab 同用，退出时清理。variants[].decals 来自实际绘制事件。 preview_prefab.panel_only 仅测面板，prefetch 在准备期提前请求。resources 记录解码和上传、等待与端到端时长，program_cache 记录普通程序，surface_cache 单独记录材质变体。 使用 panel_only 且不传 prefetch 时查看 resources.request_to_readback_ms，其中包含等待和诊断开销，preview_timing.readback_complete_ms 仅涵盖贴图就绪后的绘制与读回。 非光追透明实例化复用相同网格及渲染状态，保留深度顺序，只跨越投影不相交的同类组。逐物体捕获、软体和硬件光追保留原路径。TestTransparentInstancesLive.py --pid PID --output 外部新目录 检查混排大小钻石的 transparent_batch 与焦散计数。 temporary_generator 仅暂停模拟时允许 1..1024 个追加生成的临时对象，使用场景显式注册的 preview_generate、独立生成器及固定种子，不消耗编辑器随机序列。 TestTransparentInstancesLive.py --museum --pid PID --output 外部新目录 在现有 Museum 复测 900 颗随机小钻石的自动合批与清理。 TestPbrInstancesLive.py --pid PID --output 外部新目录 在现有 Museum 分别验证 1000 个随机 PBR Cube 和 Sphere。 temporary_prefabs 的可选 pbr=[R,G,B,roughness,metallic] 每项 0..1，仅暂停时有效。请求小于 256 KiB。pass_draws 记录采样末帧各 pass 的绘制、批次与批内实例数。 体积软体沿用 SoftBody。表面软体通过 Prefabs.lua 的 Surface 预制件接入 GPU PxDeformableSurface，泡泡有双界面张力、隐式压差、体积约束、浮力与静止空气阻力，仅保留泡泡预制件。重力取自物理场景。surface_test 可选 gasDensity（内部气体密度 kg/m³，默认 1.204，影响浮力与惯性，neutral_density 报告初始体积下的悬浮密度）、tension、linearDamping、collisionLoss、filmStiffness（kPa）、damping、launch（初速度），返回落地后最高点和上行速度。材质按实例复用独占槽位，GPU 以动量变化估算碰撞耗散，报告含休眠、传输、首秒高度与接地时间。Default 运行 TestSurfacePhysicsLive.py --pid 当前PID --output 新目录，验证临时 surface_test 对象回弹、落地、水平减速与清理。 volume_readbacks 记录采样期体积软体下载次数及字节，surfaces 中 gpu_launches 和 deferred_frames 区分实际提交和未就绪延迟。 surface_test.interaction 在单个临时对象上测试 drag、edit、drift、freeze、release，走编辑器射线处理路径，不模拟系统鼠标。TestSurfacePhysicsLive.py 核对按下与释放、锚点、运行时中心及 GPU 网格误差。"
     },
     {
       "id": "scene-document",

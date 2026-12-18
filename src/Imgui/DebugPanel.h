@@ -247,7 +247,7 @@ private:
     std::string commonHeader(const Scene* scene,double fps,int width,int height)const {
         char resolution[64],rate[64];std::snprintf(resolution,sizeof(resolution)," | %dx%d | Triangles ",width,height);
         std::snprintf(rate,sizeof(rate)," | FPS %.1f",fps);
-        return "Scene "+(debugSceneName_.empty()?std::string("N/A"):debugSceneName_)+resolution+(scene?std::to_string(scene->triangleCount()):"N/A")+rate;
+        return "Scene "+(debugSceneName_.empty()?std::string("N/A"):debugSceneName_)+resolution+(scene?std::to_string(scene->triangleCount())+" | Shadow Triangles "+std::to_string(scene->shadowTriangleCount()):"N/A")+rate;
     }
     static void addField(std::vector<std::string>& result,const std::string& text,std::string_view prefix,std::string_view label){
         std::size_t start=0;

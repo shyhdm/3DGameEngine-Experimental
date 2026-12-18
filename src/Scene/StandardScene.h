@@ -17,6 +17,7 @@
 #include "Physics/DebugTools/PhysicsLauncher.h"
 #include <fstream>
 #include "Physics/SoftBody/SoftContactRecovery.h"
+#include "Physics/SoftBody/SurfaceContactRecovery.h"
 
 namespace engine {
 // 通用可运行场景：默认相机和灯光，场景数据负责内容，可选 Lua 负责行为。
@@ -163,7 +164,7 @@ public:
             return true;
         });
         if(!surfaces.empty()&&physics_->SimulationRevision()!=revision){
-            SurfaceBody::finish(surfaces);
+            SurfaceBody::finish(surfaces,surfaceRecovery_);
             prepareSurfaces();
         }
         for(const auto& object:objects_)object->forEachSoftBody([&](SoftBody& body){body.PrepareFrame();});
@@ -372,6 +373,7 @@ public:
     void stopScript() noexcept override { script_.stop(); }
     const std::string& scriptError() const noexcept override { return script_.error(); }
     std::string volumetricFogStatus()const override{return renderer_.volumetricFogStatus();}
+    std::uint64_t shadowTriangleCount()const override{return renderer_.shadowTriangleCount();}
     std::uint64_t triangleCount()const override{return renderer_.triangleCount();}
     bool rayTracingHardwareSupported()override{return renderer_.rayTracingHardwareSupported();}
     bool rayTracingHardwareActive()const noexcept override{return renderer_.rayTracingHardwareActive();}
@@ -417,6 +419,7 @@ private:
     }
     std::vector<std::unique_ptr<TerrainStreaming>> terrainStreaming_;
     SoftContactRecovery softContactRecovery_;
+    SurfaceContactRecovery surfaceRecovery_;
     bool softFailureSaved_=false;
     SceneRenderer renderer_;
     std::unique_ptr<PhysicsWorld> physics_;
@@ -485,6 +488,7 @@ private:
     }
     void clearContents() {
         softContactRecovery_.clear();
+        surfaceRecovery_.clear();
         onExit();
         // 只保留两个默认对象；脚本额外创建的相机和灯光也随内容一起清理。
         std::erase_if(objects_,[this](const auto& object){

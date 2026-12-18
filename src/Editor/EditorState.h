@@ -91,6 +91,7 @@ public:
         std::shared_ptr<MeshRenderer> softSourceRenderer;
         Transform softSourceTransform,rigidSourceTransform;
         std::optional<RigidBody::Properties> rigidParameters;
+        std::shared_ptr<const RigidBodyDesc> rigidCollision;
         std::shared_ptr<const SoftBody::Snapshot> softRestState;
         std::optional<SoftBody::Snapshot> softSourceState;
         std::optional<SoftBody::Snapshot> softState;
@@ -112,7 +113,7 @@ public:
         if(o.pointLight){r.pointLight=*o.pointLight;const auto& l=*r.pointLight;point=Json::array({vector(l.color),l.intensity,l.range,l.enabled,l.debugGrid,l.unlimitedRange,l.radius});}
         if(o.spotLight){r.spotLight=*o.spotLight;const auto& l=*r.spotLight;spot=Json::array({vector(l.color),l.intensity,l.range,l.enabled,l.debugGrid,l.innerDegrees,l.outerDegrees,l.unlimitedRange,l.radius});}
         if(o.player){r.player=o.player->settings();r.playerView=PlayerViewState{o.player->yaw,o.player->pitch,o.player->thirdPerson()};if(o.player->freeRigid())r.playerMotion=PlayerMotionState{o.player->velocity(),o.player->angularVelocity()};r.transform=o.transform();if(r.mesh)r.mesh->importedModel.reset();}
-        r.rigidParameters=o.rigidParameters;r.softRestState=o.softRestState;
+        r.rigidParameters=o.rigidParameters;r.rigidCollision=o.rigidCollision;r.softRestState=o.softRestState;
         if(o.body)r.rigidBody=body(*o.body);
         if(o.softSource){r.softSource=o.softSource;r.softSourceRenderer=o.softSourceRenderer;r.softSourceTransform=o.softSourceTransform;r.rigidSourceTransform=o.rigidSourceTransform;r.softSourceState=o.softSource->capture();}
         if(o.softBody){r.softBody=o.softBody;r.softState=o.softBody->capture();r.transform=o.transform();}
@@ -128,7 +129,7 @@ public:
         if(!buildKey)return r;
 
         r.key=Json::array({reinterpret_cast<std::uintptr_t>(r.softBody.get()),r.softBody?r.softBody->GetMass():0,r.softBody?r.softBody->IsStatic():false,r.softBody?r.softBody->GetBaseStiffness():0,r.softBody?r.softBody->GetPhysicalMaterial().getPoissons():0,r.softBody?r.softBody->GetActor().getLinearDamping():0,r.softBody?r.softBody->GetPhysicalMaterial().getDynamicFriction():0,r.softBody?r.softBody->GetPhysicalMaterial().getElasticityDamping():0,r.disableMultiSelection,r.parentId,r.name,vector(r.transform.position),vector(r.transform.rotationDegrees),vector(r.transform.scale),mesh,camera,light,point,spot,r.rigidBody?r.rigidBody->key:Json(nullptr),parts});
-        r.key.push_back(Json::array({r.specialType,r.specialData,r.specialBox}));
+        r.key.push_back(Json::array({r.specialType,r.specialData,r.specialBox,reinterpret_cast<std::uintptr_t>(r.rigidCollision.get())}));
         if(r.batchGenerator)r.key.push_back(Json::array({r.batchGenerator->prefab,r.batchGenerator->count}));
         if(r.player){const auto& p=*r.player;r.key.push_back(Json::array({p.radius,p.height,p.speed,p.jumpHeight,p.gravity,p.slopeLimit,p.stepOffset,p.skinWidth,p.eyeHeight,p.sensitivity,p.density,p.proxyScale,p.volumeGrowth,p.invisibleWallHeight,p.queryJumpHeight,p.minMoveDistance,p.climbingMode,p.nonWalkableMode,p.slopeLimitEnabled,p.customGravityEnabled,p.physicsMode}));}
         if(r.playerView)r.key.push_back(Json::array({r.playerView->yaw,r.playerView->pitch,r.playerView->thirdPerson}));
@@ -150,7 +151,7 @@ public:
         if(s->spotLight)next->spotLight=std::make_unique<SpotLight>(*s->spotLight);
         if(s->player){if(!world)throw std::runtime_error("Player physics unavailable");next->player=std::make_unique<PlayerController>(*world,*s->player,s->transform.position,s->transform.scale);next->player->setRotation(s->transform.rotationDegrees);next->player->yaw=next->player->freeRigid()?-90.f:-s->transform.rotationDegrees.y-90.f;if(s->playerView){next->player->yaw=s->playerView->yaw;next->player->pitch=s->playerView->pitch;next->player->setThirdPerson(s->playerView->thirdPerson);}if(next->meshRenderer)next->meshRenderer->importedModel=next->player->surface();if(s->playerMotion)next->player->setVelocity(s->playerMotion->velocity,s->playerMotion->angularVelocity);next->player->setEnabled(false);}
 
-        next->rigidParameters=s->rigidParameters;next->softRestState=s->softRestState;
+        next->rigidParameters=s->rigidParameters;next->rigidCollision=s->rigidCollision;next->softRestState=s->softRestState;
         if(s->rigidBody)next->body=restoreBody(*s->rigidBody,world);
         if(auto* current=scene.findObject(id);current&&current->softSource)current->softSource->SetRigidReplacement(nullptr);
         if(s->softSource){next->softSource=s->softSource;next->softSourceRenderer=s->softSourceRenderer;next->softSourceTransform=s->softSourceTransform;next->rigidSourceTransform=s->rigidSourceTransform;next->softSource->restore(*s->softSourceState);}

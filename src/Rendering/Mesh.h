@@ -209,6 +209,7 @@ public:
         return {center-half,center+half};
     }
     std::span<const glm::mat4> jointPalette()const noexcept{return palette_;}
+    bool hasShadowBounds()const noexcept{return palette_.empty()||skinBoundsValid_;}
     bool skinned()const noexcept{return !palette_.empty();}
     float extent()const noexcept{return extent_;}
     std::uint64_t geometryRevision()const noexcept{return geometryRevision_;}

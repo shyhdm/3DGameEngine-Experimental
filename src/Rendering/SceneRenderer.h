@@ -49,6 +49,7 @@ public:
     std::string rasterDebugText()const{return rasterDiagnostics_.text();}
     RasterDiagnostics::Sample rasterDebugFrame()const noexcept{return rasterDiagnostics_.latest();}
     std::string volumetricFogStatus()const{return fog_.status();}
+    std::uint64_t shadowTriangleCount()const{return shadowTriangles_;}
     std::uint64_t triangleCount()const{return renderedTriangles_;}
     nlohmann::json softDiagnostics()const{return instanceBatches_.softDiagnostics();}
     Shader& shader() noexcept { return shader_; }
@@ -226,7 +227,7 @@ public:
     void render(PhysicsWorld& physics,int width,int height,const Object* preview=nullptr) {
         shader_.pollSurfaces();
         TextureFiltering::setLevel(scene_.renderSettings().anisotropicFiltering);
-        renderedTriangles_=0;
+        renderedTriangles_=shadowTriangles_=0;
         if (width<=0 || height<=0) return;
         RasterDiagnostics::Frame diagnosticFrame(rasterDiagnostics_);
         const auto diagnosticStart=SceneInstanceBatches::instanceBatchStats();
@@ -304,9 +305,13 @@ public:
         diagnosticMark(RasterDiagnostics::Setup);
         prepareBodyDraws(cubeStyle,preview);
         diagnosticMark(RasterDiagnostics::Prepare);
-        if(!settings.wireframe) for(int cascade=0;cascade<cascades_.count;++cascade){
+        directionalPass_=!settings.wireframe;
+        if(directionalPass_)prepareReceivers(shadowCamera->view(),shadowCamera->projection(float(width)/height),direction,width,height);
+        if(directionalPass_)for(int cascade=0;cascade<cascades_.count;++cascade){
+            if(receivers_[cascade].empty())continue;
             lightSpace_=cascades_.matrices[cascade];shadowMaterial_.set("lightSpaceMatrix",lightSpace_);
             auto& cache=directionalShadowCache_[cascade];const int columns=cascades_.count==4?2:1;
+            selectCasters(cascade);
             auto [fixed,moving]=shadowStates(preview);
             const bool fixedChanged=!cache.valid||fixed!=cache.fixed;
             const bool hasMoving=!moving.draws.empty();
@@ -334,6 +339,7 @@ public:
             }
             cache.fixed=std::move(fixed);cache.moving=std::move(moving);cache.hadDynamic=hasMoving;cache.valid=true;
         }
+        directionalPass_=false;
         diagnosticMark(RasterDiagnostics::Shadows);
         lightSpace_=lightSpace;shadowMaterial_.set("lightSpaceMatrix",lightSpace);
         const bool probeLodDebug=usesPbr()&&settings.rayTracing&&settings.rayParameters.radianceCascades&&settings.rayParameters.probeLodDebug;
@@ -758,7 +764,7 @@ private:
     ScreenSpaceGI screenSpaceGI_;
     AntiAliasingEffect antiAliasing_;
     AmbientOcclusion ambientOcclusion_;
-    std::uint64_t renderedTriangles_=0;bool terrainCulling_=true;
+    std::uint64_t renderedTriangles_=0,shadowTriangles_=0;bool terrainCulling_=true;
     VolumetricFog fog_;std::uint64_t fogShadowRevision_=0;
     BloomEffect bloom_;
     CausticEffect caustics_;
@@ -788,11 +794,12 @@ private:
         {RasterDiagnostics::Scope diagnosticCull(RasterDiagnostics::Cull);
         for(const auto& prepared:shadow?preparedShadowDraws_:preparedMainDraws_){
             auto draw=prepared.draw;const auto& item=*draw.object;const auto& mesh=*draw.mesh;const auto& settings=*draw.settings;
-            if(!mesh.visible(shadow?lightSpace_:viewProjection,draw.matrix))continue;
+            if(shadow&&directionalPass_?!prepared.selected:!mesh.visible(shadow?lightSpace_:viewProjection,draw.matrix))continue;
             if(rayInputs&&!aaInputs&&usesPbr()&&settings.useJelly())continue;
             if(rayInputs&&!aaInputs){const auto [low,high]=mesh.selectionBounds(draw.matrix);const auto delta=eye-glm::clamp(eye,low,high);if(glm::dot(delta,delta)>rayRadius*rayRadius)continue;}
             if((depthOnly||giInputs||reflectionInputs)&&prepared.transparent)continue;
-            if(shadow&&subset!=ShadowSubset::All&&(prepared.moving!=(subset==ShadowSubset::Dynamic)))continue;
+            if(shadow&&subset!=ShadowSubset::All&&(prepared.live!=(subset==ShadowSubset::Dynamic)))continue;
+            if(shadow)shadowTriangles_+=std::uint64_t(mesh.indexCount()?mesh.indexCount():mesh.vertexCount())/3;
             if(pass=="Lit"&& &item!=preview)renderedTriangles_+=std::uint64_t(mesh.indexCount()?mesh.indexCount():mesh.vertexCount())/3;
             if(!depthOnly&&!rayInputs&&!giInputs&&!reflectionInputs&&prepared.transparent){
                 const auto center=draw.matrix*glm::vec4(mesh.center(),1);const auto camera=scene_.camera()->view()*center;
@@ -864,7 +871,7 @@ private:
             else materialTextures_.apply(material_,*draw.settings,draw.color,usesPbr());
         });
     }
-    struct PreparedDraw {SceneMeshDraw draw;bool moving=false,transparent=false,scatter=false,animated=false;};
+    struct PreparedDraw {SceneMeshDraw draw;bool moving=false,transparent=false,scatter=false,animated=false,live=false,selected=false;};
     std::vector<PreparedDraw> preparedMainDraws_,preparedShadowDraws_;
     // Resolve scene/part transforms and material slots once per frame. Imported
     // models retain their distinct shadow geometry; primitives share one record.
@@ -912,6 +919,80 @@ private:
             }
         } else visitMeshes(object,[&](const Mesh& mesh,const glm::mat4& matrix,const ImportedPart* part){visitor(mesh,matrix,part,false);},geometryOnly,preserveCull,rayRadius);
     }
+    // The near tile is sampled by footprint at ANY depth. Tiles 1..3
+    // follow DirectionalShadowAt and visibility, including the blend band.
+    struct ReceiverBounds {
+        glm::vec3 lo{1e30f},hi{-1e30f};
+        void add(glm::vec3 p){lo=glm::min(lo,p);hi=glm::max(hi,p);}
+        bool empty()const{return lo.x>hi.x||lo.y>hi.y||lo.z>hi.z;}
+    };
+    struct CasterHistory {
+        const Mesh* mesh=nullptr;
+        glm::mat4 matrix{1};
+        std::uint64_t geometry=0,pose=0;
+        unsigned unchanged=0;
+    };
+    std::vector<CasterHistory> casterHistory_;
+    std::array<ReceiverBounds,4> receivers_;
+    bool directionalPass_=false;
+    void prepareReceivers(const glm::mat4& view,const glm::mat4& projection,glm::vec3 sun,int width,int height){
+        const auto& opts=scene_.renderSettings();
+        const auto inverseView=glm::inverse(view),inverseProjection=glm::inverse(projection);
+        const auto eye=glm::vec3(inverseView[3]);
+        const auto forward=-glm::vec3(inverseView[2]);
+        const auto guard=glm::vec2(1)+glm::vec2(4.f)/glm::vec2(width,height);
+        auto padded=projection;padded[0][0]/=guard.x;padded[1][1]/=guard.y;
+        const auto vp=padded*view;
+        const auto splits=cascades_.splits;
+        float last=opts.volumetricFog.enabled?std::clamp(opts.volumetricFog.distance,1.f,100.f):0.f;
+        for(const auto& p:preparedMainDraws_){
+            const auto& d=p.draw;
+            if(!d.mesh->visible(vp,d.matrix))continue;
+            if(!d.mesh->hasShadowBounds()||opts.terrainPomShadows||d.mesh->procedural()){last=splits.w;break;}
+            auto [a,b]=d.mesh->selectionBounds(d.matrix);
+            last=std::max(last,glm::dot(forward,(a+b)*.5f-eye)+glm::dot(glm::abs(forward),(b-a)*.5f)+1.f);
+        }
+        for(int c=0;c<cascades_.count;++c){
+            auto& box=receivers_[c];box={};
+            const float start=c<2?0.f:splits[c-1]-.12f*(splits[c-1]-(c==2?0.f:splits[c-2]));
+            const float end=std::min(last,c==0?splits.w:splits[c]);
+            if(end<=0||end<start)continue;
+            for(float x:{-guard.x,guard.x})for(float y:{-guard.y,guard.y}){
+                const auto v=inverseProjection*glm::vec4(x,y,0,1);
+                for(float z:{start,end})box.add(eye+glm::vec3(inverseView*glm::vec4(glm::vec3(v)*(-z/v.z),0)));
+            }
+            // Extrude towards the sun so offscreen occluders are retained.
+            const auto inv=glm::inverse(cascades_.matrices[c]);
+            const float margin=.1f+16.f*std::max(glm::length(glm::vec3(inv[0])),glm::length(glm::vec3(inv[1])))/(c?2048.f:4096.f);
+            box.lo-=glm::vec3(margin);box.hi+=glm::vec3(margin);
+            for(int axis=0;axis<3;++axis){
+                if(sun[axis]>=0)box.hi[axis]=1e30f;
+                if(sun[axis]<=0)box.lo[axis]=-1e30f;
+            }
+        }
+        casterHistory_.resize(preparedShadowDraws_.size());
+        for(size_t i=0;i<preparedShadowDraws_.size();++i){
+            auto& p=preparedShadowDraws_[i];const auto& d=p.draw;
+            auto& h=casterHistory_[i];
+            const auto geom=d.mesh->geometryRevision(),pose=d.mesh->poseRevision();
+            if(h.mesh==d.mesh&&h.matrix==d.matrix&&h.geometry==geom&&h.pose==pose)
+                h.unchanged=std::min(12u,h.unchanged+1);
+            else h={d.mesh,d.matrix,geom,pose,0};
+            // Any change immediately removes a settled caster from the static tile.
+            p.live=p.moving&&(h.unchanged<12||p.animated||d.mesh->skinned()||d.mesh->procedural()||
+                d.object->surfaceBody||d.object->softBody||(d.settings->alphaMode==1&&d.settings->mappings[0].animation));
+        }
+    }
+    void selectCasters(int c){
+        const auto& r=receivers_[c];
+        for(auto& p:preparedShadowDraws_){
+            const auto& d=p.draw;
+            p.selected=!p.transparent&&d.mesh->visible(lightSpace_,d.matrix);
+            if(!p.selected||!d.mesh->hasShadowBounds()||d.mesh->procedural()||scene_.renderSettings().terrainPomShadows)continue;
+            const auto [a,b]=d.mesh->selectionBounds(d.matrix);
+            p.selected=!glm::any(glm::lessThan(b,r.lo))&&!glm::any(glm::greaterThan(a,r.hi));
+        }
+    }
     struct ShadowItem {
         const Mesh* mesh=nullptr;std::uint64_t geometry=0,pose=0,terrainWeights=0,terrainPomRevision=0;const TerrainPomField* terrainPomField=nullptr;glm::mat4 matrix{1};bool doubleSided=false;int alpha=0,terrainFadeMode=-1;
         float opacity=1,cutoff=.5f;glm::vec2 tiling{1};MaterialMapping mapping;
@@ -930,8 +1011,8 @@ private:
         ShadowState dynamic=fixed;
         for(const auto& prepared:preparedShadowDraws_){
             const auto& draw=prepared.draw;const auto& mesh=*draw.mesh;const auto& matrix=draw.matrix;const auto& settings=*draw.settings;
-            if(prepared.transparent||(!allCasters&&!mesh.visible(lightSpace_,matrix)))continue;
-            auto& state=prepared.moving?dynamic:fixed;
+            if(prepared.transparent||(!allCasters&&!prepared.selected))continue;
+            auto& state=(allCasters?prepared.moving:prepared.live)?dynamic:fixed;
             ShadowItem item;item.mesh=&mesh;item.geometry=mesh.geometryRevision();item.pose=mesh.poseRevision();item.matrix=matrix;item.doubleSided=settings.doubleSided;item.alpha=settings.alphaMode;if(const auto* terrain=mesh.terrainDraw();terrain&&fixed.terrainPomShadows){item.terrainWeights=terrain->data->surfaces.revision();item.terrainPomField=terrain->pomField.get();item.terrainPomRevision=terrain->pomField?terrain->pomField->data.revision:0;}
             if(settings.alphaMode==1){item.opacity=settings.opacity;item.cutoff=settings.alphaCutoff;item.tiling=settings.tiling;item.mapping=settings.mappings[0];item.texture=settings.texture;item.image=settings.images[0].get();state.animated|=bool(item.mapping.animation);}
             const auto* terrain=mesh.terrainDraw();
