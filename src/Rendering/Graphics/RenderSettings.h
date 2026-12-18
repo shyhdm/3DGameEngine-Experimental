@@ -29,7 +29,6 @@ struct RayTracingSettings {
     int cascadeCount=3,gatherCascade=0;
     float cascadeDistanceMultiplier=1.f,probeStepMultiplier=1.f;
     bool roughReflectionReuse=true;
-    bool sampleHDR=false;
     bool operator==(const RayTracingSettings&)const=default;
 };
 struct VolumetricFogSettings {

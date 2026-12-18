@@ -9,7 +9,7 @@ public:
     TransmissionBuffer()=default;
     TransmissionBuffer(const TransmissionBuffer&)=delete;
     TransmissionBuffer& operator=(const TransmissionBuffer&)=delete;
-    void capture(Material& material,const glm::mat4& viewProjection,int width,int height) {
+    void capture(Material& material,const glm::mat4& viewProjection,int width,int height,bool mipmaps=true) {
         GLint active=0,read=0,draw=0,readBuffer=0;glGetIntegerv(0x84E0,&active);glGetIntegerv(0x8CAA,&read);glGetIntegerv(0x8CA6,&draw);glGetIntegerv(GL_READ_BUFFER,&readBuffer);
         struct Restore {GLint active,read,readBuffer;~Restore(){gl::BindFramebuffer(0x8CA8,read);glReadBuffer(readBuffer);gl::ActiveTexture(active);}} restore{active,read,readBuffer};
         gl::BindFramebuffer(0x8CA8,draw);glReadBuffer(draw?0x8CE0:GL_BACK);
@@ -17,7 +17,7 @@ public:
         for(int index=0;index<2;++index) {
             gl::ActiveTexture(gl::Texture0+25+index);glBindTexture(GL_TEXTURE_2D,textures_[index]);gl::BindSampler(25+index,0);
             if(width!=width_||height!=height_){glTexImage2D(GL_TEXTURE_2D,0,index?gl::DepthComponent24:0x881A,width,height,0,index?GL_DEPTH_COMPONENT:GL_RGBA,index?GL_UNSIGNED_INT:GL_FLOAT,nullptr);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,index?GL_NEAREST:GL_LINEAR_MIPMAP_LINEAR);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,index?GL_NEAREST:GL_LINEAR);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,gl::ClampToEdge);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,gl::ClampToEdge);}
-            glCopyTexSubImage2D(GL_TEXTURE_2D,0,0,0,0,0,width,height);if(!index)gl::GenerateMipmap(GL_TEXTURE_2D);
+            glCopyTexSubImage2D(GL_TEXTURE_2D,0,0,0,0,0,width,height);if(!index){glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,mipmaps?GL_LINEAR_MIPMAP_LINEAR:GL_LINEAR);if(mipmaps)gl::GenerateMipmap(GL_TEXTURE_2D);}
         }
         width_=width;height_=height;material.set("sceneColor",25);material.set("sceneDepth",26);material.set("hasSceneColor",true);material.set("transmissionViewProjection",viewProjection);material.set("transmissionViewport",glm::vec2(width,height));
     }

@@ -10,6 +10,9 @@ int main(){
  bad=request;bad["command"]="execute";reject(bad);
  bad=request;bad["profile"]["preview_prefab"]={{"name","CarConcept"},{"position",{0,0,0}}};
  engine::probe::validate(bad);++checked;
+ bad["profile"]["preview_prefab"]["panel"]=true;engine::probe::validate(bad);++checked;
+ bad["profile"]["preview_prefab"]["panel"]=42;reject(bad);
+ bad["profile"]["preview_prefab"]["panel"]=true;
  bad["profile"]["pause_simulation"]=false;reject(bad);
  bad["profile"]["pause_simulation"]=true;bad["profile"]["preview_prefab"]["position"]={0};reject(bad);
  bad=request;bad["profile"]["sample_frames"]=16.5;reject(bad);

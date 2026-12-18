@@ -286,7 +286,6 @@ public:
     void SetTextureHeader(const glm::uvec4* data,std::size_t count){if(textureStaging_.mapped&&count*sizeof(glm::uvec4)<=textureData_.size)SetTextureRange(0,data,count);}
     // Vulkan pipeline compilation does not need the OpenGL context. Keep the
     // editor responsive while the driver prepares a newly used material path.
-    void SetSampleHdr(bool enabled){sampleHdr_=enabled;}
     bool Prepare(bool basic,bool transmission,bool classic,bool soft,bool cascades=false,bool twoBounce=false,bool spatialLod=false){
         if(pipelineBuild_.valid()){
             if(pipelineBuild_.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return false;
@@ -1023,7 +1022,7 @@ private:
 
         InitializeSampledTextures();InitializeShaderCaches(bindings);
     }
-    inline static constexpr std::array<const char*,27> ShaderNames{"RayReflection.spv","RayIndirect.spv","RayTransmission.spv","RayReflectionBasic.spv","RayIndirectBasic.spv","RayReflectionClassic.spv","RayIndirectClassic.spv","RaySoftShadows.spv","RayProbeCascadeTrace.spv","RayProbeCascadeMergeFar.spv","RayProbeCascadeMergeNear.spv","RayProbeCascadeIntegrate.spv","RayProbeCascadeResolve.spv","RayProbeCascadeBounceTrace.spv","RayProbeCascadeBounceIntegrate.spv","RayProbeCascadeBounceResolve.spv","RayProbeCascadePrepare.spv","RayProbeCascRequest.spv","RayProbeCascadeTraceBasic.spv","RayProbeCascadeMergeFarBasic.spv","RayProbeCascadeIntegrateBasic.spv","RayProbeCascadeResolveBasic.spv","RayProbeCascadeBounceTraceBasic.spv","RayProbeCascadePrepareBasic.spv","RayProbeCascadeArgs.spv","RayTransmissionBasic.spv","RayHdrTransmission.spv"};
+    inline static constexpr std::array<const char*,26> ShaderNames{"RayReflection.spv","RayIndirect.spv","RayTransmission.spv","RayReflectionBasic.spv","RayIndirectBasic.spv","RayReflectionClassic.spv","RayIndirectClassic.spv","RaySoftShadows.spv","RayProbeCascadeTrace.spv","RayProbeCascadeMergeFar.spv","RayProbeCascadeMergeNear.spv","RayProbeCascadeIntegrate.spv","RayProbeCascadeResolve.spv","RayProbeCascadeBounceTrace.spv","RayProbeCascadeBounceIntegrate.spv","RayProbeCascadeBounceResolve.spv","RayProbeCascadePrepare.spv","RayProbeCascRequest.spv","RayProbeCascadeTraceBasic.spv","RayProbeCascadeMergeFarBasic.spv","RayProbeCascadeIntegrateBasic.spv","RayProbeCascadeResolveBasic.spv","RayProbeCascadeBounceTraceBasic.spv","RayProbeCascadePrepareBasic.spv","RayProbeCascadeArgs.spv","RayTransmissionBasic.spv"};
     struct CachedShader {std::filesystem::path file,cacheFile;std::vector<uint32_t> code;std::string error;};
     std::filesystem::path ResolveShaderFile(const char* name)const{
         auto file=ShaderAssets::rayBinary(shaderPath_,name);std::error_code error;
@@ -1045,7 +1044,7 @@ private:
             if(!file){shader.code.clear();shader.error="Cannot read "+shader.file.string();continue;}
             // Apply before hashing: cached and newly compiled pipelines must use
             // identical code. Other vendors/passes retain their original hints.
-            if((i==2||i==26)&&cacheDevice_.vendorID==0x10de){
+            if(i==2&&cacheDevice_.vendorID==0x10de){
                 try{LimitGlassShaderInlining(shader.code);}
                 catch(const std::exception& e){shader.code.clear();shader.error=e.what();}
             }
@@ -1090,7 +1089,7 @@ private:
     int MainPipelineIndex(int pass,bool basic,bool classic)const{
         if(pass==0)return classic?5:basic?3:0;
         if(pass==1)return classic?6:basic?4:1;
-        if(pass==2)return sampleHdr_?26:basic?25:2;
+        if(pass==2)return basic?25:2;
         throw std::logic_error("Invalid main ray pass");
     }
     std::vector<int> RequiredPipelines(bool basic,bool transmission,bool classic,bool soft,bool cascades,bool twoBounce,bool /*spatialLod*/){
@@ -1316,7 +1315,6 @@ private:
     VkDescriptorSetLayout descriptorLayout_ = VK_NULL_HANDLE;
     VkPipelineLayout pipelineLayout_ = VK_NULL_HANDLE;
     VkPhysicalDeviceProperties cacheDevice_{};
-    bool sampleHdr_=false;
     std::array<VkPipelineCache,ShaderNames.size()> pipelineCaches_{};
     std::array<CachedShader,ShaderNames.size()> cachedShaders_;
     std::unique_ptr<RayPipelineCacheStore> cacheStore_;

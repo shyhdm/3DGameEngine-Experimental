@@ -51,7 +51,7 @@ def discover(base=None, now=None):
     return results
 
 
-BOOL_SETTINGS={'ao','ssr','ssgi','bloom','fog','lens_flare','skybox','ray_tracing','depth_test','depth_write','cull_back_faces','terrain_pom_shadows','sample_hdr','ray_diagnostics','ray_denoise','ray_reuse'}
+BOOL_SETTINGS={'ao','ssr','ssgi','bloom','fog','lens_flare','skybox','ray_tracing','depth_test','depth_write','cull_back_faces','terrain_pom_shadows','ray_diagnostics','ray_denoise','ray_reuse'}
 NUMERIC_SETTINGS={'ray_resolution':(.25,1),'exposure':(-10,10),'ambient':(0,10),'shadow_distance':(1,70000),'ssr_distance':(.1,10000),'ao_radius':(.01,1000),'ssgi_radius':(.01,1000),'ao_strength':(0,10),'ssr_strength':(0,10),'ssgi_strength':(0,10)}
 
 def bounded(value, low, high):
@@ -122,7 +122,7 @@ def validate_profile(profile):
     fields={'scene','camera','settings','settings_base','objects','sample_frames','warmup_frames','warmup_seconds','timeout_seconds','variants','comparison','fixed_time','pause_simulation','require_stable_image','preview_prefab'}
     if 'preview_prefab' in profile:
         preview=profile['preview_prefab']
-        if not profile.get('pause_simulation',True) or not isinstance(preview,dict) or set(preview)!={'name','position'}:
+        if not profile.get('pause_simulation',True) or not isinstance(preview,dict) or set(preview)-{'panel'}!={'name','position'} or type(preview.get('panel',False)) is not bool:
             raise ValueError('Preview requires paused simulation, name and position')
         if not isinstance(preview['name'],str) or not 0<len(preview['name'].encode())<128:raise ValueError('Invalid preview prefab')
         validate_camera(dict(position=preview['position'],yaw=0,pitch=0,fov=60))
@@ -291,6 +291,9 @@ def run_profile(profile_path, report_dir, pid=None):
         for i in range(len(profile['variants'])):
             for extension in ('ppm', 'csv'):
                 shutil.copyfile(source/(str(i)+'.'+extension), report_dir/(str(i)+'.'+extension))
+            if profile.get('preview_prefab',{}).get('panel'):
+                panel = source/(str(i)+'-panel.ppm')
+                png(report_dir/(str(i)+'-panel.png'),*read_ppm(panel))
         if result.get('takeover_image')=='takeover.ppm':
             shutil.copyfile(source/'takeover.ppm',report_dir/'takeover.ppm')
             png(report_dir/'takeover.png',*read_ppm(report_dir/'takeover.ppm'))

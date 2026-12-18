@@ -24,6 +24,11 @@ class LiveTests(unittest.TestCase):
     def test_preview_prefab(self):
         self.profile.update(preview_prefab=dict(name='CarConcept',position=[0,1,2]),pause_simulation=True)
         live.validate_profile(self.profile)
+        self.profile['preview_prefab']['panel']=True
+        live.validate_profile(self.profile)
+        self.profile['preview_prefab']['panel']='yes'
+        with self.assertRaises(ValueError):live.validate_profile(self.profile)
+        self.profile['preview_prefab']['panel']=True
         self.profile['pause_simulation']=False
         with self.assertRaises(ValueError):live.validate_profile(self.profile)
         self.profile.update(pause_simulation=True,preview_prefab=dict(name='x',position=[0]))

@@ -1158,13 +1158,63 @@ vec4 FogAtSurface(){
 }
 uniform sampler2D causticImage;
 uniform bool hasCaustics=false;
-// Receiver-side approximation. Project the deformed footprint, with a narrow
-// focus behind the rim and a broader fan that fades as the jelly lifts.
+// Retained for ray-lit jelly.
 uniform int jellyCount=0;
 uniform vec3 jellyCenter[4],jellyHalf[4];
 uniform bool jellySurface=false;
 uniform mat4 jellyFromWorld;
 float jellyShade=1.0;
+// Raster-only local receivers. All tile coordinates are in world space,
+// so the pattern stays attached to the caster as the camera moves.
+uniform int cutCount=0,gelCount=0;
+uniform vec4 focusBox;
+uniform vec4 cutOrigin[4],cutAxes[4],cutMix[4];
+uniform vec4 gelOrigin[4],gelAxes[4],gelTint[4];
+vec3 focusTile(float index,vec2 q,float lod){
+    vec2 tile=vec2(mod(index,4.),floor(index*.25));
+    return textureLod(causticImage,(tile+.5+q/3.6)*.25,lod).rgb;
+}
+vec3 localFocus(vec3 p,vec3 n,vec3 base){
+    vec2 dx=dFdx(p.xz),dy=dFdy(p.xz);
+    if(n.y<=.45||lightDirection.y>=0.||any(lessThan(p.xz,focusBox.xy))||
+       any(greaterThan(p.xz,focusBox.zw)))return vec3(0);
+    float footprint=89.*max(length(dx),length(dy));
+    vec2 tilt=lightDirection.xz/max(.4,-lightDirection.y);
+    vec3 total=vec3(0);
+    for(int k=0;k<cutCount;++k){
+        vec4 o=cutOrigin[k];
+        float gap=(o.z-p.y)*o.w;
+        if(gap<-.05||gap>=1.65)continue;
+        vec2 rel=((p.xz-o.xy)*o.w-tilt*(gap-.08))*1.32;
+        if(dot(rel,rel)>3.1)continue;
+        vec4 axes=cutAxes[k],w=cutMix[k];
+        vec2 q=vec2(dot(axes.xy,rel),dot(axes.zw,rel));
+        float lod=clamp(log2(max(.01,footprint*o.w*1.32)),0.,4.);
+        vec3 a=mix(focusTile(w.x,q,lod),focusTile(w.x+1.,q,lod),w.y);
+        vec3 b=mix(focusTile(w.x+3.,q,lod),focusTile(w.x+4.,q,lod),w.y);
+        vec3 c=mix(a,b,w.z);
+        float gray=dot(c,vec3(.33333));
+        c=max(vec3(0),mix(vec3(gray),c,2.05*w.w));
+        total+=c*(4.15/(1.+2.*abs(gap)))*(1.-smoothstep(1.,1.65,gap));
+    }
+    for(int k=0;k<gelCount;++k){
+        vec4 o=gelOrigin[k],axes=gelAxes[k],tint=gelTint[k];
+        float gap=(o.z-p.y)*o.w;
+        if(gap<-.28||gap>=2.)continue;
+        vec2 rel=p.xz-o.xy-tilt*(max(0.,gap)+.105)/o.w;
+        vec2 q=vec2(dot(rel,axes.xy),dot(rel,axes.zw));
+        q*=.94;
+        q+=.052*(tint.w-1.)*q.yx;
+        if(dot(q,q)>3.1)continue;
+        float lod=clamp(log2(max(.01,footprint*max(length(axes.xy),length(axes.zw)))),0.,4.);
+        vec2 flux=focusTile(12.,q,lod).rg;
+        float power=(1.-smoothstep(1.,2.,gap))/(1.+2.*max(gap,0.));
+        jellyShade*=1.-flux.g*power*1.48;
+        total+=tint.rgb*flux.r*power*4.8;
+    }
+    return total*max(lightColor,vec3(0))*sqrt(max(base,vec3(0)))*(-lightDirection.y)*smoothstep(.45,.95,n.y);
+}
+
 vec3 jellyFocus(vec3 p,vec3 normal,vec3 base)
 {
     if(normal.y<.45||lightDirection.y>=0.0)return vec3(0);
@@ -1610,7 +1660,97 @@ vec3 TransmissionSample(vec3 N,vec3 V,float r,float eta,float distance)
     return InverseDisplay(textureLod(sceneColor,uv,lod).rgb);
 }
 #if defined(PASS_LIT) && !defined(BASIC_PBR) && !defined(PASS_RAYINPUTS) && !defined(PASS_SCATTER) && !defined(PASS_SCATTERDEPTH)
-#define JELLY_PASS
+#define SPECIAL_TRANSPARENT_PASS
+// Planes are local. Directions and interface angles stay in world space:
+// the local ray parameter is world distance even under non-uniform scale.
+uniform int diamondCount=0;
+uniform vec4 diamondPlanes[80];
+uniform mat4 diamondInverse;
+vec3 diamondSky(vec3 ray,vec3 L)
+{
+    vec3 sky=hasEnvironmentMap?textureLod(environmentSpecular,ray,roughness*environmentMaxLod).rgb*
+        max(environmentStrength,0.0):EnvironmentColor(ray.y);
+    float sun=pow(clamp(dot(ray,L),0.0,1.0),mix(1200.0,120.0,clamp(roughness*6.0,0.0,1.0)));
+    // Broad key and rim reflectors keep the cut readable against flat skies.
+    float key=pow(max(0.0,dot(ray,normalize(vec3(-.6,.55,.43)))),34.0);
+    float rim=pow(max(0.0,dot(ray,normalize(vec3(.82,.28,-.42)))),62.0);
+    float strip=exp(-28.0*abs(ray.y-.26+.23*ray.x))*smoothstep(-.5,.5,ray.z);
+    float band=smoothstep(-.09,.18,ray.y);
+    vec3 reflected=sky*mix(.45,1.02,band);
+    return reflected+max(lightColor,vec3(0))*(sun*5.0+key*1.7+rim*2.2+strip*.72);
+}
+vec3 diamondExit(vec3 exitPoint,vec3 ray,vec3 L)
+{
+    vec3 env=diamondSky(ray,L);
+    if(!hasSceneColor)return env;
+    // Reproject a nearby scene receiver. Reject samples outside the screen,
+    // in front of the gem, or behind the camera.
+    vec2 uv;
+    if(!ShellUV(exitPoint+ray*max(.12,thicknessScale*.58),uv))return env;
+    float depth=textureLod(sceneDepth,uv,0.0).r;
+    if(depth>=1.0||depth<=gl_FragCoord.z)return env;
+    float border=min(min(uv.x,uv.y),min(1.0-uv.x,1.0-uv.y));
+    vec3 receiver=InverseDisplay(textureLod(sceneColor,uv,0.0).rgb);
+    return mix(env,receiver,.64*smoothstep(0.0,.055,border));
+}
+float diamondPath(vec3 N,vec3 V,vec3 L,int channel,float eta)
+{
+    vec3 ray=refract(-V,N,1.0/eta);
+    vec3 origin=(diamondInverse*vec4(i.worldPosition,1)).xyz;
+    vec3 world=i.worldPosition;
+    float travel=0.0;
+    for(int bounce=0;bounce<8;++bounce){
+        vec3 d=mat3(diamondInverse)*ray;
+        // Only positive exit distances can win. On internal reflection
+        // dot(ray, previousNormal) is negative, so the previous face drops
+        // out naturally. Process the tail separately (73 or 25 facets).
+        vec4 nearest=vec4(0),winner=vec4(-1);
+        vec4 o=vec4(-origin,1),dir=vec4(d,0);
+        int full=diamondCount&~3;
+        for(int face=0;face<full;face+=4){
+            mat4 hull=mat4(diamondPlanes[face],diamondPlanes[face+1],
+                           diamondPlanes[face+2],diamondPlanes[face+3]);
+            vec4 gap=o*hull;
+            vec4 invT=(dir*hull)/max(gap,vec4(1e-10));
+            invT=mix(invT,vec4(0),lessThanEqual(gap,vec4(0)));
+            winner=mix(winner,vec4(float(face))+vec4(0,1,2,3),greaterThan(invT,nearest));
+            nearest=max(invT,nearest);
+        }
+        float invBest=max(max(nearest.x,nearest.y),max(nearest.z,nearest.w));
+        int hit=int(invBest==nearest.x?winner.x:invBest==nearest.y?winner.y:
+                    invBest==nearest.z?winner.z:winner.w);
+        for(int face=full;face<diamondCount;++face){
+            vec4 plane=diamondPlanes[face];
+            float gap=dot(o,plane);
+            float invT=dot(dir,plane)/max(1e-10,gap);
+            if(gap>0.0&&invT>invBest){invBest=invT;hit=face;}
+        }
+        if(invBest<=0.0)break;
+        float best=1.0/invBest;
+        travel+=best;
+        world+=ray*best;
+        origin+=d*best;
+        vec3 inward=-normalize(transpose(mat3(diamondInverse))*diamondPlanes[hit].xyz);
+        vec3 outgoing=refract(ray,inward,eta);
+        if(dot(outgoing,outgoing)>.00001){
+            float f0=(eta-1.0)/(eta+1.0);
+            float F=F_Schlick(f0*f0,max(dot(outgoing,-inward),0.0));
+            vec3 value=mix(diamondExit(world,outgoing,L),diamondSky(reflect(ray,inward),L),F);
+            return Absorption(value,travel)[channel];
+        }
+        ray=reflect(ray,inward);
+    }
+    return Absorption(diamondSky(ray,L),travel)[channel];
+}
+vec3 diamondRadiance(vec3 N,vec3 V,vec3 L,vec3 tint)
+{
+    vec3 inner;
+    for(int c=0;c<3;++c)inner[c]=diamondPath(N,V,L,c,SpectralIor(ior,dispersion,c));
+    vec3 reflection=diamondSky(reflect(-V,N),L);
+    float f0=(ior-1.0)/(ior+1.0);
+    float F=F_Schlick(f0*f0,max(dot(N,V),0.0));
+    return mix(inner*tint,reflection,F);
+}
 // Trace only the cells crossed by the refracted segment. Each cell contains
 // at most one analytic air sphere, fully inside the cell, with no extra meshes.
 vec4 jellyRandom(ivec3 cell)
@@ -1836,7 +1976,7 @@ void main()
     vec3 albedo=SrgbToLinear(clamp(materialColor*i.tint,0.0,1.0))*SrgbToLinear(baseSample.rgb)*i.vertexColor.rgb;
     if(terrainSurface.coverage>0.0)albedo=mix(albedo,terrainSurface.color*SrgbToLinear(clamp(materialColor*i.tint,0.0,1.0))*i.vertexColor.rgb,terrainSurface.coverage);
     if(jellyCount>0&&!unlit&&transmission<=.001)
-        jellyFloorLight=jellyFocus(i.worldPosition,geometric,albedo);
+        jellyFloorLight+=jellyFocus(i.worldPosition,geometric,albedo);
     if(hasCaustics&&!unlit&&transmission<=.001){float metal=clamp(metallic*(hasMetallicTexture?texture(metallicTexture,MapUV(2))[clamp(metallicChannel,0,3)]:1.0),0.0,1.0);causticResponse=albedo*(1.0-metal)/3.141592654;}
     vec3 emission=SrgbToLinear(clamp(emissiveColor,0.0,1.0))*max(emissiveStrength,0.0);if(hasEmissiveTexture)emission*=SrgbToLinear(texture(emissiveTexture,MapUV(5)).rgb);
 #if !defined(PASS_RAYINPUTS)
@@ -1865,11 +2005,19 @@ void main()
     outputColor=vec4(faceNormal,1.0+(roughReusable?4.0:0.0)+(lightingModel!=0&&transmission>0.0?1.0:0.0)+(unlit?2.0:0.0)+16.0*rayCacheToken);return;
 #endif
     vec3 L=SafeNormalize(-lightDirection),V=SafeNormalize(cameraPosition-i.worldPosition);float shadow=CalculateShadow(geometric,L);
-#ifdef JELLY_PASS
+#ifdef SPECIAL_TRANSPARENT_PASS
+    if(diamondCount>0){
+        outputColor=vec4(DisplayColor(diamondRadiance(geometric,V,L,albedo)+emission),1.0);
+        return;
+    }
     if(jellySurface){
         outputColor=vec4(DisplayColor(jellyRadiance(N,V,L,albedo,shadow)+emission),alphaMode==2?alpha:1.0);
         return;
     }
+#endif
+#if !defined(PASS_GIINPUTS) && !defined(PASS_RAYINPUTS) && !defined(PASS_REFLECTIONINPUTS) && !defined(PASS_SCATTER) && !defined(PASS_SCATTERDEPTH)
+    if((gelCount+cutCount)>0&&!hasCaustics&&!unlit&&transmission<=.001)
+        jellyFloorLight+=localFocus(i.worldPosition,geometric,albedo);
 #endif
 #if defined(PASS_GIINPUTS)
     if(alphaMode==2||transmission>0.0)discard;

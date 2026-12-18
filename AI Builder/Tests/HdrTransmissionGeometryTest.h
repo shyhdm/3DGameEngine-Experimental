@@ -9,13 +9,16 @@ using namespace engine;
 void require(bool v){if(!v)throw std::runtime_error("HDR convex geometry regression");}
 int main(int argc,char** argv){
  require(argc==3);
- RenderSettings defaults;require(!defaults.rayParameters.sampleHDR);
- RenderSettingsCodec::apply(defaults,nlohmann::json{{"rayParameters",{{"samples",8}}}});require(!defaults.rayParameters.sampleHDR);
- defaults.rayParameters.sampleHDR=true;auto json=RenderSettingsCodec::encode(defaults);RenderSettings loaded;RenderSettingsCodec::apply(loaded,json);require(loaded==defaults);
- RenderSettingsLayers layers;layers.activate(nlohmann::json::object());layers.effective.rayParameters.sampleHDR=true;layers.commitEdits();require(layers.global.rayParameters.sampleHDR);
- layers.activate(nlohmann::json{{"rayParameters",{{"sampleHDR",false}}}});require(!layers.effective.rayParameters.sampleHDR&&layers.global.rayParameters.sampleHDR);
- layers.activate(nlohmann::json::object());require(layers.effective.rayParameters.sampleHDR);
-
+ RenderSettings defaults,loaded;
+ RenderSettingsCodec::apply(loaded,nlohmann::json{{"rayParameters",{{"sampleHDR",true}}}});
+ require(loaded==defaults);
+ RenderSettingsLayers layers;
+ layers.activate(nlohmann::json{{"rayParameters",{{"sampleHDR",false},{"samples",8}}}});
+ require(!layers.overrides.at("rayParameters").contains("sampleHDR"));
+ layers.effective.rayParameters.samples=7;
+ layers.commitEdits();
+ require(layers.overrides.at("rayParameters").at("samples")==7);
+ require(!RenderSettingsCodec::encode(loaded).at("rayParameters").contains("sampleHDR"));
  std::ifstream in(argv[1]);std::vector<glm::vec3> vertices;std::vector<glm::vec4> packed;std::string line;
  while(std::getline(in,line)){std::istringstream row(line);std::string kind;row>>kind;if(kind=="v"){glm::vec3 p;row>>p.x>>p.y>>p.z;vertices.push_back(p);}else if(kind=="f"){std::vector<int> face;std::string token;while(row>>token)face.push_back(std::stoi(token)-1);for(std::size_t j=1;j+1<face.size();++j){const auto start=packed.size();packed.resize(start+16);packed[start]=glm::vec4(vertices[face[0]],0);packed[start+1]=glm::vec4(vertices[face[j]],0);packed[start+2]=glm::vec4(vertices[face[j+1]],0);}}}
  for(std::size_t i=0;i<packed.size();i+=16){auto n=glm::normalize(glm::cross(glm::vec3(packed[i+1]-packed[i]),glm::vec3(packed[i+2]-packed[i])));for(int v=0;v<3;++v)packed[i+3+v]=glm::vec4(n,0);}

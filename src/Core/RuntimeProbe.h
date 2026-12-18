@@ -1,5 +1,6 @@
 #pragma once
 #include "Core/RuntimeProbeProtocol.h"
+#include "Rendering/Preview/PrefabPreviewRenderer.h"
 #include "Rendering/TerrainSurfaceLibrary.h"
 #include "Rendering/TerrainSurfaceGpu.h"
 #include "Scene/SceneManager.h"
@@ -73,7 +74,7 @@ class RuntimeProbe final {
  static Json stats(const std::vector<double>& data){if(data.empty())return nullptr;auto sorted=data;std::sort(sorted.begin(),sorted.end());double sum=0;for(double v:sorted)sum+=v;return{{"count",sorted.size()},{"mean_ms",sum/sorted.size()},{"p95_ms",sorted[std::size_t(std::ceil(sorted.size()*.95))-1]},{"max_ms",sorted.back()}};}
  static void patchSettings(RenderSettings& out,const Json& values){
   for(auto i=values.begin();i!=values.end();++i){const auto& k=i.key();const auto& v=i.value();
-   if(k=="ao")out.ambientOcclusion.enabled=v.get<bool>();else if(k=="ssr")out.screenSpaceReflections.enabled=v.get<bool>();else if(k=="ssgi")out.screenSpaceGI.enabled=v.get<bool>();else if(k=="bloom")out.bloom.enabled=v.get<bool>();else if(k=="fog")out.volumetricFog.enabled=v.get<bool>();else if(k=="lens_flare")out.lensFlare.enabled=v.get<bool>();else if(k=="skybox")out.skybox=v.get<bool>();else if(k=="ray_tracing")out.rayTracing=v.get<bool>();else if(k=="sample_hdr")out.rayParameters.sampleHDR=v.get<bool>();
+   if(k=="ao")out.ambientOcclusion.enabled=v.get<bool>();else if(k=="ssr")out.screenSpaceReflections.enabled=v.get<bool>();else if(k=="ssgi")out.screenSpaceGI.enabled=v.get<bool>();else if(k=="bloom")out.bloom.enabled=v.get<bool>();else if(k=="fog")out.volumetricFog.enabled=v.get<bool>();else if(k=="lens_flare")out.lensFlare.enabled=v.get<bool>();else if(k=="skybox")out.skybox=v.get<bool>();else if(k=="ray_tracing")out.rayTracing=v.get<bool>();
    else if(k=="depth_test")out.depthTest=v.get<bool>();else if(k=="depth_write")out.depthWrite=v.get<bool>();else if(k=="cull_back_faces")out.cullBackFaces=v.get<bool>();
    else if(k=="sky_environment")out.skyEnvironment=v.get<std::string>()=="museum"?SkyEnvironment::Museum:v.get<std::string>()=="spongebob"?SkyEnvironment::SpongeBob:SkyEnvironment::Sky;
    else if(k=="aa"){const auto a=v.get<std::string>();out.antiAliasing.mode=a=="off"?AntiAliasingMode::Off:a=="fxaa"?AntiAliasingMode::FXAA:a=="smaa"?AntiAliasingMode::SMAA:AntiAliasingMode::TAA;}
@@ -118,13 +119,40 @@ class RuntimeProbe final {
   return value;
  }
  static Json snapshot(SceneManager& scenes,const RenderSettings& settings){
-  Json value={{"raster_debug",scenes.current()?scenes.current()->rasterDebugText():std::string{}},{"scene",scenes.currentName()},{"activation",scenes.activationRevision()},{"objects",Json::array()},{"settings",{{"skybox",settings.skybox},{"sky_environment",settings.skyEnvironment==SkyEnvironment::Museum?"museum":settings.skyEnvironment==SkyEnvironment::SpongeBob?"spongebob":"sky"},{"ao",settings.ambientOcclusion.enabled},{"ssr",settings.screenSpaceReflections.enabled},{"ssgi",settings.screenSpaceGI.enabled},{"ray_tracing",settings.rayTracing},{"sample_hdr",settings.rayParameters.sampleHDR},{"gi_mode",settings.rayParameters.radianceCascades?"radiance_cascades":"per_pixel"},{"shadow_distance",settings.directionalShadows.distance},{"terrain_pom_shadows",settings.terrainPomShadows}}},{"scene_default_pom_shadows",scenes.current()?scenes.current()->terrainPomShadowsDefault():false}};
+  Json value={{"raster_debug",scenes.current()?scenes.current()->rasterDebugText():std::string{}},{"scene",scenes.currentName()},{"activation",scenes.activationRevision()},{"objects",Json::array()},{"settings",{{"skybox",settings.skybox},{"sky_environment",settings.skyEnvironment==SkyEnvironment::Museum?"museum":settings.skyEnvironment==SkyEnvironment::SpongeBob?"spongebob":"sky"},{"ao",settings.ambientOcclusion.enabled},{"ssr",settings.screenSpaceReflections.enabled},{"ssgi",settings.screenSpaceGI.enabled},{"ray_tracing",settings.rayTracing},{"gi_mode",settings.rayParameters.radianceCascades?"radiance_cascades":"per_pixel"},{"shadow_distance",settings.directionalShadows.distance},{"terrain_pom_shadows",settings.terrainPomShadows}}},{"scene_default_pom_shadows",scenes.current()?scenes.current()->terrainPomShadowsDefault():false}};
   if(auto* scene=scenes.current()){if(scene->camera())value["camera"]=camera(*scene->camera());value["script_error"]=scene->scriptError();const auto physics=scene->physicsSettings();value["physics"]={{"gpu",physics.useGpu},{"launch_status",scene->physicsLaunchStatus()},{"terrain_editing",scene->terrainEditor().editing},{"middle_launch",physics.middleLaunch},{"projectile_type",physics.projectileType},{"projectile_model",physics.projectile},{"launch_size",physics.launchSize},{"launch_speed",physics.launchSpeed},{"soft_resolution",physics.softResolution},{"error",physics.error},{"paused",scene->paused()}};value["ray_status"]=scene->rayTracingDebugText();
    value["special_types"]=Json::array();for(const auto& type:scene->specialObjectTypes())value["special_types"].push_back({{"id",type.id},{"name",type.name}});
    for(const auto& o:scene->objects()){if(value["objects"].size()>=4096){value["objects_truncated"]=true;break;}const auto t=o->transform();Json item={{"id",o->id()},{"name",o->name},{"position",{t.position.x,t.position.y,t.position.z}},{"rigid_body",bool(o->body)},{"soft_body",bool(o->softBody)}};if(!o->specialType.empty()){item["special_type"]=o->specialType;item["special_data"]=o->specialData;}if(o->meshRenderer){const auto& m=*o->meshRenderer;if(m.terrainEnabled&&m.terrain)item["terrain"]={{"surface_mask",m.terrain->surfaceMask},{"resolution",m.terrain->resolution},{"surface_revision",m.terrain->surfaces.revision()},{"geometry",terrainGeometry(*o)}};item["material"]={{"roughness",m.material.roughness},{"metallic",m.material.metallic},{"color",{m.color.x,m.color.y,m.color.z}},{"slots",m.materialSlots.size()}};}value["objects"].push_back(item);}
   }value["terrain_textures"]=Json::array();for(const auto& s:TerrainSurfaceLibrary::instance().surfaces)value["terrain_textures"].push_back({{"id",s.id},{"name",s.name},{"pom",s.pomEnabled()},{"has_height_map",s.hasHeightMap},{"has_normal_map",s.hasNormalMap},{"has_roughness_map",s.hasRoughnessMap},{"has_ao_map",s.hasAOMap},{"height_meters",s.heightMeters},{ "tile_meters",s.tileMeters},{"roughness_scale",s.roughnessScale},{"roughness_offset",s.roughnessOffset},{"normal_strength",s.normalStrength},{"effective_normal_strength",s.effectiveNormalStrength()},{"load_starts",s.loadStarts},{"decode_loads",s.decodeLoads},{"disk_loads",s.diskLoads},{"last_load_ms",s.pixels?s.pixels->loadMilliseconds:0.0}});value["anisotropic_filtering"]={{"requested",TextureFiltering::requested()},{"effective",TextureFiltering::effective()},{"maximum",TextureFiltering::maximum()},{"terrain_actual",TerrainSurfaceGpu::acquire()->appliedFiltering()}};value["terrain_gpu_uploads"]=TerrainSurfaceGpu::acquire()->uploads();value["terrain_texture_resolution"]=TerrainSurfaceLibrary::instance().resolution;const auto streaming=scenes.current()?scenes.current()->terrainStreamingStatistics():TerrainStreamingStatistics{};value["terrain_streaming"]={{"tiles",streaming.tiles},{"detailed",streaming.detailed},{"pending",streaming.pending},{"error",streaming.error}};const auto bounds=TerrainSurfaceGpu::acquire()->auditHeightBounds();value["terrain_height_bounds"]={{"layers",bounds.layers},{"levels",bounds.levels},{"mismatched_levels",bounds.mismatchedLevels}};return value;
  }
- void saveImage(const fs& path,int width,int height){const auto data=pixels(width,height);std::ofstream out(path,std::ios::binary);out<<"P6\n"<<width<<' '<<height<<"\n255\n";for(int y=height-1;y>=0;--y)out.write(reinterpret_cast<const char*>(data.data()+std::size_t(y)*width*3),width*3);if(!out)throw std::runtime_error("Cannot save probe image");}
+ void saveImage(const fs& path,int width,int height){writeImage(path,width,height,pixels(width,height));}
+ std::unique_ptr<PrefabPreviewRenderer> panel_;
+ Clock::time_point releasePanel_{};
+ void capturePanel(SceneManager& scenes,const Json& preview){
+  const auto* prefab=Prefab::find(preview.at("name").get<std::string>());
+  probe::require(prefab!=nullptr,"Panel prefab unavailable");
+  // Run the UI renderer on the current GL context after scene timing has finished.
+  constexpr int width=900,height=720;
+  if(!panel_)panel_=std::make_unique<PrefabPreviewRenderer>(Prefab::assetsDirectory());
+  auto draft=*prefab;
+  draft.initializeParameters();
+  panel_->setModel(draft);
+  const auto& light=settings_.lighting();
+  const auto texture=panel_->render(draft,width,height,.6f,.3f,1.f,settings_.lightingModel,
+      light.exposureEV,light.environmentStrength,true,false,false,false,false,settings_.rayTracing,
+      settings_.rayParameters,settings_.caustics,settings_.bloom,
+      PreviewIllumination::from(scenes.current(),scenes.renderResources()->environment.get()));
+  releasePanel_=Clock::now()+std::chrono::seconds(10);
+  std::vector<unsigned char> data(width*height*3);
+  GLint oldTexture=0,pack=0,alignment=0;
+  glGetIntegerv(GL_TEXTURE_BINDING_2D,&oldTexture);glGetIntegerv(0x88ED,&pack);
+  glGetIntegerv(GL_PACK_ALIGNMENT,&alignment);
+  gl::BindBuffer(0x88EB,0);glPixelStorei(GL_PACK_ALIGNMENT,1);
+  glBindTexture(GL_TEXTURE_2D,texture);glGetTexImage(GL_TEXTURE_2D,0,GL_RGB,GL_UNSIGNED_BYTE,data.data());
+  glBindTexture(GL_TEXTURE_2D,oldTexture);glPixelStorei(GL_PACK_ALIGNMENT,alignment);gl::BindBuffer(0x88EB,pack);
+  writeImage(run_/(std::to_string(variant_)+"-panel.ppm"),width,height,data);
+ }
+ static void writeImage(const fs& path,int width,int height,const std::vector<unsigned char>& data){std::ofstream out(path,std::ios::binary);out<<"P6\n"<<width<<' '<<height<<"\n255\n";for(int y=height-1;y>=0;--y)out.write(reinterpret_cast<const char*>(data.data()+std::size_t(y)*width*3),width*3);if(!out)throw std::runtime_error("Cannot save probe image");}
 public:
  float frameDelta(float value)const{return active_&&profile_.value("pause_simulation",true)?0.f:value;}
  float renderTime(float value)const{return active_&&!profile_.value("fixed_time",Json(0)).is_null()?profile_.value("fixed_time",Json(0)).get<float>():value;}
@@ -143,6 +171,7 @@ public:
  bool rayDiagnostics()const noexcept{return active_&&rayDiagnostics_&&settings_.rayTracing;}
  const RenderSettings& settings()const{return settings_;}
  void poll(SceneManager& scenes,const RenderSettings& defaults,const std::string& engineError){
+  if(panel_&&!active_&&Clock::now()>=releasePanel_)panel_.reset();
   const auto now=Clock::now();
   if(active_&&switchPending_&&announced_){scenes.requestSwitch(profile_.at("scene").get<std::string>());switchPending_=false;}
   if(active_&&(!engineError.empty()||std::chrono::duration<double>(now-started_).count()>profile_.at("timeout_seconds").get<double>()))finish(scenes,engineError.empty()?"Runtime test timed out (scene not ready, minimized window or unstable picture)":engineError);
@@ -234,6 +263,8 @@ public:
      {"stiffness",b.GetBaseStiffness()},{"poisson",m.getPoissons()},{"damping",m.getElasticityDamping()},
      {"low",{lo.x,lo.y,lo.z}},{"high",{hi.x,hi.y,hi.z}}});
   }
+  if(profile_.contains("preview_prefab")&&profile_.at("preview_prefab").value("panel",false))
+      capturePanel(scenes,profile_.at("preview_prefab"));
   if(++variant_>=profile_["variants"].size())finish(scenes);else resetPhase();
  }
  void fail(SceneManager& scenes,const std::string& message)noexcept{try{finish(scenes,message);}catch(...){active_=false;}}

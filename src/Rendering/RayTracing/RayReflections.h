@@ -74,7 +74,7 @@ public:
 #if defined(ENGINE_VULKAN_RT)
         if(hardwareSelected_&&hardware_)text+=hardware_->TimingText();
 #endif
-        {std::size_t count=0,isolated=0;for(std::size_t i=0;i<instances_.size()/10;++i){const auto geometry=instances_[i*10+4];if(geometry.y<4)continue;++count;const auto facet=std::size_t(geometry.z+geometry.y);if(geometry.x<0&&facet<texels_.size()&&glm::uintBitsToFloat(texels_[facet]).x>=0)++isolated;}text+="\nTransmission exit: "+std::string(sampleHdr_?"HDR":"scene tracing")+" | convex eligible "+std::to_string(count)+" instances | isolated accelerated "+std::to_string(isolated);}
+        {std::size_t count=0,isolated=0;for(std::size_t i=0;i<instances_.size()/10;++i){const auto geometry=instances_[i*10+4];if(geometry.y<4)continue;++count;const auto facet=std::size_t(geometry.z+geometry.y);if(geometry.x<0&&facet<texels_.size()&&glm::uintBitsToFloat(texels_[facet]).x>=0)++isolated;}text+="\nTransmission exit: "+std::string("scene tracing")+" | convex eligible "+std::to_string(count)+" instances | isolated accelerated "+std::to_string(isolated);}
         text+=std::string("\nRay texture sampling: ")+(sampledTexturesActive_?"GPU textures":"packed buffer");
         text+="\nRay texture table: "+std::to_string(textureOffsets_.size())+" textures | max "+std::to_string(textureMaximumSize_)+" px | "+std::to_string(texels_.size())+" / "+std::to_string(textureTableLimit_)+" records";
         if(!nrdError_.empty())text+="\nNRD unavailable: "+nrdError_;
@@ -175,7 +175,6 @@ public:
         nrdDiffuseActive_=nrdSpecularActive_=nrdTransmissionActive_=false;temporalReset_=true;
         RayTracingDiagnostics::CpuScope cpu{&diagnostics_};
         const auto prepareBegin=diagnostics_.enabled?std::chrono::steady_clock::now():std::chrono::steady_clock::time_point{};
-        sampleHdr_=parameters.sampleHDR;
         auto next=parameters;next.cascadeCount=std::clamp(next.cascadeCount,1,7);next.gatherCascade=std::clamp(next.gatherCascade,0,next.cascadeCount-1);next.cascadeDistanceMultiplier=std::isfinite(next.cascadeDistanceMultiplier)?std::clamp(next.cascadeDistanceMultiplier,.05f,4.f):1.f;next.probeStepMultiplier=std::isfinite(next.probeStepMultiplier)?std::clamp(next.probeStepMultiplier,.25f,4.f):1.f;next.probeLodPixels=64.f*next.probeStepMultiplier;next.probeLodPixels=std::isfinite(next.probeLodPixels)?std::clamp(next.probeLodPixels,16.f,256.f):64.f;next.resolution=std::isfinite(next.resolution)?std::clamp(next.resolution,.25f,1.f):1.f;next.samples=std::clamp(next.samples,1,32);next.giSamples=std::clamp(next.giSamples,1,32);next.bounces=std::clamp(next.bounces,1,4);next.radianceCascades=next.radianceCascades&&next.hardware&&!classic&&hardwareSupported()&&width*next.resolution>=96&&height*next.resolution>=96;auto lightingNext=next,lightingPrevious=rayParameters_;lightingNext.showProbes=lightingPrevious.showProbes=false;if(lightingNext!=lightingPrevious){resetHistory();resetDiagnostics();}rayParameters_=next;displaySize_=glm::vec2(width,height);width=std::max(1,int(std::round(width*next.resolution)));height=std::max(1,int(std::round(height*next.resolution)));texels_[68]=glm::floatBitsToUint(glm::vec4(next.samples,next.bounces,float(next.reuse),float(next.denoise)));
         const bool selected=next.hardware&&hardwareSupported();
         if(selected!=hardwareSelected_){resetHistory();reflectionAllocated_=false;diagnostics_.reset();}
@@ -188,7 +187,6 @@ public:
         const bool basicScene=classic||std::all_of(entries.begin(),entries.end(),[this](const Entry& e){return !e.settings||(hardwareSelected_?basicRayMaterial(*e.settings):!e.settings->advanced());});
 #if defined(ENGINE_VULKAN_RT)
         if(hardwareSelected_&&hardware_){
-            hardware_->SetSampleHdr(sampleHdr_);
             const bool soft=angularDiameter>0||std::any_of(lights.begin(),lights.end(),[](const auto& light){return light.radius>0;});
             try{if(!hardware_->Prepare(basicScene,traceTransmission,classic,soft,next.radianceCascades,next.bounces>=2,next.spatialProbeLod)){resetHistory();return false;}}
             catch(const std::exception& e){if(dynamic_cast<const HardwareRayTracing::DeviceLostError*>(&e)){hardwareError_=e.what();restore.forgetTexture(image_);hardware_.reset();hardwareSelected_=false;ready_=false;reflectionAllocated_=false;image_=0;throw;}std::cerr<<"Ray shader fallback: "<<e.what()<<'\n';hardwareError_=e.what();restore.forgetTexture(image_);hardware_.reset();hardwareSelected_=false;reflectionAllocated_=false;image_=0;}
@@ -349,15 +347,14 @@ public:
             else if(basicScene)activeShader=std::make_unique<Shader>(path_/"RayTracing"/"Tracing"/"RayReflections.glsl",std::initializer_list<std::string>{"ReflectionBasic"});
             else activeShader=std::make_unique<Shader>(path_/"RayTracing"/"Tracing"/"RayReflections.glsl",std::initializer_list<std::string>{"Reflection","Transmission"});
         }
-        if(sampleHdr_&&traceTransmission&&!hdrShader_)hdrShader_=loadHdrShader();
         auto& indirectShader=classic?classicIndirectShader_:basicScene?basicIndirectShader_:indirectShader_;
         if(!indirectShader)indirectShader=loadGIShader({classic?"IndirectClassic":basicScene?"IndirectBasic":"Indirect"});
         const std::array<const char*,3> passes=classic?std::array<const char*,3>{"ReflectionClassic","IndirectClassic",""}:basicScene?std::array<const char*,3>{"ReflectionBasic","IndirectBasic",""}:std::array<const char*,3>{"Reflection","Indirect","Transmission"};const int frame=frameIndex_++;
         std::unique_ptr<RayGpuTimer::Scope> indirectTiming;
         for(int iteration=0;iteration<(traceTransmission?3:2);++iteration){
         const int pass=iteration;
-        const char* passName=pass==2&&sampleHdr_?"Transmission":passes[pass];
-        auto* passShader=pass==2&&sampleHdr_?hdrShader_.get():pass==1?indirectShader.get():activeShader.get();
+        const char* passName=passes[pass];
+        auto* passShader=pass==1?indirectShader.get():activeShader.get();
         std::unique_ptr<RayGpuTimer::Scope> passTiming;
         if(pass==1){if(!indirectTiming)indirectTiming=std::make_unique<RayGpuTimer::Scope>(diagnostics_.timer(RayTracingDiagnostics::Indirect));}
         else passTiming=std::make_unique<RayGpuTimer::Scope>(diagnostics_.timer(pass==0?RayTracingDiagnostics::Reflection:RayTracingDiagnostics::Transmission));
@@ -1099,18 +1096,6 @@ private:
         auto control=glm::uintBitsToFloat(texels_[3]);control.y=float(samplingOffset_);control.z=environmentSamplingAverage_;control.w=1;texels_[3]=glm::floatBitsToUint(control);
     }
     float environmentSamplingAverage_=0;
-    std::unique_ptr<Shader> loadHdrShader(){
-        std::ifstream base(path_/"RayTracing"/"Tracing"/"RayReflections.glsl"),extension(path_/"RayTracing"/"Tracing"/"RayHdrTransmission.glsl");
-        if(!base||!extension)throw std::runtime_error("Missing HDR transmission shader");
-        std::ostringstream a,b;a<<base.rdbuf();b<<extension.rdbuf();auto source=a.str();
-        const std::string marker="// Weighted reservoir resampling adapted from RobotTraining_Physx.";
-        source.insert(source.find(marker),b.str()+"\n");
-        const std::string oldCall="value+=smoothGlass?traceGlassTransmission(";
-        source.replace(source.find(oldCall),oldCall.size(),"value+=traceHdrTransmission(");
-        const std::string tail="):tracePath(GlassRayOrigin(position.xyz,geometric,ray),ray,footprint,surface.front?ior:1.0,absorption,absorptionDistance,channel,false,true);";
-        source.replace(source.find(tail),tail.size(),");");
-        auto shader=std::make_unique<Shader>();shader->loadSource(source,{"Transmission"},"HDR transmission");return shader;
-    }
     std::unique_ptr<Shader> loadGIShader(std::initializer_list<std::string> passes){
         std::ifstream base(path_/"RayTracing"/"GI"/"RayProbeGI.glsl"),sampling(path_/"RayTracing"/"GI"/"RayLightSampling.glsl");
         if(!base||!sampling)throw std::runtime_error("Missing GI light sampling shader");std::ostringstream source;source<<"#define ENABLE_NEE_GI 1\n"<<base.rdbuf()<<'\n'<<sampling.rdbuf();
@@ -1162,9 +1147,8 @@ private:
     std::unique_ptr<Shader> probeDebugShader_;
     std::unique_ptr<Shader> shader_,basicShader_,classicShader_,indirectShader_,basicIndirectShader_,classicIndirectShader_;Shader denoise_;std::array<GLuint,5> buffers_{},bufferTextures_{};GLuint framebuffer_=0,depth_=0,vao_=0,softwareImage_=0,image_=0;int width_=0,height_=0,softwareLayers_=0;bool ready_=false,geometryDirty_=true,softwareGeometryDirty_=true,softwareAllocated_=false,reflectionAllocated_=false;
     std::array<GLuint,7> reflectionTargets_{};std::array<GLuint,2> filterImages_{},historyImages_{};int denoiseSignals_=0,denoiseWidth_=0,denoiseHeight_=0;int currentBank_=0;glm::mat4 previousVP_{1};glm::vec3 previousSun_{0},previousRadiance_{0};float previousEnvironmentStrength_=-1;int frameIndex_=0,historyFrames_=0;bool denoiseHistoryValid_=false;int lightingRefreshFrames_=0,nrdLightingFrames_=0;bool historyValid_=false,sceneChanged_=false;std::size_t previousPose_=0,probeLodSignature_=0;RayProbeUpdates probeUpdates_;std::uint32_t worldEpoch_=1;
-    std::unique_ptr<Shader> hdrShader_;
     HdrConvexGeometryCache hdrRecognition_;
-    bool sampleHdr_=false;std::map<std::pair<const Mesh*,std::uint64_t>,glm::vec2> hdrPlanes_;
+    std::map<std::pair<const Mesh*,std::uint64_t>,glm::vec2> hdrPlanes_;
     std::vector<InstanceCache> instanceCache_;bool softwareInstancesDirty_=true;
     std::map<std::pair<std::uintptr_t,int>,Geometry,KeyLess> geometry_;RayGeometryCache<std::pair<std::uintptr_t,int>,Geometry,KeyLess> terrainGeometryCache_;uint64_t nextTerrainIdentity_=0;bool gpuPoseChanged_=false;std::vector<glm::vec4> nodes_,triangles_,instances_,top_;RayGeometrySlots nodeSlots_,triangleSlots_;std::map<int,std::pair<uint32_t,uint32_t>> ranges_;std::vector<int> changedRoots_;
 #if defined(ENGINE_VULKAN_RT)

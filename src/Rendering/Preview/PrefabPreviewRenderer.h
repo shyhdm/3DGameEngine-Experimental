@@ -9,7 +9,8 @@
 #include "Rendering/Graphics/Graphics.h"
 #include "Rendering/ShadowMap.h"
 #include "Rendering/EnvironmentLighting.h"
-#include "Rendering/TransmissionBuffer.h"
+#include "Rendering/SpecialSurfaceRenderer.h"
+#include "Rendering/Effects/LocalCaustics.h"
 #include "Rendering/PbrLighting.h"
 #include "Rendering/RayTracing/RayReflections.h"
 #include "Tools/Camera.h"
@@ -17,6 +18,21 @@
 
 namespace engine {
 // 独立离屏预览；碰撞辅助预览使用独立、不模拟的物理世界。
+struct PreviewIllumination {
+    glm::vec3 light=glm::normalize(glm::vec3{.6f,1,.4f}),radiance{1};
+    const EnvironmentLighting* environment=nullptr;
+    std::uint64_t revision=0;
+    bool operator==(const PreviewIllumination&)const=default;
+    static PreviewIllumination from(Scene* scene,const EnvironmentLighting* environment){
+        PreviewIllumination v;
+        if(auto* sun=scene?scene->light():nullptr){
+            v.light=-sun->direction();v.radiance=sun->radiance();
+        }
+        v.environment=environment;
+        v.revision=environment?environment->revision():0;
+        return v;
+    }
+};
 class PrefabPreviewRenderer final {
 public:
     explicit PrefabPreviewRenderer(const std::filesystem::path& assets)
@@ -42,6 +58,8 @@ public:
     PrefabPreviewRenderer(const PrefabPreviewRenderer&)=delete;
     PrefabPreviewRenderer& operator=(const PrefabPreviewRenderer&)=delete;
     void setModel(const Prefab& prefab) {
+        surfaces_.reset();
+        localCaustics_.begin();
         if(reflections_)reflections_->resetHistory();rayFailed_=false;caustics_.reset();causticFailed_=false;
         auto data=prefab.imported?*prefab.imported:ModelBuilder::Create(prefab.model);
         if(const auto road=RoadModel::read(prefab.imported.get()))data=*road->scaled(*prefab.imported,prefab.initialScale);
@@ -72,7 +90,7 @@ public:
     }
     AnimationPose* animationPose(){return animationPose_.get();}
     AnimatorSettings& animationSettings(){return animationSettings_;}
-    GLuint render(const Prefab& prefab,int width,int height,float yaw,float pitch,float zoom,LightingModel lighting=LightingModel::CookTorranceGGX,float exposureEV=0.76f,float environmentStrength=0.60f,bool showGround=true,bool wireframe=false,bool showCollision=false,bool allowCollisionChanges=true,bool collisionOnly=false,bool rayTracing=false,const RayTracingSettings& rayParameters={},const CausticSettings& causticSettings={},const BloomSettings& bloomSettings={false}) {
+    GLuint render(const Prefab& prefab,int width,int height,float yaw,float pitch,float zoom,LightingModel lighting=LightingModel::CookTorranceGGX,float exposureEV=0.76f,float environmentStrength=0.60f,bool showGround=true,bool wireframe=false,bool showCollision=false,bool allowCollisionChanges=true,bool collisionOnly=false,bool rayTracing=false,const RayTracingSettings& rayParameters={},const CausticSettings& causticSettings={},const BloomSettings& bloomSettings={false},const PreviewIllumination& illumination={}) {
         if(!mesh_||(RoadModel::read(prefab.imported.get())&&roadPreviewScale_!=prefab.initialScale))setModel(prefab);
         collisionPreview_.update(prefab,allowCollisionChanges);
         updatePhysicsMesh(prefab);
@@ -95,9 +113,17 @@ public:
         camera.nearPlane=referenceRadius_*.01f;camera.farPlane=std::max(std::max(radius_,referenceRadius_)*60,distance+radius_*4);// 轨道上方向随俯仰旋转，穿越极点时不会翻转或锁定。
         const glm::vec3 orbitUp{-std::sin(pitch)*std::sin(yaw),std::cos(pitch),-std::sin(pitch)*std::cos(yaw)};
         const float extent=radius_*4;
-        const auto light=glm::normalize(glm::vec3{.6f,1,.4f});
+        bool special=SpecialSurfaceRenderer::diamondModel(prefab.modelName)||prefab.material.useJelly();
+        for(std::size_t i=0;!special&&i<parts_.size();++i)
+            special=(i<prefab.materialSlots.size()?prefab.materialSlots[i].material:parts_[i].material).useJelly();
+        const auto studio=pbr_&&special?illumination:PreviewIllumination{};
+        const auto light=studio.light;
+        for(auto* target:{&material_,&floorMaterial_}){
+            target->set("lightDirection",-light);
+            target->set("lightColor",studio.radiance);
+        }
         const auto lightSpace=glm::orthoRH_NO(-extent,extent,-extent,extent,radius_*.01f,radius_*30)*
-            glm::lookAtRH(center_+light*radius_*10.f,center_,glm::vec3{0,1,0});
+            glm::lookAtRH(center_+light*radius_*10.f,center_,std::abs(light.y)>.999f?glm::vec3{0,0,1}:glm::vec3{0,1,0});
         for(auto* material:{&material_,&floorMaterial_}) {material->set("exposureEV",exposureEV);material->set("environmentStrength",environmentStrength);material->set("lightingModel",static_cast<int>(lighting));material->set("lightSpaceMatrix",lightSpace);material->set("cameraPosition",camera.position);}
         material_.set("hasRayReflections",false);floorMaterial_.set("hasRayReflections",false);
         material_.set("hasCaustics",false);floorMaterial_.set("hasCaustics",false);
@@ -123,13 +149,14 @@ public:
         material_.set("hdrOutput",hdr);floorMaterial_.set("hdrOutput",hdr);
         const auto background=hdr?BloomEffect::inverseDisplay({.16f,.18f,.21f}):glm::vec3(.16f,.18f,.21f);
         glClearColor(background.x,background.y,background.z,1);glClearDepth(1);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
-        glDisable(GL_CULL_FACE);glFrontFace(GL_CCW);shadow_.bindTexture(1);if(pbr_)environment_.bind();
+        glDisable(GL_CULL_FACE);glFrontFace(GL_CCW);shadow_.bindTexture(1);if(pbr_)(studio.environment?*studio.environment:environment_).bind();
         const auto vp=camera.projection(aspect)*glm::lookAtRH(camera.position,referenceCenter_,orbitUp);
         if(rayTracing&&!wireframe&&!onlyCollision&&!rayFailed_) {
             try {
                 if(!reflections_)reflections_=std::make_unique<RayReflections>(rayShaderPath_);
                 std::vector<RayReflections::Entry> entries;
                 const auto add=[&](const Mesh& mesh,const glm::mat4& matrix,const MaterialSettings& settings,glm::vec3 color,glm::vec2 surface){
+                    if(pbr_&&settings.useJelly())return;
                     if(std::abs(glm::determinant(matrix))<0.0000001f)return;
                     const Texture* base=settings.images[0]?&materialTextures_.get(settings.images[0]):settings.texture.empty()?nullptr:&materialTextures_.get(settings.texture);
                     entries.push_back({&mesh,matrix,color,settings.metallic,settings.roughness,&settings,base,RayReflections::materialMaps(settings,materialTextures_),surface});
@@ -144,7 +171,7 @@ public:
                 // Ray geometry needs the same floor UV tiling as the rasterized preview.
                 auto floorSettings=floorSettings_;floorSettings.tiling=groundStyle.textureTiling;
                 if(showGround)add(floor_,floorModel,floorSettings,glm::vec3(1),{groundStyle.specularStrength.value_or(.03f),groundStyle.shininess.value_or(8.f)});
-                if(reflections_->render(entries,width_,height_,vp,camera.position,light,glm::vec3(1),[&]{
+                if(reflections_->render(entries,width_,height_,vp,camera.position,light,studio.radiance,[&]{
                     if(showGround)graphics_.DrawMesh(floor_,floorMaterial_,floorModel,vp,"RayInputs",groundStyle);
                     drawModel(prefab,vp,"RayInputs",objectStyle);
                 },DrawCalls::Stage::Preview,lights,environmentStrength,!pbr_,0.f,rayParameters,
@@ -152,7 +179,7 @@ public:
                     reflections_->bind(material_);reflections_->bind(floorMaterial_);
                     if(causticSettings.enabled&&!causticFailed_&&pbr_&&causticSettings.strength>0){
                         try{
-                            caustics_.prepare(rayShaderPath_,entries,*reflections_,width_,height_,vp,light,glm::vec3(1),causticSettings);
+                            caustics_.prepare(rayShaderPath_,entries,*reflections_,width_,height_,vp,light,studio.radiance,causticSettings);
                             caustics_.bind(material_);caustics_.bind(floorMaterial_);
                         }catch(const std::exception& e){causticFailed_=true;std::cerr<<"Preview glass caustics unavailable: "<<e.what()<<'\n';}
                     }
@@ -163,6 +190,9 @@ public:
         const std::string pass=wireframe?"Wireframe":"Lit";
         if(!onlyCollision) {
             glDisable(GL_CULL_FACE);glFrontFace(GL_CCW);
+            const auto view=glm::lookAtRH(camera.position,referenceCenter_,orbitUp);
+            if(!wireframe)collectTransparent(prefab,view,objectStyle);
+            if(showGround)prepareFloor(!wireframe&&pbr_,rayTracing,-light);
          if(showGround) {DrawCalls::Scope groundScope(std::nullopt,pass,"PreviewGround","Plane");graphics_.DrawMesh(floor_,floorMaterial_,floorModel,vp,pass,groundStyle);}
             drawModel(prefab,vp,pass,objectStyle);
             if(!wireframe&&pbr_) {
@@ -171,7 +201,7 @@ public:
                 for(std::size_t i=0;i<parts_.size();++i)scatter|=active(i<prefab.materialSlots.size()?prefab.materialSlots[i].material:parts_[i].material);
                 if(scatter)subsurface_.apply(width_,height_,camera.projection(aspect),exposureEV,hdr,[&]{drawModel(prefab,vp,"Scatter",objectStyle);});
             }
-            if(!wireframe)drawTransparent(prefab,vp,glm::lookAtRH(camera.position,referenceCenter_,orbitUp),objectStyle);
+            if(!wireframe)drawTransparent(vp,rayTracing);
             material_.set("hasRayReflections",false);floorMaterial_.set("hasRayReflections",false);
         }
         if(hdr){LensFlareSettings flare;flare.enabled=false;bloom_.finish(bloomSettings,flare,glm::vec4(0),glm::vec3(0));}
@@ -201,7 +231,8 @@ private:
         if(reflections_)reflections_->resetHistory();
     }
     std::shared_ptr<AnimationPose> animationPose_;AnimatorSettings animationSettings_;
-    TransmissionBuffer transmissionBuffer_;
+    SpecialSurfaceRenderer surfaces_;
+    LocalCaustics localCaustics_;
     SubsurfaceEffect subsurface_;
     CausticEffect caustics_;
     BloomEffect bloom_;
@@ -213,10 +244,11 @@ private:
     void drawModel(const Prefab& prefab,const glm::mat4& vp,const std::string& pass,const DrawStyle& style) {
         DrawCalls::Scope passScope(std::nullopt,pass);
         const auto model=glm::scale(glm::translate(glm::mat4{1},previewOffset()),prefab.initialScale);
-        if(parts_.empty()){if(pass=="Scatter"&&(prefab.material.volumeScatter<=0||prefab.material.thickness<=0||prefab.material.unlit||prefab.material.metallic>=1||prefab.material.transparent(pbr_)))return;material_.set("thicknessScale",std::max({prefab.initialScale.x,prefab.initialScale.y,prefab.initialScale.z}));if(prefab.material.transparent(pbr_)&&(pass=="Lit"||pass=="Shadow"))return;materialTextures_.apply(material_,prefab.material,prefab.color,pbr_);if(pbr_&&(pass=="Lit"||pass=="Scatter")&&prefab.material.volumeScatter>0&&prefab.material.thickness>0&&!prefab.material.unlit&&prefab.material.metallic<1)captureScatterThickness(*mesh_,model,vp,style);graphics_.DrawMesh(*mesh_,material_,model,vp,pass,style);return;}
+        if(parts_.empty()){if(pass=="RayInputs"&&pbr_&&prefab.material.useJelly())return;if(pass=="Scatter"&&(prefab.material.volumeScatter<=0||prefab.material.thickness<=0||prefab.material.unlit||prefab.material.metallic>=1||prefab.material.transparent(pbr_)))return;material_.set("thicknessScale",std::max({prefab.initialScale.x,prefab.initialScale.y,prefab.initialScale.z}));if(prefab.material.transparent(pbr_)&&(pass=="Lit"||pass=="Shadow"))return;materialTextures_.apply(material_,prefab.material,prefab.color,pbr_);if(pbr_&&(pass=="Lit"||pass=="Scatter")&&prefab.material.volumeScatter>0&&prefab.material.thickness>0&&!prefab.material.unlit&&prefab.material.metallic<1)captureScatterThickness(*mesh_,model,vp,style);graphics_.DrawMesh(*mesh_,material_,model,vp,pass,style);return;}
         for(std::size_t i=0;i<parts_.size();++i){const auto& part=parts_[i];const auto* slot=i<prefab.materialSlots.size()?&prefab.materialSlots[i]:nullptr;
             const auto& settings=slot?slot->material:part.material;auto drawStyle=style;drawStyle.textureTiling=settings.tiling;
             if(slot){drawStyle.specularStrength=slot->surface.x;drawStyle.shininess=slot->surface.y;}
+            if(pass=="RayInputs"&&pbr_&&settings.useJelly())continue;
             if(pass=="Scatter"&&(settings.volumeScatter<=0||settings.thickness<=0||settings.unlit||settings.metallic>=1||settings.transparent(pbr_)))continue;
             material_.set("thicknessScale",std::max({glm::length(glm::vec3((model*part.transform)[0])),glm::length(glm::vec3((model*part.transform)[1])),glm::length(glm::vec3((model*part.transform)[2]))}));
             if(settings.transparent(pbr_)&&(pass=="Lit"||pass=="Shadow"))continue;materialTextures_.apply(material_,settings,(slot?slot->color:part.color)*prefab.color,pbr_);if(settings.doubleSided)glDisable(GL_CULL_FACE);else glEnable(GL_CULL_FACE);glFrontFace(glm::determinant(glm::mat3(model*part.transform))<0?GL_CW:GL_CCW);
@@ -225,16 +257,69 @@ private:
             const auto& mesh=models_.Get(part.mesh);if(pbr_&&(pass=="Lit"||pass=="Scatter")&&settings.volumeScatter>0&&settings.thickness>0&&!settings.unlit&&settings.metallic<1)captureScatterThickness(mesh,model*part.transform,vp,drawStyle);
             graphics_.DrawMesh(mesh,material_,model*part.transform,vp,pass,drawStyle);}
     }
-    void drawTransparent(const Prefab& prefab,const glm::mat4& vp,const glm::mat4& view,const DrawStyle& style) {
-        struct Draw {std::size_t index;float distance;};std::vector<Draw> draws;
+    struct Layer {SceneMeshDraw draw;std::string_view node;float depth;};
+    std::vector<Layer> transparent_;
+    void collectTransparent(const Prefab& prefab,const glm::mat4& view,const DrawStyle& style){
+        transparent_.clear();
         const auto model=glm::scale(glm::translate(glm::mat4{1},previewOffset()),prefab.initialScale);
-        if(parts_.empty()){if(!prefab.material.transparent(pbr_))return;TransparentState restore;if(pbr_&&!prefab.material.unlit&&prefab.material.transmission>0)transmissionBuffer_.capture(material_,vp,width_,height_);restore.apply(prefab.material);materialTextures_.apply(material_,prefab.material,prefab.color,pbr_);if(pbr_&&!prefab.material.unlit&&prefab.material.transmission>0)material_.set("thicknessScale",std::max({prefab.initialScale.x,prefab.initialScale.y,prefab.initialScale.z}));if(prefab.material.doubleSided)glDisable(GL_CULL_FACE);else glEnable(GL_CULL_FACE);glFrontFace(glm::determinant(glm::mat3(model))<0?GL_CW:GL_CCW);graphics_.DrawMesh(*mesh_,material_,model,vp,"Lit",style);glDisable(GL_CULL_FACE);glFrontFace(GL_CCW);return;}
-        for(std::size_t index=0;index<parts_.size();++index){const auto& part=parts_[index];const auto& settings=index<prefab.materialSlots.size()?prefab.materialSlots[index].material:part.material;if(!settings.transparent(pbr_))continue;const auto center=view*model*part.transform*glm::vec4(models_.Get(part.mesh).center(),1);draws.push_back({index,-center.z});}
-        std::stable_sort(draws.begin(),draws.end(),[](auto a,auto b){return a.distance>b.distance;});TransparentState restore;
-        for(const auto& draw:draws){const auto& part=parts_[draw.index];const auto* slot=draw.index<prefab.materialSlots.size()?&prefab.materialSlots[draw.index]:nullptr;const auto& settings=slot?slot->material:part.material;auto drawStyle=style;drawStyle.textureTiling=settings.tiling;if(slot){drawStyle.specularStrength=slot->surface.x;drawStyle.shininess=slot->surface.y;}
-            if(pbr_&&!settings.unlit&&settings.transmission>0)transmissionBuffer_.capture(material_,vp,width_,height_);restore.apply(settings);materialTextures_.apply(material_,settings,(slot?slot->color:part.color)*prefab.color,pbr_);const auto matrix=model*part.transform;if(pbr_&&!settings.unlit&&settings.transmission>0)material_.set("thicknessScale",std::max({glm::length(glm::vec3(matrix[0])),glm::length(glm::vec3(matrix[1])),glm::length(glm::vec3(matrix[2]))}));if(settings.doubleSided)glDisable(GL_CULL_FACE);else glEnable(GL_CULL_FACE);glFrontFace(glm::determinant(glm::mat3(matrix))<0?GL_CW:GL_CCW);
-            const auto name=prefab.imported&&part.node<prefab.imported->nodes.size()?std::string_view(prefab.imported->nodes[part.node].name):std::string_view(prefab.modelName);DrawCalls::Scope scope(std::nullopt,settings.alphaMode==2?"Transparent":"Transmission",{},name);graphics_.DrawMesh(models_.Get(part.mesh),material_,matrix,vp,"Lit",drawStyle);
-        }glDisable(GL_CULL_FACE);glFrontFace(GL_CCW);
+        auto append=[&](const Mesh& mesh,const glm::mat4& matrix,const MaterialSettings& settings,
+                        glm::vec3 color,DrawStyle drawStyle,std::string_view node,std::size_t index){
+            if(!settings.transparent(pbr_))return;
+            const auto center=view*matrix*glm::vec4(mesh.center(),1);
+            SceneMeshDraw surface{nullptr,&mesh,matrix,&settings,color,drawStyle,prefab.modelName};
+            surface.rayPart=index;
+            transparent_.push_back({surface,node,-center.z});
+        };
+        if(parts_.empty())append(*mesh_,model,prefab.material,prefab.color,style,prefab.modelName,0);
+        for(std::size_t i=0;i<parts_.size();++i){
+            const auto& part=parts_[i];
+            const auto* slot=i<prefab.materialSlots.size()?&prefab.materialSlots[i]:nullptr;
+            const auto& settings=slot?slot->material:part.material;
+            auto drawStyle=style;drawStyle.textureTiling=settings.tiling;
+            if(slot){drawStyle.specularStrength=slot->surface.x;drawStyle.shininess=slot->surface.y;}
+            const auto node=prefab.imported&&part.node<prefab.imported->nodes.size()?
+                std::string_view(prefab.imported->nodes[part.node].name):std::string_view(prefab.modelName);
+            append(models_.Get(part.mesh),model*part.transform,settings,
+                   (slot?slot->color:part.color)*prefab.color,drawStyle,node,i);
+        }
+        std::stable_sort(transparent_.begin(),transparent_.end(),[](const auto& a,const auto& b){return a.depth>b.depth;});
+    }
+    void prepareFloor(bool enabled,bool rayTracing,glm::vec3 incoming){
+        localCaustics_.begin();
+        int jelly=0;
+        if(enabled)for(const auto& layer:transparent_){
+            const auto& d=layer.draw;
+            if(d.settings->useJelly()){
+                if(!rayTracing)localCaustics_.jelly(floorMaterial_,d);
+                else if(jelly<4){
+                    const auto [lo,hi]=d.mesh->selectionBounds(d.matrix);
+                    const auto i="["+std::to_string(jelly++)+"]";
+                    floorMaterial_.set("jellyCenter"+i,(lo+hi)*.5f);
+                    floorMaterial_.set("jellyHalf"+i,glm::max((hi-lo)*.5f,glm::vec3(.001f)));
+                }
+            }else if(surfaces_.diamondPlanes(d,true,rayTracing)){
+                localCaustics_.diamond(floorMaterial_,d,incoming);
+            }
+        }
+        floorMaterial_.set("jellyCount",jelly);
+        floorMaterial_.set("diamondCount",0);
+        localCaustics_.bind(floorMaterial_,rayShaderPath_);
+    }
+    void drawTransparent(const glm::mat4& vp,bool rayTracing){
+        TransparentState restore;
+        surfaces_.beginTransparent();
+        for(const auto& layer:transparent_){
+            const auto& d=layer.draw;
+            surfaces_.prepare(d,material_,materialTextures_,restore,vp,width_,height_,pbr_,rayTracing,[&]{
+                captureScatterThickness(*d.mesh,d.matrix,vp,d.style);
+            });
+            if(d.settings->doubleSided)glDisable(GL_CULL_FACE);else glEnable(GL_CULL_FACE);
+            glFrontFace(glm::determinant(glm::mat3(d.matrix))<0?GL_CW:GL_CCW);
+            DrawCalls::Scope scope(std::nullopt,d.settings->alphaMode==2?"Transparent":"Transmission",{},layer.node);
+            graphics_.DrawMesh(*d.mesh,material_,d.matrix,vp,"Lit",d.style);
+        }
+        material_.set("diamondCount",0);
+        glDisable(GL_CULL_FACE);glFrontFace(GL_CCW);
     }
     void captureScatterThickness(const Mesh& mesh,const glm::mat4& model,const glm::mat4& vp,const DrawStyle& style) {
         glFrontFace(glm::determinant(glm::mat3(model))<0?GL_CW:GL_CCW);

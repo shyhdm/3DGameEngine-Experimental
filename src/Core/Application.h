@@ -138,7 +138,7 @@ public:
                 if(!(probe_&&probe_->active())&&ImGui::IsKeyPressed(ImGuiKey_F1,false)) showDebug_=!showDebug_;
                 editorUiVisible=showDebug_&&!(probe_&&probe_->active());
                 if(editorUiVisible) {
-                    debugPanel_.draw(debuger_.fps(),debuger_.GetText(),imgui_,scenes_.current(),scenes_.currentName(),scenes_.activationRevision());
+                    debugPanel_.draw(debuger_.fps(),debuger_.GetText(),imgui_,scenes_.current(),scenes_.currentName(),scenes_.activationRevision(),scenes_.renderResources()->environment.get());
                     scenePanel_.draw(scenes_,documentDirty_);
                     if(debugPanel_.showDebugInfo())debugPanel_.drawCombinedDebug(scenes_.current(),debuger_,width,height);
                 }
@@ -361,13 +361,13 @@ private:
         documentPrompt_=false;if(proceed){documentDirty_=false;savedDocumentFingerprint_=scenes_.current()?scenes_.current()->documentFingerprint():std::string{};updateDocumentTitle(documentDirty_);}
         return proceed;
     }
-    std::unique_ptr<RuntimeProbe> probe_;
     bool reloadRequested_=false;
     std::filesystem::path sceneConfig_;
     std::unique_ptr<SceneScriptMirror> sceneMirror_;
     std::function<std::unique_ptr<Scene>(const std::filesystem::path&)> sceneFactory_;
     const EngineHostBridge* host_=nullptr;std::string hostError_,frameError_;
     Window window_;
+    std::unique_ptr<RuntimeProbe> probe_;
     Input input_;
     ImGuiSystem imgui_;
     Debuger debuger_;

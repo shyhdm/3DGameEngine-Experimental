@@ -13,7 +13,7 @@
 namespace engine {
 class PrefabPanel final {
 public:
-    void drawPreview(const RenderSettings& settings) { preview_.draw(settings.lightingModel,settings.lighting().exposureEV,settings.lighting().environmentStrength,settings.rayTracing,settings.rayParameters,settings.caustics,settings.bloom); }
+    void drawPreview(const RenderSettings& settings,const PreviewIllumination& illumination={}) { preview_.draw(settings.lightingModel,settings.lighting().exposureEV,settings.lighting().environmentStrength,settings.rayTracing,settings.rayParameters,settings.caustics,settings.bloom,illumination); }
     void draw(Scene*) {
         const auto& prefabs=Prefab::all();
         ImGui::Text("%s %zu",EditorPresentation::text("presentation/PrefabPanel/title","Prefabs:").c_str(),prefabs.size());

@@ -16,13 +16,14 @@
 #include "Rendering/TerrainBatchRenderer.h"
 #include "Rendering/RayTracing/RayMotionHistory.h"
 #include "Rendering/MaterialLibrary.h"
-#include "Rendering/TransmissionBuffer.h"
+#include "Rendering/SpecialSurfaceRenderer.h"
 #include "Rendering/PbrLighting.h"
 #include "Rendering/Effects/OutlineEffect.h"
 #include "Rendering/Effects/VolumetricFog.h"
 #include "Rendering/Effects/BloomEffect.h"
 #include "Rendering/Effects/AntiAliasingEffect.h"
 #include "Rendering/Effects/CausticEffect.h"
+#include "Rendering/Effects/LocalCaustics.h"
 #include "Rendering/Effects/SubsurfaceEffect.h"
 #include "Rendering/Effects/AmbientOcclusion.h"
 #include "Rendering/Effects/ScreenSpaceGI.h"
@@ -340,18 +341,42 @@ public:
         glClearColor(background.x,background.y,background.z,1);
         glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);bloom_.clearEmission();
         const auto viewProjection=projection*view;
-        // Project a bounded number of nearby caustics onto opaque receivers.
+        // Keep the original analytic jelly footprint in ray mode.
         int jellyCount=0;
-        if(usesPbr())for(const auto& prepared:preparedMainDraws_){
-            const auto& draw=prepared.draw;
-            if(!draw.settings->useJelly()||!draw.mesh->visible(viewProjection,draw.matrix))continue;
-            const auto [low,high]=draw.mesh->selectionBounds(draw.matrix);
-            const auto index="["+std::to_string(jellyCount)+"]";
-            material_.set("jellyCenter"+index,(low+high)*.5f);
-            material_.set("jellyHalf"+index,glm::max((high-low)*.5f,glm::vec3(.001f)));
+        localCaustics_.begin();
+        if(usesPbr()&&settings.rayTracing)for(const auto& prepared:preparedMainDraws_){
+            const auto& d=prepared.draw;
+            if(!d.settings->useJelly()||!d.mesh->visible(viewProjection,d.matrix))continue;
+            const auto [lo,hi]=d.mesh->selectionBounds(d.matrix);
+            auto i="["+std::to_string(jellyCount)+"]";
+            material_.set("jellyCenter"+i,(lo+hi)*.5f);
+            material_.set("jellyHalf"+i,glm::max((hi-lo)*.5f,glm::vec3(.001f)));
             if(++jellyCount==4)break;
         }
         material_.set("jellyCount",jellyCount);
+        if(usesPbr()&&!settings.rayTracing&&direction.y>0){
+            // Visible casters keep priority when the four per-kind slots fill up.
+            auto project=[&](const SceneMeshDraw& d,bool gel){
+                if(gel){
+                    if(localCaustics_.acceptsJelly())localCaustics_.jelly(material_,d);
+                }else if(localCaustics_.acceptsDiamond())localCaustics_.diamond(material_,d,-direction);
+            };
+            offscreenCasters_.clear();
+            for(const auto& prepared:preparedMainDraws_){
+                if(localCaustics_.full())break;
+                const auto& d=prepared.draw;
+                const bool gel=d.settings->useJelly();
+                if(gel){
+                    if(!localCaustics_.acceptsJelly())continue;
+                }else if(!prepared.transparent||!localCaustics_.acceptsDiamond()||
+                         !surfaces_.diamondPlanes(d,true,false))continue;
+                if(d.mesh->visible(viewProjection,d.matrix))project(d,gel);
+                else if(LocalCaustics::receiverVisible(viewProjection,d,-direction,gel))
+                    offscreenCasters_.push_back(&d);
+            }
+            for(const auto* d:offscreenCasters_)project(*d,d->settings->useJelly());
+        }
+        material_.set("diamondCount",0);
         material_.set("terrainViewProjection",viewProjection);
         auto fogSettings=settings.volumetricFog;fogSettings.enabled=fogSettings.enabled&&!settings.wireframe&&!probeLodDebug;
         const bool fogLocalShadows=fogSettings.enabled&&!punctualLights.empty();
@@ -462,7 +487,10 @@ public:
             }
         }
         diagnosticMark(RasterDiagnostics::ScreenSpace);
+        localCaustics_.bind(material_,rayShaderPath_);
         drawBodies(viewProjection,"Lit",cubeStyle,preview);
+        material_.set("cutCount",0);
+        material_.set("gelCount",0);
         diagnosticMark(RasterDiagnostics::Opaque);
         if(!probeLodDebug&&!scatterDraws_.empty()&&settings.depthTest&&settings.depthWrite) {
             bloom_.emissionOutput(false);
@@ -575,49 +603,26 @@ private:
     bool usesPbr()const{return scene_.renderSettings().lightingModel==LightingModel::CookTorranceGGX;}
     bool causticFailed_=false;bool rayFailed_=false;std::string rayError_;std::filesystem::path rayShaderPath_;bool rayDiagnostics_=false;bool rayCapabilityChecked_=false;std::shared_ptr<RayReflections> reflections_;
     MaterialTextures materialTextures_;
-    TransmissionBuffer transmissionBuffer_;
+    LocalCaustics localCaustics_;
+    std::vector<const SceneMeshDraw*> offscreenCasters_;
+    SpecialSurfaceRenderer surfaces_;
     struct TransparentDraw {const Object* object;const Mesh* mesh;glm::mat4 matrix;const MaterialSettings* settings;glm::vec3 color;DrawStyle style;std::string_view meshName;float depth;};
     std::vector<TransparentDraw> transparentDraws_,scatterDraws_;
     void drawTransparent(const glm::mat4& viewProjection,int width,int height) {
         if(transparentDraws_.empty())return;std::stable_sort(transparentDraws_.begin(),transparentDraws_.end(),[](const auto& a,const auto& b){return a.depth>b.depth;});TransparentState restore;
         std::vector<SoftBody*> soft;for(const auto& draw:transparentDraws_)if(draw.object->softBody)soft.push_back(draw.object->softBody.get());
         std::sort(soft.begin(),soft.end());soft.erase(std::unique(soft.begin(),soft.end()),soft.end());SoftBody::SyncBatch(soft);
-        for(const auto& draw:transparentDraws_){const auto& settings=*draw.settings;if(usesPbr()&&!settings.unlit&&settings.transmission>0)transmissionBuffer_.capture(material_,viewProjection,width,height);restore.apply(settings);materialTextures_.apply(material_,settings,draw.color,usesPbr());if(usesPbr()&&!settings.unlit&&settings.transmission>0)material_.set("thicknessScale",std::max({glm::length(glm::vec3(draw.matrix[0])),glm::length(glm::vec3(draw.matrix[1])),glm::length(glm::vec3(draw.matrix[2]))}));
-            if(usesPbr()&&settings.useJelly()){
-                const auto [low,high]=draw.mesh->selectionBounds(draw.matrix);
-                glm::mat4 cage(1);
-                cage[3]=glm::vec4((low+high)*.5f,1);
-                for(int axis=0;axis<3;++axis)cage[axis][axis]=std::max(.001f,high[axis]-low[axis]);
-                // The generated sample has six ordered face grids. Averaging the
-                // central patches yields a moving coordinate frame even for FEM meshes.
-                const auto vertices=draw.mesh->vertices();
-                constexpr int side=23,face=side*side;
-                if(vertices.size()==6*face){
-                    auto patch=[&](int f){
-                        glm::vec3 p(0);
-                        for(int y=8;y<=14;++y)for(int x=8;x<=14;++x)
-                            p+=vertices[f*face+y*side+x].position;
-                        return glm::vec3(draw.matrix*glm::vec4(p/49.f,1));
-                    };
-                    glm::mat4 fit(1);
-                    glm::vec3 center(0);
-                    for(int a=0;a<3;++a){
-                        const auto lo=patch(2*a),hi=patch(2*a+1);
-                        fit[a]=glm::vec4(hi-lo,0);center+=lo+hi;
-                    }
-                    fit[3]=glm::vec4(center/6.f,1);
-                    if(std::abs(glm::determinant(glm::mat3(fit)))>.08f*cage[0][0]*cage[1][1]*cage[2][2])cage=fit;
-                }
-                material_.set("jellyFromWorld",glm::inverse(cage));
-            }
-            // Transparent draws bypass the opaque scattering pass. Capture the deformed shell
-            // only for participating volumes, using the same winding as the front pass.
-            if(usesPbr()&&!settings.unlit&&settings.transmission>0&&(settings.volumeScatter>0||settings.useJelly())&&
-               settings.thickness>0&&settings.metallic<1) {
+        surfaces_.beginTransparent();
+        for(const auto& draw:transparentDraws_){
+            const auto& settings=*draw.settings;
+            const SceneMeshDraw surface{draw.object,draw.mesh,draw.matrix,draw.settings,draw.color,draw.style,draw.meshName};
+            surfaces_.prepare(surface,material_,materialTextures_,restore,viewProjection,width,height,
+                              usesPbr(),scene_.renderSettings().rayTracing,[&]{
                 captureScatterThickness(*draw.mesh,draw.matrix,viewProjection,draw.style);
-            }
+            });
             DrawCalls::Scope scope(DrawCalls::Stage::Scene,settings.alphaMode==2?"Transparent":"Transmission",draw.object->name,draw.meshName,draw.object->id());const auto cull=glIsEnabled(GL_CULL_FACE);if(settings.doubleSided)glDisable(GL_CULL_FACE);glFrontFace(glm::determinant(glm::mat3(draw.matrix))<0?GL_CW:GL_CCW);graphics_.DrawMesh(*draw.mesh,material_,draw.matrix,viewProjection,"Lit",draw.style);if(cull)glEnable(GL_CULL_FACE);
         }glFrontFace(GL_CCW);
+        material_.set("diamondCount",0);
     }
     ShadowMap shadow_{8192,4096};PunctualShadowMap punctualShadows_;
     Material material_,shadowMaterial_;

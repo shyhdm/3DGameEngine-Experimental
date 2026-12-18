@@ -37,15 +37,13 @@ void frame(bool rt,bool open,bool caustic){
  ImGui::NewFrame();ImGui::SetNextWindowSize({900,1500});ImGui::Begin("test");
  engine::RenderConfig::drawLighting(settings,true,"",{},nullptr);
  ImGui::End();ImGui::Render();
- require(has(checkboxes,"采样HDR")==(rt&&open));
+ require(!has(checkboxes,"采样HDR"));
  require(has(checkboxes,"玻璃焦散")==(rt&&open));
  require(has(nodes,"焦散参数")==(rt&&open&&caustic));
  require(has(sliders,"光子分辨率")==(rt&&open&&caustic));
- if(rt&&open)require(std::find(checkboxes.begin(),checkboxes.end(),"采样HDR")<std::find(checkboxes.begin(),checkboxes.end(),"玻璃焦散"));
- require(!settings.rayParameters.sampleHDR);
  ImGui::DestroyContext();
 }
-int main(){frame(false,true,true);frame(true,false,true);frame(true,true,false);frame(true,true,true);std::cout<<"PASS real ImGui: RT visibility, collapsed group, HDR-before-caustics ordering, conditional caustic parameters and HDR default off\n";}
+int main(){frame(false,true,true);frame(true,false,true);frame(true,true,false);frame(true,true,true);std::cout<<"PASS real ImGui: RT visibility, collapsed group, removed HDR toggle and conditional caustic parameters\n";}
 ''',encoding='utf-8')
 includes=a.build_dir.resolve()/'vcpkg_installed/x64-windows-static'
 exe=out/'panel.exe'

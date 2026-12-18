@@ -1,4 +1,4 @@
-"""Compare scene/HDR exits for isolated real diamond meshes in an existing window.
+"""Verify scene exits for isolated real diamond meshes in an existing window.
 
 Temporary catalog registration only; never save the user's scene. Explicit
 --allow-scene-rebuild acknowledges losing unsaved runtime objects on switching.
@@ -62,11 +62,9 @@ try:
     profile = dict(scene=name, settings_base='current', pause_simulation=True,
                    require_stable_image=False, warmup_frames=48, warmup_seconds=1,
                    sample_frames=48, timeout_seconds=180,
-                   settings=dict(ray_tracing=True, sky_environment='museum'),
+                   settings=dict(ray_tracing=True, ray_diagnostics=True, sky_environment='museum'),
                    camera=dict(position=[0, 4, 16], yaw=-90, pitch=-3, fov=45),
-                   variants=[dict(name='scene_exit', settings=dict(sample_hdr=False),
-                                  expected_passes=dict(RayInputs=True)),
-                             dict(name='hdr_exit', settings=dict(sample_hdr=True),
+                   variants=[dict(name='scene_exit', settings={},
                                   expected_passes=dict(RayInputs=True))])
     path = out/'profile.json'
     path.write_text(json.dumps(profile), encoding='utf-8')
@@ -76,11 +74,12 @@ try:
     data = json.loads((out/'capture/result.json').read_text(encoding='utf-8'))
     assert data['status'] == 'completed'
     for v in data['variants']:
-        assert v['hardware_ray_tracing']
+        assert v['hardware_ray_tracing'] and 'RayInputs' in v['observed_passes']
+        timing = next((s for s in v['ray_status'].splitlines() if s.startswith('Transmission ') and 'exit:' not in s), '')
+        assert timing and float(timing.split()[1]) > 0, v['ray_status']
         assert 'convex eligible 2 instances | isolated accelerated 2' in v['ray_status'], v['ray_status']
-        expected = 'scene tracing' if v['name'] == 'scene_exit' else 'HDR'
-        assert 'Transmission exit: '+expected in v['ray_status']
-        print(v['name'], 'PASS real meshes eligible independently of HDR', flush=True)
+        assert 'Transmission exit: scene tracing' in v['ray_status']
+        print(v['name'], 'PASS real meshes using scene tracing', flush=True)
 finally:
     current = catalog.read_bytes()
     if generated and current == generated:

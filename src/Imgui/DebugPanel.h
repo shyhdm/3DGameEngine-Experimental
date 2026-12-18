@@ -24,7 +24,7 @@ public:
         renderSceneIdentity_=scene.editorIdentity();
         renderLayers_.activate(scene.renderOverrides());
     }
-    void draw(double fps,const char* debugText,ImGuiSystem& imgui,Scene* scene=nullptr,const std::string& sceneName={},std::uint64_t activationRevision=0) {
+    void draw(double fps,const char* debugText,ImGuiSystem& imgui,Scene* scene=nullptr,const std::string& sceneName={},std::uint64_t activationRevision=0,const EnvironmentLighting* environment=nullptr) {
         if(scene)syncSceneRenderDefaults(*scene);
         if(scene&&namedScene_!=scene->editorIdentity()) {
             for(const auto& object:scene->objects()) {
@@ -51,7 +51,7 @@ public:
         renderLayers_.commitEdits();
         if(scene&&scene->renderOverrides()!=renderLayers_.overrides)scene->setRenderOverrides(renderLayers_.overrides);
         mouseTools_.draw(panelPosition_);
-        prefabs_.drawPreview(renderLayers_.effective);
+        prefabs_.drawPreview(renderLayers_.effective,PreviewIllumination::from(scene,environment));
         prefabs_.drop(scene);
         // Inherited settings are session preferences; explicit overrides belong to the scene. A compute-mode
         // switch rebuilds the world, so invalidate history tied to its old objects.
