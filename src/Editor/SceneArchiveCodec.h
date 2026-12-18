@@ -14,7 +14,7 @@ template<> struct Fields<Transform> {template<class F> static void visit(Transfo
 template<> struct Fields<Vertex> {template<class F> static void visit(Vertex& v,F&& f){f("position",v.position);f("normal",v.normal);f("texCoord",v.texCoord);f("texCoord1",v.texCoord1);f("texCoord2",v.texCoord2);f("color",v.color);f("tangent",v.tangent);f("joints",v.joints);f("weights",v.weights);}};
 template<> struct Fields<TextureRotationAnimation> {template<class F> static void visit(TextureRotationAnimation& v,F&& f){f("times",v.times);f("values",v.values);}};
 template<> struct Fields<MaterialMapping> {template<class F> static void visit(MaterialMapping& v,F&& f){f("uv",v.uv);f("wrapS",v.wrapS);f("wrapT",v.wrapT);f("minFilter",v.minFilter);f("magFilter",v.magFilter);f("offset",v.offset);f("scale",v.scale);f("rotation",v.rotation);f("animation",v.animation);}};
-template<> struct Fields<MaterialSettings> {template<class F> static void visit(MaterialSettings& v,F&& f){f("id",v.id);f("name",v.name);f("images",v.images);f("mappings",v.mappings);f("extraTextures",v.extraTextures);f("metallicChannel",v.metallicChannel);f("roughnessChannel",v.roughnessChannel);f("doubleSided",v.doubleSided);f("texture",v.texture);f("normalTexture",v.normalTexture);f("metallicTexture",v.metallicTexture);f("roughnessTexture",v.roughnessTexture);f("aoTexture",v.aoTexture);f("emissiveTexture",v.emissiveTexture);f("emissiveColor",v.emissiveColor);f("normalScale",v.normalScale);f("aoStrength",v.aoStrength);f("emissiveStrength",v.emissiveStrength);f("tiling",v.tiling);f("metallic",v.metallic);f("roughness",v.roughness);f("ambient",v.ambient);f("diffuse",v.diffuse);f("clearcoat",v.clearcoat);f("clearcoatRoughness",v.clearcoatRoughness);f("clearcoatNormalScale",v.clearcoatNormalScale);f("alphaMode",v.alphaMode);f("opacity",v.opacity);f("alphaCutoff",v.alphaCutoff);f("unlit",v.unlit);f("sheenColor",v.sheenColor);f("specularColor",v.specularColor);f("attenuationColor",v.attenuationColor);f("diffuseTransmissionColor",v.diffuseTransmissionColor);f("sheenRoughness",v.sheenRoughness);f("specularFactor",v.specularFactor);f("anisotropy",v.anisotropy);f("anisotropyRotation",v.anisotropyRotation);f("iridescence",v.iridescence);f("iridescenceIor",v.iridescenceIor);f("iridescenceThicknessMin",v.iridescenceThicknessMin);f("iridescenceThicknessMax",v.iridescenceThicknessMax);f("transmission",v.transmission);f("ior",v.ior);f("thickness",v.thickness);f("attenuationDistance",v.attenuationDistance);f("dispersion",v.dispersion);f("diffuseTransmission",v.diffuseTransmission);f("retroreflection",v.retroreflection);f("jelly",v.jelly);f("volumeScatter",v.volumeScatter);f("scatterAnisotropy",v.scatterAnisotropy);f("multiscatterColor",v.multiscatterColor);}};
+template<> struct Fields<MaterialSettings> {template<class F> static void visit(MaterialSettings& v,F&& f){f("id",v.id);f("name",v.name);f("images",v.images);f("mappings",v.mappings);f("extraTextures",v.extraTextures);f("metallicChannel",v.metallicChannel);f("roughnessChannel",v.roughnessChannel);f("doubleSided",v.doubleSided);f("texture",v.texture);f("normalTexture",v.normalTexture);f("metallicTexture",v.metallicTexture);f("roughnessTexture",v.roughnessTexture);f("aoTexture",v.aoTexture);f("emissiveTexture",v.emissiveTexture);f("emissiveColor",v.emissiveColor);f("normalScale",v.normalScale);f("aoStrength",v.aoStrength);f("emissiveStrength",v.emissiveStrength);f("tiling",v.tiling);f("metallic",v.metallic);f("roughness",v.roughness);f("ambient",v.ambient);f("diffuse",v.diffuse);f("clearcoat",v.clearcoat);f("clearcoatRoughness",v.clearcoatRoughness);f("clearcoatNormalScale",v.clearcoatNormalScale);f("alphaMode",v.alphaMode);f("opacity",v.opacity);f("alphaCutoff",v.alphaCutoff);f("unlit",v.unlit);f("sheenColor",v.sheenColor);f("specularColor",v.specularColor);f("attenuationColor",v.attenuationColor);f("diffuseTransmissionColor",v.diffuseTransmissionColor);f("sheenRoughness",v.sheenRoughness);f("specularFactor",v.specularFactor);f("anisotropy",v.anisotropy);f("anisotropyRotation",v.anisotropyRotation);f("iridescence",v.iridescence);f("iridescenceIor",v.iridescenceIor);f("iridescenceThicknessMin",v.iridescenceThicknessMin);f("iridescenceThicknessMax",v.iridescenceThicknessMax);f("transmission",v.transmission);f("ior",v.ior);f("thickness",v.thickness);f("attenuationDistance",v.attenuationDistance);f("dispersion",v.dispersion);f("diffuseTransmission",v.diffuseTransmission);f("retroreflection",v.retroreflection);f("jelly",v.jelly);f("diamond",v.diamond);f("volumeScatter",v.volumeScatter);f("scatterAnisotropy",v.scatterAnisotropy);f("multiscatterColor",v.multiscatterColor);}};
 template<> struct Fields<MaterialSlot> {template<class F> static void visit(MaterialSlot& v,F&& f){f("material",v.material);f("color",v.color);f("surface",v.surface);}};
 template<> struct Fields<AnimationNode> {template<class F> static void visit(AnimationNode& v,F&& f){f("parent",v.parent);f("translation",v.translation);f("scale",v.scale);f("rotation",v.rotation);f("rest",v.rest);f("matrix",v.matrix);}};
 template<> struct Fields<AnimationSkin> {template<class F> static void visit(AnimationSkin& v,F&& f){f("joints",v.joints);f("inverseBind",v.inverseBind);}};
@@ -105,6 +105,20 @@ private:
     std::filesystem::path directory_;
     std::vector<MaterialSettings> encodedMaterials_;
     std::unordered_map<std::size_t,MaterialSettings> decodedMaterials_;
+    std::set<std::size_t> legacyMaterialRefs_;
+    // Old archives can share a single glass resource between a gem and ordinary glass.
+    // Upgrade only the mesh copy. An explicit false in new saves always wins.
+    void migrateDiamond(MeshRenderer& mesh,const Json& encoded)const{
+        auto& m=mesh.material;
+        if(m.id!="material.glass.dispersive"||
+           (mesh.modelLabel!="Models/BrilliantDiamond.obj"&&mesh.modelLabel!="Models/LowPolyDiamond.obj"))return;
+        const bool legacy=encoded.contains("materialRef")?
+            legacyMaterialRefs_.contains(encoded.at("materialRef").get<std::size_t>()):!encoded.contains("diamond");
+        if(!legacy)return;
+        m.id="material.diamond";
+        m.name="钻石";
+        m.diamond=true;
+    }
     std::unordered_map<const void*,std::size_t> encoded_;
     std::unordered_map<std::size_t,std::pair<std::type_index,std::shared_ptr<void>>> decoded_;
     template<class T> void transfer(T& value,Json& j,bool read){
@@ -130,9 +144,10 @@ private:
                 if(!j.contains("value")&&!decodedMaterials_.contains(id)&&tables_&&tables_->contains("materials"))j["value"]=tables_->at("materials").at(std::to_string(id));
                 if(j.contains("value")){
                     if(!id||decodedMaterials_.contains(id))throw std::runtime_error("Duplicate scene material reference.");
-                    Fields<T>::visit(value,[&](const char* name,auto& member){if(std::string_view(name)=="jelly"&&!j.at("value").contains(name))return;transfer(member,j.at("value").at(name),true);});decodedMaterials_.emplace(id,value);
+                    if(!j.at("value").contains("diamond"))legacyMaterialRefs_.insert(id);
+                    Fields<T>::visit(value,[&](const char* name,auto& member){if((std::string_view(name)=="jelly"||std::string_view(name)=="diamond")&&!j.at("value").contains(name))return;transfer(member,j.at("value").at(name),true);});decodedMaterials_.emplace(id,value);
                 }else{const auto found=decodedMaterials_.find(id);if(found==decodedMaterials_.end())throw std::runtime_error("Missing scene material reference.");value=found->second;}
-            }else Fields<T>::visit(value,[&](const char* name,auto& member){if(std::string_view(name)=="jelly"&&!j.contains(name))return;transfer(member,j.at(name),true);}); // Legacy inline materials.
+            }else Fields<T>::visit(value,[&](const char* name,auto& member){if((std::string_view(name)=="jelly"||std::string_view(name)=="diamond")&&!j.contains(name))return;transfer(member,j.at(name),true);}); // Legacy inline materials.
         }
         else if constexpr(Optional<T>::value){if(read){if(j.is_null())value.reset();else{value.emplace();transfer(*value,j,true);}}else if(value)transfer(*value,j,false);else j=nullptr;}
         else if constexpr(Shared<T>::value){
@@ -228,6 +243,7 @@ private:
             if constexpr(std::is_same_v<T,EditorState::ObjectData>){if(read&&!j.contains("specialType"))j["specialType"]="";if(read&&!j.contains("specialData"))j["specialData"]=Json::object();if(read&&!j.contains("specialBox"))j["specialBox"]=false;if(read&&!j.contains("batchGenerator"))j["batchGenerator"]=nullptr;if(read&&!j.contains("player"))j["player"]=nullptr;if(read&&!j.contains("playerMotion"))j["playerMotion"]=nullptr;if(read&&!j.contains("playerView"))j["playerView"]=nullptr;}
             if constexpr(std::is_same_v<T,SceneCamera>){if(read&&!j.contains("roll"))j["roll"]=0.f;}
             if(!read)j=Json::object();Fields<T>::visit(value,[&](const char* name,auto& member){if constexpr(std::is_same_v<T,PlayerControllerSettings>){if(read&&!j.contains(name))return;}transfer(member,read?j.at(name):j[name],read);});
+            if constexpr(std::is_same_v<T,MeshRenderer>){if(read)migrateDiamond(value,j.at("material"));}
             if constexpr(std::is_same_v<T,TerrainData>){if(!read)j["generated"]=value.isGenerated();else {if(value.resolution<TerrainMinimumResolution||value.resolution>TerrainMaximumResolution||value.heights.size()!=std::size_t(value.resolution)*value.resolution||value.colors.size()!=value.heights.size()||value.surfaces.size()!=value.heights.size())throw std::runtime_error("Invalid saved terrain dimensions.");if(j.value("generated",false))value.markGenerated();}}
         }
         else if constexpr(requires{value.resize(std::size_t{});value.begin();}){

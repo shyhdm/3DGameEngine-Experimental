@@ -138,7 +138,7 @@ public:
                 if(!(probe_&&probe_->active())&&ImGui::IsKeyPressed(ImGuiKey_F1,false)) showDebug_=!showDebug_;
                 editorUiVisible=showDebug_&&!(probe_&&probe_->active());
                 if(editorUiVisible) {
-                    debugPanel_.draw(debuger_.fps(),debuger_.GetText(),imgui_,scenes_.current(),scenes_.currentName(),scenes_.activationRevision(),scenes_.renderResources()->environment.get());
+                    debugPanel_.draw(debuger_.fps(),debuger_.GetText(),imgui_,scenes_.current(),scenes_.currentName(),scenes_.activationRevision(),scenes_.renderResources()->environment.get(),scenes_.renderResources()->lighting);
                     scenePanel_.draw(scenes_,documentDirty_);
                     if(debugPanel_.showDebugInfo())debugPanel_.drawCombinedDebug(scenes_.current(),debuger_,width,height);
                 }

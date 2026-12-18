@@ -76,6 +76,30 @@ public:
     }
     static const MaterialDefinition* find(std::string_view name) { return find(name,definitions_); }
     static void replace(std::vector<MaterialDefinition> values) { definitions_=std::move(values); }
+    // Read a definition without registering it. Prefab-local materials stay local.
+    static MaterialDefinition readDefinition(lua_State* L,const std::filesystem::path& assets,const std::vector<MaterialDefinition>& values){
+        MaterialDefinition entry;
+        entry.settings.name=string(L,"name","");
+        if(entry.settings.name.empty() || entry.settings.name.find('\0')!=std::string::npos || entry.settings.name.find("##")!=std::string::npos)
+            throw std::runtime_error("Invalid material name.");
+        if(std::any_of(values.begin(),values.end(),[&](const auto& value){return value.settings.name==entry.settings.name;}))
+            throw std::runtime_error("Duplicate material name: "+entry.settings.name);
+        entry.settings.id=string(L,"id","");
+        if(entry.settings.id.empty() || entry.settings.id.find("##")!=std::string::npos)
+            throw std::runtime_error("Material requires a non-empty stable id.");
+        if(find(entry.settings.id,values)) throw std::runtime_error("Duplicate material id: "+entry.settings.id);
+        const auto shader=string(L,"shader","StandardLighting");
+        // Lit remains a compatibility alias for existing Lua material definitions.
+        if(shader=="Diamond")entry.settings.diamond=true;
+        else if(shader!="StandardLighting"&&shader!="Lit")throw std::runtime_error("Unsupported material shader: "+shader);
+        readSettings(L,assets,entry.settings);
+        vector(L,"color",&entry.color.x,3,0,1);
+        vector(L,"tiling",&entry.settings.tiling.x,2,.001f,10000);
+        entry.surface={number(L,"specular",.25f,0,1),number(L,"shininess",32,1,1024)};
+        entry.settings.ambient=number(L,"ambient",.2f,0,2);
+        entry.settings.diffuse=number(L,"diffuse",.8f,0,2);
+        return entry;
+    }
     static std::vector<MaterialDefinition> read(const std::filesystem::path& path,const std::filesystem::path& assets) {
         std::ifstream file(path,std::ios::binary);
         if(!file) throw std::runtime_error("Cannot open material definitions: "+path.string());
@@ -101,25 +125,8 @@ public:
             if(!lua_istable(L,-1))throw std::runtime_error("Each material list entry must be a table.");
             MaterialDefinition entry;
             try {
-                entry.settings.name=string(L,"name","");
-                if(entry.settings.name.empty() || entry.settings.name.find('\0')!=std::string::npos || entry.settings.name.find("##")!=std::string::npos)
-                    throw std::runtime_error("Invalid material name.");
-                if(std::any_of(values.begin(),values.end(),[&](const auto& value){return value.settings.name==entry.settings.name;}))
-                    throw std::runtime_error("Duplicate material name: "+entry.settings.name);
-                entry.settings.id=string(L,"id","");
-                if(entry.settings.id.empty() || entry.settings.id.find("##")!=std::string::npos)
-                    throw std::runtime_error("Material requires a non-empty stable id.");
-                if(find(entry.settings.id,values)) throw std::runtime_error("Duplicate material id: "+entry.settings.id);
-                const auto shader=string(L,"shader","StandardLighting");
-                // Lit remains a compatibility alias for existing Lua material definitions.
-                if(shader!="StandardLighting" && shader!="Lit") throw std::runtime_error("Only the StandardLighting shader is currently supported.");
-                readSettings(L,assets,entry.settings);
-                vector(L,"color",&entry.color.x,3,0,1);
-                vector(L,"tiling",&entry.settings.tiling.x,2,.001f,10000);
-                entry.surface={number(L,"specular",.25f,0,1),number(L,"shininess",32,1,1024)};
-                entry.settings.ambient=number(L,"ambient",.2f,0,2);
-                entry.settings.diffuse=number(L,"diffuse",.8f,0,2);
-            } catch(const std::exception& e) { throw std::runtime_error("Material "+entry.settings.name+": "+e.what()); }
+                entry=readDefinition(L,assets,values);
+            } catch(const std::exception& e) { throw std::runtime_error("Material #"+std::to_string(index)+": "+e.what()); }
             values.push_back(std::move(entry));lua_pop(L,1);
         }
         if(values.empty()) throw std::runtime_error("Materials.lua contains no materials.");
@@ -212,32 +219,18 @@ public:
         material.set("opacity",settings.opacity);material.set("alphaCutoff",settings.alphaCutoff);
         material.set("alphaMode",settings.alphaMode);material.set("unlit",settings.unlit);
         if(!pbr)return;
-        material.set("metallicChannel",settings.metallicChannel);material.set("roughnessChannel",settings.roughnessChannel);
-        material.set("metallic",settings.metallic);material.set("roughness",settings.roughness);
-        material.set("clearcoat",settings.clearcoat);material.set("clearcoatRoughness",settings.clearcoatRoughness);
-        material.set("clearcoatNormalScale",settings.clearcoatNormalScale);
-        material.set("sheenRoughness",settings.sheenRoughness);
-        material.set("specularFactor",settings.specularFactor);
-        material.set("anisotropy",settings.anisotropy);
-        material.set("anisotropyRotation",settings.anisotropyRotation);
-        material.set("iridescence",settings.iridescence);
-        material.set("iridescenceIor",settings.iridescenceIor);
-        material.set("iridescenceThicknessMin",settings.iridescenceThicknessMin);
-        material.set("iridescenceThicknessMax",settings.iridescenceThicknessMax);
-        material.set("transmission",settings.transmission);
-        material.set("ior",settings.ior);
-        material.set("thickness",settings.thickness);
-        material.set("attenuationDistance",settings.attenuationDistance);
-        material.set("dispersion",settings.dispersion);
-        material.set("diffuseTransmission",settings.diffuseTransmission);
-        material.set("retroreflection",settings.retroreflection);
-        material.set("volumeScatter",settings.volumeScatter);
-        material.set("scatterAnisotropy",settings.scatterAnisotropy);
-        material.set("multiscatterColor",settings.multiscatterColor);
-        material.set("sheenColor",settings.sheenColor);
-        material.set("specularColor",settings.specularColor);
-        material.set("attenuationColor",settings.attenuationColor);
-        material.set("diffuseTransmissionColor",settings.diffuseTransmissionColor);
+        // Reset every block on reuse so a previous draw cannot leak uniforms.
+        settings.MetallicRoughnessParameters::bind(material);
+        settings.ClearcoatParameters::bind(material);
+        settings.SheenParameters::bind(material);
+        settings.SpecularParameters::bind(material);
+        settings.AnisotropyParameters::bind(material);
+        settings.IridescenceParameters::bind(material);
+        settings.GlassParameters::bind(material);
+        settings.AbsorptionParameters::bind(material);
+        settings.DiffuseTransmissionParameters::bind(material);
+        settings.RetroreflectionParameters::bind(material);
+        settings.VolumeParameters::bind(material);
     }
     void applyShadow(Material& material,const MaterialSettings& settings) {
         material.set("alphaMode",settings.alphaMode);

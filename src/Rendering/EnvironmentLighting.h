@@ -61,7 +61,7 @@ public:
         filtered_=std::move(next);filteredRevision_=revision_;return filtered_;
     }
     std::uint64_t revision()const{return revision_;}
-    void configure(Material& material) const {
+    static void configure(Material& material) {
         material.set("hasEnvironmentMap",true);material.set("environmentIrradiance",7);material.set("environmentSpecular",8);material.set("environmentBrdf",9);material.set("environmentMaxLod",7.f);material.set("environmentCharlie",27);material.set("environmentCharlieLut",9);material.set("charlieMaxLod",6.f);
     }
     void bind() const {

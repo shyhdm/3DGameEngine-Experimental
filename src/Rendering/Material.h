@@ -1,4 +1,5 @@
 #pragma once
+#include "Rendering/MaterialParameters.h"
 #include "Rendering/Shader.h"
 #include "Rendering/Texture.h"
 #include <glm/glm.hpp>
@@ -23,8 +24,20 @@ struct MaterialMapping {
     glm::vec2 offset{0},scale{1};float rotation=0;
     std::shared_ptr<const TextureRotationAnimation> animation;
 };
-struct MaterialSettings {
-    bool jelly=false;
+// Keep legacy field names accessible to scene codecs and glTF import.
+struct MaterialSettings :
+    MetallicRoughnessParameters,
+    ClearcoatParameters,
+    SheenParameters,
+    SpecularParameters,
+    AnisotropyParameters,
+    IridescenceParameters,
+    GlassParameters,
+    AbsorptionParameters,
+    DiffuseTransmissionParameters,
+    RetroreflectionParameters,
+    VolumeParameters {
+    bool jelly=false,diamond=false;
     bool useJelly()const{return jelly&&!unlit&&transmission>0&&thickness>0&&metallic<1;}
     bool operator==(const MaterialSettings&)const=default;
     std::string id="material.standard";
@@ -32,26 +45,42 @@ struct MaterialSettings {
     std::array<std::shared_ptr<const std::vector<std::uint8_t>>,materialMapCount> images{};
     std::array<MaterialMapping,materialMapCount> mappings{};
     std::array<std::filesystem::path,materialMapCount-6> extraTextures{};
-    int metallicChannel=0,roughnessChannel=0;
     bool doubleSided=false;
     std::filesystem::path texture,normalTexture,metallicTexture,roughnessTexture,aoTexture,emissiveTexture;
     glm::vec3 emissiveColor{1};
     float normalScale=1,aoStrength=1,emissiveStrength=0;
     glm::vec2 tiling{1};
-    float metallic=0,roughness=.3f,ambient=.2f,diffuse=.8f;
-    float clearcoat=0,clearcoatRoughness=.1f,clearcoatNormalScale=1;
+    float ambient=.2f,diffuse=.8f;
     int alphaMode=0;float opacity=1,alphaCutoff=.5f;
     bool unlit=false;
-    glm::vec3 sheenColor{0},specularColor{1},attenuationColor{1},diffuseTransmissionColor{1};
-    float sheenRoughness=.5f,specularFactor=1,anisotropy=0,anisotropyRotation=0;
-    float iridescence=0,iridescenceIor=1.3f,iridescenceThicknessMin=100,iridescenceThicknessMax=400;
-    float transmission=0,ior=1.5f,thickness=0,attenuationDistance=0,dispersion=0,diffuseTransmission=0,retroreflection=0;
-    float volumeScatter=0,scatterAnisotropy=0;
-    glm::vec3 multiscatterColor{0};
     // Material labels affect editing, not the pixels submitted to the renderer.
-    auto renderKey()const{return std::tie(jelly,images,mappings,extraTextures,metallicChannel,roughnessChannel,doubleSided,texture,normalTexture,metallicTexture,roughnessTexture,aoTexture,emissiveTexture,emissiveColor,normalScale,aoStrength,emissiveStrength,tiling,metallic,roughness,ambient,diffuse,clearcoat,clearcoatRoughness,clearcoatNormalScale,alphaMode,opacity,alphaCutoff,unlit,sheenColor,specularColor,attenuationColor,diffuseTransmissionColor,sheenRoughness,specularFactor,anisotropy,anisotropyRotation,iridescence,iridescenceIor,iridescenceThicknessMin,iridescenceThicknessMax,transmission,ior,thickness,attenuationDistance,dispersion,diffuseTransmission,retroreflection,volumeScatter,scatterAnisotropy,multiscatterColor);}
+    auto renderKey()const{return std::tie(jelly,diamond,images,mappings,extraTextures,metallicChannel,roughnessChannel,doubleSided,texture,normalTexture,metallicTexture,roughnessTexture,aoTexture,emissiveTexture,emissiveColor,normalScale,aoStrength,emissiveStrength,tiling,metallic,roughness,ambient,diffuse,clearcoat,clearcoatRoughness,clearcoatNormalScale,alphaMode,opacity,alphaCutoff,unlit,sheenColor,specularColor,attenuationColor,diffuseTransmissionColor,sheenRoughness,specularFactor,anisotropy,anisotropyRotation,iridescence,iridescenceIor,iridescenceThicknessMin,iridescenceThicknessMax,transmission,ior,thickness,attenuationDistance,dispersion,diffuseTransmission,retroreflection,volumeScatter,scatterAnisotropy,multiscatterColor);}
     bool renderEquivalent(const MaterialSettings& other)const{return renderKey()==other.renderKey();}
-    bool advanced()const{for(std::size_t slot=6;slot<materialMapCount;++slot)if(images[slot]||!extraTextures[slot-6].empty())return true;return clearcoat>0||glm::any(glm::greaterThan(sheenColor,glm::vec3(0)))||specularFactor!=1||specularColor!=glm::vec3(1)||anisotropy>0||iridescence>0||transmission>0||ior!=1.5f||diffuseTransmission>0||retroreflection>0||volumeScatter>0;}
+    // A glTF material can combine several independent PBR extensions.
+    enum Effect : unsigned {
+        Coat=1, Velvet=2, Specular=4, Brushed=8, Film=16, Glass=32,
+        Translucent=64, Retro=128, Scatter=256, Refraction=512
+    };
+    unsigned effects()const {
+        unsigned mask=0;
+        if(clearcoat>0)mask|=Coat;
+        if(glm::any(glm::greaterThan(sheenColor,glm::vec3(0))))mask|=Velvet;
+        if(specularFactor!=1||specularColor!=glm::vec3(1))mask|=Specular;
+        if(anisotropy>0)mask|=Brushed;
+        if(iridescence>0)mask|=Film;
+        if(transmission>0)mask|=Glass;
+        if(diffuseTransmission>0)mask|=Translucent;
+        if(retroreflection>0)mask|=Retro;
+        if(volumeScatter>0)mask|=Scatter;
+        if(ior!=1.5f)mask|=Refraction;
+        static constexpr std::array<Effect,materialMapCount-6> extensions={
+            Coat,Coat,Coat,Velvet,Velvet,Specular,Specular,Brushed,Film,Film,
+            Glass,Glass,Translucent,Translucent,Retro};
+        for(std::size_t i=6;i<materialMapCount;++i)
+            if(images[i]||!extraTextures[i-6].empty())mask|=extensions[i-6];
+        return mask;
+    }
+    bool advanced()const{return effects()!=0;}
     bool transparent(bool pbr=true)const{return alphaMode==2||(pbr&&!unlit&&transmission>0);}
 };
 // Non-owning shader/texture references must outlive the material.

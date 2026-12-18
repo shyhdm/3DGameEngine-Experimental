@@ -16,7 +16,8 @@ def main():
     args = parser.parse_args()
     out = args.output.resolve(); out.mkdir(parents=True, exist_ok=True)
     sdk = Path(os.environ['VULKAN_SDK'])
-    source = (ROOT/'Assets/Shaders/Raster/StandardLighting.glsl').read_text(encoding='utf-8')
+    from MaterialShaderSource import lighting_source
+    source = lighting_source(ROOT)
     begin = source.index('int DirectionalCascade(')
     end = source.index('float CalculateShadow(', begin)
     prefix = '''#version 460

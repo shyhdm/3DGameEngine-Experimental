@@ -21,7 +21,7 @@ public:
     }
     void draw(LightingModel lighting=LightingModel::CookTorranceGGX,float exposureEV=0.76f,float environmentStrength=0.60f,bool rayTracing=false,const RayTracingSettings& rayParameters={},const CausticSettings& caustics={},const BloomSettings& bloom={false},const PreviewIllumination& illumination={}) {
         if(!open_)return;
-        if(refresh_)refresh();
+        if(refresh_)refresh(illumination.lighting);
         std::optional<Prefab> before;
         EditorHistory::ValueEdit edit([&]{if(!before)before=draft_;renderDirty_=true;});
         const auto* viewport=ImGui::GetMainViewport();
@@ -162,7 +162,7 @@ public:
                             for(std::size_t i=0;i<draft_.materialSlots.size();++i)if(draft_.imported->parts[i].node==static_cast<std::size_t>(selectedNode_)) {
                                 ImGui::PushID(static_cast<int>(i));auto& slot=draft_.materialSlots[i];
                                 if(ImGui::TreeNodeEx("Material",ImGuiTreeNodeFlags_DefaultOpen,"%s",draft_.imported->parts[i].material.name.c_str())) {
-                                    MaterialEditor::draw(slot.material,slot.color,slot.surface,lighting==LightingModel::CookTorranceGGX,&draft_.imported->parts[i],true);ImGui::TreePop();
+                                    MaterialEditor::draw(slot.material,slot.color,slot.surface,lighting==LightingModel::CookTorranceGGX,&draft_.imported->parts[i],true,draft_.physics.soft);ImGui::TreePop();
                                 }
                                 ImGui::PopID();
                             }
@@ -179,7 +179,7 @@ public:
                         if(EditWidgets::Combo(EditorPresentation::label("presentation/PrefabPreview/text/基础碰撞体","基础碰撞体").c_str(),&collision,"方盒\0球体\0平面\0圆柱\0圆锥\0胶囊\0圆环\0三棱柱\0"))draft_.collision=static_cast<BodyShape>(collision);
                         }
                         draft_.maxVertices=static_cast<physx::PxU16>(draft_.physics.collision.maxVertices);
-                        MaterialEditor::draw(draft_.material,draft_.color,draft_.surface,lighting==LightingModel::CookTorranceGGX,nullptr,true);
+                        MaterialEditor::draw(draft_.material,draft_.color,draft_.surface,lighting==LightingModel::CookTorranceGGX,nullptr,true,draft_.physics.soft,nullptr,Prefab::localMaterial(draft_.modelName));
                     }
                     ImGui::PopItemWidth();
                 }
@@ -261,11 +261,11 @@ private:
     bool showGround_=true,wireframe_=false,showCollision_=false,collisionOnly_=false;
     float yaw_=.6f,pitch_=.3f,zoom_=1;
     std::string error_;std::unique_ptr<PrefabPreviewRenderer> renderer_;
-    void refresh() {
+    void refresh(const std::shared_ptr<Shader>& lighting) {
         refresh_=false;renderDirty_=true;rendered_.reset();
         try {
             draft_=Prefab::prepare(draft_);
-            if(!renderer_)renderer_=std::make_unique<PrefabPreviewRenderer>(Prefab::assetsDirectory());
+            if(!renderer_)renderer_=std::make_unique<PrefabPreviewRenderer>(Prefab::assetsDirectory(),lighting);
             renderer_->setModel(draft_);
         } catch(const std::exception& e){error_="模型加载失败，请检查资源路径和文件内容。";std::fprintf(stderr,"Load preview: %s\n",e.what());}
     }

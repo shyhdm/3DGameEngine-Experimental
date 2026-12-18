@@ -1,4 +1,12 @@
 -- 按列表顺序显示；分组使用 { group = 名称, prefabs = { 预置件列表 } }。
+local diamond = {
+    name = "钻石",
+    id = "material.diamond", shader = "Diamond",
+    color = {1, 1, 1}, metallic = 0, roughness = 0.04,
+    transmission = 1, ior = 1.5, thickness = 0.7,
+    dispersion = 2,
+}
+
 return {
     {
         name = "Cube",
@@ -59,14 +67,14 @@ return {
         name = "小钻石", templateId = "低多边形钻石",
         model = "Models/LowPolyDiamond.obj", collision = "ConvexMesh",
         maxVertices = 32,
-        color = {1, 1, 1}, material = "material.glass.dispersive",
+        color = {1, 1, 1}, material = diamond,
     },
 
     {
         name = "大钻石", templateId = "prefab.diamond.brilliant",
         model = "Models/BrilliantDiamond.obj", collision = "ConvexMesh",
         maxVertices = 64,
-        color = {1, 1, 1}, material = "material.glass.dispersive",
+        color = {1, 1, 1}, material = diamond,
     },
 
     {

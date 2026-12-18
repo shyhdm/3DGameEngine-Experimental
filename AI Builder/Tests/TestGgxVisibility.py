@@ -27,8 +27,10 @@ def main():
     out=args.output.resolve();out.mkdir(parents=True,exist_ok=True)
     if out.is_relative_to(ROOT):raise ValueError('Use an output directory outside the project')
     sdk=Path(os.environ['VULKAN_SDK'])
-    source=(ROOT/'Assets/Shaders/Raster/StandardLighting.glsl').read_text(encoding='utf-8')
-    structure=source[source.index('struct Surface {'):source.index('float CharlieDistribution(')]
+    from MaterialShaderSource import lighting_source
+    source=lighting_source(ROOT)
+    start=source.index('struct Surface {')
+    structure=source[start:source.index('};',start)+2]
     production=source[source.index('float GgxSpecular('):source.index('vec3 ScatterBackLight(')]
     cases=[(v,l,r) for r in [.04,.1,.3,.8,1.] for l in [.1,.6,.95] for v in [0.,1e-8,1e-6,1e-4,.05,.25,.75,1.]]
     rows=','.join('vec4('+','.join(format(x,'.12g') if '.' in format(x,'.12g') or 'e' in format(x,'.12g') else format(x,'.12g')+'.0' for x in (*c,reference(*c)))+')' for c in cases)

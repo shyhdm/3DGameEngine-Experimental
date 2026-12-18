@@ -21,25 +21,31 @@ namespace engine {
 struct PreviewIllumination {
     glm::vec3 light=glm::normalize(glm::vec3{.6f,1,.4f}),radiance{1};
     const EnvironmentLighting* environment=nullptr;
+    std::shared_ptr<Shader> lighting;
+    GLuint lightingProgram=0;
     std::uint64_t revision=0;
     bool operator==(const PreviewIllumination&)const=default;
-    static PreviewIllumination from(Scene* scene,const EnvironmentLighting* environment){
+    static PreviewIllumination from(Scene* scene,const EnvironmentLighting* environment,const std::shared_ptr<Shader>& lighting={}){
         PreviewIllumination v;
         if(auto* sun=scene?scene->light():nullptr){
             v.light=-sun->direction();v.radiance=sun->radiance();
         }
         v.environment=environment;
+        v.lighting=lighting;
+        // Linking a replacement while the old programs are alive changes this ID.
+        if(lighting&&!lighting->passes().empty())v.lightingProgram=lighting->passes().begin()->second;
         v.revision=environment?environment->revision():0;
         return v;
     }
 };
 class PrefabPreviewRenderer final {
 public:
-    explicit PrefabPreviewRenderer(const std::filesystem::path& assets)
-        :shader_(ShaderAssets::lighting(assets/"Shaders"),{"Lit","LitBasic","LitBasicPunctual","LitClassic","LitClassicPunctual","Shadow","Wireframe","Scatter","ScatterDepth","RayInputs"}),environment_(assets/"Environments"/"kiara_1_dawn.ibl"),
-         subsurface_(assets/"Shaders/PostProcess/Subsurface.glsl"),bloom_(assets/"Shaders/PostProcess/Bloom.glsl"),floor_(Mesh::plane(.5f)),shadow_(1024),material_(shader_),floorMaterial_(shader_),rayShaderPath_(assets/"Shaders") {
+    explicit PrefabPreviewRenderer(const std::filesystem::path& assets,const std::shared_ptr<Shader>& lighting={})
+        :subsurface_(assets/"Shaders/PostProcess/Subsurface.glsl"),bloom_(assets/"Shaders/PostProcess/Bloom.glsl"),reusedLighting_(lighting&&lighting->canShareLighting()),
+         shader_(reusedLighting_?lighting:std::make_shared<Shader>(ShaderAssets::lighting(assets/"Shaders"),std::initializer_list<std::string>{"Lit","LitBasic","LitBasicPunctual","LitClassic","LitClassicPunctual","Shadow","Wireframe","Scatter","ScatterDepth","RayInputs"})),
+         floor_(Mesh::plane(.5f)),shadow_(1024),material_(*shader_),floorMaterial_(*shader_),rayShaderPath_(assets/"Shaders") {
         for(auto* material:{&material_,&floorMaterial_}) {
-            environment_.configure(*material);
+            EnvironmentLighting::configure(*material);
             for(const auto* flag:{"hasNormalTexture","hasMetallicTexture","hasRoughnessTexture","hasAoTexture","hasEmissiveTexture"}) material->set(flag,false);
             material->set("emissiveStrength",0.f);
             material->set("hasShadowMap",true);material->set("shadowMap",1);
@@ -80,6 +86,7 @@ public:
     std::optional<std::size_t> collisionTriangles() const{return collisionPreview_.triangles();}
     const std::string& collisionError() const{return collisionPreview_.error();}
     GLuint texture() const{return color_;}
+    bool reusedLighting()const{return reusedLighting_;}
     bool rayTracingPending()const{return reflections_&&reflections_->accumulating();}
     bool collisionPending() const{return collisionPreview_.pending();}
     bool tickAnimation(float dt) {
@@ -102,6 +109,8 @@ public:
         center_.y+=previewOffset().y;
         DrawCalls::Scope previewScope(DrawCalls::Stage::Preview,"Preview",prefab.name,prefab.modelName);
         State state;TransparentState restoreTransparency;
+        std::optional<Shader::PreviewScope> lightingScope;
+        if(reusedLighting_)lightingScope.emplace(*shader_);
         resize(std::clamp(width,64,2048),std::clamp(height,64,2048));
         glDisable(GL_SCISSOR_TEST);glDisable(GL_BLEND);glDisable(GL_CULL_FACE);glCullFace(GL_BACK);glFrontFace(GL_CCW);glDisable(0x8DB9 /* FRAMEBUFFER_SRGB */);
         glEnable(GL_DEPTH_TEST);glDepthFunc(GL_LESS);glDepthMask(GL_TRUE);glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);
@@ -113,9 +122,10 @@ public:
         camera.nearPlane=referenceRadius_*.01f;camera.farPlane=std::max(std::max(radius_,referenceRadius_)*60,distance+radius_*4);// 轨道上方向随俯仰旋转，穿越极点时不会翻转或锁定。
         const glm::vec3 orbitUp{-std::sin(pitch)*std::sin(yaw),std::cos(pitch),-std::sin(pitch)*std::cos(yaw)};
         const float extent=radius_*4;
-        bool special=SpecialSurfaceRenderer::diamondModel(prefab.modelName)||prefab.material.useJelly();
+        const auto studioMaterial=[](const MaterialSettings& m){return m.diamond||m.useJelly();};
+        bool special=studioMaterial(prefab.material);
         for(std::size_t i=0;!special&&i<parts_.size();++i)
-            special=(i<prefab.materialSlots.size()?prefab.materialSlots[i].material:parts_[i].material).useJelly();
+            special=studioMaterial(i<prefab.materialSlots.size()?prefab.materialSlots[i].material:parts_[i].material);
         const auto studio=pbr_&&special?illumination:PreviewIllumination{};
         const auto light=studio.light;
         for(auto* target:{&material_,&floorMaterial_}){
@@ -149,7 +159,14 @@ public:
         material_.set("hdrOutput",hdr);floorMaterial_.set("hdrOutput",hdr);
         const auto background=hdr?BloomEffect::inverseDisplay({.16f,.18f,.21f}):glm::vec3(.16f,.18f,.21f);
         glClearColor(background.x,background.y,background.z,1);glClearDepth(1);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
-        glDisable(GL_CULL_FACE);glFrontFace(GL_CCW);shadow_.bindTexture(1);if(pbr_)(studio.environment?*studio.environment:environment_).bind();
+        glDisable(GL_CULL_FACE);glFrontFace(GL_CCW);shadow_.bindTexture(1);if(pbr_){
+            if(studio.environment)studio.environment->bind();
+            else{
+                // The scene's sky filter modifies its IBL. Normal previews use the fixed studio map.
+                if(!environment_)environment_=std::make_unique<EnvironmentLighting>(rayShaderPath_.parent_path()/"Environments"/"kiara_1_dawn.ibl");
+                environment_->bind();
+            }
+        }
         const auto vp=camera.projection(aspect)*glm::lookAtRH(camera.position,referenceCenter_,orbitUp);
         if(rayTracing&&!wireframe&&!onlyCollision&&!rayFailed_) {
             try {
@@ -351,7 +368,10 @@ private:
     bool pbr_=true,rayFailed_=false;MaterialSettings floorSettings_;
     std::filesystem::path rayShaderPath_;std::unique_ptr<RayReflections> reflections_;
     MaterialTextures materialTextures_;
-    Shader shader_;EnvironmentLighting environment_;Mesh floor_;ShadowMap shadow_;Material material_,floorMaterial_;Graphics graphics_;
+    bool reusedLighting_=false;
+    std::shared_ptr<Shader> shader_;
+    std::unique_ptr<EnvironmentLighting> environment_;
+    Mesh floor_;ShadowMap shadow_;Material material_,floorMaterial_;Graphics graphics_;
     glm::vec3 previewOffset() const {return {0,referenceBottom_-bottom_,0};}
     glm::vec3 groundUvScale_{-1};
     void updateGroundTextureCoordinates(const Prefab& prefab) {

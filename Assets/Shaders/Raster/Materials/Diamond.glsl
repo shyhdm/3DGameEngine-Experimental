@@ -1,0 +1,90 @@
+// Planes are local. Directions and interface angles stay in world space:
+// the local ray parameter is world distance even under non-uniform scale.
+uniform int diamondCount=0;
+uniform vec4 diamondPlanes[80];
+uniform mat4 diamondInverse;
+vec3 diamondSky(vec3 ray,vec3 L)
+{
+    vec3 sky=hasEnvironmentMap?textureLod(environmentSpecular,ray,roughness*environmentMaxLod).rgb*
+        max(environmentStrength,0.0):EnvironmentColor(ray.y);
+    float sun=pow(clamp(dot(ray,L),0.0,1.0),mix(1200.0,120.0,clamp(roughness*6.0,0.0,1.0)));
+    // Broad key and rim reflectors keep the cut readable against flat skies.
+    float key=pow(max(0.0,dot(ray,normalize(vec3(-.6,.55,.43)))),34.0);
+    float rim=pow(max(0.0,dot(ray,normalize(vec3(.82,.28,-.42)))),62.0);
+    float strip=exp(-28.0*abs(ray.y-.26+.23*ray.x))*smoothstep(-.5,.5,ray.z);
+    float band=smoothstep(-.09,.18,ray.y);
+    vec3 reflected=sky*mix(.45,1.02,band);
+    return reflected+max(lightColor,vec3(0))*(sun*5.0+key*1.7+rim*2.2+strip*.72);
+}
+vec3 diamondExit(vec3 exitPoint,vec3 ray,vec3 L)
+{
+    vec3 env=diamondSky(ray,L);
+    if(!hasSceneColor)return env;
+    // Reproject a nearby scene receiver. Reject samples outside the screen,
+    // in front of the gem, or behind the camera.
+    vec2 uv;
+    if(!ShellUV(exitPoint+ray*max(.12,thicknessScale*.58),uv))return env;
+    float depth=textureLod(sceneDepth,uv,0.0).r;
+    if(depth>=1.0||depth<=gl_FragCoord.z)return env;
+    float border=min(min(uv.x,uv.y),min(1.0-uv.x,1.0-uv.y));
+    vec3 receiver=InverseDisplay(textureLod(sceneColor,uv,0.0).rgb);
+    return mix(env,receiver,.64*smoothstep(0.0,.055,border));
+}
+float diamondPath(vec3 N,vec3 V,vec3 L,int channel,float eta)
+{
+    vec3 ray=refract(-V,N,1.0/eta);
+    vec3 origin=(diamondInverse*vec4(i.worldPosition,1)).xyz;
+    vec3 world=i.worldPosition;
+    float travel=0.0;
+    for(int bounce=0;bounce<8;++bounce){
+        vec3 d=mat3(diamondInverse)*ray;
+        // Only positive exit distances can win. On internal reflection
+        // dot(ray, previousNormal) is negative, so the previous face drops
+        // out naturally. Process the tail separately (73 or 25 facets).
+        vec4 nearest=vec4(0),winner=vec4(-1);
+        vec4 o=vec4(-origin,1),dir=vec4(d,0);
+        int full=diamondCount&~3;
+        for(int face=0;face<full;face+=4){
+            mat4 hull=mat4(diamondPlanes[face],diamondPlanes[face+1],
+                           diamondPlanes[face+2],diamondPlanes[face+3]);
+            vec4 gap=o*hull;
+            vec4 invT=(dir*hull)/max(gap,vec4(1e-10));
+            invT=mix(invT,vec4(0),lessThanEqual(gap,vec4(0)));
+            winner=mix(winner,vec4(float(face))+vec4(0,1,2,3),greaterThan(invT,nearest));
+            nearest=max(invT,nearest);
+        }
+        float invBest=max(max(nearest.x,nearest.y),max(nearest.z,nearest.w));
+        int hit=int(invBest==nearest.x?winner.x:invBest==nearest.y?winner.y:
+                    invBest==nearest.z?winner.z:winner.w);
+        for(int face=full;face<diamondCount;++face){
+            vec4 plane=diamondPlanes[face];
+            float gap=dot(o,plane);
+            float invT=dot(dir,plane)/max(1e-10,gap);
+            if(gap>0.0&&invT>invBest){invBest=invT;hit=face;}
+        }
+        if(invBest<=0.0)break;
+        float best=1.0/invBest;
+        travel+=best;
+        world+=ray*best;
+        origin+=d*best;
+        vec3 inward=-normalize(transpose(mat3(diamondInverse))*diamondPlanes[hit].xyz);
+        vec3 outgoing=refract(ray,inward,eta);
+        if(dot(outgoing,outgoing)>.00001){
+            float f0=(eta-1.0)/(eta+1.0);
+            float F=F_Schlick(f0*f0,max(dot(outgoing,-inward),0.0));
+            vec3 value=mix(diamondExit(world,outgoing,L),diamondSky(reflect(ray,inward),L),F);
+            return Absorption(value,travel)[channel];
+        }
+        ray=reflect(ray,inward);
+    }
+    return Absorption(diamondSky(ray,L),travel)[channel];
+}
+vec3 diamondRadiance(vec3 N,vec3 V,vec3 L,vec3 tint)
+{
+    vec3 inner;
+    for(int c=0;c<3;++c)inner[c]=diamondPath(N,V,L,c,SpectralIor(ior,dispersion,c));
+    vec3 reflection=diamondSky(reflect(-V,N),L);
+    float f0=(ior-1.0)/(ior+1.0);
+    float F=F_Schlick(f0*f0,max(dot(N,V),0.0));
+    return mix(inner*tint,reflection,F);
+}

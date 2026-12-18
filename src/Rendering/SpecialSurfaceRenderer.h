@@ -1,4 +1,5 @@
 #pragma once
+#include "Rendering/MaterialShading.h"
 #include "Rendering/SceneInstanceBatches.h"
 #include "Rendering/MaterialLibrary.h"
 #include "Rendering/TransmissionBuffer.h"
@@ -40,26 +41,16 @@ class SpecialSurfaceRenderer final {
     TransmissionBuffer transmissionBuffer_;
     bool gemBackground_=false;
 public:
-    static bool diamondModel(std::string_view label){
-        return label=="Models/BrilliantDiamond.obj"||label=="Models/LowPolyDiamond.obj";
-    }
-    static std::string_view model(const SceneMeshDraw& d){
-        return d.object&&d.object->meshRenderer?std::string_view(d.object->meshRenderer->modelLabel):d.meshName;
-    }
     void reset(){diamondCache_={};gemBackground_=false;}
     void beginTransparent(){gemBackground_=false;}
     const std::vector<glm::vec4>* diamondPlanes(const SceneMeshDraw& draw,bool pbr,bool rayTracing){
         const auto& mesh=*draw.mesh;
         const auto& m=*draw.settings;
         const auto& matrix=draw.matrix;
-        const auto label=model(draw);
         // Ray mode owns primary transmission, internal paths and caustics.
         if(rayTracing)return nullptr;
-        if(!pbr||m.unlit||m.alphaMode!=0||m.transmission<.999f||m.metallic>.001f||
-           m.roughness>.12f||m.clearcoat>.001f||m.volumeScatter>.001f||m.ior<=1||
-           (draw.object&&draw.object->softBody)||mesh.skinned()||!rayTransformInvertible(matrix))return nullptr;
-        if(!diamondModel(label))return nullptr;
-        if(m.images[16]||!m.extraTextures[16-6].empty()||m.images[1]||!m.normalTexture.empty())return nullptr;
+        if(!pbr||!MaterialShading::diamond(m,draw.object&&draw.object->softBody)||
+           mesh.skinned()||!rayTransformInvertible(matrix))return nullptr;
         const auto& planes=diamondCache_.get(&mesh,mesh.geometryRevision(),[&]{
             const auto vertices=mesh.vertices();
             const auto indices=mesh.indices();

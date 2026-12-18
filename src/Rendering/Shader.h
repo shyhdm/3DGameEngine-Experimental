@@ -1,5 +1,6 @@
 #pragma once
 #include "Rendering/OpenGL.h"
+#include "Rendering/LightingUniformState.h"
 #include "Core/LiveFiles.h"
 #include <glm/glm.hpp>
 #include <glm/gtc/type_ptr.hpp>
@@ -28,18 +29,15 @@ public:
     ~Shader() { LiveFiles::forget(this);release(); }
     Shader(const Shader&) = delete;
     Shader& operator=(const Shader&) = delete;
-    Shader(Shader&& other) { swap(other);file_=std::move(other.file_);LiveFiles::forget(&other);watchFile(); }
+    Shader(Shader&& other) { swap(other);file_=std::move(other.file_);modules_=std::move(other.modules_);LiveFiles::forget(&other);watchFile(); }
     Shader& operator=(Shader&& other) {
-        if (this != &other) { LiveFiles::forget(this);release(); swap(other);file_=std::move(other.file_);LiveFiles::forget(&other);watchFile(); } return *this;
+        if (this != &other) { LiveFiles::forget(this);release(); swap(other);file_=std::move(other.file_);modules_=std::move(other.modules_);LiveFiles::forget(&other);watchFile(); } return *this;
     }
 
     void load(const std::filesystem::path& path, std::initializer_list<std::string> passNames = {}) {
-        std::ifstream file(path, std::ios::binary);
-        if (!file) throw std::runtime_error("Cannot read shader: " + path.string());
-        std::ostringstream source; source << file.rdbuf();
-        if (file.bad()) throw std::runtime_error("Failed reading shader: " + path.string());
-        loadSource(source.str(), passNames, path.string());
-        file_=path;watchFile();
+        std::vector<std::filesystem::path> modules;
+        loadSource(readModules(path,modules),passNames,path.string());
+        file_=path;modules_=std::move(modules);watchFile();
     }
     // Transactional reload: a failure leaves all previous programs usable.
     void loadSource(const std::string& source, std::initializer_list<std::string> passNames = {},
@@ -68,6 +66,8 @@ public:
         replacement.current_ = replacement.passes_.at(names.front());
         replacement.currentName_ = names.front();
         replacement.searchSamplers(names);
+        if(label.ends_with("StandardLighting.glsl"))
+            replacement.lighting_.captureDefaults(replacement.passes_);
         GLint bound = 0; glGetIntegerv(gl::CurrentProgram, &bound);
         const bool wasBound = current_ != 0 && static_cast<GLuint>(bound) == current_;
         swap(replacement);
@@ -133,6 +133,7 @@ public:
         const auto it = passes_.find(key);
         if (it == passes_.end()) throw std::out_of_range("Shader pass not found: " + key);
         current_ = it->second; currentName_ = key; use();
+        if(isolated_)lighting_.enter(current_);
     }
     [[nodiscard]] const PassMap& passes() const noexcept { return passes_; }
     [[nodiscard]] const std::vector<std::string>& sampler2DNames() const noexcept { return samplers_; }
@@ -158,11 +159,48 @@ public:
 
 private:
     std::filesystem::path file_;
-    void watchFile(){if(file_.empty())return;LiveFiles::watch(this,file_,[this]{
-        std::ifstream in(file_,std::ios::binary);if(!in)throw std::runtime_error("Cannot read shader");std::ostringstream text;text<<in.rdbuf();
-        std::vector<std::string> names;for(const auto& [name,id]:passes_)if(name!="Default")names.push_back(name);
-        loadSourceList(text.str(),names,file_.string());
-    });}
+    std::vector<std::filesystem::path> modules_;
+    // One level of local material modules. Never resolve arbitrary paths from shader text.
+    static std::string readModules(const std::filesystem::path& path,std::vector<std::filesystem::path>& modules){
+        auto read=[](const std::filesystem::path& file){
+            std::ifstream in(file,std::ios::binary);
+            if(!in)throw std::runtime_error("Cannot read shader: "+file.string());
+            std::ostringstream text;text<<in.rdbuf();
+            if(in.bad())throw std::runtime_error("Failed reading shader: "+file.string());
+            return text.str();
+        };
+        auto source=read(path);
+        constexpr std::string_view prefix="#include \"Materials/";
+        if(source.find(prefix)==std::string::npos)return source;
+        std::istringstream input(source);
+        std::string line,result;
+        while(std::getline(input,line)){
+            if(!line.empty()&&line.back()=='\r')line.pop_back();
+            if(!line.starts_with(prefix)){result+=line+'\n';continue;}
+            const auto name=line.substr(prefix.size(),line.size()-prefix.size()-1);
+            if(!line.ends_with('"')||!name.ends_with(".glsl")||
+               name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.")!=std::string::npos)
+                throw std::runtime_error("Invalid material module: "+line);
+            modules.push_back(path.parent_path()/"Materials"/name);
+            result+=read(modules.back());
+            if(!result.ends_with('\n'))result+='\n';
+        }
+        return result;
+    }
+    void watchFile(){
+        LiveFiles::forget(this);
+        if(file_.empty())return;
+        auto reload=[this]{
+            std::vector<std::string> names;
+            for(const auto& [name,id]:passes_)if(name!="Default")names.push_back(name);
+            std::vector<std::filesystem::path> modules;
+            loadSourceList(readModules(file_,modules),names,file_.string());
+            modules_=std::move(modules);
+            watchFile();
+        };
+        LiveFiles::watch(this,file_,reload);
+        for(const auto& path:modules_)LiveFiles::watch(this,path,reload);
+    }
     PassMap passes_;
     GLuint current_ = 0;
     std::string currentName_;
@@ -170,6 +208,36 @@ private:
     std::map<GLuint, std::map<std::string, GLint>> locations_;
     struct UniformValue {std::array<unsigned char,16*sizeof(float)> data{};std::size_t size=0;bool integer=false;};
     std::map<GLuint,std::map<GLint,UniformValue>> values_;
+    LightingUniformState lighting_;
+    bool isolated_=false;
+public:
+    // The editor and scene render sequentially on the same GL context. Restore both
+    // actual uniforms (including direct GL array uploads) and the CPU value cache.
+    class PreviewScope {
+        Shader& owner_;
+        decltype(values_) sceneValues_;
+        GLuint program_;
+        std::string name_;
+        GLint bound_=0;
+    public:
+        explicit PreviewScope(Shader& s):owner_(s),program_(s.current_),name_(s.currentName_){
+            if(s.isolated_||s.batchDepth_)throw std::logic_error("Nested preview lighting");
+            glGetIntegerv(gl::CurrentProgram,&bound_);
+            sceneValues_.swap(s.values_);
+            s.isolated_=true;
+        }
+        PreviewScope(const PreviewScope&)=delete;
+        ~PreviewScope(){
+            owner_.lighting_.restore();
+            owner_.values_.swap(sceneValues_);
+            owner_.current_=program_;
+            owner_.currentName_.swap(name_);
+            owner_.isolated_=false;
+            gl::UseProgram(bound_);
+        }
+    };
+    bool canShareLighting()const{return lighting_.ready();}
+private:
     unsigned batchDepth_=0;GLuint batchProgram_=0;
     void validateBound() const {
         gl::requireContext();
@@ -264,6 +332,7 @@ private:
     }
     void swap(Shader& other) noexcept {
         passes_.swap(other.passes_); std::swap(current_,other.current_); currentName_.swap(other.currentName_);
+        std::swap(lighting_,other.lighting_);
         samplers_.swap(other.samplers_); locations_.swap(other.locations_); values_.swap(other.values_);
     }
 };

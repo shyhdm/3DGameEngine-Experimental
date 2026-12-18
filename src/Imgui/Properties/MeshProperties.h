@@ -15,7 +15,7 @@ public:
             if(node!=Scene::noNode&&source.node!=node)continue;
             auto& slot=mesh.materialSlots[i];ImGui::PushID(static_cast<int>(i));
             if(ImGui::TreeNodeEx("MaterialSlot",ImGuiTreeNodeFlags_DefaultOpen,"%s",source.material.name.c_str())) {
-                MaterialEditor::draw(slot.material,slot.color,slot.surface,pbr,&source,true);
+                MaterialEditor::draw(slot.material,slot.color,slot.surface,pbr,&source,true,bool(object.softBody));
                 ImGui::TreePop();
             }
             ImGui::PopID();
@@ -51,7 +51,7 @@ public:
                 if(mesh.importedModel&&!mesh.importedModel->parts.empty()) {
                     EditWidgets::ColorEdit3(EditorPresentation::label("presentation/MeshProperties/text/整体颜色","整体颜色").c_str(),&mesh.color.x,ImGuiColorEditFlags_Float);
                     if(!object.assembly)materialSlots(object,pbr);
-                } else MaterialEditor::draw(mesh.material,mesh.color,mesh.surface,pbr,nullptr,true);
+                } else MaterialEditor::draw(mesh.material,mesh.color,mesh.surface,pbr,nullptr,true,bool(object.softBody),nullptr,Prefab::localMaterial(mesh.modelLabel));
             }
             ImGui::PopID();
         } else if(!object.body&&!object.softBody&&!object.camera&&!object.light&&!object.pointLight&&!object.spotLight) {

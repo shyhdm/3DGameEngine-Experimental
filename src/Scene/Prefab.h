@@ -156,6 +156,12 @@ struct Prefab {
         for(const auto& entry:defaults_) if(entry.templateId==id) return &entry;
         return nullptr;
     }
+    // A local preset can be restored even after switching the instance to a public material.
+    static const Prefab* localMaterial(std::string_view model){
+        for(const auto& base:defaults_)
+            if(base.material.diamond&&base.modelName==model)return &base;
+        return nullptr;
+    }
     static Prefab prepare(Prefab draft) {
         if(draft.model==ModelType::Imported || draft.modelName!=Object::ModelName(draft.model)) {
             const char* names[]={"Cube","Plane","Sphere","Cylinder","Cone","Capsule","Torus","TriangularPrism"};
@@ -252,7 +258,9 @@ private:
                <<(p.softMaterial?", softMaterial="+quote(p.softMaterial->name):"")
                <<", physicsType="<<quote(p.physics.soft?"Soft":"Rigid")<<", density="<<p.density<<", static="<<(p.isStatic?"true":"false")<<", groundSlab="<<(p.groundSlab?"true":"false")
                <<", disableMultiSelection="<<((p.groundSlab||p.disableMultiSelection)?"true":"false")<<", scale={"<<p.initialScale.x<<","<<p.initialScale.y<<","<<p.initialScale.z<<"}"
-               <<", material="<<quote(p.material.id)
+               <<", material="<<(p.material.diamond?
+                    "{id="+quote(p.material.id)+",name="+quote(p.material.name)+",shader="+quote("Diamond")+"}":
+                    quote(p.material.id))
                <<", texture="<<quote(utf8Path(p.material.texture))<<", normalTexture="<<quote(utf8Path(p.material.normalTexture))
                <<", metallicTexture="<<quote(utf8Path(p.material.metallicTexture))<<", roughnessTexture="<<quote(utf8Path(p.material.roughnessTexture))
                <<", aoTexture="<<quote(utf8Path(p.material.aoTexture))<<", emissiveTexture="<<quote(utf8Path(p.material.emissiveTexture))
@@ -406,14 +414,19 @@ private:
                     throw std::runtime_error("groundSlab requires Plane model and Box collision.");
                 std::string materialName=entry.groundSlab?"material.checkerboard":"material.standard";
                 lua_getfield(L,-1,"material");
-                if(!lua_isnil(L,-1)) {
-                    if(lua_type(L,-1)!=LUA_TSTRING) throw std::runtime_error("material must be a stable material id.");
-                    std::size_t length=0;const char* text=lua_tolstring(L,-1,&length);materialName.assign(text,length);
+                if(lua_istable(L,-1)){
+                    auto local=MaterialLibrary::readDefinition(L,assets,materials);
+                    entry.material=std::move(local.settings);entry.color=local.color;entry.surface=local.surface;
+                }else{
+                    if(!lua_isnil(L,-1)){
+                        if(lua_type(L,-1)!=LUA_TSTRING)throw std::runtime_error("Expected a material id or local definition.");
+                        std::size_t length=0;const char* text=lua_tolstring(L,-1,&length);materialName.assign(text,length);
+                    }
+                    const auto* definition=MaterialLibrary::find(materialName,materials);
+                    if(!definition)throw std::runtime_error("Unknown material id: "+materialName);
+                    entry.material=definition->settings;entry.color=definition->color;entry.surface=definition->surface;
                 }
                 lua_pop(L,1);
-                const auto* definition=MaterialLibrary::find(materialName,materials);
-                if(!definition) throw std::runtime_error("Unknown material id: "+materialName);
-                entry.material=definition->settings;entry.color=definition->color;entry.surface=definition->surface;
                 MaterialLibrary::readSettings(L,assets,entry.material);
                 entry.material.ambient=number(L,"ambient",entry.material.ambient,0,2);
                 entry.material.diffuse=number(L,"diffuse",entry.material.diffuse,0,2);

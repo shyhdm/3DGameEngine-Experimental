@@ -10,7 +10,8 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--output',required=True,type=Path);args=parser.parse_args()
     out=args.output.resolve();out.mkdir(parents=True,exist_ok=True)
     if out.is_relative_to(ROOT):raise ValueError('Use an output directory outside the project')
-    sdk=Path(os.environ['VULKAN_SDK']);source=(ROOT/'Assets/Shaders/Raster/StandardLighting.glsl').read_text(encoding='utf-8')
+    from MaterialShaderSource import lighting_source
+    sdk=Path(os.environ['VULKAN_SDK']);source = lighting_source(ROOT)
     geometry=source[source.index('uniform bool terrainBatch;',source.index('uniform sampler2DArray terrainSurfaceColor')):source.index('struct TerrainSurfaceResult')]
     geometry=geometry.replace('uniform bool terrainBatch;','bool terrainBatch;').replace('uniform sampler2D terrainHeights;','int terrainHeights=0;').replace('uniform sampler2DArray terrainBatchHeights;','int terrainBatchHeights=1;').replace('uniform samplerBuffer terrainPomField;','int terrainPomField=2;').replace('uniform int terrainPomHeightOffset;','int terrainPomHeightOffset=18;')
     vertexSeed=source[source.index('vec4 TerrainFieldSeed('):source.index('void TerrainGeometrySetup(')]

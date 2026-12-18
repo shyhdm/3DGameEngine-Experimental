@@ -133,15 +133,18 @@ class RuntimeProbe final {
   probe::require(prefab!=nullptr,"Panel prefab unavailable");
   // Run the UI renderer on the current GL context after scene timing has finished.
   constexpr int width=900,height=720;
-  if(!panel_)panel_=std::make_unique<PrefabPreviewRenderer>(Prefab::assetsDirectory());
-  auto draft=*prefab;
-  draft.initializeParameters();
+  const bool cold=!panel_;
+  const auto start=Clock::now();
+  auto draft=Prefab::prepare(*prefab);
+  if(!panel_)panel_=std::make_unique<PrefabPreviewRenderer>(Prefab::assetsDirectory(),scenes.renderResources()->lighting);
   panel_->setModel(draft);
+  const auto prepared=Clock::now();
   const auto& light=settings_.lighting();
   const auto texture=panel_->render(draft,width,height,.6f,.3f,1.f,settings_.lightingModel,
       light.exposureEV,light.environmentStrength,true,false,false,false,false,settings_.rayTracing,
       settings_.rayParameters,settings_.caustics,settings_.bloom,
-      PreviewIllumination::from(scenes.current(),scenes.renderResources()->environment.get()));
+      PreviewIllumination::from(scenes.current(),scenes.renderResources()->environment.get(),scenes.renderResources()->lighting));
+  const auto submitted=Clock::now();
   releasePanel_=Clock::now()+std::chrono::seconds(10);
   std::vector<unsigned char> data(width*height*3);
   GLint oldTexture=0,pack=0,alignment=0;
@@ -150,6 +153,9 @@ class RuntimeProbe final {
   gl::BindBuffer(0x88EB,0);glPixelStorei(GL_PACK_ALIGNMENT,1);
   glBindTexture(GL_TEXTURE_2D,texture);glGetTexImage(GL_TEXTURE_2D,0,GL_RGB,GL_UNSIGNED_BYTE,data.data());
   glBindTexture(GL_TEXTURE_2D,oldTexture);glPixelStorei(GL_PACK_ALIGNMENT,alignment);gl::BindBuffer(0x88EB,pack);
+  const auto ms=[&](auto end){return std::chrono::duration<double,std::milli>(end-start).count();};
+  results_.back()["preview_timing"]={{"cold",cold},{"linked_passes_reused",panel_->reusedLighting()},
+      {"prepare_ms",ms(prepared)},{"submitted_ms",ms(submitted)},{"readback_complete_ms",ms(Clock::now())}};
   writeImage(run_/(std::to_string(variant_)+"-panel.ppm"),width,height,data);
  }
  static void writeImage(const fs& path,int width,int height,const std::vector<unsigned char>& data){std::ofstream out(path,std::ios::binary);out<<"P6\n"<<width<<' '<<height<<"\n255\n";for(int y=height-1;y>=0;--y)out.write(reinterpret_cast<const char*>(data.data()+std::size_t(y)*width*3),width*3);if(!out)throw std::runtime_error("Cannot save probe image");}

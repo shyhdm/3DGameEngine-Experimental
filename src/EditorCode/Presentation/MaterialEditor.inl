@@ -111,4 +111,4 @@
 {"presentation/MaterialEditor/text/颜色","颜色",0.f},
 {"presentation/MaterialEditor/text/高光强度","高光强度",0.f},
 {"presentation/MaterialEditor/text/高光指数","高光指数",0.f},
-{"presentation/MaterialEditor/text/高级材质","高级材质",0.f},
+{"presentation/MaterialEditor/text/Shader","Shader",0.f},

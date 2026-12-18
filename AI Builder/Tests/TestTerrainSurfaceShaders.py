@@ -9,7 +9,8 @@ root = Path(__file__).resolve().parents[2]
 validator = shutil.which('glslangValidator')
 if not validator:
     validator = str(Path(os.environ.get('VULKAN_SDK', 'C:/VulkanSDK/1.4.357.0')) / 'Bin/glslangValidator.exe')
-source = (root / 'Assets/Shaders/Raster/StandardLighting.glsl').read_text(encoding='utf-8')
+from MaterialShaderSource import lighting_source
+source = lighting_source(root)
 passes = ['Lit', 'LitBasic', 'LitBasicPunctual', 'LitClassic', 'LitClassicPunctual',
           'Shadow', 'AODepth', 'AOOpaque', 'GIInputs', 'ReflectionInputs', 'AAInputs',
           'Wireframe', 'Scatter', 'ScatterDepth', 'RayInputs', 'ProbeDebug']
