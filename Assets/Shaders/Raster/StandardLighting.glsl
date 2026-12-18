@@ -1577,6 +1577,9 @@ uniform int pendingKind;
 #if defined(SURFACE_JELLY) || defined(SURFACE_PENDING)
 #include "Materials/Jelly.glsl"
 #endif
+#if defined(SURFACE_BUBBLE) || defined(SURFACE_PENDING)
+#include "Materials/Bubble.glsl"
+#endif
 vec3 EnvironmentSurface(Surface s,vec3 V,float ao)
 {
     float nv=max(dot(s.N,V),0.0);vec3 F=s.f0+(max(vec3(1.0-s.r),s.f0)-s.f0)*pow(1.0-nv,5.0);
@@ -1718,11 +1721,14 @@ void main()
 #endif
     vec3 L=SafeNormalize(-lightDirection),V=SafeNormalize(cameraPosition-i.worldPosition);float shadow=CalculateShadow(geometric,L);
 #if defined(SURFACE_PENDING)
+    if(pendingKind==3){outputColor=bubbleSurface(N,V,L,albedo,alpha,shadow);return;}
     if(pendingKind==1){outputColor=vec4(DisplayColor(diamondRadiance(geometric,V,L,albedo)+emission),1.0);return;}
     if(pendingKind==2){outputColor=vec4(DisplayColor(jellyRadiance(N,V,L,albedo,shadow)+emission),alphaMode==2?alpha:1.0);return;}
 #endif
 #if defined(SURFACE_DIAMOND)
     outputColor=vec4(DisplayColor(diamondRadiance(geometric,V,L,albedo)+emission),1.0);
+#elif defined(SURFACE_BUBBLE)
+    outputColor=bubbleSurface(N,V,L,albedo,alpha,shadow);
 #elif defined(SURFACE_JELLY)
     outputColor=vec4(DisplayColor(jellyRadiance(N,V,L,albedo,shadow)+emission),alphaMode==2?alpha:1.0);
 #elif !defined(SURFACE_UNLIT)

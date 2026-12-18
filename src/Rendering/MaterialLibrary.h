@@ -185,6 +185,7 @@ public:
         }
         material.set("hasScatterDepth",false);
         material.set("jellySurface",pbr&&settings.useJelly());
+        if(settings.useBubble())material.set("bubbleTime",animationSeconds());
         material.prepareSurface(settings,pbr,diamond);
         const std::array<const std::filesystem::path*,6> paths={&settings.texture,&settings.normalTexture,&settings.metallicTexture,&settings.roughnessTexture,&settings.aoTexture,&settings.emissiveTexture};
         for(std::size_t slot=0;slot<(pbr?materialMapCount:6);++slot) {

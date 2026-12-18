@@ -4,7 +4,7 @@
 
 namespace engine {
 struct MaterialShading {
-    enum class Model { Unlit, Classic, Pbr, Jelly, Diamond };
+    enum class Model { Unlit, Classic, Pbr, Jelly, Bubble, Diamond };
     Model model;
     unsigned effects;
     using M=MaterialSettings;
@@ -19,6 +19,7 @@ struct MaterialShading {
         if(m.unlit)return {Model::Unlit,0};
         if(!pbr)return {Model::Classic,0};
         if(diamond(m,soft))return {Model::Diamond,0};
+        if(m.useBubble())return {Model::Bubble,0};
         if(m.useJelly())return {Model::Jelly,0};
         unsigned active=m.effects();
         if(source&&source->id==m.id)active|=source->effects();
@@ -39,6 +40,7 @@ struct MaterialShading {
         switch(model){
         case Model::Unlit:return "Unlit";
         case Model::Classic:return "Blinn-Phong";
+        case Model::Bubble:return "Bubble";
         case Model::Jelly:return "Jelly";
         case Model::Diamond:return "Diamond";
         case Model::Pbr:break;

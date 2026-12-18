@@ -180,6 +180,11 @@ struct Diamond {
         t.set("transmission",transmission);
     }
 };
+struct Bubble {
+    IridescenceParameters film;
+    float roughness;
+    void bind(auto& t)const{film.bind(t);t.set("roughness",roughness);}
+};
 struct Jelly {
     float roughness,clearcoat,transmission,ior,thickness,distance;
     glm::vec3 absorption;
@@ -224,13 +229,14 @@ struct Composite {
         visitLayers(mask,inputs,[&](const auto& layer){layer.bind(t);});
     }
 };
-using Packet=std::variant<Base,Classic,Unlit,Jelly,Diamond,Glass,Volume,Composite,
+using Packet=std::variant<Base,Classic,Unlit,Jelly,Bubble,Diamond,Glass,Volume,Composite,
     Lit<IorParameters>,Lit<ClearcoatParameters>,Lit<SheenParameters>,Lit<SpecularParameters>,Lit<AnisotropyParameters>,
     Lit<IridescenceParameters>,Lit<DiffuseTransmissionParameters>,Lit<RetroreflectionParameters>>;
 inline Packet packet(unsigned key,const SurfaceInputs& s){
     switch(key){
     case 0:return Base{s};
     case P::Unlit:return Unlit{};
+    case P::Bubble:return Bubble{static_cast<const IridescenceParameters&>(s),s.roughness};
     case P::Jelly:return Jelly{s.roughness,s.clearcoat,s.transmission,s.ior,s.thickness,s.attenuationDistance,s.attenuationColor};
     case P::Diamond:return Diamond{s.roughness,s.ior,s.attenuationDistance,s.dispersion,s.transmission,s.attenuationColor};
     case P::Refraction:return Lit<IorParameters>{s};

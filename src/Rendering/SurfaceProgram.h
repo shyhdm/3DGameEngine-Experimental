@@ -11,7 +11,7 @@ struct SurfaceProgram {
     enum Effect : unsigned {
         Coat=1, Velvet=2, Specular=4, Brushed=8, Film=16, Glass=32,
         Translucent=64, Retro=128, Scatter=256, Refraction=512,
-        Diamond=1024,Jelly=2048,Unlit=4096
+        Diamond=1024,Jelly=2048,Unlit=4096,Bubble=8192
     };
     static constexpr unsigned layerMask=Coat|Velvet|Specular|Brushed|Film|Glass|Translucent|Retro|Scatter|Refraction;
     struct Module { Effect bit; const char* name; const char* define; };
@@ -20,11 +20,11 @@ struct SurfaceProgram {
         {Brushed,"Anisotropy","ANISOTROPY"},{Film,"Iridescence","FILM"},
         {Glass,"Glass","GLASS"},{Translucent,"DiffuseTransmission","DIFFUSE"},
         {Retro,"Retroreflection","RETRO"},{Scatter,"Volume","VOLUME"},{Refraction,"IOR","IOR"},
-        {Diamond,"Diamond","DIAMOND"},{Jelly,"Jelly","JELLY"},{Unlit,"Unlit","UNLIT"}
+        {Diamond,"Diamond","DIAMOND"},{Jelly,"Jelly","JELLY"},{Bubble,"Bubble","BUBBLE"},{Unlit,"Unlit","UNLIT"}
     };
     // Prewarm only observed built-ins. Other glTF combinations jump the queue on demand.
     inline static constexpr unsigned common[]={
-        Diamond,Jelly,Coat|Specular|Refraction,Velvet|Translucent,Glass,Coat,Velvet,
+        Diamond,Jelly,Bubble,Coat|Specular|Refraction,Velvet|Translucent,Glass,Coat,Velvet,
         Film,Film|Glass,Film|Refraction,Brushed,Coat|Brushed,Glass|Translucent|Scatter,
         Translucent,Retro,Scatter,Specular,Unlit
     };

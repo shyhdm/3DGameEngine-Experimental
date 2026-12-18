@@ -175,7 +175,7 @@ public:
         if(demanded_.insert(mask).second)compiler_->request(mask,true);
         ++fallbackDraws_;
         usePass("Lit");
-        setInt("pendingKind",mask==SurfaceProgram::Diamond?1:mask==SurfaceProgram::Jelly?2:0);
+        setInt("pendingKind",mask==SurfaceProgram::Diamond?1:mask==SurfaceProgram::Jelly?2:mask==SurfaceProgram::Bubble?3:0);
         return false;
     }
     std::map<std::string,std::uint64_t> surfaceStats()const{

@@ -220,7 +220,7 @@ public:
                         if(EditWidgets::Combo(EditorPresentation::label("presentation/PrefabPreview/text/基础碰撞体","基础碰撞体").c_str(),&collision,"方盒\0球体\0平面\0圆柱\0圆锥\0胶囊\0圆环\0三棱柱\0"))draft_.collision=static_cast<BodyShape>(collision);
                         }
                         draft_.maxVertices=static_cast<physx::PxU16>(draft_.physics.collision.maxVertices);
-                        MaterialEditor::draw(draft_.material,draft_.color,draft_.surface,lighting==LightingModel::CookTorranceGGX,nullptr,true,draft_.physics.soft,nullptr,Prefab::localMaterial(draft_.modelName));
+                        MaterialEditor::draw(draft_.material,draft_.color,draft_.surface,lighting==LightingModel::CookTorranceGGX,nullptr,true,draft_.physics.soft,nullptr,Prefab::localMaterial(draft_.modelName,draft_.deformableSurface&&!draft_.isSheet()));
                     }
                     ImGui::PopItemWidth();
                 }

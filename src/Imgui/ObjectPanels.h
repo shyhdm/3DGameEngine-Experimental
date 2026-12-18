@@ -280,9 +280,9 @@ private:
             const MaterialSlot before{*active.material,*active.color,*active.surface};auto after=before;
             bool preset=false;
             ImGui::PushID("SelectionMaterials");ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x*EditorPresentation::number("presentation/ObjectPanels/PushItemWidth/layout/width/2",.60f));
-            const auto* local=active.original?nullptr:Prefab::localMaterial(active.object->meshRenderer->modelLabel);
+            const auto* local=active.original?nullptr:Prefab::localMaterial(active.object->meshRenderer->modelLabel,active.object->hasSurface());
             if(local)for(const auto& target:materials){
-                const auto* other=target.original?nullptr:Prefab::localMaterial(target.object->meshRenderer->modelLabel);
+                const auto* other=target.original?nullptr:Prefab::localMaterial(target.object->meshRenderer->modelLabel,target.object->hasSurface());
                 if(!other||other->material.id!=local->material.id){local=nullptr;break;}
             }
             MaterialEditor::draw(after.material,after.color,after.surface,scene.renderSettings().lightingModel==LightingModel::CookTorranceGGX,active.original,true,bool(active.object->softBody),&preset,local);

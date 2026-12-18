@@ -177,9 +177,9 @@ struct Prefab {
         return nullptr;
     }
     // A local preset can be restored even after switching the instance to a public material.
-    static const Prefab* localMaterial(std::string_view model){
+    static const Prefab* localMaterial(std::string_view model,bool bubble=false){
         for(const auto& base:defaults_)
-            if(base.material.diamond&&base.modelName==model)return &base;
+            if((base.material.diamond||(bubble&&base.material.useBubble()))&&base.modelName==model)return &base;
         return nullptr;
     }
     static Prefab prepare(Prefab draft,bool* reused=nullptr) {
@@ -303,8 +303,8 @@ private:
                 <<", collisionLoss="<<p.collisionLoss<<", filmStiffness="<<p.filmStiffness;
             out<<", density="<<p.density<<", static="<<(p.isStatic?"true":"false")<<", groundSlab="<<(p.groundSlab?"true":"false")
                <<", disableMultiSelection="<<((p.groundSlab||p.disableMultiSelection)?"true":"false")<<", scale={"<<p.initialScale.x<<","<<p.initialScale.y<<","<<p.initialScale.z<<"}"
-               <<", material="<<(p.material.diamond?
-                    "{id="+quote(p.material.id)+",name="+quote(p.material.name)+",shader="+quote("Diamond")+"}":
+               <<", material="<<((p.material.diamond||p.material.useBubble())?
+                    "{id="+quote(p.material.id)+",name="+quote(p.material.name)+",shader="+quote(p.material.useBubble()?"Bubble":"Diamond")+"}":
                     quote(p.material.id))
                <<", texture="<<quote(utf8Path(p.material.texture))<<", normalTexture="<<quote(utf8Path(p.material.normalTexture))
                <<", metallicTexture="<<quote(utf8Path(p.material.metallicTexture))<<", roughnessTexture="<<quote(utf8Path(p.material.roughnessTexture))

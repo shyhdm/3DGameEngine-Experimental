@@ -51,7 +51,7 @@ public:
                 if(mesh.importedModel&&!mesh.importedModel->parts.empty()) {
                     EditWidgets::ColorEdit3(EditorPresentation::label("presentation/MeshProperties/text/整体颜色","整体颜色").c_str(),&mesh.color.x,ImGuiColorEditFlags_Float);
                     if(!object.assembly)materialSlots(object,pbr);
-                } else MaterialEditor::draw(mesh.material,mesh.color,mesh.surface,pbr,nullptr,true,bool(object.softBody),nullptr,Prefab::localMaterial(mesh.modelLabel));
+                } else MaterialEditor::draw(mesh.material,mesh.color,mesh.surface,pbr,nullptr,true,bool(object.softBody),nullptr,Prefab::localMaterial(mesh.modelLabel,object.hasSurface()));
             }
             ImGui::PopID();
         } else if(!object.body&&!object.softBody&&!object.camera&&!object.light&&!object.pointLight&&!object.spotLight) {

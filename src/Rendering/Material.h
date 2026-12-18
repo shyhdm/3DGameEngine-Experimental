@@ -28,6 +28,7 @@ struct MaterialMapping {
 struct MaterialSettings : SurfaceInputs {
     unsigned declaredEffects=0;
     bool jelly=false,diamond=false;
+    bool useBubble()const{return declaredEffects==SurfaceProgram::Bubble;}
     bool useJelly()const{return jelly&&!unlit&&transmission>0&&thickness>0&&metallic<1;}
     bool operator==(const MaterialSettings&)const=default;
     std::string id="material.standard";
@@ -104,7 +105,7 @@ public:
     bool usesPbr()const{return litPass_!="LitClassic";}
     static unsigned surfaceMask(const MaterialSettings& m,bool pbr,bool diamond){
         unsigned key=m.unlit?SurfaceProgram::Unlit:!pbr?0u:diamond?SurfaceProgram::Diamond:
-            m.useJelly()?SurfaceProgram::Jelly:m.effects();
+            m.useBubble()?SurfaceProgram::Bubble:m.useJelly()?SurfaceProgram::Jelly:m.effects();
         if((key&SurfaceProgram::Glass)!=0)key&=~unsigned(SurfaceProgram::Refraction);
         return key;
     }

@@ -88,6 +88,10 @@ public:
             drawDiamond({material.roughness,material.ior,material.attenuationColor,
                          material.attenuationDistance,material.dispersion});
             break;
+        case Model::Bubble:
+            EditWidgets::SliderFloat("粗糙度",&material.roughness,0.f,1.f);
+            drawLayer(static_cast<IridescenceParameters&>(material));
+            break;
         case Model::Jelly:
             drawJelly({material.roughness,material.clearcoat,material.transmission,material.ior,
                        material.thickness,material.attenuationColor,material.attenuationDistance});
