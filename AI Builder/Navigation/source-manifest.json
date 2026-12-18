@@ -359,7 +359,7 @@
     "src/Physics/SoftBody/SoftBoundaryPaths.h": "c2e97ecb51dcca6d15d153e19e420b9e2548252dfb48de5a235dc778e729d1df",
     "src/Physics/SoftBody/SoftContactRecovery.h": "5d6d38d18f8335fc09b8479952e337754e531ae4adf8d47999bb113d47325805",
     "src/Physics/SoftBody/SoftGpuBuffer.h": "47965b18723175f1ec3bd812bf9ee68d85928da91ebef3d7fed828eafae56df3",
-    "src/Physics/SoftBody/SoftMaterialPreset.h": "83a88f023ad16da9bb9271a8b60603ddd1eedc7b169844d4ecef9192e5d5747c",
+    "src/Physics/SoftBody/SoftMaterialPreset.h": "d25074a93955b670ed225ea8488148ae703b19e7e0e63fabe623d45cafb9d57c",
     "src/Physics/SoftBody/SoftMeshLibrary.h": "192f168b5c6fd40545bdc05818e95e0b190fed7992245b351b8d97dac4538d2e",
     "src/Physics/SoftBody/SoftTransform.h": "87113fac009a46b2dcfbdba30390fc6cf4f57f0f866ef4dbbd2c1148ab96890b",
     "src/Physics/SoftBody/SoftTransformImplementation.h": "27ebfa44444fecc4a932b6dd26a175707a661a0e6c1e3c01138f546982dd54a3",
@@ -493,7 +493,7 @@
     "vcpkg.json": "f2ea76fc9ffd973f58f7a73cdfc377602ff3e379bdc7db16b443c1f90d84ba7e"
   },
   "documents": {
-    "AI Builder/Navigation/project-index.json": "8d86cf3cdacc20f98312d60ffa4c129f8544b36ab8163dce62960dddcc9bff0f",
+    "AI Builder/Navigation/project-index.json": "524a787682f4adc91043b592bc7c2a25bb17d8db89830388dd34fe891eb199cd",
     "AI Builder/README.md": "355f432894c7c801c9c0db5b340d73c8a245ba7cc564b760428ea266f3514f05",
     "AI Builder/Workflows/Build-and-Reload.md": "9d6fc400a264c7428b87b01b7b24c21147c521c66f058fa8d2c26034dac50fa8"
   },

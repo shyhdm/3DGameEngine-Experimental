@@ -13,7 +13,7 @@ struct SoftMaterialPreset {
 };
 inline constexpr SoftMaterialPreset softMaterialPresets[]={
     {"橡胶",.5f,.45f,.03f},
-    {"果冻",.02f,.42f,.01f},
+    {"果冻",.006f,.42f,.01f},
     {"普通海绵",.03f,.10f,.10f},
     {"记忆海绵",.03f,.10f,.50f}
 };

@@ -1033,7 +1033,7 @@
       "cmake_options": [
         "ENGINE_BUILD_SOFTBODY_TESTS"
       ],
-      "notes": "软体物理材质预设（橡胶、果冻、普通海绵、记忆海绵）按硬度、泊松比、弹性阻尼识别，其他组合显示自定义；TestSoftTerrainCollision.py --rebound 对 GPU 方块做压缩释放测试。软体测试可能依赖 CUDA/PhysX GPU；切换物理 CPU/GPU 模式会重建物理场景。 地形完整分块保留HeightField；CPU裁剪区域用基础渲染采样的紧凑三角网格保持非均匀边缘格子；GPU裁剪区域按非均匀边格和128格上限拆为精确高度场，供GPU软体碰撞，不随视觉LOD重建。颜色/纹理无高度或范围变化时保留现有形状。 地形接触修改/刚体CCD标记仅用于非软体接触，GPU FEM不走CPU接触修改，否则软体无地形求解响应。软体启用预测CCD以改善高速碰撞。PhysicsLauncher接受启用后/焦点恢复时新发生的首个中键点击，仍屏蔽UI点击和从UI拖出的持续按住；地形编辑模式空闲时允许中键发射，实际笔刷笔划和预制件放置仍阻挡。SoftTerrainCollisionTest无需GL/窗口，在真实GPU PhysX中验证高度场、裁剪边界射线、1300米高程、20/100米每秒冲击及持续6秒落地；PhysicsLaunchInputTest使用输入事件替身和CPU场景计数验证真实发射器路由，不代表现场GPU渲染验证。 StandardScene软体生命周期与刚体一致，仅清理非有限坐标；移除旧调试用p.y<-30和世界原点半径100米的自动销毁，避免TerrainDemo约1300米高程及大型/负坐标世界刚生成软体即被删除。长帧短点击改动已按用户要求撤回，不将其作为本次现场问题原因。"
+      "notes": "软体物理材质预设（橡胶、果冻（硬度 0.006）、普通海绵、记忆海绵）按硬度、泊松比、弹性阻尼识别，其他组合显示自定义；TestSoftTerrainCollision.py --rebound 对 GPU 方块做压缩释放测试。软体测试可能依赖 CUDA/PhysX GPU；切换物理 CPU/GPU 模式会重建物理场景。 地形完整分块保留HeightField；CPU裁剪区域用基础渲染采样的紧凑三角网格保持非均匀边缘格子；GPU裁剪区域按非均匀边格和128格上限拆为精确高度场，供GPU软体碰撞，不随视觉LOD重建。颜色/纹理无高度或范围变化时保留现有形状。 地形接触修改/刚体CCD标记仅用于非软体接触，GPU FEM不走CPU接触修改，否则软体无地形求解响应。软体启用预测CCD以改善高速碰撞。PhysicsLauncher接受启用后/焦点恢复时新发生的首个中键点击，仍屏蔽UI点击和从UI拖出的持续按住；地形编辑模式空闲时允许中键发射，实际笔刷笔划和预制件放置仍阻挡。SoftTerrainCollisionTest无需GL/窗口，在真实GPU PhysX中验证高度场、裁剪边界射线、1300米高程、20/100米每秒冲击及持续6秒落地；PhysicsLaunchInputTest使用输入事件替身和CPU场景计数验证真实发射器路由，不代表现场GPU渲染验证。 StandardScene软体生命周期与刚体一致，仅清理非有限坐标；移除旧调试用p.y<-30和世界原点半径100米的自动销毁，避免TerrainDemo约1300米高程及大型/负坐标世界刚生成软体即被删除。长帧短点击改动已按用户要求撤回，不将其作为本次现场问题原因。"
     },
     {
       "id": "diagnostics",
