@@ -277,7 +277,7 @@
     "CMakePresets.json": "41271d61cb39900092a245efdb56c5630ba064a334d308e4b70b2276d8159485",
     "src/Animation/AnimationData.h": "5d6d4bfe4e7b95b9fe2eb90b1573204ba0d64e05187ac9d5ec6a551f6cdb8bf9",
     "src/Animation/SkeletalAnimation.h": "73906d14b10275f45c3f58cadde24183a9d6054836bc18861763d405a928787a",
-    "src/Core/Application.h": "aad2b0213912c522a6f264b3747d4726a3aab0971c10df665435e0b5460b1564",
+    "src/Core/Application.h": "7b4b8de330daeba58b1b70d3c68b71f46440f40873c20dc328545504b5e208f7",
     "src/Core/CenteredDialog.h": "71b27dc866c76c9450f2d1a9a42f0b3cde174cc26748c5f1de2035f1d227f3a7",
     "src/Core/EditorCode.h": "6a15d7e8921c48af0c0913cb536467d61f6d6c7b7ceae0e59954b333a6334c01",
     "src/Core/EditorCodeApi.h": "4dd7c369ca16564dfac2941ffc9f0c23952dd152652c94e262b090e13c93796c",
@@ -355,7 +355,7 @@
     "src/Imgui/CheckboxFlow.h": "07318ba4495d625b958da3bfc1ebd771c909c87e57c83f88bb26f1f4e0255428",
     "src/Imgui/CollisionEditor.h": "7d74ace41d5facb1ac0b8d067709584b6708f6302c350790a0c1d83ed2137745",
     "src/Imgui/ContextMenuLayout.h": "d45e0b0f998202132a797a3b35e5621ee0ba8603991762f1faf3a09ea40011c6",
-    "src/Imgui/DebugPanel.h": "950f4f73828ba4030ee4dfc2c3fc115ad9fb930212383477bd81cd39365a3397",
+    "src/Imgui/DebugPanel.h": "560e6fd7c942aac35a49254abd974c527b6b072933e213a7c970e29f39cadc47",
     "src/Imgui/DrawCallsPanel.h": "49295d89d2aee0f1022e3688f17a254b8989f8d73d94c88adf10ac9a5e700526",
     "src/Imgui/EditorConfig.h": "d4eed0bb87fd52d36d0860a21de483bdc9366773018c00a079300b3960b5591b",
     "src/Imgui/EditWidgets.h": "76f246aee1d0998641107c601192e855d50f5566e92b604e4d69660210891ba4",
@@ -559,7 +559,7 @@
     "vcpkg.json": "f2ea76fc9ffd973f58f7a73cdfc377602ff3e379bdc7db16b443c1f90d84ba7e"
   },
   "documents": {
-    "AI Builder/Navigation/project-index.json": "b3a0a367ee7cf2620c4d8f2487d182036f5d68de13564e4480e0d4137945fd54",
+    "AI Builder/Navigation/project-index.json": "a3d6eada5c5d3752e2900d131684bddb82dac747802f81d0f27618b467d0d9aa",
     "AI Builder/README.md": "355f432894c7c801c9c0db5b340d73c8a245ba7cc564b760428ea266f3514f05",
     "AI Builder/Workflows/Build-and-Reload.md": "9d6fc400a264c7428b87b01b7b24c21147c521c66f058fa8d2c26034dac50fa8"
   },

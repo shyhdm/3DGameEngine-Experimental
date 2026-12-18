@@ -136,18 +136,20 @@ public:
                 std::string error=hostError_;if(error.empty())error=LiveFiles::error();if(error.empty())error=frameError_;
                 if(error.empty()&&scenes_.current())error=scenes_.current()->scriptError();
                 if(error.empty()) {
-                if(!(probe_&&probe_->active())&&ImGui::IsKeyPressed(ImGuiKey_F1,false)) showDebug_=!showDebug_;
-                editorUiVisible=showDebug_&&!(probe_&&probe_->active());
+                if(!(probe_&&probe_->active())&&ImGui::IsKeyPressed(ImGuiKey_F1,false)) showEditorUi_=!showEditorUi_;
+                editorUiVisible=showEditorUi_&&!(probe_&&probe_->active());
+                debugPanel_.setDebugSceneName(scenes_.currentName());
                 if(editorUiVisible) {
                     debugPanel_.draw(debuger_.fps(),debuger_.GetText(),imgui_,scenes_.current(),scenes_.currentName(),scenes_.activationRevision(),scenes_.renderResources()->environment.get(),scenes_.renderResources()->lighting);
                     scenePanel_.draw(scenes_,documentDirty_);
-                    if(debugPanel_.showDebugInfo())debugPanel_.drawCombinedDebug(scenes_.current(),debuger_,width,height);
                 }
+                if(!(probe_&&probe_->active())&&debugPanel_.showDebugInfo())
+                    debugPanel_.drawCombinedDebug(scenes_.current(),debuger_,width,height);
                 if(editorUiVisible&&profilerOpen_) profilerPanel_.draw(profilerOpen_,profiler_,debuger_.fps());
                 if(editorUiVisible&&drawCallsOpen_)drawCallsPanel_.draw(drawCallsOpen_,drawCalls_);
                 ObjectPanels::endSoftScaleFrame(input_.focused()?scenes_.current():nullptr);
                 sceneBegin=std::chrono::steady_clock::now();
-                if (!showDebug_ && scenes_.current()) scenes_.current()->cancelPrefabPreview();
+                if (!showEditorUi_ && scenes_.current()) scenes_.current()->cancelPrefabPreview();
                 if (!scenes_.current()) releaseActiveCamera();
                 scenes_.frame(probe_?probe_->frameDelta(deltaTime):deltaTime,probe_?probe_->renderTime(static_cast<float>(now)):static_cast<float>(now),width,height,
                     [this](Scene& scene,float dt) {
@@ -159,14 +161,14 @@ public:
                         debugPanel_.syncSceneRenderDefaults(scene);
                         if(probe_)try{probe_->beforeScene(scene,scenes_);}catch(const std::exception& e){probe_->fail(scenes_,e.what());}
                         const bool testing=probe_&&probe_->active();
-                        scene.setMouseTool(debugPanel_.mouseTool(),showDebug_&&!testing);
+                        scene.setMouseTool(debugPanel_.mouseTool(),showEditorUi_&&!testing);
                         scene.setMouseOptions(debugPanel_.mouseOptions());
                         if(!scene.documentLeaveGuard)scene.documentLeaveGuard=[this]{return confirmSceneLeave();};
                         scene.setEditing(mode_==EditorMode::Edit&&!testing);
                         scene.setDebugOptions(testing?false:debugPanel_.wireframe(),testing?probe_->paused():debugPanel_.paused());
-                        scene.setShowIcons(!testing&&debugPanel_.showIcons());
+                        scene.setShowIcons(showEditorUi_&&!testing&&debugPanel_.showIcons());
                         scene.setRenderSettings(testing?probe_->settings():debugPanel_.renderSettings());
-                        scene.setRayTracingDiagnostics(testing?probe_->rayDiagnostics():showDebug_&&debugPanel_.showDebugInfo()&&debugPanel_.renderSettings().rayTracing);
+                        scene.setRayTracingDiagnostics(testing?probe_->rayDiagnostics():debugPanel_.showDebugInfo()&&debugPanel_.renderSettings().rayTracing);
                         scene.configurePhysics(debugPanel_.physicsSettings());
                         if(!testing){if(scene.playerView())scene.handlePlayerInput(input_,dt,imgui_.capturesMouse(),ImGui::GetIO().WantTextInput);else updateSceneCamera(scene,dt);scene.handleInput(input_,imgui_.capturesMouse());}
                         else{activeCamera_=scene.camera();input_.releaseCursor();}
@@ -174,7 +176,7 @@ public:
                 sceneEnd=std::chrono::steady_clock::now();
                 if(probe_)try{probe_->afterScene(scenes_,width,height);}catch(const std::exception& e){probe_->fail(scenes_,e.what());}
                 if (render) {DrawCalls::Scope callbackScope(DrawCalls::Stage::Other,"Callback","FrameCallback");render(static_cast<float>(now), width, height);}
-                if(auto* scene=scenes_.current();showDebug_ && !(probe_&&probe_->active()) && scene && scene->camera()) {
+                if(auto* scene=scenes_.current();showEditorUi_ && !(probe_&&probe_->active()) && scene && scene->camera()) {
                     const auto* viewport=ImGui::GetMainViewport();
                     const ImVec2 center{viewport->Pos.x+viewport->Size.x*.5f,viewport->Pos.y+viewport->Size.y*.5f};
                     const float dpi=ImGui::GetStyle().FontScaleDpi;
@@ -233,7 +235,7 @@ public:
             const double frameMs=milliseconds(frameEnd-frameBegin)+previousRecordMs_;
             const auto recordBegin=std::chrono::steady_clock::now();
             double rayCpuMs=-1;
-            if(auto* scene=scenes_.current();showDebug_&&debugPanel_.showDebugInfo()&&debugPanel_.renderSettings().rayTracing){
+            if(auto* scene=scenes_.current();scene&&!(probe_&&probe_->active())&&debugPanel_.showDebugInfo()&&debugPanel_.renderSettings().rayTracing){
                 const auto samples=scene->rayTracingDebugSamples();if(!samples.empty())rayCpuMs=samples.back();
             }
             const auto softTiming=SoftGpuBuffer::frameTiming();
@@ -430,7 +432,7 @@ private:
     DrawCalls drawCalls_;
     DrawCallsPanel drawCallsPanel_;
     bool drawCallsOpen_=true;
-    bool showDebug_=true;
+    bool showEditorUi_=true;
     double previousRecordMs_=0;
     SceneCamera* activeCamera_=nullptr;
     ClearColor color_;

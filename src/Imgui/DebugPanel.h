@@ -43,7 +43,6 @@ public:
             return *hardwareCapability_;
         };
         const bool previousGpu=physicsSettings_.useGpu;
-        debugSceneName_=sceneName;
         drawPanel(fps,debugText,imgui,scene,sceneName);
         const bool previousPomShadows=renderLayers_.effective.terrainPomShadows;
         settingsPanel_.draw(imgui,renderLayers_.effective,physicsSettings_,hardwareSupported,scene?scene->rayTracingStatus():std::string{},detectHardware);
@@ -67,6 +66,7 @@ public:
     [[nodiscard]] Scene::MouseTool mouseTool() const noexcept { return mouseTools_.selected(); }
     [[nodiscard]] bool paused() const noexcept { return paused_; }
     void setPaused(bool paused)noexcept{paused_=paused;}
+    void setDebugSceneName(const std::string& name){debugSceneName_=name;}
     [[nodiscard]] bool showDebugInfo() const noexcept { return showDebugInfo_; }
     std::string combinedDebugText(const Scene* scene,const char* physics,double fps,int width,int height)const {
         std::string text=commonHeader(scene,fps,width,height)+"\n\n物理\n"+(physics?physics:"");
