@@ -1,5 +1,6 @@
 #pragma once
 #include "Scene/Scene.h"
+#include <map>
 #include "Rendering/TerrainRaycast.h"
 #include "Rendering/TerrainWorldLod.h"
 #include "Rendering/RayTracing/RayReflections.h"
@@ -56,11 +57,12 @@ public:
         if(object.meshRenderer->terrainEnabled&&object.meshRenderer->terrain)return object.meshRenderer->terrainMesh();
         if(object.meshRenderer->groundSlab) {
             auto& renderer=*object.meshRenderer;const auto matrix=objectMatrix(object);
-            if(!renderer.groundGpu||renderer.groundGpuMatrix!=matrix) {
+            const float repeat=renderer.material.groundRepeatMeters;
+            if(!renderer.groundGpu||renderer.groundGpuMatrix!=matrix||renderer.groundGpuRepeat!=repeat) {
                 const auto source=plane_.vertices();std::vector<Vertex> vertices(source.begin(),source.end());
                 const auto textureMatrix=terrainTextureScale(matrix);
-                for(auto& vertex:vertices)vertex.texCoord=vertex.texCoord1=vertex.texCoord2=terrainTextureCoordinate(glm::vec3(textureMatrix*glm::vec4(vertex.position,1)));
-                renderer.groundGpu=std::make_shared<Mesh>(vertices,plane_.indices());renderer.groundGpuMatrix=matrix;
+                for(auto& vertex:vertices)vertex.texCoord=vertex.texCoord1=vertex.texCoord2=groundTextureCoordinate(glm::vec3(textureMatrix*glm::vec4(vertex.position,1)),repeat);
+                renderer.groundGpu=std::make_shared<Mesh>(vertices,plane_.indices());renderer.groundGpuMatrix=matrix;renderer.groundGpuRepeat=repeat;
             }
             return *renderer.groundGpu;
         }
@@ -216,6 +218,7 @@ public:
         return "光追尚未产生画面";
     }
     void render(PhysicsWorld& physics,int width,int height,const Object* preview=nullptr) {
+        shader_.pollSurfaces();
         TextureFiltering::setLevel(scene_.renderSettings().anisotropicFiltering);
         renderedTriangles_=0;
         if (width<=0 || height<=0) return;
@@ -355,26 +358,15 @@ public:
         }
         material_.set("jellyCount",jellyCount);
         if(usesPbr()&&!settings.rayTracing&&direction.y>0){
-            // Visible casters keep priority when the four per-kind slots fill up.
-            auto project=[&](const SceneMeshDraw& d,bool gel){
-                if(gel){
-                    if(localCaustics_.acceptsJelly())localCaustics_.jelly(material_,d);
-                }else if(localCaustics_.acceptsDiamond())localCaustics_.diamond(material_,d,-direction);
-            };
-            offscreenCasters_.clear();
             for(const auto& prepared:preparedMainDraws_){
-                if(localCaustics_.full())break;
                 const auto& d=prepared.draw;
                 const bool gel=d.settings->useJelly();
-                if(gel){
-                    if(!localCaustics_.acceptsJelly())continue;
-                }else if(!prepared.transparent||!localCaustics_.acceptsDiamond()||
-                         !surfaces_.diamondPlanes(d,true,false))continue;
-                if(d.mesh->visible(viewProjection,d.matrix))project(d,gel);
-                else if(LocalCaustics::receiverVisible(viewProjection,d,-direction,gel))
-                    offscreenCasters_.push_back(&d);
+                if(!gel&&(!prepared.transparent||!surfaces_.diamondPlanes(d,true,false)))continue;
+                if(!d.mesh->visible(viewProjection,d.matrix)&&
+                    !LocalCaustics::receiverVisible(viewProjection,d,-direction,gel))continue;
+                if(gel)localCaustics_.jelly(d);
+                else localCaustics_.diamond(d,-direction);
             }
-            for(const auto* d:offscreenCasters_)project(*d,d->settings->useJelly());
         }
         material_.set("diamondCount",0);
         material_.set("terrainViewProjection",viewProjection);
@@ -435,6 +427,8 @@ public:
                 std::vector<SoftBody*> soft;for(const auto* object:softObjects)soft.push_back(object->softBody.get());SoftBody::SyncBatch(soft);
             }
             std::vector<RayReflections::Entry> entries;
+            // Share one adjusted material across the patches of a terrain owner.
+            std::map<const MaterialSettings*,MaterialSettings> rayTerrainMaterials;
             const auto collectRay=[&](const Object& object){if(!object.meshRenderer)return;
                 // A managed world is submitted once through its live LOD nodes.
                 // Raw source tiles are collision/editing inputs, not additional ray surfaces.
@@ -452,7 +446,13 @@ public:
                     // Hybrid jelly is composited once over the ray-lit opaque scene.
                     if(usesPbr()&&m.useJelly())return;
                     const Texture* base=m.images[0]?&materialTextures_.get(m.images[0]):m.texture.empty()?nullptr:&materialTextures_.get(m.texture);
-                    entries.push_back({&mesh,matrix,color,m.metallic,m.roughness,&m,base,RayReflections::materialMaps(m,materialTextures_),slot?slot->surface:renderer.surface,object.id()});
+                    const auto* raySettings=&m;
+                    if(renderer.terrainEnabled&&m.groundRepeatMeters>0){
+                        auto& adjusted=rayTerrainMaterials.try_emplace(&m,m).first->second;
+                        adjusted.tiling=m.terrainTiling();
+                        raySettings=&adjusted;
+                    }
+                    entries.push_back({&mesh,matrix,color,m.metallic,m.roughness,raySettings,base,RayReflections::materialMaps(m,materialTextures_),slot?slot->surface:renderer.surface,object.id()});
                 },true,false,rayRadius);
             };
             for(const auto& object:scene_.objects())collectRay(*object);if(preview)collectRay(*preview);
@@ -472,10 +472,11 @@ public:
             screenSpaceGI_.prepare(width,height,projection,settings.screenSpaceGI,[&]{drawBodies(viewProjection,"GIInputs",cubeStyle,preview);},view);
             screenSpaceGI_.bind(material_,width,height);
         }else screenSpaceGI_.invalidateHistory();
-        if(!traced&&settings.ambientOcclusion.enabled&&settings.ambientOcclusion.strength>0&&settings.depthTest&&settings.depthWrite&&!probeLodDebug){
+        const bool aoActive=!traced&&settings.ambientOcclusion.enabled&&settings.ambientOcclusion.strength>0&&settings.depthTest&&settings.depthWrite&&!probeLodDebug;
+        if(aoActive||!localCaustics_.empty()){
             material_.set("aoViewMatrix",view);
-            ambientOcclusion_.prepare(width,height,projection,settings.ambientOcclusion,[&]{drawBodies(viewProjection,"AODepth",cubeStyle,preview);});
-            ambientOcclusion_.bind(material_,width,height);
+            ambientOcclusion_.prepare(width,height,projection,settings.ambientOcclusion,[&]{drawBodies(viewProjection,"AODepth",cubeStyle,preview);},!aoActive);
+            if(aoActive)ambientOcclusion_.bind(material_,width,height);
         }
         if(!traced&&usesPbr()&&settings.screenSpaceReflections.enabled&&settings.screenSpaceReflections.strength>0&&settings.depthTest&&settings.depthWrite&&!probeLodDebug){
             const auto cutoff=std::clamp(settings.screenSpaceReflections.maxRoughness,.1f,.9f);
@@ -487,10 +488,9 @@ public:
             }
         }
         diagnosticMark(RasterDiagnostics::ScreenSpace);
-        localCaustics_.bind(material_,rayShaderPath_);
+        localCaustics_.bind(material_,rayShaderPath_,width,height,viewProjection,-direction,ambientOcclusion_.receiverDepth());
         drawBodies(viewProjection,"Lit",cubeStyle,preview);
-        material_.set("cutCount",0);
-        material_.set("gelCount",0);
+        material_.set("hasLocalDecals",false);
         diagnosticMark(RasterDiagnostics::Opaque);
         if(!probeLodDebug&&!scatterDraws_.empty()&&settings.depthTest&&settings.depthWrite) {
             bloom_.emissionOutput(false);
@@ -604,7 +604,7 @@ private:
     bool causticFailed_=false;bool rayFailed_=false;std::string rayError_;std::filesystem::path rayShaderPath_;bool rayDiagnostics_=false;bool rayCapabilityChecked_=false;std::shared_ptr<RayReflections> reflections_;
     MaterialTextures materialTextures_;
     LocalCaustics localCaustics_;
-    std::vector<const SceneMeshDraw*> offscreenCasters_;
+
     SpecialSurfaceRenderer surfaces_;
     struct TransparentDraw {const Object* object;const Mesh* mesh;glm::mat4 matrix;const MaterialSettings* settings;glm::vec3 color;DrawStyle style;std::string_view meshName;float depth;};
     std::vector<TransparentDraw> transparentDraws_,scatterDraws_;
@@ -749,7 +749,7 @@ private:
                 const auto* slot=part&&index<renderer.materialSlots.size()?&renderer.materialSlots[index]:nullptr;
                 const auto& settings=slot?slot->material:part?part->material:renderer.material;
                 const auto color=part?(slot?slot->color:part->color)*renderer.color:renderer.color;
-                auto drawStyle=style;drawStyle.textureTiling=settings.tiling;
+                auto drawStyle=style;drawStyle.textureTiling=renderer.terrainEnabled?settings.terrainTiling():settings.tiling;
                 drawStyle.specularStrength=slot?slot->surface.x:renderer.surface.x;drawStyle.shininess=slot?slot->surface.y:renderer.surface.y;
                 const std::string_view name=batched?std::string_view("StaticBatch"):part&&data&&part->node<data->nodes.size()?std::string_view(data->nodes[part->node].name):std::string_view(renderer.modelLabel);
                 const bool moving=dynamicShadow(item,mesh,part)||&item==preview||(settings.alphaMode==1&&settings.mappings[0].animation);

@@ -1,5 +1,8 @@
 #pragma once
 #include <glm/glm.hpp>
+#include "Rendering/SurfaceProgram.h"
+#include <variant>
+#include <type_traits>
 
 namespace engine {
 struct MetallicRoughnessParameters {
@@ -58,12 +61,17 @@ struct IridescenceParameters {
         target.set("iridescenceThicknessMax",iridescenceThicknessMax);
     }
 };
-struct GlassParameters {
-    float transmission=0,ior=1.5f,dispersion=0;
+struct IorParameters {
+    float ior=1.5f;
+    bool operator==(const IorParameters&)const=default;
+    void bind(auto& target)const{target.set("ior",ior);}
+};
+struct GlassParameters : IorParameters {
+    float transmission=0,dispersion=0;
     bool operator==(const GlassParameters&)const=default;
     void bind(auto& target)const{
         target.set("transmission",transmission);
-        target.set("ior",ior);
+        IorParameters::bind(target);
         target.set("dispersion",dispersion);
     }
 };
@@ -103,6 +111,34 @@ struct VolumeParameters {
         target.set("multiscatterColor",multiscatterColor);
     }
 };
+struct SurfaceInputs :
+    MetallicRoughnessParameters,
+    ClearcoatParameters,
+    SheenParameters,
+    SpecularParameters,
+    AnisotropyParameters,
+    IridescenceParameters,
+    GlassParameters,
+    AbsorptionParameters,
+    DiffuseTransmissionParameters,
+    RetroreflectionParameters,
+    VolumeParameters {
+    bool operator==(const SurfaceInputs&)const=default;
+    // Shared non-color passes need a complete snapshot, including resets between objects.
+    void bindAuxiliary(auto& target)const{
+        MetallicRoughnessParameters::bind(target);
+        ClearcoatParameters::bind(target);
+        SheenParameters::bind(target);
+        SpecularParameters::bind(target);
+        AnisotropyParameters::bind(target);
+        IridescenceParameters::bind(target);
+        GlassParameters::bind(target);
+        AbsorptionParameters::bind(target);
+        DiffuseTransmissionParameters::bind(target);
+        RetroreflectionParameters::bind(target);
+        VolumeParameters::bind(target);
+    }
+};
 // These shaders reuse optical values from the asset. Views expose only their
 // own inputs, with no second copy to synchronize on edits or undo.
 struct DiamondParameters {
@@ -118,4 +154,97 @@ struct JellyParameters {
 struct ClassicParameters {
     float &specular,&shininess,&diffuse;
 };
+// Color passes own typed packets. No references to editor drafts survive a draw.
+namespace surface {
+using P=SurfaceProgram;
+struct Base {
+    MetallicRoughnessParameters base;
+    void bind(auto& t)const{base.bind(t);}
+};
+template<class... Layers> struct Lit : Base,Layers... {
+    explicit Lit(const SurfaceInputs& s):Base{s},Layers(s)...{}
+    void bind(auto& t)const{Base::bind(t);(Layers::bind(t),...);}
+};
+struct Glass : Lit<GlassParameters,AbsorptionParameters>{
+    using Lit::Lit;
+};
+struct Volume : Lit<VolumeParameters,AbsorptionParameters>{
+    using Lit::Lit;
+};
+struct Diamond {
+    float roughness,ior,distance,dispersion,transmission;
+    glm::vec3 absorption;
+    void bind(auto& t)const{
+        t.set("roughness",roughness);t.set("ior",ior);t.set("dispersion",dispersion);
+        t.set("attenuationColor",absorption);t.set("attenuationDistance",distance);
+        t.set("transmission",transmission);
+    }
+};
+struct Jelly {
+    float roughness,clearcoat,transmission,ior,thickness,distance;
+    glm::vec3 absorption;
+    void bind(auto& t)const{
+        t.set("roughness",roughness);t.set("clearcoat",clearcoat);t.set("transmission",transmission);
+        t.set("ior",ior);t.set("thickness",thickness);
+        t.set("attenuationColor",absorption);t.set("attenuationDistance",distance);
+    }
+};
+struct Unlit {
+    void bind(auto& t)const{t.set("unlit",true);}
+};
+struct Classic {
+    float diffuse;
+    void bind(auto& t)const{t.set("diffuseStrength",diffuse);}
+};
+// The editor and the GPU binder traverse the same typed layers in the same order.
+template<class Inputs,class Visitor>
+void visitLayers(unsigned mask,Inputs& inputs,Visitor visit){
+    auto layer=[&]<class T>(std::type_identity<T>){
+        using Layer=std::conditional_t<std::is_const_v<Inputs>,const T,T>;
+        visit(static_cast<Layer&>(inputs));
+    };
+    layer(std::type_identity<MetallicRoughnessParameters>{});
+    if(mask&(P::Coat))layer(std::type_identity<ClearcoatParameters>{});
+    if(mask&(P::Velvet))layer(std::type_identity<SheenParameters>{});
+    if(mask&(P::Specular))layer(std::type_identity<SpecularParameters>{});
+    if(mask&(P::Brushed))layer(std::type_identity<AnisotropyParameters>{});
+    if(mask&(P::Film))layer(std::type_identity<IridescenceParameters>{});
+    if(mask&(P::Glass))layer(std::type_identity<GlassParameters>{});
+    else if(mask&(P::Refraction))layer(std::type_identity<IorParameters>{});
+    if(mask&(P::Glass|P::Scatter))layer(std::type_identity<AbsorptionParameters>{});
+    if(mask&(P::Translucent))layer(std::type_identity<DiffuseTransmissionParameters>{});
+    if(mask&(P::Retro))layer(std::type_identity<RetroreflectionParameters>{});
+    if(mask&(P::Scatter))layer(std::type_identity<VolumeParameters>{});
+}
+// Imported multi-extension materials get their own program per combination.
+struct Composite {
+    unsigned mask;
+    SurfaceInputs inputs;
+    void bind(auto& t)const{
+        visitLayers(mask,inputs,[&](const auto& layer){layer.bind(t);});
+    }
+};
+using Packet=std::variant<Base,Classic,Unlit,Jelly,Diamond,Glass,Volume,Composite,
+    Lit<IorParameters>,Lit<ClearcoatParameters>,Lit<SheenParameters>,Lit<SpecularParameters>,Lit<AnisotropyParameters>,
+    Lit<IridescenceParameters>,Lit<DiffuseTransmissionParameters>,Lit<RetroreflectionParameters>>;
+inline Packet packet(unsigned key,const SurfaceInputs& s){
+    switch(key){
+    case 0:return Base{s};
+    case P::Unlit:return Unlit{};
+    case P::Jelly:return Jelly{s.roughness,s.clearcoat,s.transmission,s.ior,s.thickness,s.attenuationDistance,s.attenuationColor};
+    case P::Diamond:return Diamond{s.roughness,s.ior,s.attenuationDistance,s.dispersion,s.transmission,s.attenuationColor};
+    case P::Refraction:return Lit<IorParameters>{s};
+    case P::Glass:return Glass{s};
+    case P::Scatter:return Volume{s};
+    case P::Coat:return Lit<ClearcoatParameters>{s};
+    case P::Velvet:return Lit<SheenParameters>{s};
+    case P::Specular:return Lit<SpecularParameters>{s};
+    case P::Brushed:return Lit<AnisotropyParameters>{s};
+    case P::Film:return Lit<IridescenceParameters>{s};
+    case P::Translucent:return Lit<DiffuseTransmissionParameters>{s};
+    case P::Retro:return Lit<RetroreflectionParameters>{s};
+    default:return Composite{key,s};
+    }
+}
+} // namespace surface
 } // namespace engine

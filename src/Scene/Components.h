@@ -45,6 +45,7 @@ struct MeshRenderer {
     glm::vec2 terrainDimensions{0};
     std::shared_ptr<const TerrainData> terrain;
     mutable std::shared_ptr<Mesh> groundGpu;
+    mutable float groundGpuRepeat=-1;
     mutable glm::mat4 groundGpuMatrix{1};
     mutable std::shared_ptr<Mesh> terrainGpu;
     mutable std::shared_ptr<TerrainLodMesh> terrainLodGpu;

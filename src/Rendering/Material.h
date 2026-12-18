@@ -25,18 +25,8 @@ struct MaterialMapping {
     std::shared_ptr<const TextureRotationAnimation> animation;
 };
 // Keep legacy field names accessible to scene codecs and glTF import.
-struct MaterialSettings :
-    MetallicRoughnessParameters,
-    ClearcoatParameters,
-    SheenParameters,
-    SpecularParameters,
-    AnisotropyParameters,
-    IridescenceParameters,
-    GlassParameters,
-    AbsorptionParameters,
-    DiffuseTransmissionParameters,
-    RetroreflectionParameters,
-    VolumeParameters {
+struct MaterialSettings : SurfaceInputs {
+    unsigned declaredEffects=0;
     bool jelly=false,diamond=false;
     bool useJelly()const{return jelly&&!unlit&&transmission>0&&thickness>0&&metallic<1;}
     bool operator==(const MaterialSettings&)const=default;
@@ -50,19 +40,29 @@ struct MaterialSettings :
     glm::vec3 emissiveColor{1};
     float normalScale=1,aoStrength=1,emissiveStrength=0;
     glm::vec2 tiling{1};
+    float groundRepeatMeters=0; // Zero keeps authored UVs for non-metric materials.
+    glm::vec2 terrainTiling()const{
+        // Only LOD patches retain the historical terrain UV domain.
+        return groundRepeatMeters>0?tiling*(200.f/groundRepeatMeters):tiling;
+    }
+    void migrateGroundTiling(){
+        if(groundRepeatMeters!=0)return;
+        if(id=="material.checkerboard")groundRepeatMeters=2;
+        else if(id=="material.marble.grid")groundRepeatMeters=4;
+        else return;
+        tiling/=200.f/groundRepeatMeters;
+    }
     float ambient=.2f,diffuse=.8f;
     int alphaMode=0;float opacity=1,alphaCutoff=.5f;
     bool unlit=false;
     // Material labels affect editing, not the pixels submitted to the renderer.
-    auto renderKey()const{return std::tie(jelly,diamond,images,mappings,extraTextures,metallicChannel,roughnessChannel,doubleSided,texture,normalTexture,metallicTexture,roughnessTexture,aoTexture,emissiveTexture,emissiveColor,normalScale,aoStrength,emissiveStrength,tiling,metallic,roughness,ambient,diffuse,clearcoat,clearcoatRoughness,clearcoatNormalScale,alphaMode,opacity,alphaCutoff,unlit,sheenColor,specularColor,attenuationColor,diffuseTransmissionColor,sheenRoughness,specularFactor,anisotropy,anisotropyRotation,iridescence,iridescenceIor,iridescenceThicknessMin,iridescenceThicknessMax,transmission,ior,thickness,attenuationDistance,dispersion,diffuseTransmission,retroreflection,volumeScatter,scatterAnisotropy,multiscatterColor);}
+    auto renderKey()const{return std::tie(jelly,diamond,declaredEffects,images,mappings,extraTextures,metallicChannel,roughnessChannel,doubleSided,texture,normalTexture,metallicTexture,roughnessTexture,aoTexture,emissiveTexture,emissiveColor,normalScale,aoStrength,emissiveStrength,tiling,groundRepeatMeters,metallic,roughness,ambient,diffuse,clearcoat,clearcoatRoughness,clearcoatNormalScale,alphaMode,opacity,alphaCutoff,unlit,sheenColor,specularColor,attenuationColor,diffuseTransmissionColor,sheenRoughness,specularFactor,anisotropy,anisotropyRotation,iridescence,iridescenceIor,iridescenceThicknessMin,iridescenceThicknessMax,transmission,ior,thickness,attenuationDistance,dispersion,diffuseTransmission,retroreflection,volumeScatter,scatterAnisotropy,multiscatterColor);}
     bool renderEquivalent(const MaterialSettings& other)const{return renderKey()==other.renderKey();}
     // A glTF material can combine several independent PBR extensions.
-    enum Effect : unsigned {
-        Coat=1, Velvet=2, Specular=4, Brushed=8, Film=16, Glass=32,
-        Translucent=64, Retro=128, Scatter=256, Refraction=512
-    };
+    using Effect=SurfaceProgram::Effect;
+    using enum SurfaceProgram::Effect;
     unsigned effects()const {
-        unsigned mask=0;
+        unsigned mask=declaredEffects&SurfaceProgram::layerMask;
         if(clearcoat>0)mask|=Coat;
         if(glm::any(glm::greaterThan(sheenColor,glm::vec3(0))))mask|=Velvet;
         if(specularFactor!=1||specularColor!=glm::vec3(1))mask|=Specular;
@@ -95,7 +95,16 @@ public:
     }
     void setPunctualLighting(bool enabled){punctualLighting_=enabled;}
     bool usesPbr()const{return litPass_!="LitClassic";}
-    void setLitPass(bool advanced,bool pbr=true){litPass_=pbr?(advanced?"Lit":"LitBasic"):"LitClassic";}
+    void prepareSurface(const MaterialSettings& m,bool pbr,bool diamond=false){
+        inputs_=m;
+        surfaceKey_=m.unlit?SurfaceProgram::Unlit:!pbr?0u:diamond?SurfaceProgram::Diamond:
+            m.useJelly()?SurfaceProgram::Jelly:m.effects();
+        if((surfaceKey_&SurfaceProgram::Glass)!=0)surfaceKey_&=~unsigned(SurfaceProgram::Refraction);
+        litPass_=pbr?(surfaceKey_?"Lit":"LitBasic"):"LitClassic";
+        if(!pbr&&!m.unlit)packet_=surface::Classic{m.diffuse};
+        else packet_=surface::packet(surfaceKey_,m);
+        hasInputs_=true;
+    }
     void clearUniform(const std::string& name){uniforms_.erase(name);}
     void clearTexture(const std::string& name) { textures_.erase(name); }
     // Valid only for an uninterrupted run of ordinary rigid draws in a single pass.
@@ -105,8 +114,17 @@ public:
     };
     void use(const std::string& pass="Default",BindingCache* cache=nullptr) {
         const std::string& selected=punctualLighting_?(litPass_=="LitBasic"?basicPunctualPass_:litPass_=="LitClassic"?classicPunctualPass_:litPass_):litPass_;
-        shader_.usePass(pass=="Lit"&&shader_.passes().contains(Shader::normalizePassName(selected))?selected:pass);
+        const bool color=pass=="Lit"&&hasInputs_&&shader_.supportsSurfaces();
+        bool specialized=true;
+        if(color&&surfaceKey_)specialized=shader_.useSurface(surfaceKey_);
+        else shader_.usePass(pass=="Lit"&&shader_.passes().contains(Shader::normalizePassName(selected))?selected:pass);
         auto batch=shader_.uniformBatch();
+        if(hasInputs_){
+            UniformSink sink{*this};
+            if(!specialized)inputs_.bindAuxiliary(sink);
+            else if(color)std::visit([&](const auto& packet){packet.bind(sink);},packet_);
+            else if(usesPbr())inputs_.bindAuxiliary(sink);
+        }
         for (const auto& [name,value] : uniforms_) std::visit([&](const auto& v) { apply(name,v); },value);
         for (const auto& [name,binding] : textures_) {
             if(!shader_.hasUniform(name))continue;
@@ -121,6 +139,14 @@ public:
     }
 private:
     struct TextureBinding { const Texture* texture; unsigned int unit;GLuint sampler; };
+    struct UniformSink {
+        Material& material;
+        template<class T> void set(const char* name,const T& v){material.apply(name,v);}
+    };
+    SurfaceInputs inputs_;
+    surface::Packet packet_{surface::Base{}};
+    unsigned surfaceKey_=0;
+    bool hasInputs_=false;
     bool punctualLighting_=false;
     inline static const std::string basicPunctualPass_="LitBasicPunctual",classicPunctualPass_="LitClassicPunctual";
     std::string litPass_="Lit";

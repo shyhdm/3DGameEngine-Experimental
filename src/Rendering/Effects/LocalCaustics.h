@@ -1,5 +1,6 @@
 #pragma once
 #include "Rendering/SceneInstanceBatches.h"
+#include "Rendering/Effects/AmbientOcclusion.h"
 #include <fstream>
 #include <cmath>
 #include <algorithm>
@@ -12,8 +13,7 @@ namespace engine {
 class LocalCaustics final {
     GLuint atlas_=0;
     bool missing_=false;
-    int gels_=0,gems_=0;
-    glm::vec2 low_{},high_{};
+
     static constexpr int side=1280;
     bool bindAtlas(const std::filesystem::path& root){
         if(missing_)return false;
@@ -33,7 +33,7 @@ class LocalCaustics final {
             glTexParameteri(GL_TEXTURE_2D,0x813D /* GL_TEXTURE_MAX_LEVEL */,4);
             gl::GenerateMipmap(GL_TEXTURE_2D);
         }
-        gl::BindSampler(30,0);
+        gl::BindSampler(0,0);
         glBindTexture(GL_TEXTURE_2D,atlas_);
         return true;
     }
@@ -45,7 +45,8 @@ class LocalCaustics final {
         glm::mat3 axes{1};
         glm::vec2 heading{1,0};
     };
-    std::array<GelPose,4> previous_{},current_{};
+    using PoseKey=std::tuple<Object::Id,const Mesh*,std::size_t>;
+    std::map<PoseKey,GelPose> previous_,current_;
     static glm::vec2 turn(glm::vec2 v){return {-v.y,v.x};}
     static glm::mat3 surfaceAxes(const SceneMeshDraw& d,std::span<const Vertex> vertices){
         glm::mat3 axes(d.matrix);
@@ -66,16 +67,14 @@ class LocalCaustics final {
         return axes;
     }
     glm::mat2 gelOrientation(const SceneMeshDraw& d,std::span<const Vertex> vertices){
-        auto& pose=current_[gels_];
+        const PoseKey key{d.object?d.object->id():Object::Id{},d.mesh,d.rayPart};
+        auto& pose=current_[key];
         pose={d.object?d.object->id():Object::Id{},d.mesh,d.rayPart,surfaceAxes(d,vertices),{1,0}};
         glm::mat3 reference(1);
         glm::vec2 prior(1,0);
-        for(const auto& last:previous_){
-            if(last.id==pose.id&&last.mesh==pose.mesh&&last.part==pose.part){
-                reference=last.axes;
-                prior=last.heading;
-                break;
-            }
+        if(auto last=previous_.find(key);last!=previous_.end()){
+            reference=last->second.axes;
+            prior=last->second.heading;
         }
         // Least-squares rotation on the ground plane. The third axis carries
         // the turn when one of the other two points straight up. Never use
@@ -89,14 +88,16 @@ class LocalCaustics final {
         pose.heading=len>1e-5f?glm::normalize(prior*fit.x+turn(prior)*fit.y):prior;
         return glm::mat2(pose.heading,turn(pose.heading));
     }
-    void extend(glm::vec2 center,float extent){
-        low_=glm::min(low_,center-extent);high_=glm::max(high_,center+extent);
-    }
 public:
-    ~LocalCaustics(){if(atlas_)glDeleteTextures(1,&atlas_);}
+    ~LocalCaustics(){
+        if(atlas_)glDeleteTextures(1,&atlas_);
+        if(flux_)glDeleteTextures(1,&flux_);
+        if(framebuffer_)gl::DeleteFramebuffers(1,&framebuffer_);
+        if(vao_)gl::DeleteVertexArrays(1,&vao_);
+        if(instances_)gl::DeleteBuffers(1,&instances_);
+    }
     void begin(){
-        previous_=current_;current_={};
-        gels_=gems_=0;low_=glm::vec2(1e30f);high_=-low_;
+        previous_.swap(current_);current_.clear();decals_.clear();
     }
     // An off-screen refractor can illuminate a visible receiver. Test the
     // swept receiver box against the six clip planes, not the mesh silhouette.
@@ -124,11 +125,7 @@ public:
         }
         return true;
     }
-    bool full()const{return gels_>=4&&gems_>=4;}
-    bool acceptsJelly()const{return gels_<4;}
-    bool acceptsDiamond()const{return gems_<4;}
-    void diamond(Material& m,const SceneMeshDraw& d,glm::vec3 incoming){
-        if(gems_>=4)return;
+    void diamond(const SceneMeshDraw& d,glm::vec3 incoming){
         bool lowPolyCut=(d.object?std::string_view(d.object->meshRenderer->modelLabel):d.meshName)=="Models/LowPolyDiamond.obj";
         const auto [lo,hi]=d.mesh->selectionBounds(d.matrix);
         const auto center=xz((lo+hi)*.5f);
@@ -143,21 +140,18 @@ public:
         float a=std::clamp(std::abs(az-sector)/glm::radians(11.25f),0.f,2.f);
         int col=a>1?1:0;
         float slope=glm::length(xz(light))/std::max(.2f,std::abs(light.y));
-        auto i="["+std::to_string(gems_++)+"]";
+
         // A tilted box corner can be far below every vertex of a brilliant cut.
         // Only the actual hull support point defines the receiver gap.
         const glm::vec3 yRow(d.matrix[0].y,d.matrix[1].y,d.matrix[2].y);
         float floorY=hi.y;
         for(const auto& vertex:d.mesh->vertices())
             floorY=std::min(floorY,glm::dot(yRow,vertex.position)+d.matrix[3].y);
-        m.set("cutOrigin"+i,glm::vec4(center,floorY,1/radius));
-        m.set("cutAxes"+i,glm::vec4(axis,across));
-        m.set("cutMix"+i,glm::vec4(float((lowPolyCut?6:0)+col),a-col,
-            glm::smoothstep(.21f,.81f,slope),std::clamp(d.settings->dispersion*.5f,0.f,1.f)));
-        extend(center,5.4f*radius);
+        decals_.push_back({glm::vec4(center,floorY,1/radius),glm::vec4(axis,across),
+            glm::vec4(float((lowPolyCut?6:0)+col),a-col,glm::smoothstep(.21f,.81f,slope),
+                      std::clamp(d.settings->dispersion*.5f,0.f,1.f)),glm::vec2(1.34f*radius,0)});
     }
-    void jelly(Material& m,const SceneMeshDraw& d){
-        if(gels_>=4)return;
+    void jelly(const SceneMeshDraw& d){
         // Track the entire deformed surface. A projected X/Z face pair can
         // collapse when the jelly rolls, even though its silhouette stays wide.
         const auto vertices=d.mesh->vertices();
@@ -194,22 +188,101 @@ public:
         const glm::mat2 basis(half.x,skew*half.y,skew*half.x,half.y);
         const auto inv=orientation*glm::transpose(glm::inverse(basis));
         const auto shear=glm::clamp(glm::vec2(covariance.y,covariance.z)/h,-half*.25f,half*.25f)*.45f;
-        auto i="["+std::to_string(gels_++)+"]";
-        m.set("gelOrigin"+i,glm::vec4(center-orientation*shear,origin.y+low.y,1/h));
-        m.set("gelAxes"+i,glm::vec4(inv[0],inv[1]));
-        m.set("gelTint"+i,glm::vec4(d.settings->attenuationColor*d.color,
-            std::clamp(h/std::max(.001f,(half.x+half.y)*.5f),.4f,1.6f)));
-        extend(center,5.f*std::max({h,half.x,half.y}));
+        decals_.push_back({glm::vec4(center-orientation*shear,origin.y+low.y,1/h),glm::vec4(inv[0],inv[1]),
+            glm::vec4(d.settings->attenuationColor*d.color,std::clamp(h/std::max(.001f,(half.x+half.y)*.5f),.4f,1.6f)),
+            glm::vec2(2.75f*std::max(half.x,half.y),1)});
     }
-    void bind(Material& m,const std::filesystem::path& root){
-        if(gems_||gels_){
-            GLint unit;glGetIntegerv(0x84E0,&unit);gl::ActiveTexture(gl::Texture0+30);
-            if(!bindAtlas(root))gels_=gems_=0;
-            gl::ActiveTexture(unit);
-            m.set("causticImage",30);
-            m.set("focusBox",glm::vec4(low_,high_));
+private:
+    struct Decal {
+        glm::vec4 origin,axes,parameters;
+        glm::vec2 shape;
+    };
+    std::vector<Decal> decals_;
+    std::unique_ptr<Shader> shader_;
+    GLuint framebuffer_=0,flux_=0,vao_=0,instances_=0;
+    int width_=0,height_=0;
+    void allocate(const std::filesystem::path& root,int width,int height){
+        if(!shader_){
+            shader_=std::make_unique<Shader>(root/"Raster"/"CausticDecal.glsl");
+            gl::GenFramebuffers(1,&framebuffer_);
+            glGenTextures(1,&flux_);
+            gl::GenVertexArrays(1,&vao_);
+            gl::GenBuffers(1,&instances_);
+            gl::BindVertexArray(vao_);
+            gl::BindBuffer(gl::ArrayBuffer,instances_);
+            const std::size_t offsets[]={offsetof(Decal,origin),offsetof(Decal,axes),offsetof(Decal,parameters),offsetof(Decal,shape)};
+            for(GLuint i=0;i<4;++i){
+                gl::EnableVertexAttribArray(i);
+                gl::VertexAttribPointer(i,i==3?2:4,GL_FLOAT,GL_FALSE,sizeof(Decal),reinterpret_cast<void*>(offsets[i]));
+                gl::VertexAttribDivisor(i,1);
+            }
         }
-        m.set("cutCount",gems_);m.set("gelCount",gels_);
+        gl::BindFramebuffer(gl::Framebuffer,framebuffer_);
+        if(width_!=width||height_!=height){
+            gl::ActiveTexture(gl::Texture0);
+            glBindTexture(GL_TEXTURE_2D,flux_);
+            glTexImage2D(GL_TEXTURE_2D,0,0x881A /* RGBA16F */,width,height,0,GL_RGBA,GL_FLOAT,nullptr);
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
+            gl::FramebufferTexture2D(gl::Framebuffer,0x8CE0,GL_TEXTURE_2D,flux_,0);
+            glDrawBuffer(0x8CE0);
+            if(gl::CheckFramebufferStatus(gl::Framebuffer)!=gl::FramebufferComplete)
+                throw std::runtime_error("Incomplete local caustic target");
+            width_=width;height_=height;
+        }
+    }
+    // Preserve the caller's framebuffer, viewport, samplers and blend factors.
+    struct State : AmbientOcclusion::State {
+        GLint buffer,src,dst,srcAlpha,dstAlpha;
+        State(){
+            glGetIntegerv(gl::ArrayBufferBinding,&buffer);
+            glGetIntegerv(0x80C9,&src);glGetIntegerv(0x80C8,&dst);
+            glGetIntegerv(0x80CB,&srcAlpha);glGetIntegerv(0x80CA,&dstAlpha);
+        }
+        ~State(){
+            gl::BindBuffer(gl::ArrayBuffer,buffer);
+            gl::BlendFuncSeparate(src,dst,srcAlpha,dstAlpha);
+        }
+    };
+    bool project(const std::filesystem::path& root,int width,int height,const glm::mat4& vp,
+                 glm::vec3 incoming,GLuint depth,float floorY){
+        State saved;
+        allocate(root,width,height);
+        gl::ActiveTexture(gl::Texture0);
+        if(!bindAtlas(root))return false;
+        gl::ActiveTexture(gl::Texture0+1);gl::BindSampler(1,0);glBindTexture(GL_TEXTURE_2D,depth);
+        glViewport(0,0,width,height);
+        glDisable(GL_SCISSOR_TEST);glDisable(GL_DEPTH_TEST);glDisable(GL_STENCIL_TEST);glDisable(GL_CULL_FACE);
+        glPolygonMode(GL_FRONT_AND_BACK,GL_FILL);
+        glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);
+        glClearColor(0,0,0,1);glClear(GL_COLOR_BUFFER_BIT);
+        // Add radiance, multiply the existing light by each jelly's attenuation.
+        glEnable(GL_BLEND);gl::BlendFuncSeparate(GL_ONE,GL_ONE,GL_ZERO,GL_SRC_ALPHA);
+        shader_->usePass("Default");
+        shader_->setInt("causticImage",0);shader_->setInt("receiverDepth",1);
+        shader_->setMatrix4("viewProjection",vp);shader_->setMatrix4("inverseVP",glm::inverse(vp));
+        shader_->setVector2("resolution",glm::vec2(width,height));
+        shader_->setVector3("lightDirection",incoming);
+        shader_->setBool("previewFloor",depth==0);shader_->setFloat("floorY",floorY);
+        gl::BindVertexArray(vao_);
+        gl::BindBuffer(gl::ArrayBuffer,instances_);
+        gl::BufferData(gl::ArrayBuffer,decals_.size()*sizeof(Decal),decals_.data(),0x88E0 /* STREAM_DRAW */);
+        DrawCalls::Scope scope(DrawCalls::Stage::Scene,"LocalCaustics",{},"CausticDecals");
+        gl::DrawArraysInstanced(GL_TRIANGLE_STRIP,0,4,static_cast<GLsizei>(decals_.size()));
+        return true;
+    }
+public:
+    bool empty()const{return decals_.empty();}
+    void bind(Material& m,const std::filesystem::path& root,int width,int height,
+              const glm::mat4& vp,glm::vec3 incoming,GLuint depth,float floorY=0){
+        const bool active=!empty()&&incoming.y<0&&project(root,width,height,vp,incoming,depth,floorY);
+        m.set("hasLocalDecals",active);
+        if(active){
+            GLint unit;glGetIntegerv(0x84E0,&unit);
+            gl::ActiveTexture(gl::Texture0+30);gl::BindSampler(30,0);
+            glBindTexture(GL_TEXTURE_2D,flux_);gl::ActiveTexture(unit);
+            m.set("causticImage",30);
+        }
     }
 };
 }

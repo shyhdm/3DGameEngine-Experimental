@@ -162,7 +162,8 @@ struct Prefab {
             if(base.material.diamond&&base.modelName==model)return &base;
         return nullptr;
     }
-    static Prefab prepare(Prefab draft) {
+    static Prefab prepare(Prefab draft,bool* reused=nullptr) {
+        if(reused)*reused=false;
         if(draft.model==ModelType::Imported || draft.modelName!=Object::ModelName(draft.model)) {
             const char* names[]={"Cube","Plane","Sphere","Cylinder","Cone","Capsule","Torus","TriangularPrism"};
             bool primitive=false;
@@ -172,7 +173,7 @@ struct Prefab {
                 auto extension=path.extension().string();
                 std::transform(extension.begin(),extension.end(),extension.begin(),[](unsigned char c){return static_cast<char>(std::tolower(c));});
                 if(extension!=".obj"&&extension!=".glb") throw std::runtime_error("Choose a built-in model, OBJ or GLB path.");
-                draft.imported=std::make_shared<ModelData>(extension==".glb"?GlbImporter::Load(assets_/path):ModelImporter::LoadObj(assets_/path));
+                draft.imported=loadModel(assets_/path,extension,reused);
                 draft.model=ModelType::Imported;
             }
         }
@@ -220,6 +221,25 @@ struct Prefab {
         overrides_=std::move(verified);entries()=std::move(effective);
     }
 private:
+    // Registration and the preview resolve the same immutable geometry. Ownership
+    // remains with the registry / live drafts, not with an unbounded path cache.
+    static std::shared_ptr<const ModelData> loadModel(const std::filesystem::path& file,
+                                                      const std::string& extension,bool* reused=nullptr){
+        struct CachedModel {LiveFiles::Stamp stamp;std::weak_ptr<const ModelData> data;};
+        static std::map<std::filesystem::path,CachedModel> models;
+        const auto path=std::filesystem::absolute(file).lexically_normal();
+        const auto stamp=LiveFiles::stamp(path);
+        if(auto it=models.find(path);it!=models.end()&&stamp.exists&&it->second.stamp==stamp){
+            if(auto data=it->second.data.lock()){
+                if(reused)*reused=true;
+                return data;
+            }
+        }
+        auto data=std::make_shared<ModelData>(extension==".glb"?GlbImporter::Load(path):ModelImporter::LoadObj(path));
+        std::erase_if(models,[](const auto& entry){return entry.second.data.expired();});
+        models[path]={stamp,data};
+        return data;
+    }
     inline static std::vector<Prefab> defaults_,overrides_;
     inline static std::filesystem::path assets_,loadedConfig_,loadedAssets_;
     static std::vector<Prefab> merge(const std::vector<Prefab>& base,const std::vector<Prefab>& overrides) {
@@ -293,7 +313,7 @@ private:
                <<", attenuationColor={"<<p.material.attenuationColor.x<<","<<p.material.attenuationColor.y<<","<<p.material.attenuationColor.z<<"}"
                <<", diffuseTransmissionColor={"<<p.material.diffuseTransmissionColor.x<<","<<p.material.diffuseTransmissionColor.y<<","<<p.material.diffuseTransmissionColor.z<<"}"
                <<", alphaMode="<<quote(p.material.alphaMode==1?"MASK":p.material.alphaMode==2?"BLEND":"OPAQUE")<<", unlit="<<(p.material.unlit?"true":"false")<<", doubleSided="<<(p.material.doubleSided?"true":"false")
-               <<", tilingX="<<p.material.tiling.x<<", tilingY="<<p.material.tiling.y
+               <<", groundRepeatMeters="<<p.material.groundRepeatMeters<<", tilingX="<<p.material.tiling.x<<", tilingY="<<p.material.tiling.y
                ;
             for(std::size_t slot=6;slot<materialMapCount;++slot)out<<", "<<materialMapNames[slot]<<"="<<quote(utf8Path(p.material.extraTextures[slot-6]));
             out<<", maxVertices="<<p.maxVertices<<", specular="<<p.surface.x<<", shininess="<<p.surface.y<<", color={"<<p.color.x<<","<<p.color.y<<","<<p.color.z<<"} },\n";
@@ -316,8 +336,6 @@ private:
         }
         if(!lua_istable(L,-1)) throw std::runtime_error("Prefabs.lua must return a table.");
         std::vector<Prefab> loaded;
-        struct CachedModel {LiveFiles::Stamp stamp;std::shared_ptr<const ModelData> data;};
-        static std::map<std::filesystem::path,CachedModel> models;
         std::size_t nextGroupId=0;
         const auto parseList=[&](auto&& self,const std::string& group,std::size_t groupId)->void {
         const auto count=lua_rawlen(L,-1);
@@ -367,11 +385,7 @@ private:
                     auto extension=modelPath.extension().string();
                     std::transform(extension.begin(),extension.end(),extension.begin(),[](unsigned char c){return static_cast<char>(std::tolower(c));});
                     if(extension!=".obj"&&extension!=".glb") throw std::runtime_error("Model must be a built-in shape, OBJ or GLB file.");
-                    modelPath=std::filesystem::absolute(assets/modelPath).lexically_normal();
-                    auto& cached=models[std::filesystem::absolute(modelPath).lexically_normal()];const auto stamp=LiveFiles::stamp(modelPath);
-                    if(!cached.data||cached.stamp!=stamp){auto data=std::make_shared<ModelData>(extension==".glb"?GlbImporter::Load(modelPath):ModelImporter::LoadObj(modelPath));cached={stamp,std::move(data)};}
-                    const auto& data=cached.data;
-                    entry.imported=data; entry.model=ModelType::Imported;
+                    entry.imported=loadModel(assets/modelPath,extension); entry.model=ModelType::Imported;
                 }
                 const std::pair<const char*,BodyShape> shapes[]={{"Box",BodyShape::Box},{"Plane",BodyShape::Plane},{"Sphere",BodyShape::Sphere},
                     {"Cylinder",BodyShape::Cylinder},{"Cone",BodyShape::Cone},{"Capsule",BodyShape::Capsule},{"Torus",BodyShape::Torus},{"TriangularPrism",BodyShape::TriangularPrism},{"ConvexMesh",BodyShape::ConvexMesh}};
@@ -430,7 +444,14 @@ private:
                 MaterialLibrary::readSettings(L,assets,entry.material);
                 entry.material.ambient=number(L,"ambient",entry.material.ambient,0,2);
                 entry.material.diffuse=number(L,"diffuse",entry.material.diffuse,0,2);
-                entry.material.tiling={number(L,"tilingX",entry.material.tiling.x,.001f,10000),number(L,"tilingY",entry.material.tiling.y,.001f,10000)};
+                const float repeat=number(L,"groundRepeatMeters",-1.f,0,10000);
+                if(repeat>=0)entry.material.groundRepeatMeters=repeat;
+                // Old prefab exports wrote absolute repeat counts, including both axes.
+                const float divisor=entry.groundSlab&&repeat<0&&entry.material.groundRepeatMeters>0?
+                    200.f/entry.material.groundRepeatMeters:1.f;
+                auto& scale=entry.material.tiling;
+                scale={number(L,"tilingX",scale.x*divisor,.000001f,10000)/divisor,
+                       number(L,"tilingY",scale.y*divisor,.000001f,10000)/divisor};
                 entry.surface={number(L,"specular",entry.surface.x,0,1),number(L,"shininess",entry.surface.y,1,1024)};
                 lua_getfield(L,-1,"color");
                 if(!lua_isnil(L,-1)) {

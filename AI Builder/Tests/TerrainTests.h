@@ -833,7 +833,7 @@ static void integrationTests(const std::filesystem::path& directory) {
         for(float size:{200.f,400.f,1000.f}) {
             auto transform=ground->transform();transform.scale={size,1,size};ground->setTransform(transform);
             const auto& mesh=renderer.objectMesh(*ground);const auto vertices=mesh.vertices();
-            check(approx(vertices[1].texCoord.x-vertices[0].texCoord.x,size/200.f),"Ground dimensions preserve texture density");
+            check(approx(vertices[1].texCoord.x-vertices[0].texCoord.x,size/2.f),"Ground dimensions preserve texture density");
             check(&renderer.objectMesh(*ground)==&mesh,"Unchanged ground reuses texture-coordinate mesh");
             std::vector<glm::vec2> coordinates;for(const auto& vertex:vertices)coordinates.push_back(vertex.texCoord);
             transform.position+=glm::vec3(73,2,-119);transform.rotationDegrees={12,37,8};ground->setTransform(transform);

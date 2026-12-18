@@ -23,8 +23,65 @@ static void panel(MaterialSettings m,const char* expected,const char* present,co
     check(fields.contains(present)&&!fields.contains(absent),m.id+" expected "+present+" without "+absent);
     if(expected)check(MaterialShading::resolve(m,pbr,false,nullptr).name()==std::string(expected),m.id+" shader");
 }
-int main(){
+struct FieldsSeen {
+    std::set<std::string> names;
+    template<class T> void set(const char* key,const T&){names.insert(key);}
+};
+static void programPackets(){
+    using P=SurfaceProgram;
+    std::set<std::string> programs;
+    SurfaceInputs inputs;
+    for(const auto& m:P::modules){
+        check(P::parse(m.name)==m.bit,"shader id roundtrip");
+        check(programs.insert(P::pass(m.bit)).second,"program name collision");
+        FieldsSeen sink;
+        std::visit([&](const auto& packet){packet.bind(sink);},surface::packet(m.bit,inputs));
+        check(!sink.names.empty(),m.name);
+        if(m.bit!=P::Coat&&m.bit!=P::Jelly)check(!sink.names.contains("clearcoat"),m.name);
+        if(m.bit!=P::Glass&&m.bit!=P::Diamond)check(!sink.names.contains("dispersion"),m.name);
+        if(m.bit!=P::Velvet)check(!sink.names.contains("sheenColor"),m.name);
+    }
+    FieldsSeen sponge;
+    std::visit([&](const auto& packet){packet.bind(sponge);},surface::packet(P::Velvet|P::Translucent,inputs));
+    check(sponge.names.contains("sheenColor")&&sponge.names.contains("diffuseTransmission")&&
+          !sponge.names.contains("transmission"),"composite extension isolation");
+}
+int main()try{
+    programPackets();
     Prefab::load("Assets/Scripts/Config/Prefabs.lua","Assets");
+    {
+        const auto* regular=Prefab::defaults("prefab.soft.sponge.regular");
+        const auto* memory=Prefab::defaults("prefab.soft.sponge");
+        check(regular&&memory,"sponge presets");
+        bool first=false,second=false;
+        auto a=Prefab::prepare(*regular,&first);
+        auto b=Prefab::prepare(*memory,&second);
+        check(first&&second&&a.imported&&a.imported==regular->imported&&a.imported==b.imported,"shared prefab geometry");
+        check(a.color!=b.color,"independent sponge tint");
+        a.color=glm::vec3(0);
+        check(b.color==memory->color&&regular->color!=a.color,"isolated preview drafts");
+    }
+    for(const auto* id:{"material.checkerboard","material.marble.grid"}){
+        MeshRenderer mesh;mesh.groundSlab=true;
+        mesh.material=MaterialLibrary::find(id)->settings;
+        const float metres=mesh.material.id=="material.checkerboard"?2.f:4.f;
+        check(mesh.material.groundRepeatMeters==metres&&mesh.material.tiling==glm::vec2(1),"metric Ground defaults");
+        const float count=200.f/metres;
+        mesh.material.tiling={count*.25f,count*1.5f};
+        auto saved=SceneArchiveCodec{}.encode(mesh);
+        auto old=saved.at("material").at("value");old.erase("groundRepeatMeters");
+        saved["material"]=old;
+        auto patch=SceneArchiveCodec{}.decode<MeshRenderer>(saved);
+        check(patch.material.tiling==glm::vec2(.25f,1.5f)&&patch.material.terrainTiling()==mesh.material.tiling,"legacy inline ground");
+        check(SceneArchiveCodec{}.decode<MeshRenderer>(SceneArchiveCodec{}.encode(patch)).material==patch.material,"no double conversion");
+        auto tables=nlohmann::json::object();tables["materials"]["1"]=old;
+        saved["material"]={{"materialRef",1}};
+        SceneArchiveCodec reader(nullptr,{},&tables);
+        check(reader.decode<MeshRenderer>(saved).material==patch.material,"legacy material table");
+        saved["groundSlab"]=false;
+        check(reader.decode<MeshRenderer>(saved).material.tiling==mesh.material.tiling,"preserve shared model UVs");
+    }
+    std::cout<<"PASS metric presets, legacy UVs and archive roundtrip\n";
     ImGui::CreateContext();
     auto& io=ImGui::GetIO();io.IniFilename=nullptr;io.DisplaySize={800,1600};
     unsigned char* pixels;int w,h;io.Fonts->GetTexDataAsRGBA32(&pixels,&w,&h);
@@ -32,6 +89,8 @@ int main(){
     for(const auto& preset:MaterialLibrary::all()){
         const auto& m=preset.settings;
         panel(m,nullptr,"颜色","高级材质");
+        auto savedPreset=SceneArchiveCodec{}.encode(m);
+        check(SceneArchiveCodec{}.decode<MaterialSettings>(savedPreset)==m,"shader preset roundtrip");
         panel(m,m.unlit?"Unlit":"Blinn-Phong",m.unlit?"颜色":"高光指数","金属度",nullptr,false);
     }
     auto get=[](const char* id){auto* p=MaterialLibrary::find(id);check(p!=nullptr,id);return p->settings;};
@@ -60,19 +119,21 @@ int main(){
     check(Prefab::find(smallDiamond->name)->material==diamond,"editing large modified smallDiamond");
     panel(diamond,"Diamond","色散","金属度");
     check(diamond.diamond&&!glass.diamond&&!diamond.renderEquivalent(glass),"independent shader selection");
-    auto same=diamond;same.diamond=false;
+    auto same=diamond;same.diamond=false;same.declaredEffects=glass.declaredEffects;
     check(same.renderEquivalent(glass),"diamond optical parameters must match dispersive glass");
     for(auto label:{"Models/BrilliantDiamond.obj","Models/LowPolyDiamond.obj"}){
         MeshRenderer mesh;mesh.modelLabel=label;mesh.material=glass;
         auto saved=SceneArchiveCodec{}.encode(mesh);
         check(!SceneArchiveCodec{}.decode<MeshRenderer>(saved).material.diamond,"explicit glass must stay glass");
         saved.at("material").at("value").erase("diamond");
+        saved.at("material").at("value").erase("declaredEffects");
         const auto migrated=SceneArchiveCodec{}.decode<MeshRenderer>(saved);
         check(migrated.material==diamond,"legacy diamond migration");
         auto updated=SceneArchiveCodec{}.encode(migrated);
         check(SceneArchiveCodec{}.decode<MeshRenderer>(updated).material==diamond,"diamond archive");
         saved["modelLabel"]="Models/Other.obj";
-        check(SceneArchiveCodec{}.decode<MeshRenderer>(saved).material==glass,"unrelated legacy glass");
+        auto legacyGlass=glass;legacyGlass.declaredEffects=0;
+        check(SceneArchiveCodec{}.decode<MeshRenderer>(saved).material==legacyGlass,"unrelated legacy glass");
         auto& resource=saved.at("material").at("value");
         resource["ior"]=2.417f;resource["dispersion"]=.4f;
         auto tables=nlohmann::json::object();
@@ -97,3 +158,4 @@ int main(){
     ImGui::DestroyContext();
     std::cout<<"PASS "<<MaterialLibrary::all().size()<<" presets, classic/PBR, diamond, imported slots and variants"<<std::endl;
 }
+catch(const std::exception& e){std::cerr<<e.what()<<std::endl;return 1;}

@@ -180,7 +180,15 @@ class ModelLibrary
 {
 public:
     ModelLibrary()=default;
-    void clearImported(){imported_.clear();}
+    void clearImported(){imported_.clear();bytes_=0;}
+    // Only preview libraries opt in. A generation pins every mesh referenced by
+    // the active preview, including outstanding transparent and ray draw lists.
+    void beginPreview(){
+        ++generation_;
+        prune(0);
+    }
+    std::uint64_t uploads()const{return uploads_;}
+    std::uint64_t reuses()const{return reuses_;}
     ModelLibrary(const ModelLibrary&)=delete;
     ModelLibrary& operator=(const ModelLibrary&)=delete;
     ModelLibrary(ModelLibrary&&)=delete;
@@ -190,9 +198,17 @@ public:
         if(!data) throw std::invalid_argument("Missing imported model data.");
         if(context_ && context_!=glfwGetCurrentContext()) throw std::logic_error("Model library belongs to a different OpenGL context.");
         const std::weak_ptr<const ModelData> key=data;
-        if(!imported_.contains(key)){for(auto it=imported_.begin();it!=imported_.end();)if(it->first.expired())it=imported_.erase(it);else ++it;}
-        auto& mesh=imported_[key];
-        if(!mesh) mesh=std::make_unique<Mesh>(data->vertices,data->indices);
+        auto it=imported_.find(key);
+        if(it==imported_.end()){
+            const auto bytes=data->vertices.size()*sizeof(Vertex)+data->indices.size()*sizeof(std::uint32_t);
+            prune(bytes);
+            auto uploaded=std::make_unique<Mesh>(data->vertices,data->indices);
+            it=imported_.emplace(key,Entry{std::move(uploaded),bytes,generation_}).first;
+            bytes_+=bytes;++uploads_;
+        }else if(generation_&&it->second.last!=generation_){
+            ++reuses_;it->second.last=generation_;
+        }
+        auto& mesh=it->second.mesh;
         mesh->setJointPalette(data->jointPalette,data->poseRevision);
         context_=glfwGetCurrentContext();
         return *mesh;
@@ -207,14 +223,33 @@ public:
         if (!models[index])
         {
             ModelData data = ModelBuilder::Create(type);
-            models[index] = std::make_unique<Mesh>(data.vertices, data.indices);
+            models[index] = std::make_unique<Mesh>(data.vertices, data.indices);++uploads_;
             context_=glfwGetCurrentContext();
-        }
+        }else if(generation_)++reuses_;
         return *models[index];
     }
 
 private:
-    std::map<std::weak_ptr<const ModelData>,std::unique_ptr<Mesh>,std::owner_less<std::weak_ptr<const ModelData>>> imported_;
+    struct Entry {std::unique_ptr<Mesh> mesh;std::size_t bytes;std::uint64_t last;};
+    std::size_t bytes_=0;
+    std::uint64_t generation_=0,uploads_=0,reuses_=0;
+    void prune(std::size_t incoming){
+        for(auto i=imported_.begin();i!=imported_.end();){
+            if(i->first.expired()){bytes_-=i->second.bytes;i=imported_.erase(i);}
+            else ++i;
+        }
+        if(!generation_)return;
+        constexpr std::size_t budget=256u*1024u*1024u;
+        while(bytes_+incoming>budget||imported_.size()+(incoming!=0)>256){
+            auto victim=imported_.end();
+            for(auto i=imported_.begin();i!=imported_.end();++i)
+                if(i->second.last!=generation_&&(victim==imported_.end()||i->second.last<victim->second.last))victim=i;
+            if(victim==imported_.end())break;
+            bytes_-=victim->second.bytes;
+            imported_.erase(victim);
+        }
+    }
+    std::map<std::weak_ptr<const ModelData>,Entry,std::owner_less<std::weak_ptr<const ModelData>>> imported_;
     GLFWwindow* context_=nullptr;
     std::array<std::unique_ptr<Mesh>, static_cast<std::size_t>(ModelType::Count)> models;
 };

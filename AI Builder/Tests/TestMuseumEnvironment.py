@@ -53,8 +53,8 @@ int main(int argc,char** argv) try {
  const auto marble=MaterialLibrary::find("material.marble.grid",materials);require(marble);
  const auto index=std::size_t(marble-materials.data());require(index>0&&materials[index-1].settings.id=="material.checkerboard");
  const auto& material=marble->settings;
- require(MaterialLibrary::find("material.checkerboard",materials)->settings.tiling==glm::vec2(100));
- require(material.roughness==.12f&&material.normalScale==.1f&&material.metallic==0&&material.tiling==glm::vec2(50));
+ require(MaterialLibrary::find("material.checkerboard",materials)->settings.tiling==glm::vec2(1));
+ require(material.roughness==.12f&&material.normalScale==.1f&&material.metallic==0&&material.tiling==glm::vec2(1)&&material.groundRepeatMeters==4.f);
  require(material.texture.filename()=="albedo.png"&&material.normalTexture.filename()=="normal.png"&&material.roughnessTexture.filename()=="roughness.png");
  auto a=HdrPanorama::load(root/"Assets/Environments/Museum/museum.hdr");
  auto b=HdrPanorama::load(root/"Assets/Environments/Museum/museum-sky.hdr");

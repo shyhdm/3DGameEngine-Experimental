@@ -10,9 +10,11 @@ public:
     explicit AmbientOcclusion(std::filesystem::path path):path_(std::move(path)){}
     ~AmbientOcclusion(){glDeleteTextures(5,textures_);if(framebuffer_)gl::DeleteFramebuffers(1,&framebuffer_);if(vao_)gl::DeleteVertexArrays(1,&vao_);}
     AmbientOcclusion(const AmbientOcclusion&)=delete;
+    friend class LocalCaustics;
+    GLuint receiverDepth()const noexcept{return textures_[4];}
     GLuint samplingTexture()const noexcept{return textures_[1];}
     GLuint texture()const noexcept{return textures_[3];}
-    template<class Draw> void prepare(int width,int height,const glm::mat4& projection,const AmbientOcclusionSettings& settings,Draw&& depthDraw){
+    template<class Draw> void prepare(int width,int height,const glm::mat4& projection,const AmbientOcclusionSettings& settings,Draw&& depthDraw,bool depthOnly=false){
         State saved;
         if(!shader_){shader_=std::make_unique<Shader>(path_,std::initializer_list<std::string>{"Evaluate","Blur","Upsample"});glGenTextures(5,textures_);gl::GenFramebuffers(1,&framebuffer_);gl::GenVertexArrays(1,&vao_);}
         gl::ActiveTexture(gl::Texture0);gl::BindSampler(0,0);gl::ActiveTexture(gl::Texture0+1);gl::BindSampler(1,0);
@@ -27,6 +29,7 @@ public:
         glViewport(0,0,width,height);glDisable(GL_SCISSOR_TEST);glDisable(GL_STENCIL_TEST);glDisable(GL_BLEND);glDisable(0x8DB9);glPolygonMode(GL_FRONT_AND_BACK,GL_FILL);glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);
         glEnable(GL_DEPTH_TEST);glDepthFunc(GL_LESS);glDepthMask(GL_TRUE);glClearDepth(1);glClearColor(0,0,0,0);glClear(GL_DEPTH_BUFFER_BIT|GL_COLOR_BUFFER_BIT);
         {DrawCalls::Scope scope(std::nullopt,"AO depth");depthDraw();}
+        if(depthOnly)return;
         glDisable(GL_DEPTH_TEST);glDepthMask(GL_FALSE);glDisable(GL_CULL_FACE);glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);
         gl::FramebufferTexture2D(gl::Framebuffer,0x8D00,GL_TEXTURE_2D,0,0);glDrawBuffer(0x8CE0);glReadBuffer(0x8CE0);
         gl::BindVertexArray(vao_);

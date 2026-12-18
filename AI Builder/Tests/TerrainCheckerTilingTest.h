@@ -14,6 +14,14 @@ int main()try {
         require(glm::length(density-glm::vec2(.5f))<.00001f,"preview floor checker density differs");
         require(glm::length((terrainTextureCoordinate({2,0,-2})-terrainTextureCoordinate({0,0,0}))*glm::vec2(100)-density*2.f)<.00001f,"preview and scene ground disagree");
     }
+    for(float metres:{2.f,4.f})for(float x:{-500.f,-10.f,0.f,20.f,330.f}){
+        glm::vec3 point{x,0,-x};
+        const auto uv=groundTextureCoordinate(point,metres);
+        const glm::vec2 multiplier{.25f,1.5f};
+        const auto old=terrainTextureCoordinate(point)*(200.f/metres)*multiplier;
+        require(glm::length(uv*multiplier-old)<.0001f,"legacy phase mismatch");
+        require(glm::length(groundTextureCoordinate(point+glm::vec3(metres,0,-metres),metres)-uv-glm::vec2(1))<.0001f,"metric UV mismatch");
+    }
     // A two-metre displacement is one texture repeat regardless of terrain
     // extent, tile origin, or local mesh scale. Translation is excluded by UVs.
     for(float extent:{1.f,200.f,1280.f,33280.f})for(float origin:{-16640.f,-1280.f,0.f,1280.f}) {

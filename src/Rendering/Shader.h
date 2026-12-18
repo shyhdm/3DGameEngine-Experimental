@@ -1,6 +1,8 @@
 #pragma once
 #include "Rendering/OpenGL.h"
 #include "Rendering/LightingUniformState.h"
+#include "Rendering/SurfaceProgram.h"
+#include "Rendering/SurfaceCompiler.h"
 #include "Core/LiveFiles.h"
 #include <glm/glm.hpp>
 #include <glm/gtc/type_ptr.hpp>
@@ -21,6 +23,7 @@
 
 namespace engine {
 class Shader final {
+    friend class SurfaceOfflineCompiler;
 public:
     using PassMap = std::map<std::string, GLuint>;
     Shader() = default;
@@ -66,8 +69,13 @@ public:
         replacement.current_ = replacement.passes_.at(names.front());
         replacement.currentName_ = names.front();
         replacement.searchSamplers(names);
-        if(label.ends_with("StandardLighting.glsl"))
+        if(label.ends_with("StandardLighting.glsl")){
             replacement.lighting_.captureDefaults(replacement.passes_);
+            if(replacement.passes_.contains("PASS_LIT")){
+                replacement.startCompiler(source);
+                for(const auto& [mask,key]:surfacePasses_)replacement.compiler_->request(mask,false);
+            }
+        }
         GLint bound = 0; glGetIntegerv(gl::CurrentProgram, &bound);
         const bool wasBound = current_ != 0 && static_cast<GLuint>(bound) == current_;
         swap(replacement);
@@ -135,6 +143,33 @@ public:
         current_ = it->second; currentName_ = key; use();
         if(isolated_)lighting_.enter(current_);
     }
+    bool supportsSurfaces()const{return bool(compiler_);}
+    // Only promote completed programs between frames, never between facet
+    // uniform uploads and the corresponding transparent draw.
+    void pollSurfaces(){
+        if(!compiler_)return;
+        const auto [mask,program]=compiler_->take();
+        if(program)installSurface(mask,program);
+    }
+    bool useSurface(unsigned mask){
+        if(auto it=surfacePasses_.find(mask);it!=surfacePasses_.end()){
+            usePass(it->second);
+            return true;
+        }
+        if(demanded_.insert(mask).second)compiler_->request(mask,true);
+        ++fallbackDraws_;
+        usePass("Lit");
+        setInt("pendingKind",mask==SurfaceProgram::Diamond?1:mask==SurfaceProgram::Jelly?2:0);
+        return false;
+    }
+    std::map<std::string,std::uint64_t> surfaceStats()const{
+        if(!compiler_)return {};
+        return {{"async",compiler_->available()},{"requested",compiler_->requested()},
+                {"ready",surfacePasses_.size()},{"binary_hits",compiler_->cache.hits.load()},
+                {"compiled",compiler_->cache.compiled.load()},{"external",compiler_->cache.external.load()},
+                {"tool_error",compiler_->cache.toolError.load()},{"saved",compiler_->cache.saved.load()},
+                {"failed",compiler_->failures.load()},{"fallback_draws",fallbackDraws_}};
+    }
     [[nodiscard]] const PassMap& passes() const noexcept { return passes_; }
     [[nodiscard]] const std::vector<std::string>& sampler2DNames() const noexcept { return samplers_; }
     [[nodiscard]] GLuint id() const noexcept { return current_; }
@@ -192,7 +227,7 @@ private:
         if(file_.empty())return;
         auto reload=[this]{
             std::vector<std::string> names;
-            for(const auto& [name,id]:passes_)if(name!="Default")names.push_back(name);
+            for(const auto& [name,id]:passes_)if(name!="Default"&&!name.starts_with("PASS_SURFACE_"))names.push_back(name);
             std::vector<std::filesystem::path> modules;
             loadSourceList(readModules(file_,modules),names,file_.string());
             modules_=std::move(modules);
@@ -200,6 +235,31 @@ private:
         };
         LiveFiles::watch(this,file_,reload);
         for(const auto& path:modules_)LiveFiles::watch(this,path,reload);
+    }
+    std::unique_ptr<SurfaceCompiler> compiler_;
+    std::map<unsigned,std::string> surfacePasses_;
+    std::set<unsigned> demanded_;
+    std::uint64_t fallbackDraws_=0;
+    void startCompiler(const std::string& source){
+        compiler_=std::make_unique<SurfaceCompiler>([source](unsigned mask,SurfaceBinaryCache& cache){
+            const auto text=SurfaceProgram::defines(mask)+source;
+            const auto vs=stageSource(text,true,"Lit"),fs=stageSource(text,false,"Lit");
+            return cache.program(mask,vs,fs,[&](auto parameter,GLenum hint){
+                return createProgram(vs,fs,SurfaceProgram::pass(mask),parameter,hint);
+            });
+        });
+        for(unsigned mask:SurfaceProgram::common)compiler_->request(mask,false);
+    }
+    void installSurface(unsigned mask,GLuint program){
+        const auto key=SurfaceProgram::pass(mask);
+        try{
+            passes_.emplace(key,program);
+            searchSamplers({key});
+            if(lighting_.ready())lighting_.captureDefaults({{key,program}});
+            surfacePasses_.emplace(mask,key);
+        }catch(...){
+            passes_.erase(key);gl::DeleteProgram(program);throw;
+        }
     }
     PassMap passes_;
     GLuint current_ = 0;
@@ -274,12 +334,14 @@ private:
         } catch (...) { gl::DeleteShader(shader); throw; }
         return shader;
     }
-    static GLuint createProgram(const std::string& vs,const std::string& fs,const std::string& label) {
+    static GLuint createProgram(const std::string& vs,const std::string& fs,const std::string& label,
+                                void (APIENTRY *parameter)(GLuint,GLenum,GLint)=nullptr,GLenum hint=0) {
         const GLuint vertex=compile(gl::VertexShader,vs,label);
         GLuint fragment=0,program=0;
         try {
             fragment=compile(gl::FragmentShader,fs,label); program=gl::CreateProgram();
             if (!program) throw std::runtime_error("Cannot create shader program: " + label);
+            if(parameter)parameter(program,hint,GL_TRUE);
             gl::AttachShader(program,vertex); gl::AttachShader(program,fragment); gl::LinkProgram(program);
             GLint ok=0; gl::GetProgramiv(program,gl::LinkStatus,&ok);
             if (!ok) {
@@ -299,7 +361,7 @@ private:
     void searchSamplers(const std::vector<std::string>& names) {
         GLint previous=0;glGetIntegerv(gl::CurrentProgram,&previous);
         struct RestoreProgram{GLint id;~RestoreProgram(){gl::UseProgram(id);}} restore{previous};
-        std::set<std::string> seen;
+        std::set<std::string> seen(samplers_.begin(),samplers_.end());
         for (const auto& pass : names) {
             const auto program=passes_.at(pass);
             unsigned cubeUnit=7;gl::UseProgram(program);
@@ -323,6 +385,7 @@ private:
         }
     }
     void release() noexcept {
+        compiler_.reset();surfacePasses_.clear();demanded_.clear();fallbackDraws_=0;
         // Unbind an owned program before deletion. Otherwise GL keeps it alive
         // until the next bind, and a nested state guard may later restore its
         // now-deleted name when a new scene compiles its first shader.
@@ -332,6 +395,9 @@ private:
     }
     void swap(Shader& other) noexcept {
         passes_.swap(other.passes_); std::swap(current_,other.current_); currentName_.swap(other.currentName_);
+        compiler_.swap(other.compiler_);demanded_.swap(other.demanded_);
+        std::swap(fallbackDraws_,other.fallbackDraws_);
+        surfacePasses_.swap(other.surfacePasses_);
         std::swap(lighting_,other.lighting_);
         samplers_.swap(other.samplers_); locations_.swap(other.locations_); values_.swap(other.values_);
     }

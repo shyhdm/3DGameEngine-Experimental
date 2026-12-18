@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def package(output, crt):
     binary = ROOT / 'out/build/windows-release/bin'
     files = {name: binary/name for name in (
-        '3DGameEngine.exe','EngineRuntime.dll','EditorCode.dll','PhysX_64.dll',
+        '3DGameEngine.exe','EngineRuntime.dll','EditorCode.dll','EngineSurfaceCompiler.exe','PhysX_64.dll',
         'PhysXCooking_64.dll','PhysXFoundation_64.dll','PhysXCommon_64.dll','PhysXGpu_64.dll')}
     files['vcruntime140.dll'] = crt
     files['P.cmd'] = ROOT/'P.cmd'

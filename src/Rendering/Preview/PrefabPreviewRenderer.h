@@ -51,7 +51,6 @@ public:
             material->set("hasShadowMap",true);material->set("shadowMap",1);
             material->set("lightDirection",glm::normalize(glm::vec3{-.6f,-1,-.4f}));
             material->set("lightColor",glm::vec3{1});material->set("ambientStrength",.25f);material->set("diffuseStrength",.75f);
-            material->set("metallic",0.f);material->set("roughness",.3f);
             material->set("shadowBias",.0003f);material->set("shadowStrength",.8f);material->set("shadowFilterRadius",2);
         }
         auto& floorSettings=floorSettings_;floorSettings.texture=assets/"Textures"/"checker.png";floorSettings.ambient=.25f;floorSettings.diffuse=.75f;
@@ -67,19 +66,32 @@ public:
         surfaces_.reset();
         localCaustics_.begin();
         if(reflections_)reflections_->resetHistory();rayFailed_=false;caustics_.reset();causticFailed_=false;
-        auto data=prefab.imported?*prefab.imported:ModelBuilder::Create(prefab.model);
-        if(const auto road=RoadModel::read(prefab.imported.get()))data=*road->scaled(*prefab.imported,prefab.initialScale);
+        transparent_.clear();
+        mesh_=nullptr;privateMesh_.reset();parts_.clear();animationPose_.reset();
+        source_=prefab.imported;
+        if(const auto road=RoadModel::read(source_.get()))source_=road->scaled(*source_,prefab.initialScale);
         roadPreviewScale_=prefab.initialScale;
-        parts_=data.parts;animationPose_=data.animation?std::make_shared<AnimationPose>(prefab.imported):nullptr;animationSettings_={};collisionPreview_.reset();
-        tickAnimation(0);
-        glm::vec3 low{std::numeric_limits<float>::max()},high{-std::numeric_limits<float>::max()};
-        for(const auto& v:data.vertices){low=glm::min(low,v.position);high=glm::max(high,v.position);}
-        auto mesh=std::make_unique<Mesh>(data.vertices,data.indices);
-        vertices_=data.vertices.size();triangles_=(data.indices.empty()?data.vertices.size():data.indices.size())/3;
-        low_=low;high_=high;updateBounds(prefab);mesh_=std::move(mesh);
+        models_.beginPreview();
+        if(source_){
+            parts_=source_->parts;
+            if(source_->animation)animationPose_=std::make_shared<AnimationPose>(source_);
+        }
+        animationSettings_={};collisionPreview_.reset();tickAnimation(0);
+        // A multipart GLB draws the parts below. The aggregate vertex stream is
+        // only used for dimensions and counts, never upload a second copy of it.
+        if(parts_.empty())mesh_=source_?&models_.Get(source_):&models_.Get(prefab.model);
+        if(source_){
+            std::erase_if(bounds_,[](const auto& x){return x.first.expired();});
+            auto [it,fresh]=bounds_.try_emplace(source_);
+            if(fresh)it->second=measure(source_->vertices,source_->indices.size());
+            setBounds(it->second);
+        }else setBounds(measure(mesh_->vertices(),mesh_->indices().size()));
+        updateBounds(prefab);
         referenceCenter_=center_;referenceDimensions_=dimensions_;referenceRadius_=radius_;referenceBottom_=bottom_;
         groundUvScale_=glm::vec3(-1);updateGroundTextureCoordinates(prefab);
     }
+    auto modelUploads()const{return models_.uploads()+privateUploads_;}
+    auto modelReuses()const{return models_.reuses();}
     std::size_t vertices()const{return vertices_;}
     std::size_t triangles()const{return triangles_;}
     glm::vec3 dimensions()const{return dimensions_;}
@@ -98,7 +110,7 @@ public:
     AnimationPose* animationPose(){return animationPose_.get();}
     AnimatorSettings& animationSettings(){return animationSettings_;}
     GLuint render(const Prefab& prefab,int width,int height,float yaw,float pitch,float zoom,LightingModel lighting=LightingModel::CookTorranceGGX,float exposureEV=0.76f,float environmentStrength=0.60f,bool showGround=true,bool wireframe=false,bool showCollision=false,bool allowCollisionChanges=true,bool collisionOnly=false,bool rayTracing=false,const RayTracingSettings& rayParameters={},const CausticSettings& causticSettings={},const BloomSettings& bloomSettings={false},const PreviewIllumination& illumination={}) {
-        if(!mesh_||(RoadModel::read(prefab.imported.get())&&roadPreviewScale_!=prefab.initialScale))setModel(prefab);
+        if((!mesh_&&parts_.empty())||(RoadModel::read(prefab.imported.get())&&roadPreviewScale_!=prefab.initialScale))setModel(prefab);
         collisionPreview_.update(prefab,allowCollisionChanges);
         updatePhysicsMesh(prefab);
         const bool pbr=lighting==LightingModel::CookTorranceGGX;
@@ -110,6 +122,7 @@ public:
         DrawCalls::Scope previewScope(DrawCalls::Stage::Preview,"Preview",prefab.name,prefab.modelName);
         State state;TransparentState restoreTransparency;
         std::optional<Shader::PreviewScope> lightingScope;
+        if(!reusedLighting_)shader_->pollSurfaces();
         if(reusedLighting_)lightingScope.emplace(*shader_);
         resize(std::clamp(width,64,2048),std::clamp(height,64,2048));
         glDisable(GL_SCISSOR_TEST);glDisable(GL_BLEND);glDisable(GL_CULL_FACE);glCullFace(GL_BACK);glFrontFace(GL_CCW);glDisable(0x8DB9 /* FRAMEBUFFER_SRGB */);
@@ -209,7 +222,7 @@ public:
             glDisable(GL_CULL_FACE);glFrontFace(GL_CCW);
             const auto view=glm::lookAtRH(camera.position,referenceCenter_,orbitUp);
             if(!wireframe)collectTransparent(prefab,view,objectStyle);
-            if(showGround)prepareFloor(!wireframe&&pbr_,rayTracing,-light);
+            if(showGround)prepareFloor(!wireframe&&pbr_,rayTracing,-light,vp);
          if(showGround) {DrawCalls::Scope groundScope(std::nullopt,pass,"PreviewGround","Plane");graphics_.DrawMesh(floor_,floorMaterial_,floorModel,vp,pass,groundStyle);}
             drawModel(prefab,vp,pass,objectStyle);
             if(!wireframe&&pbr_) {
@@ -235,15 +248,15 @@ private:
         // Imported soft bodies bind the authored surface without changing its topology.
         // Primitives use the FEM boundary surface, just like scene rendering.
         if(prefab.imported)return;
-        auto data=ModelBuilder::Create(prefab.model);
-        if(const auto* soft=collisionPreview_.primitiveSoftBody()) {
-            data.vertices=soft->GetVertices();data.indices=soft->GetIndices();
-            for(auto& vertex:data.vertices){vertex.position/=prefab.initialScale;vertex.normal=glm::normalize(vertex.normal*prefab.initialScale);}
-        }
-        mesh_=std::make_unique<Mesh>(data.vertices,data.indices);
-        vertices_=data.vertices.size();triangles_=(data.indices.empty()?data.vertices.size():data.indices.size())/3;
-        low_=glm::vec3(std::numeric_limits<float>::max());high_=-low_;
-        for(const auto& vertex:data.vertices){low_=glm::min(low_,vertex.position);high_=glm::max(high_,vertex.position);}
+        if(const auto* soft=collisionPreview_.primitiveSoftBody()){
+            auto vertices=soft->GetVertices();const auto& indices=soft->GetIndices();
+            for(auto& vertex:vertices){vertex.position/=prefab.initialScale;vertex.normal=glm::normalize(vertex.normal*prefab.initialScale);}
+            privateMesh_=std::make_unique<Mesh>(vertices,indices);++privateUploads_;
+            mesh_=privateMesh_.get();
+        }else if(privateMesh_&&!prefab.groundSlab){
+            privateMesh_.reset();mesh_=&models_.Get(prefab.model);
+        }else return;
+        setBounds(measure(mesh_->vertices(),mesh_->indices().size()));
         groundUvScale_=glm::vec3(-1);
         if(reflections_)reflections_->resetHistory();
     }
@@ -301,13 +314,13 @@ private:
         }
         std::stable_sort(transparent_.begin(),transparent_.end(),[](const auto& a,const auto& b){return a.depth>b.depth;});
     }
-    void prepareFloor(bool enabled,bool rayTracing,glm::vec3 incoming){
+    void prepareFloor(bool enabled,bool rayTracing,glm::vec3 incoming,const glm::mat4& vp){
         localCaustics_.begin();
         int jelly=0;
         if(enabled)for(const auto& layer:transparent_){
             const auto& d=layer.draw;
             if(d.settings->useJelly()){
-                if(!rayTracing)localCaustics_.jelly(floorMaterial_,d);
+                if(!rayTracing)localCaustics_.jelly(d);
                 else if(jelly<4){
                     const auto [lo,hi]=d.mesh->selectionBounds(d.matrix);
                     const auto i="["+std::to_string(jelly++)+"]";
@@ -315,12 +328,12 @@ private:
                     floorMaterial_.set("jellyHalf"+i,glm::max((hi-lo)*.5f,glm::vec3(.001f)));
                 }
             }else if(surfaces_.diamondPlanes(d,true,rayTracing)){
-                localCaustics_.diamond(floorMaterial_,d,incoming);
+                localCaustics_.diamond(d,incoming);
             }
         }
         floorMaterial_.set("jellyCount",jelly);
         floorMaterial_.set("diamondCount",0);
-        localCaustics_.bind(floorMaterial_,rayShaderPath_);
+        localCaustics_.bind(floorMaterial_,rayShaderPath_,width_,height_,vp,incoming,0,referenceBottom_);
     }
     void drawTransparent(const glm::mat4& vp,bool rayTracing){
         TransparentState restore;
@@ -374,11 +387,12 @@ private:
     Mesh floor_;ShadowMap shadow_;Material material_,floorMaterial_;Graphics graphics_;
     glm::vec3 previewOffset() const {return {0,referenceBottom_-bottom_,0};}
     glm::vec3 groundUvScale_{-1};
+    float groundUvRepeat_=-1;
     void updateGroundTextureCoordinates(const Prefab& prefab) {
-        if(!prefab.groundSlab||prefab.imported||!mesh_||groundUvScale_==prefab.initialScale)return;
+        if(!prefab.groundSlab||prefab.imported||!mesh_||(groundUvScale_==prefab.initialScale&&groundUvRepeat_==prefab.material.groundRepeatMeters))return;
         const auto source=mesh_->vertices();std::vector<Vertex> vertices(source.begin(),source.end());
-        for(auto& vertex:vertices)vertex.texCoord=vertex.texCoord1=vertex.texCoord2=terrainTextureCoordinate(vertex.position*prefab.initialScale);
-        mesh_=std::make_unique<Mesh>(vertices,mesh_->indices());groundUvScale_=prefab.initialScale;
+        for(auto& vertex:vertices)vertex.texCoord=vertex.texCoord1=vertex.texCoord2=groundTextureCoordinate(vertex.position*prefab.initialScale,prefab.material.groundRepeatMeters);
+        privateMesh_=std::make_unique<Mesh>(vertices,mesh_->indices());++privateUploads_;mesh_=privateMesh_.get();groundUvScale_=prefab.initialScale;groundUvRepeat_=prefab.material.groundRepeatMeters;
     }
     float referenceGroundSize() const {return std::max({referenceDimensions_.x,referenceDimensions_.z,referenceRadius_})*3;}
     glm::vec2 groundSize() const {
@@ -402,7 +416,26 @@ private:
         dimensions_=(high_-low_)*prefab.initialScale;center_=(low_+high_)*.5f*prefab.initialScale;bottom_=low_.y*prefab.initialScale.y;
         radius_=std::max(glm::length(dimensions_)*.5f,.01f);
     }
-    std::unique_ptr<Mesh> mesh_;glm::vec3 center_{0},dimensions_{1},low_{0},high_{1};float radius_=1,bottom_=0;
+    struct Bounds {
+        glm::vec3 low{std::numeric_limits<float>::max()},high{-std::numeric_limits<float>::max()};
+        std::size_t vertices=0,triangles=0;
+    };
+    static Bounds measure(std::span<const Vertex> vertices,std::size_t indices){
+        Bounds b;
+        b.vertices=vertices.size();b.triangles=(indices?indices:b.vertices)/3;
+        for(const auto& v:vertices){b.low=glm::min(b.low,v.position);b.high=glm::max(b.high,v.position);}
+        return b;
+    }
+    void setBounds(const Bounds& b){
+        low_=b.low;high_=b.high;vertices_=b.vertices;triangles_=b.triangles;
+    }
+    using ModelKey=std::weak_ptr<const ModelData>;
+    std::map<ModelKey,Bounds,std::owner_less<ModelKey>> bounds_;
+    std::shared_ptr<const ModelData> source_;
+    const Mesh* mesh_=nullptr; // Borrowed from models_ or privateMesh_.
+    std::unique_ptr<Mesh> privateMesh_;
+    std::uint64_t privateUploads_=0;
+    glm::vec3 center_{0},dimensions_{1},low_{0},high_{1};float radius_=1,bottom_=0;
     glm::vec3 referenceCenter_{0},referenceDimensions_{1};float referenceRadius_=1,referenceBottom_=0;
     std::size_t vertices_=0,triangles_=0;
     GLuint framebuffer_=0,color_=0,depth_=0;int width_=0,height_=0;

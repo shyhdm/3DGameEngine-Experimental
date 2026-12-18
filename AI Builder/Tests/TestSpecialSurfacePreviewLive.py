@@ -1,6 +1,6 @@
 """Capture the real prefab panel renderer and in-scene object in a running Default window."""
 from pathlib import Path
-import argparse, json, math, sys, time
+import argparse, json, math, sys, time, re
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT/'UtilitiesTools'))
@@ -11,7 +11,12 @@ def main():
     parser.add_argument('--pid',required=True,type=int)
     parser.add_argument('--output',required=True,type=Path)
     parser.add_argument('--baseline',type=Path,help='Previous capture directory for exact PNG comparisons')
+    parser.add_argument('--materials',action='store_true',help='Include material variants and collect longer frame samples')
+    parser.add_argument('--library',action='store_true',help='Capture each public material on the same temporary cube')
+    parser.add_argument('--frames',type=int,default=0)
+    parser.add_argument('--require-binaries',action='store_true',help='Require fully warmed binaries after reload')
     args=parser.parse_args()
+    if args.require_binaries and not args.materials:parser.error('--require-binaries requires --materials')
     out=args.output.resolve()
     if out.is_relative_to(ROOT):
         parser.error('Use a new external report directory')
@@ -19,8 +24,22 @@ def main():
     if endpoint['scene']!='Default' or endpoint['busy']:
         parser.error('A free Default window is required')
     out.mkdir(parents=True,exist_ok=False)
-    for tag,name,radius,bottom in [('large','大钻石',1.536,.598),('small','小钻石',.778,.325),('jelly','果冻',.88,.52),
-                                    ('large_again','大钻石',1.536,.598)]:
+    cases=[('large','大钻石',1.536,.598),('small','小钻石',.778,.325),('jelly','果冻',.88,.52),
+                                    ('large_again','大钻石',1.536,.598)]
+    if args.materials:
+        cases.extend([('pbr','Cube',.88,.5),('rubber','橡胶',.88,.52),('sponge','普通海绵',.88,.52),
+                      ('memory','记忆海绵',.88,.52),('glass','GlassHurricaneCandleHolder',.88,.5),
+                      ('film','IridescenceSuzanne',1.4,.8),('sheen','SheenChair',.9,.5),
+                      ('anisotropy','AnisotropyBarnLamp',.9,.5),('volume','ScatteringSkull',.88,.5)])
+    if args.library:
+        config=(ROOT/'Assets/Scripts/Config/Materials.lua').read_text(encoding='utf8')
+        cases.extend((key,'Cube',.88,.5) for key in re.findall(r'id\s*=\s*"([^"]+)"',config))
+    linked={}
+    expected={'large':'DIAMOND','small':'DIAMOND','large_again':'DIAMOND','jelly':'JELLY',
+              'rubber':'COAT_SPECULAR_IOR','sponge':'SHEEN_DIFFUSE','memory':'SHEEN_DIFFUSE',
+              'glass':'GLASS','film':'FILM','sheen':'SHEEN','anisotropy':'COAT_ANISOTROPY',
+              'volume':'GLASS_DIFFUSE_VOLUME'}
+    for tag,name,radius,bottom in cases:
         # Match the panel orbit and keep the test object clear of the default cube.
         distance=radius*3.3
         center=[3.5,bottom,0.]
@@ -29,8 +48,10 @@ def main():
         profile=dict(scene='Default',settings_base='defaults',pause_simulation=True,
             preview_prefab=dict(name=name,position=center,panel=True),
             camera=dict(position=eye,yaw=-90-math.degrees(.6),pitch=-math.degrees(.3),fov=60),
-            require_stable_image=False,warmup_frames=25,warmup_seconds=.65,sample_frames=32,
-            timeout_seconds=180,variants=[dict(name=tag,settings=dict(ray_tracing=False))])
+            require_stable_image=False,warmup_frames=25,warmup_seconds=.65,sample_frames=args.frames or (360 if args.materials else 32),
+            timeout_seconds=180,variants=[dict(name=tag.replace(".","_"),settings=dict(ray_tracing=False))])
+        if tag.startswith('material.'):
+            profile['preview_prefab']['material']=tag
         path=out/(tag+'.json')
         path.write_text(json.dumps(profile),encoding='utf8')
         # A completed report may precede the next idle heartbeat.
@@ -44,7 +65,31 @@ def main():
             raise RuntimeError(name)
         total=time.perf_counter()-start
         report=json.loads((out/tag/'result.json').read_text(encoding='utf8'))
-        timing=report['variants'][0]['preview_timing']
+        variant=report['variants'][0]
+        timing=variant['preview_timing']
+        geometry=variant['preview_geometry']
+        if geometry['imported'] and (geometry['parses'] or not geometry['source_reused']):
+            raise RuntimeError(f'{tag} reparsed registered geometry: {geometry}')
+        if tag in ('memory','large_again') and not timing['cold']:
+            if geometry['mesh_uploads'] or not geometry['mesh_reuses']:
+                raise RuntimeError(f'{tag} failed to reuse preview mesh: {geometry}')
+        print('GEOMETRY',tag,geometry,flush=True)
+        if args.materials:
+            programs={k:v for k,v in variant['lighting_programs'].items() if k.startswith('PASS_SURFACE_')}
+            cache=variant.get('surface_cache',{})
+            if args.require_binaries and (not cache or not cache['async'] or cache['compiled'] or
+                    cache['binary_hits']!=cache['requested'] or cache['ready']!=cache['requested'] or
+                    cache['fallback_draws'] or cache['tool_error']):
+                raise RuntimeError(f'Expected ready cached shader programs: {cache}')
+            if cache:
+                print('CACHE',tag,cache,flush=True)
+                if cache['failed']:raise RuntimeError(f'Compiler failure: {cache}')
+            pending=cache and cache['fallback_draws'] and cache['requested']>cache['ready']
+            if tag in expected and not programs.get('PASS_SURFACE_'+expected[tag]) and not pending:
+                raise RuntimeError(f'Missing program for {tag}: {programs}')
+            if len(set(programs.values()))!=len(programs) or not linked.items()<=programs.items():
+                raise RuntimeError(f'Program collision or cache invalidation at {tag}: {programs}')
+            linked=programs
         if not 0<=timing['prepare_ms']<=timing['submitted_ms']<=timing['readback_complete_ms']:
             raise RuntimeError(f'Invalid preview timing {timing}')
         print(f'{tag} end-to-end {total:.3f}s, panel {timing}',flush=True)

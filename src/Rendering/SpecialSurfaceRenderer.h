@@ -85,12 +85,13 @@ public:
         material.set("diamondCount",planes?static_cast<int>(planes->size()):0);
         if(planes){
             material.set("diamondInverse",glm::inverse(draw.matrix));
-            shader.usePass("Lit");
+            if(shader.supportsSurfaces())shader.useSurface(SurfaceProgram::Diamond);
+            else shader.usePass("Lit");
             const auto loc=gl::GetUniformLocation(shader.id(),"diamondPlanes[0]");
             if(loc>=0)gl::Uniform4fv(loc,static_cast<GLsizei>(planes->size()),glm::value_ptr(planes->front()));
         }
         restore.apply(settings);
-        textures.apply(material,settings,draw.color,pbr);
+        textures.apply(material,settings,draw.color,pbr,planes!=nullptr);
         if(pbr&&!settings.unlit&&settings.transmission>0)material.set("thicknessScale",std::max({glm::length(glm::vec3(draw.matrix[0])),glm::length(glm::vec3(draw.matrix[1])),glm::length(glm::vec3(draw.matrix[2]))}));
         if(pbr&&settings.useJelly()){
             material.set("jellyFromWorld",glm::inverse(jellyFrame(draw)));

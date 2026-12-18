@@ -1,3 +1,8 @@
+// Each color program gets only its declared lobes. Auxiliary passes share the full input layout.
+#if defined(PASS_LIT) && !defined(ENGINE_SURFACE)
+// While a specialization is pending, evaluate the same material functions here.
+#define SURFACE_PENDING
+#endif
 #if defined(PASS_AAINPUTS)
 #define PASS_RAYINPUTS
 #endif
@@ -1154,55 +1159,13 @@ uniform bool hasCaustics=false;
 uniform int jellyCount=0;
 uniform vec3 jellyCenter[4],jellyHalf[4];
 float jellyShade=1.0;
-// Raster-only local receivers. All tile coordinates are in world space,
-// so the pattern stays attached to the caster as the camera moves.
-uniform int cutCount=0,gelCount=0;
-uniform vec4 focusBox;
-uniform vec4 cutOrigin[4],cutAxes[4],cutMix[4];
-uniform vec4 gelOrigin[4],gelAxes[4],gelTint[4];
-vec3 focusTile(float index,vec2 q,float lod){
-    vec2 tile=vec2(mod(index,4.),floor(index*.25));
-    return textureLod(causticImage,(tile+.5+q/3.6)*.25,lod).rgb;
-}
-vec3 localFocus(vec3 p,vec3 n,vec3 base){
-    vec2 dx=dFdx(p.xz),dy=dFdy(p.xz);
-    if(n.y<=.45||lightDirection.y>=0.||any(lessThan(p.xz,focusBox.xy))||
-       any(greaterThan(p.xz,focusBox.zw)))return vec3(0);
-    float footprint=89.*max(length(dx),length(dy));
-    vec2 tilt=lightDirection.xz/max(.4,-lightDirection.y);
-    vec3 total=vec3(0);
-    for(int k=0;k<cutCount;++k){
-        vec4 o=cutOrigin[k];
-        float gap=(o.z-p.y)*o.w;
-        if(gap<-.05||gap>=1.65)continue;
-        vec2 rel=((p.xz-o.xy)*o.w-tilt*(gap-.08))*1.32;
-        if(dot(rel,rel)>3.1)continue;
-        vec4 axes=cutAxes[k],w=cutMix[k];
-        vec2 q=vec2(dot(axes.xy,rel),dot(axes.zw,rel));
-        float lod=clamp(log2(max(.01,footprint*o.w*1.32)),0.,4.);
-        vec3 a=mix(focusTile(w.x,q,lod),focusTile(w.x+1.,q,lod),w.y);
-        vec3 b=mix(focusTile(w.x+3.,q,lod),focusTile(w.x+4.,q,lod),w.y);
-        vec3 c=mix(a,b,w.z);
-        float gray=dot(c,vec3(.33333));
-        c=max(vec3(0),mix(vec3(gray),c,2.05*w.w));
-        total+=c*(4.15/(1.+2.*abs(gap)))*(1.-smoothstep(1.,1.65,gap));
-    }
-    for(int k=0;k<gelCount;++k){
-        vec4 o=gelOrigin[k],axes=gelAxes[k],tint=gelTint[k];
-        float gap=(o.z-p.y)*o.w;
-        if(gap<-.28||gap>=2.)continue;
-        vec2 rel=p.xz-o.xy-tilt*(max(0.,gap)+.105)/o.w;
-        vec2 q=vec2(dot(rel,axes.xy),dot(rel,axes.zw));
-        q*=.94;
-        q+=.052*(tint.w-1.)*q.yx;
-        if(dot(q,q)>3.1)continue;
-        float lod=clamp(log2(max(.01,footprint*max(length(axes.xy),length(axes.zw)))),0.,4.);
-        vec2 flux=focusTile(12.,q,lod).rg;
-        float power=(1.-smoothstep(1.,2.,gap))/(1.+2.*max(gap,0.));
-        jellyShade*=1.-flux.g*power*1.48;
-        total+=tint.rgb*flux.r*power*4.8;
-    }
-    return total*max(lightColor,vec3(0))*sqrt(max(base,vec3(0)))*(-lightDirection.y)*smoothstep(.45,.95,n.y);
+// RGB carries incident flux, alpha the product of jelly transmission factors.
+uniform bool hasLocalDecals=false;
+vec3 localFocus(vec3 n,vec3 base){
+    if(n.y<=.45||lightDirection.y>=0.)return vec3(0);
+    vec4 focus=texelFetch(causticImage,ivec2(gl_FragCoord.xy),0);
+    jellyShade*=focus.a;
+    return focus.rgb*max(lightColor,vec3(0))*sqrt(max(base,vec3(0)))*(-lightDirection.y)*smoothstep(.45,.95,n.y);
 }
 
 vec3 jellyFocus(vec3 p,vec3 normal,vec3 base)
@@ -1453,13 +1416,27 @@ struct Surface {
     float scatterWeight,scatterOpticalDepth;
 };
 #if !defined(BASIC_PBR) && !defined(CLASSIC_LIGHTING)
+#if !defined(ENGINE_SURFACE) || defined(SURFACE_SPECULAR)
 #include "Materials/Specular.glsl"
+#endif
+#if !defined(ENGINE_SURFACE) || defined(SURFACE_COAT)
 #include "Materials/Clearcoat.glsl"
+#endif
+#if !defined(ENGINE_SURFACE) || defined(SURFACE_SHEEN)
 #include "Materials/Sheen.glsl"
+#endif
+#if !defined(ENGINE_SURFACE) || defined(SURFACE_ANISOTROPY)
 #include "Materials/Anisotropy.glsl"
+#endif
+#if !defined(ENGINE_SURFACE) || defined(SURFACE_FILM)
 #include "Materials/Iridescence.glsl"
+#endif
+#if !defined(ENGINE_SURFACE) || defined(SURFACE_DIFFUSE)
 #include "Materials/DiffuseTransmission.glsl"
+#endif
+#if !defined(ENGINE_SURFACE) || defined(SURFACE_RETRO)
 #include "Materials/Retroreflection.glsl"
+#endif
 #endif
 float CharlieDistribution(float nh,float r)
 {
@@ -1572,9 +1549,13 @@ vec3 InverseDisplay(vec3 color)
 // Screen-space exit estimate for closed, scattering volumes. The depth image
 // belongs to this draw only. Reject missing samples at silhouettes.
 #include "Materials/Glass.glsl"
-#if defined(PASS_LIT) && !defined(BASIC_PBR) && !defined(PASS_RAYINPUTS) && !defined(PASS_SCATTER) && !defined(PASS_SCATTERDEPTH)
-#define SPECIAL_TRANSPARENT_PASS
+#if defined(SURFACE_PENDING)
+uniform int pendingKind;
+#endif
+#if defined(SURFACE_DIAMOND) || defined(SURFACE_PENDING)
 #include "Materials/Diamond.glsl"
+#endif
+#if defined(SURFACE_JELLY) || defined(SURFACE_PENDING)
 #include "Materials/Jelly.glsl"
 #endif
 vec3 EnvironmentSurface(Surface s,vec3 V,float ao)
@@ -1683,7 +1664,11 @@ void main()
     flareEmission=vec4(0,0,0,alphaMode==2?alpha:1.0);
 #endif
 #if !defined(PASS_GIINPUTS)
+#if defined(SURFACE_UNLIT)
+    outputColor=vec4(DisplayColor(albedo+emission),alphaMode==2?alpha:1.0);return;
+#elif !defined(ENGINE_SURFACE)
 #include "Materials/Unlit.glsl"
+#endif
 #endif
 #endif
     vec3 N=hasNormalTexture?MapNormal(geometric,normalTexture,1,normalScale):geometric;
@@ -1704,19 +1689,18 @@ void main()
     outputColor=vec4(faceNormal,1.0+(roughReusable?4.0:0.0)+(lightingModel!=0&&transmission>0.0?1.0:0.0)+(unlit?2.0:0.0)+16.0*rayCacheToken);return;
 #endif
     vec3 L=SafeNormalize(-lightDirection),V=SafeNormalize(cameraPosition-i.worldPosition);float shadow=CalculateShadow(geometric,L);
-#ifdef SPECIAL_TRANSPARENT_PASS
-    if(diamondCount>0){
-        outputColor=vec4(DisplayColor(diamondRadiance(geometric,V,L,albedo)+emission),1.0);
-        return;
-    }
-    if(jellySurface){
-        outputColor=vec4(DisplayColor(jellyRadiance(N,V,L,albedo,shadow)+emission),alphaMode==2?alpha:1.0);
-        return;
-    }
+#if defined(SURFACE_PENDING)
+    if(pendingKind==1){outputColor=vec4(DisplayColor(diamondRadiance(geometric,V,L,albedo)+emission),1.0);return;}
+    if(pendingKind==2){outputColor=vec4(DisplayColor(jellyRadiance(N,V,L,albedo,shadow)+emission),alphaMode==2?alpha:1.0);return;}
 #endif
+#if defined(SURFACE_DIAMOND)
+    outputColor=vec4(DisplayColor(diamondRadiance(geometric,V,L,albedo)+emission),1.0);
+#elif defined(SURFACE_JELLY)
+    outputColor=vec4(DisplayColor(jellyRadiance(N,V,L,albedo,shadow)+emission),alphaMode==2?alpha:1.0);
+#elif !defined(SURFACE_UNLIT)
 #if !defined(PASS_GIINPUTS) && !defined(PASS_RAYINPUTS) && !defined(PASS_REFLECTIONINPUTS) && !defined(PASS_SCATTER) && !defined(PASS_SCATTERDEPTH)
-    if((gelCount+cutCount)>0&&!hasCaustics&&!unlit&&transmission<=.001)
-        jellyFloorLight+=localFocus(i.worldPosition,geometric,albedo);
+    if(hasLocalDecals&&!hasCaustics&&!unlit&&transmission<=.001)
+        jellyFloorLight+=localFocus(geometric,albedo);
 #endif
 #if defined(PASS_GIINPUTS)
     if(alphaMode==2||transmission>0.0)discard;
@@ -1738,6 +1722,7 @@ void main()
     float ao=hasAoTexture?mix(1.0,texture(aoTexture,MapUV(4)).r,clamp(aoStrength,0.0,1.0)):1.0;
     ao*=mix(1.0,terrainSurface.ao,terrainSurface.coverage);
     if(hasSceneAo&&alphaMode!=2&&transmission<=0.0)ao*=texture(sceneAoImage,gl_FragCoord.xy/sceneAoViewport).r;
+#if !defined(ENGINE_SURFACE)
 #if defined(CLASSIC_LIGHTING)
     {
 #else
@@ -1745,6 +1730,7 @@ void main()
 #endif
 #include "Materials/ClassicLighting.glsl"
     }
+#endif
 #if !defined(CLASSIC_LIGHTING)
 #if defined(BASIC_PBR)
 #include "Materials/MetallicRoughness.glsl"
@@ -1752,24 +1738,66 @@ void main()
     Surface s;s.base=albedo;s.N=N;
     s.metal=clamp(metallic*(hasMetallicTexture?texture(metallicTexture,MapUV(2))[clamp(metallicChannel,0,3)]:1.0),0.0,1.0);
     s.r=clamp(mix(roughness*(hasRoughnessTexture?texture(roughnessTexture,MapUV(3))[clamp(roughnessChannel,0,3)]:1.0),terrainSurface.roughness,terrainSurface.coverage),0.04,1.0);
+#if !defined(ENGINE_SURFACE) || defined(SURFACE_SPECULAR)
     applySpecular(s,albedo);
+#else
+    float dielectricF0=sq((max(ior,1.0)-1.0)/(max(ior,1.0)+1.0));
+    s.f0=mix(min(vec3(dielectricF0),vec3(1)),albedo,s.metal);s.specWeight=1.0;
+#endif
+#if !defined(ENGINE_SURFACE) || defined(SURFACE_COAT)
     applyClearcoat(s,geometric);
+#else
+    s.C=geometric;s.coat=0.0;s.coatR=0.1;
+#endif
+#if !defined(ENGINE_SURFACE) || defined(SURFACE_SHEEN)
     applySheen(s);
+#else
+    s.sheen=vec3(0);s.sheenR=0.5;
+#endif
+#if !defined(ENGINE_SURFACE) || defined(SURFACE_ANISOTROPY)
     applyAnisotropy(s,N);
+#else
+    s.T=vec3(1,0,0);s.B=vec3(0,1,0);s.aniso=0.0;
+#endif
+#if !defined(ENGINE_SURFACE) || defined(SURFACE_FILM)
     applyIridescence(s);
+#else
+    s.film=0.0;s.filmThickness=0.0;
+#endif
+#if !defined(ENGINE_SURFACE) || defined(SURFACE_GLASS)
     s.trans=clamp(transmission*(hasMap[16]?texture(transmissionTexture,MapUV(16)).r:1.0),0.0,1.0);
+#else
+    s.trans=0.0;
+#endif
+#if !defined(ENGINE_SURFACE) || defined(SURFACE_DIFFUSE)
     applyDiffuseTransmission(s);
+#else
+    s.dt=0.0;s.diffuseColor=vec3(1);
+#endif
+#if !defined(ENGINE_SURFACE) || defined(SURFACE_RETRO)
     applyRetroreflection(s);
+#else
+    s.retro=0.0;
+#endif
+#if !defined(ENGINE_SURFACE) || defined(SURFACE_VOLUME)
 #include "Materials/Volume.glsl"
+#else
+    s.scatterWeight=0.0;s.scatterOpticalDepth=0.0;float chord=0.0;float backVisibility=1.0-shadow;
+#endif
     CausticReceiver(s,V,L);vec3 color=EnvironmentSurface(s,V,ao)+(1.0-shadow)*EvaluatePunctual(s,V,L)*max(lightColor,vec3(0));
     color+=PunctualLighting(s,V);
     if(s.scatterWeight>0.0)color+=(backVisibility-(1.0-shadow))*ScatterBackLight(s,V,L)*max(lightColor,vec3(0))*s.scatterWeight*(1.0-s.coat*F_Schlick(0.04,max(dot(s.C,V),0.0)));
+#if !defined(ENGINE_SURFACE) || defined(SURFACE_GLASS)
 #include "Materials/GlassLighting.glsl"
+#endif
     color+=emission*(1.0-s.coat*F_Schlick(0.04,max(dot(s.C,V),0.0)));
+#if !defined(ENGINE_SURFACE) || defined(SURFACE_COAT)
 #include "Materials/ClearcoatLighting.glsl"
+#endif
     outputColor=vec4(DisplayColor(max(color,vec3(0))),alphaMode==2?alpha:1.0);
 #endif
 #endif
+#endif // Dedicated transparent and unlit programs
 }
 
 

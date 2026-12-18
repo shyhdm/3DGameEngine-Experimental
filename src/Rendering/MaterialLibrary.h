@@ -90,10 +90,14 @@ public:
         if(find(entry.settings.id,values)) throw std::runtime_error("Duplicate material id: "+entry.settings.id);
         const auto shader=string(L,"shader","StandardLighting");
         // Lit remains a compatibility alias for existing Lua material definitions.
-        if(shader=="Diamond")entry.settings.diamond=true;
-        else if(shader!="StandardLighting"&&shader!="Lit")throw std::runtime_error("Unsupported material shader: "+shader);
+        const auto model=SurfaceProgram::parse(shader);
+        if(model==SurfaceProgram::Diamond)entry.settings.diamond=true;
+        else if(model==SurfaceProgram::Jelly)entry.settings.jelly=true;
+        else if(model==SurfaceProgram::Unlit)entry.settings.unlit=true;
+        else entry.settings.declaredEffects=model;
         readSettings(L,assets,entry.settings);
         vector(L,"color",&entry.color.x,3,0,1);
+        entry.settings.groundRepeatMeters=number(L,"groundRepeatMeters",0,.001f,10000);
         vector(L,"tiling",&entry.settings.tiling.x,2,.001f,10000);
         entry.surface={number(L,"specular",.25f,0,1),number(L,"shininess",32,1,1024)};
         entry.settings.ambient=number(L,"ambient",.2f,0,2);
@@ -171,9 +175,8 @@ public:
     static float animationSeconds(){return std::chrono::duration<float>(std::chrono::steady_clock::now()-animationStart_).count();}
     void clear(){textures_.clear();embedded_.clear();}
     ~MaterialTextures(){for(const auto& [key,id]:samplers_)gl::DeleteSamplers(1,&id);}
-    void apply(Material& material,const MaterialSettings& settings,const glm::vec3& color,bool pbr=true) {
+    void apply(Material& material,const MaterialSettings& settings,const glm::vec3& color,bool pbr=true,bool diamond=false) {
         if(!pbr&&material.usesPbr()) {
-            for(const char* name:{"metallic","roughness","clearcoat","clearcoatRoughness","clearcoatNormalScale","sheenRoughness","specularFactor","anisotropy","anisotropyRotation","iridescence","iridescenceIor","iridescenceThicknessMin","iridescenceThicknessMax","transmission","ior","thickness","attenuationDistance","dispersion","diffuseTransmission","retroreflection","volumeScatter","scatterAnisotropy","multiscatterColor","sheenColor","specularColor","attenuationColor","diffuseTransmissionColor","metallicChannel","roughnessChannel"})material.clearUniform(name);
             for(std::size_t slot=2;slot<materialMapCount;++slot)if(slot!=4&&slot!=5) {
                 material.clearTexture(materialMapNames[slot]);
                 const auto index="["+std::to_string(slot)+"]";
@@ -182,7 +185,7 @@ public:
         }
         material.set("hasScatterDepth",false);
         material.set("jellySurface",pbr&&settings.useJelly());
-        material.setLitPass(pbr&&settings.advanced(),pbr);
+        material.prepareSurface(settings,pbr,diamond);
         const std::array<const std::filesystem::path*,6> paths={&settings.texture,&settings.normalTexture,&settings.metallicTexture,&settings.roughnessTexture,&settings.aoTexture,&settings.emissiveTexture};
         for(std::size_t slot=0;slot<(pbr?materialMapCount:6);++slot) {
             if(!pbr&&(slot==2||slot==3))continue;
@@ -218,19 +221,7 @@ public:
         material.set("emissiveColor",settings.emissiveColor);material.set("emissiveStrength",settings.emissiveStrength);
         material.set("opacity",settings.opacity);material.set("alphaCutoff",settings.alphaCutoff);
         material.set("alphaMode",settings.alphaMode);material.set("unlit",settings.unlit);
-        if(!pbr)return;
-        // Reset every block on reuse so a previous draw cannot leak uniforms.
-        settings.MetallicRoughnessParameters::bind(material);
-        settings.ClearcoatParameters::bind(material);
-        settings.SheenParameters::bind(material);
-        settings.SpecularParameters::bind(material);
-        settings.AnisotropyParameters::bind(material);
-        settings.IridescenceParameters::bind(material);
-        settings.GlassParameters::bind(material);
-        settings.AbsorptionParameters::bind(material);
-        settings.DiffuseTransmissionParameters::bind(material);
-        settings.RetroreflectionParameters::bind(material);
-        settings.VolumeParameters::bind(material);
+
     }
     void applyShadow(Material& material,const MaterialSettings& settings) {
         material.set("alphaMode",settings.alphaMode);

@@ -24,6 +24,17 @@ struct MaterialShading {
         if(source&&source->id==m.id)active|=source->effects();
         return {Model::Pbr,active};
     }
+    std::string displayName()const{
+        if(model!=Model::Pbr||!effects)return name();
+        std::string title;
+        for(auto module:SurfaceProgram::modules){
+            if(!(effects&module.bit))continue;
+            if(module.bit==M::Refraction&&(effects&M::Glass))continue;
+            if(!title.empty())title+=" + ";
+            title+=module.name;
+        }
+        return title;
+    }
     const char* name()const{
         switch(model){
         case Model::Unlit:return "Unlit";

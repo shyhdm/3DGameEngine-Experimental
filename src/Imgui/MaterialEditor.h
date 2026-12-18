@@ -52,7 +52,7 @@ public:
         }
         if(!source)if(const auto* preset=MaterialLibrary::find(material.id))source=&preset->settings;
         const auto shader=MaterialShading::resolve(material,pbr,soft,source);
-        PropertyWidgets::readOnlyText(EditorPresentation::text("presentation/MaterialEditor/text/Shader","Shader").c_str(),shader.name());
+        PropertyWidgets::readOnlyText(EditorPresentation::text("presentation/MaterialEditor/text/Shader","Shader").c_str(),shader.displayName().c_str());
         EditWidgets::ColorEdit3(EditorPresentation::label("presentation/MaterialEditor/text/颜色","颜色").c_str(),&color.x,ImGuiColorEditFlags_Float);
         MaterialPanels::draw(shader,material,surface);
         if(!material.unlit&&(!material.normalTexture.empty()||material.images[1]))
