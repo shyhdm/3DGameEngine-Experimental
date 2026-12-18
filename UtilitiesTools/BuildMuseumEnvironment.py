@@ -95,7 +95,7 @@ def build(output, width=4096):
     if width < 1024 or width > 4096 or width % 2:
         raise ValueError('Width must be even and within 1024..4096')
     output.mkdir(parents=True, exist_ok=True)
-    metadata = {'provenance': 'AI-generated white museum lighting panorama with authored HDR emitters; procedural neutral matte gradient visible sky, not measured HDR photography',
+    metadata = {'legacy_provenance': 'AI-generated white museum lighting panorama with authored HDR emitters; procedural neutral matte gradient visible sky, not measured HDR photography',
                 'width': width, 'height': width//2, 'assets': {}}
     for name, source, lighting in [('museum.hdr', 'museum-lighting-source.png', True),
                                     ('museum-sky.hdr', 'museum-sky-source.png', False)]:
@@ -109,6 +109,12 @@ def build(output, width=4096):
         metadata['assets'][name] = {'source': source, 'source_sha256': hashlib.sha256((output/source).read_bytes()).hexdigest(),
                                    'peak': float(pixels.max()), 'mean': float(pixels.mean())}
         print(f'{name}: {width}x{width//2}, peak={pixels.max():.3f}, mean={pixels.mean():.3f}')
+    # Rebuilding the archived pair must not overwrite the live HDRI credit.
+    if (output/'provenance.json').exists():
+        existing = json.loads((output/'provenance.json').read_text(encoding='utf-8'))
+        for key in ('active', 'previous'):
+            if key in existing:
+                metadata[key] = existing[key]
     (output/'provenance.json').write_text(json.dumps(metadata, indent=2)+'\n', encoding='utf-8')
 
 

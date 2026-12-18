@@ -1,5 +1,4 @@
 {
-  "provenance": "AI-generated white museum lighting panorama with authored HDR emitters; procedural neutral matte gradient visible sky, not measured HDR photography",
   "width": 4096,
   "height": 2048,
   "assets": {
@@ -15,5 +14,24 @@
       "peak": 6.6277337074279785,
       "mean": 2.0871527194976807
     }
+  },
+  "active": {
+    "file": "st_fagans_interior_4k.hdr",
+    "author": "Morgan Evans",
+    "asset": "https://polyhaven.com/a/st_fagans_interior",
+    "license": "CC0-1.0",
+    "usage": "Museum background, diffuse and specular IBL",
+    "md5": "22fc2c900f88b03067ec5b8dc64029db",
+    "sha256": "55cf98310ef71431ed02314e23e67d5535fb7747d50efc828f01d629f4f33649"
+  },
+  "legacy_provenance": "AI-generated white museum lighting panorama with authored HDR emitters; procedural neutral matte gradient visible sky, not measured HDR photography",
+  "previous": {
+    "file": "vestibule_4k.hdr",
+    "author": "Sergej Majboroda",
+    "asset": "https://polyhaven.com/a/vestibule",
+    "license": "CC0-1.0",
+    "usage": "Museum background, diffuse and specular IBL",
+    "md5": "870288c0a07dca49c1cbee040c804464",
+    "sha256": "57c40efce80c78a07e773a3bf3e2d667aa7e53b8abfda66e489d96827b530c4f"
   }
 }

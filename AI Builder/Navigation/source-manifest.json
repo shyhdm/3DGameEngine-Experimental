@@ -125,7 +125,7 @@
     "AI Builder/Tests/TestLiveTakeover.py": "06470ecaf9cb6a457ead5b2bddb4b5b3415950d2ae212beecf122d3112951ff4",
     "AI Builder/Tests/TestLocalCaustics.py": "9b5a796e2b06254c51fd1969bf5f31fd874f6d70edb37bd7a3d59defcb771fcb",
     "AI Builder/Tests/TestMaterialPanel.py": "64aa984d26b0eaa78e9f18e7712cde48be89df7007133356846d47a88cdd0afb",
-    "AI Builder/Tests/TestMuseumEnvironment.py": "831d4c8d5b0024ea45ea50fe52392fcb7e4fc449bb50903c50b49a7fef0a2e1b",
+    "AI Builder/Tests/TestMuseumEnvironment.py": "825c1368a91b3b7afccd026078ac84688b44484cf708c2d00b7ec3fdcbc13536",
     "AI Builder/Tests/TestNrdDiffuse.py": "c1e9eb84fc230f1689d7f0245ac0be4ede94404a35d68f64bd9b9d2aaaec48b9",
     "AI Builder/Tests/TestObjectDuplicate.py": "9d5eabc44f394a6c097fb60593ee94b5bc5a44e0fc0c7522660e0355daecaecc",
     "AI Builder/Tests/TestPbrInstancesLive.py": "ff2cb748c29e182cfdc340e2a18f98fd7a8eeee78182a4fa6739fb73437efcc6",
@@ -488,7 +488,7 @@
     "src/Rendering/Shader.h": "d2d3375c74274e44d4e0bd554218bd334bcb7775b0f7f8cec0e6d980c8ff8046",
     "src/Rendering/ShaderAssets.h": "c96778983778bda58e1b427edd8d234b741f09c3772f98798ea1c64015d9fe84",
     "src/Rendering/ShadowMap.h": "9a7a6b8b7df21ee47465dae5c1a74e4c3ead00c3cd12862d51a7e4aa9a0811e0",
-    "src/Rendering/SkyboxRenderer.h": "68ff2ae739222e085c57d60396851477a45e844bfed86c70c11c010dbb14422c",
+    "src/Rendering/SkyboxRenderer.h": "0ff72e00d44a8cd3daa4ff5be727c5138a220158d60eab08f91c58ca2ca058db",
     "src/Rendering/SpecialSurfaceRenderer.h": "b40c1229b0cb6c97fda9e433e238c1280c5c0a2dde0cc72a55baf4306b893382",
     "src/Rendering/SurfaceCompileJob.h": "b88ec680350aa37122a0cb66a2ff397765e8895235362d86fd53c53a5f1f3153",
     "src/Rendering/SurfaceCompiler.h": "b9974fe08c5d3a8d00bed626bb52c2675a67294dad5345810a460cd3d0ce8135",
@@ -546,7 +546,7 @@
     "UtilitiesTools/BuildCartoonRoad.py": "3616802cca8df4f5daedd64a26300f380b74d5feb025d9dce5acfb41a4241b41",
     "UtilitiesTools/BuildLocalCaustics.h": "e12ee57eb1a884ef2f9aaa7dcc293fb8b87bb9f2efd12e28bb64c7d41f0d98f0",
     "UtilitiesTools/BuildLowPolyDiamond.py": "5c9f18290b9a7a6fadb082f3b3d48db5adac01c9e0dbf66b1944402c11d064c0",
-    "UtilitiesTools/BuildMuseumEnvironment.py": "7cafa6a0fed9941a2b09b791e37ee4cafae2d03900a1be38a6c20a78d10bf645",
+    "UtilitiesTools/BuildMuseumEnvironment.py": "435cbc0befa448084c07f2ffb4bdfb0875871b69750c180890b28bf6cf309772",
     "UtilitiesTools/BuildSurfaceKernel.py": "d14bad8d77e6ae77d3c35506f8628c66a16565f64d7e37b30c64577cbb4b96c9",
     "UtilitiesTools/GenerateBoundaryHills.py": "6faa6f5edb19819292d214cc8bced7c64ca7016c931931521d71a6b1046da5f0",
     "UtilitiesTools/GenerateSoftSamples.py": "1809bae9f385ecff0ee138e236c6295de196e185bd3af20ca85ff3f1c8ad2a55",
@@ -561,7 +561,7 @@
     "vcpkg.json": "f2ea76fc9ffd973f58f7a73cdfc377602ff3e379bdc7db16b443c1f90d84ba7e"
   },
   "documents": {
-    "AI Builder/Navigation/project-index.json": "ec2e8f1585ade10c86b1c2b278280ee6e0107625446179182a9c5a5b93423fda",
+    "AI Builder/Navigation/project-index.json": "29805ae9f6268c7a4a90dc7916caa2e9aea594a8058728e9c335ad08b9a3092f",
     "AI Builder/README.md": "355f432894c7c801c9c0db5b340d73c8a245ba7cc564b760428ea266f3514f05",
     "AI Builder/Workflows/Build-and-Reload.md": "9d6fc400a264c7428b87b01b7b24c21147c521c66f058fa8d2c26034dac50fa8"
   },

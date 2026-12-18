@@ -13,14 +13,12 @@ if out.is_relative_to(ROOT):
     parser.error('Use an output directory outside the project')
 out.mkdir(parents=True, exist_ok=True)
 scene = json.loads((ROOT/'Assets/Scripts/Scene/Test/Museum/data/scene.json').read_text(encoding='utf-8'))
-assert scene['format'] == 'scene-definition' and scene['sceneGroup'] == 'Test'
-assert sum(r['call'] == 'spawn' and r['args'][0] == '大钻石' for r in scene['construction']) == 1
+assert scene['sceneGroup']=='Test' and scene['settingsOverrides']=='settings-overrides.json'
+objects=scene['objects']
+assert sum(o['name']=='大钻石' for o in objects)==1
 assert not (ROOT/'Assets/Scripts/Scene/Test/Museum/main.lua').exists()
-floor = next(r for r in scene['construction'] if r['call'] == 'spawn' and r['result'] == 'object3')
-assert floor['args'][0] == 'Ground' and floor['args'][2] == 0
-floor_material = next(r['args'] for r in scene['construction'] if r['call'] == 'set_material' and r['args'][0].get('$object') == 'object3')
-assert floor_material[1] == 'material.marble.grid' and floor_material[2]['roughness'] == .12
-assert 'tilingX' not in floor_material[2] and 'tilingY' not in floor_material[2]
+floor=next(o for o in objects if (o.get('mesh') or {}).get('groundSlab'))
+assert floor['transform']['position'][1]==0
 from PIL import Image
 import numpy as np
 maps = [np.asarray(Image.open(ROOT/'Assets/Textures/MarbleGrid'/name).convert('RGB')) for name in ['albedo.png', 'normal.png', 'roughness.png']]
@@ -28,14 +26,13 @@ assert maps[0].shape == maps[1].shape == maps[2].shape
 assert maps[1][:,:,2].mean() > 240
 assert .10 < .12*maps[2][:,:,0].mean()/255 < .12
 
-# spawn's sixth argument enables collision; static state requires set_static.
-spawned = {r['result'] for r in scene['construction'] if r['call'] == 'spawn'}
-frozen = {r['args'][0]['$object'] for r in scene['construction']
-          if r['call'] == 'set_static' and r['args'][1] is True}
-assert len(spawned) == 3 and spawned == frozen, 'Museum exhibits/floor must remain static during simulation'
-
+rigids=[o['rigidBody']['desc'] for o in objects if o.get('rigidBody')]
+assert len(rigids)==3 and all(d['isStatic'] for d in rigids)
 metadata = json.loads((ROOT/'Assets/Environments/Museum/provenance.json').read_text())
 import hashlib
+active=metadata['active']
+assert active['file']=='st_fagans_interior_4k.hdr'
+assert hashlib.sha256((ROOT/'Assets/Environments/Museum'/active['file']).read_bytes()).hexdigest()==active['sha256']
 for name, source in [('museum.hdr', 'museum-lighting-source.png'), ('museum-sky.hdr', 'museum-sky-source.png')]:
     assert metadata['assets'][name]['source'] == source
     assert metadata['assets'][name]['source_sha256'] == hashlib.sha256((ROOT/'Assets/Environments/Museum'/source).read_bytes()).hexdigest()
@@ -56,6 +53,20 @@ int main(int argc,char** argv) try {
  require(MaterialLibrary::find("material.checkerboard",materials)->settings.tiling==glm::vec2(1));
  require(material.roughness==.12f&&material.normalScale==.1f&&material.metallic==0&&material.tiling==glm::vec2(1)&&material.groundRepeatMeters==4.f);
  require(material.texture.filename()=="albedo.png"&&material.normalTexture.filename()=="normal.png"&&material.roughnessTexture.filename()=="roughness.png");
+ std::ifstream doc(root/"Assets/Scripts/Scene/Test/Museum/data/scene.json");nlohmann::json scene;doc>>scene;
+ std::ifstream res(root/"Assets/Scripts/Scene/Test/Museum/data"/scene.at("resourcesFile").get<std::string>(),std::ios::binary);
+ const auto resources=nlohmann::json::from_cbor(res);
+ for(const auto& o:scene.at("objects"))if(o.at("mesh").is_object()&&o.at("mesh").value("groundSlab",false)){
+  const auto& m=resources.at("materials").at(std::to_string(o.at("mesh").at("material").at("materialRef").get<int>()));
+  require(m.at("id")=="material.marble.grid"&&std::abs(m.at("roughness").get<float>()-.12f)<1e-5f);
+ }
+ {
+  auto hall=HdrPanorama::load(root/"Assets/Environments/Museum/st_fagans_interior_4k.hdr");
+  require(hall.width==4096&&hall.height==2048);
+  float peak=0.f;for(auto c:hall.pixels)peak=std::max({peak,c.x,c.y,c.z});
+  require(peak==1768.f);std::cout<<"St. Fagans 4K peak "<<peak<<"\n";
+ }
+ // Keep checks for the archived studio and gradient assets.
  auto a=HdrPanorama::load(root/"Assets/Environments/Museum/museum.hdr");
  auto b=HdrPanorama::load(root/"Assets/Environments/Museum/museum-sky.hdr");
  require(a.width==4096&&a.height==2048&&b.width==4096&&b.height==2048&&a.pixels!=b.pixels);
@@ -89,7 +100,7 @@ int main(int argc,char** argv) try {
 
  require(RenderSettingsCodec::encode(layers.effective).at("skyEnvironment")==2);
  for(const char* name:{"sky","spongebob","museum"})engine::probe::settings({{"sky_environment",name}});
- std::cout<<"PASS: paired HDR "<<a.width<<"x"<<a.height<<", peak "<<peak<<", contrast "<<peak/low<<", scene-local settings and all sky enums\n";
+ std::cout<<"PASS: archived paired HDR "<<a.width<<"x"<<a.height<<", peak "<<peak<<", contrast "<<peak/low<<", scene-local settings and all sky enums\n";
 } catch(const std::exception& e){std::cerr<<e.what()<<std::endl;return 1;}
 ''', encoding='utf-8')
 exe = out/'check.exe'
