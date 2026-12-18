@@ -20,6 +20,7 @@ public:
                     EditorHistory::touch();if(presetChanged)*presetChanged=true;
                     material=settings;color=tint;surface=highlights;
                 }
+                if(ImGui::IsItemHovered())TextureResources::prepare(settings);
                 if(selected)ImGui::SetItemDefaultFocus();
                 ImGui::PopID();
             };
@@ -30,6 +31,7 @@ public:
                     EditorHistory::touch();if(presetChanged)*presetChanged=true;
                     material=original->material;color=original->color;surface={.25f,32.f};
                 }
+                if(ImGui::IsItemHovered())TextureResources::prepare(original->material);
                 if(selected) ImGui::SetItemDefaultFocus();
                 ImGui::PopID();
             }
@@ -38,6 +40,7 @@ public:
                 if(ImGui::Selectable(variant.name.c_str(),material.id==variant.material.id)) {
                     EditorHistory::touch();if(presetChanged)*presetChanged=true;material=variant.material;color=variant.color;
                 }
+                if(ImGui::IsItemHovered())TextureResources::prepare(variant.material);
                 ImGui::PopID();
             }
             if(local)drawPreset(local->material,local->color,local->surface);

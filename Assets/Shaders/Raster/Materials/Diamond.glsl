@@ -3,11 +3,19 @@
 uniform int diamondCount=0;
 uniform vec4 diamondPlanes[80];
 uniform mat4 diamondInverse;
+uniform bool instanced;
+flat in mat4 gemWorldToLocal;
+vec3 diamondAbsorption(vec3 value,float distance)
+{
+    if(instanceFactors.x<=0.0)return Absorption(value,distance);
+    return instanceExtra.w>0.0?value*pow(clamp(instanceExtra.rgb,vec3(0.000001),vec3(1)),vec3(distance/instanceExtra.w)):value;
+}
 vec3 diamondSky(vec3 ray,vec3 L)
 {
-    vec3 sky=hasEnvironmentMap?textureLod(environmentSpecular,ray,roughness*environmentMaxLod).rgb*
+    float polish=instanceFactors.x>0.0?instanceBase.w:roughness;
+    vec3 sky=hasEnvironmentMap?textureLod(environmentSpecular,ray,polish*environmentMaxLod).rgb*
         max(environmentStrength,0.0):EnvironmentColor(ray.y);
-    float sun=pow(clamp(dot(ray,L),0.0,1.0),mix(1200.0,120.0,clamp(roughness*6.0,0.0,1.0)));
+    float sun=pow(clamp(dot(ray,L),0.0,1.0),mix(1200.0,120.0,clamp(polish*6.0,0.0,1.0)));
     // Broad key and rim reflectors keep the cut readable against flat skies.
     float key=pow(max(0.0,dot(ray,normalize(vec3(-.6,.55,.43)))),34.0);
     float rim=pow(max(0.0,dot(ray,normalize(vec3(.82,.28,-.42)))),62.0);
@@ -23,7 +31,9 @@ vec3 diamondExit(vec3 exitPoint,vec3 ray,vec3 L)
     // Reproject a nearby scene receiver. Reject samples outside the screen,
     // in front of the gem, or behind the camera.
     vec2 uv;
-    if(!ShellUV(exitPoint+ray*max(.12,thicknessScale*.58),uv))return env;
+    // The hull intersection supplies physical travel, independent of nominal glass thickness.
+    float scale=instanceFactors.x>0.0?instanceFactors.w:thicknessScale;
+    if(!ShellUV(exitPoint+ray*max(.12,scale*.58),uv))return env;
     float depth=textureLod(sceneDepth,uv,0.0).r;
     if(depth>=1.0||depth<=gl_FragCoord.z)return env;
     float border=min(min(uv.x,uv.y),min(1.0-uv.x,1.0-uv.y));
@@ -33,11 +43,12 @@ vec3 diamondExit(vec3 exitPoint,vec3 ray,vec3 L)
 float diamondPath(vec3 N,vec3 V,vec3 L,int channel,float eta)
 {
     vec3 ray=refract(-V,N,1.0/eta);
-    vec3 origin=(diamondInverse*vec4(i.worldPosition,1)).xyz;
+    mat4 worldToGem=instanced?gemWorldToLocal:diamondInverse;
+    vec3 origin=(worldToGem*vec4(i.worldPosition,1)).xyz;
     vec3 world=i.worldPosition;
     float travel=0.0;
     for(int bounce=0;bounce<8;++bounce){
-        vec3 d=mat3(diamondInverse)*ray;
+        vec3 d=mat3(worldToGem)*ray;
         // Only positive exit distances can win. On internal reflection
         // dot(ray, previousNormal) is negative, so the previous face drops
         // out naturally. Process the tail separately (73 or 25 facets).
@@ -67,24 +78,26 @@ float diamondPath(vec3 N,vec3 V,vec3 L,int channel,float eta)
         travel+=best;
         world+=ray*best;
         origin+=d*best;
-        vec3 inward=-normalize(transpose(mat3(diamondInverse))*diamondPlanes[hit].xyz);
+        vec3 inward=-normalize(transpose(mat3(worldToGem))*diamondPlanes[hit].xyz);
         vec3 outgoing=refract(ray,inward,eta);
         if(dot(outgoing,outgoing)>.00001){
             float f0=(eta-1.0)/(eta+1.0);
             float F=F_Schlick(f0*f0,max(dot(outgoing,-inward),0.0));
             vec3 value=mix(diamondExit(world,outgoing,L),diamondSky(reflect(ray,inward),L),F);
-            return Absorption(value,travel)[channel];
+            return diamondAbsorption(value,travel)[channel];
         }
         ray=reflect(ray,inward);
     }
-    return Absorption(diamondSky(ray,L),travel)[channel];
+    return diamondAbsorption(diamondSky(ray,L),travel)[channel];
 }
 vec3 diamondRadiance(vec3 N,vec3 V,vec3 L,vec3 tint)
 {
+    float indexD=instanceFactors.x>0.0?instanceFactors.x:ior;
+    float spread=instanceFactors.x>0.0?instanceFactors.y:dispersion;
     vec3 inner;
-    for(int c=0;c<3;++c)inner[c]=diamondPath(N,V,L,c,SpectralIor(ior,dispersion,c));
+    for(int c=0;c<3;++c)inner[c]=diamondPath(N,V,L,c,SpectralIor(indexD,spread,c));
     vec3 reflection=diamondSky(reflect(-V,N),L);
-    float f0=(ior-1.0)/(ior+1.0);
+    float f0=(indexD-1.0)/(indexD+1.0);
     float F=F_Schlick(f0*f0,max(dot(N,V),0.0));
     return mix(inner*tint,reflection,F);
 }

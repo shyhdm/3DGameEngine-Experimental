@@ -89,12 +89,8 @@ private:
         if((major<4||(major==4&&minor<3))&&(!glfwExtensionSupported("GL_ARB_compute_shader")||!glfwExtensionSupported("GL_ARB_shader_image_load_store")))throw std::runtime_error("驱动不支持计算着色器和体积纹理写入");
         dispatch_=reinterpret_cast<Dispatch>(glfwGetProcAddress("glDispatchCompute"));barrier_=reinterpret_cast<Barrier>(glfwGetProcAddress("glMemoryBarrier"));bindImage_=reinterpret_cast<BindImage>(glfwGetProcAddress("glBindImageTexture"));getIndexed_=reinterpret_cast<GetIndexed>(glfwGetProcAddress("glGetIntegeri_v"));
         if(!dispatch_||!barrier_||!bindImage_||!getIndexed_)throw std::runtime_error("驱动不支持体积光计算");
-        std::ifstream input(path_,std::ios::binary);if(!input)throw std::runtime_error("Cannot read "+path_.string());std::ostringstream stream;stream<<input.rdbuf();std::string source=stream.str();const char* text=source.c_str();
-        GLuint shader=gl::CreateShader(0x91B9),program=0;
-        try{gl::ShaderSource(shader,1,&text,nullptr);gl::CompileShader(shader);GLint ok=0;gl::GetShaderiv(shader,gl::CompileStatus,&ok);if(!ok){char log[4096]{};gl::GetShaderInfoLog(shader,4096,nullptr,log);throw std::runtime_error(log);}
-            program=gl::CreateProgram();gl::AttachShader(program,shader);gl::LinkProgram(program);gl::GetProgramiv(program,gl::LinkStatus,&ok);if(!ok){char log[4096]{};gl::GetProgramInfoLog(program,4096,nullptr,log);throw std::runtime_error(log);}
-            gl::DeleteShader(shader);shader=0;glGenTextures(1,&texture_);program_=program;
-        }catch(...){if(shader)gl::DeleteShader(shader);if(program)gl::DeleteProgram(program);throw;}
+        std::ifstream input(path_,std::ios::binary);if(!input)throw std::runtime_error("Cannot read "+path_.string());std::ostringstream stream;stream<<input.rdbuf();program_=ProgramResources::compute(stream.str());
+        glGenTextures(1,&texture_);
     }
     struct State {
         GLint program,active,texture2d,texture3d,sampler,localArray,localSampler,image[6]{};BindImage bind;

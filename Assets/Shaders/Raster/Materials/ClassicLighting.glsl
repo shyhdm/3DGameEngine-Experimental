@@ -1,5 +1,5 @@
-        float exponent=dynamicBatch?i.surface.y:shininess;
-        float strength=dynamicBatch?i.surface.x:specularStrength;
+        float exponent=(dynamicBatch||instanceMaterials)?i.surface.y:shininess;
+        float strength=(dynamicBatch||instanceMaterials)?i.surface.x:specularStrength;
         vec3 illumination=max(lightColor,vec3(0));
         vec3 ambient=(max(ambientStrength,0.0)*albedo*illumination+EnvironmentLight(N,V,albedo,vec3(0.04),0.0,0.5))*ao;
         if(RaySurfaceValid())ambient=(max(ambientStrength,0.0)*albedo*RayLighting().rgb+max(strength,0.0)*texture(rayReflectionImage,vec3(gl_FragCoord.xy/rayViewport,3)).rgb)*ao;

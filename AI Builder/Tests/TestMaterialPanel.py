@@ -17,6 +17,6 @@ with tempfile.TemporaryDirectory(prefix='material-panel-') as folder:
     exe = Path(folder) / 'panel.exe'
     subprocess.run(['cl', '/nologo', '/std:c++20', '/EHsc', '/utf-8', '/O1', '/Gy', '/MT',
                     '/DNDEBUG', '/bigobj', '/TP', *includes, str(Path(__file__).with_name('MaterialPanelTest.h').resolve()),
-                    '/Fe'+str(exe), '/link', '/OPT:REF', foundation, str(lib / 'imgui.lib'), str(lib / 'lua.lib'),
-                    'imm32.lib', 'user32.lib', 'gdi32.lib'], cwd=folder, check=True)
+                    '/Fe'+str(exe), '/link', '/OPT:REF', foundation, str(lib / 'imgui.lib'), str(lib / 'lua.lib'), str(lib / 'glfw3.lib'), 'shell32.lib',
+                    'imm32.lib', 'user32.lib', 'gdi32.lib', 'ole32.lib', 'windowscodecs.lib'], cwd=folder, check=True)
     subprocess.run([str(exe)], cwd=root, check=True, env={**os.environ, 'PATH': str(build / 'bin') + os.pathsep + os.environ['PATH']})

@@ -6,6 +6,29 @@
 #include "Rendering/Graphics/RenderSettings.h"
 
 namespace engine {
+// Rigid VAO slots 9, 14 and 15. The same storage and update policy serve
+// all standard surface variants, including the separate diamond optics layout.
+enum class InstanceLayout { Uniform, Surface, Diamond };
+struct InstanceMaterialData {
+    glm::vec4 base,extra,factors;
+    bool operator==(const InstanceMaterialData&)const=default;
+};
+static_assert(sizeof(InstanceMaterialData)==12*sizeof(float));
+class InstanceMaterialBuffer {
+    GpuBuffer buffer_;
+    std::vector<InstanceMaterialData> values_;
+public:
+    GLuint update(const std::vector<InstanceMaterialData>& next){
+        if(next.empty())return 0;
+        if(values_!=next){
+            const auto bytes=std::as_bytes(std::span(next));
+            if(buffer_.sizeBytes()!=bytes.size())buffer_.Upload(bytes);
+            else buffer_.Update(0,bytes);
+            values_=next;
+        }
+        return buffer_.id();
+    }
+};
 // Per-object values shared by ordinary, instanced and batched rendering.
 struct DrawStyle {
     glm::vec2 textureTiling{1.0f};
@@ -14,7 +37,16 @@ struct DrawStyle {
     std::optional<float> shininess;
     glm::mat4 instanceRotation{1.0f}; // Shared local rotation, applied after each instance model.
     bool uniformScaleInstances=false; // Only enable for rotation + uniform nonzero scale.
+    GLuint instanceMaterialBuffer=0;
 };
+inline InstanceMaterialData packInstanceMaterial(InstanceLayout layout,const MaterialSettings& m,
+        glm::vec3 color,const DrawStyle& style,float scale=1.f,int motionId=0){
+    const glm::vec4 base(color,m.roughness);
+    if(layout==InstanceLayout::Diamond)
+        return {base,glm::vec4(m.attenuationColor,m.attenuationDistance),glm::vec4(m.ior,m.dispersion,m.thickness,scale)};
+    return {base,glm::vec4(m.emissiveColor,m.emissiveStrength),
+            glm::vec4(m.metallic,style.specularStrength.value_or(0.f),style.shininess.value_or(0.f),float(motionId))};
+}
 struct MeshDraw {
     const Mesh* mesh=nullptr; // Non-owning; must remain alive during the call.
     glm::mat4 model{1.0f};

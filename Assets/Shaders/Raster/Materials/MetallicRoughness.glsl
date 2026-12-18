@@ -1,5 +1,5 @@
-    float metal=clamp(metallic*(hasMetallicTexture?texture(metallicTexture,MapUV(2))[clamp(metallicChannel,0,3)]:1.0),0.0,1.0);
-    float r=clamp(mix(roughness*(hasRoughnessTexture?texture(roughnessTexture,MapUV(3))[clamp(roughnessChannel,0,3)]:1.0),terrainSurface.roughness,terrainSurface.coverage),0.04,1.0);
+    float metal=clamp(surfaceMetallic()*(hasMetallicTexture?texture(metallicTexture,MapUV(2))[clamp(metallicChannel,0,3)]:1.0),0.0,1.0);
+    float r=clamp(mix(surfaceRoughness()*(hasRoughnessTexture?texture(roughnessTexture,MapUV(3))[clamp(roughnessChannel,0,3)]:1.0),terrainSurface.roughness,terrainSurface.coverage),0.04,1.0);
     vec3 f0=mix(vec3(0.04),albedo,metal);
     vec3 color=EnvironmentLight(N,V,albedo,f0,metal,r)*ao;
     Surface s;s.base=albedo;s.N=N;s.C=N;s.T=vec3(1,0,0);s.B=vec3(0,1,0);s.f0=f0;s.sheen=vec3(0);s.diffuseColor=vec3(1);

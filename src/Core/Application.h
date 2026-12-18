@@ -92,6 +92,7 @@ public:
             input_.beginFrame();
             if(host_){if(!scenes_.currentName().empty())host_->rememberScene(host_->user,scenes_.currentName().c_str());const char* error=nullptr;const int action=host_->poll(host_->user,&error);hostError_=error?error:"";if(action&&!(action==1&&deferredHostReload_&&documentDirty_)){if(!confirmSceneLeave())deferredHostReload_=action==1;else{if(action==1)host_->beginReload(host_->user);return action;}}}
             const auto oldRevision=LiveFiles::revision();LiveFiles::poll();if(LiveFiles::revision()!=oldRevision)frameError_.clear();
+            textures_.pump();
             window_.pollEvents();
             if (window_.shouldClose()) {
                 break;
@@ -150,6 +151,11 @@ public:
                 if (!scenes_.current()) releaseActiveCamera();
                 scenes_.frame(probe_?probe_->frameDelta(deltaTime):deltaTime,probe_?probe_->renderTime(static_cast<float>(now)):static_cast<float>(now),width,height,
                     [this](Scene& scene,float dt) {
+                        if(!preparedPreview_){
+                            preparedPreview_=true;
+                            try{warmPreviewPrograms();}
+                            catch(const std::exception& e){std::fprintf(stderr,"Preview prewarm: %s\n",e.what());}
+                        }
                         debugPanel_.syncSceneRenderDefaults(scene);
                         if(probe_)try{probe_->beforeScene(scene,scenes_);}catch(const std::exception& e){probe_->fail(scenes_,e.what());}
                         const bool testing=probe_&&probe_->active();
@@ -367,6 +373,51 @@ private:
     std::function<std::unique_ptr<Scene>(const std::filesystem::path&)> sceneFactory_;
     const EngineHostBridge* host_=nullptr;std::string hostError_,frameError_;
     Window window_;
+    // Reverse destruction order: renderers, transfers and compilers, then GL.
+    bool preparedPreview_=false;
+    // First draw can trigger driver specialization even after glProgramBinary.
+    // Use the same HDR targets, texture layout and pass state as the real panel,
+    // once during initial scene setup, without loading the referenced models.
+    void warmPreviewPrograms(){
+        auto resources=scenes_.renderResources();
+        auto shader=resources->lighting;
+        if(!shader||!shader->supportsSurfaces()||Prefab::all().empty())return;
+        const auto start=std::chrono::steady_clock::now();
+        std::map<unsigned,const MaterialSettings*> candidates;
+        auto collect=[&](const MaterialSettings& m){
+            const auto mask=Material::surfaceMask(m,true,m.diamond);
+            if(mask)candidates.try_emplace(mask,&m);
+        };
+        for(const auto& p:Prefab::all()){
+            collect(p.material);
+            for(const auto& slot:p.materialSlots)collect(slot.material);
+            if(p.materialSlots.empty()&&p.imported)for(const auto& part:p.imported->parts)collect(part.material);
+        }
+        for(const auto& m:MaterialLibrary::all())collect(m.settings);
+        // Never wait for a cold compile. Already linked variants can be tried
+        // safely before the first interactive frame. No scene objects are added.
+        PrefabPreviewRenderer panel(Prefab::assetsDirectory(),shader);
+        Prefab sample;sample.modelName="Cube";sample.name="Warmup";
+        panel.setModel(sample);
+        const auto lights=PreviewIllumination::from(scenes_.current(),resources->environment.get(),shader);
+        for(auto mask:SurfaceProgram::common){
+            for(size_t i=0;i<std::size(SurfaceProgram::common);++i)shader->pollSurfaces();
+            const auto it=candidates.find(mask);
+            if(it==candidates.end()||!shader->passes().contains(SurfaceProgram::pass(mask)))continue;
+            auto& m=sample.material;
+            m=*it->second;m.declaredEffects=m.effects();
+            m.texture.clear();m.normalTexture.clear();m.metallicTexture.clear();m.roughnessTexture.clear();
+            m.aoTexture.clear();m.emissiveTexture.clear();m.images={};m.extraTextures={};
+            panel.render(sample,64,64,.6f,.3f,1.f,LightingModel::CookTorranceGGX,.76f,.6f,
+                true,false,false,false,false,false,{},{},BloomSettings{},lights);
+            ++programs_.drawVariants;
+            window_.pollEvents();
+            if(window_.shouldClose())break;
+        }
+        programs_.drawWarmupMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
+    }
+    ProgramResources programs_;
+    TextureResources textures_;
     std::unique_ptr<RuntimeProbe> probe_;
     Input input_;
     ImGuiSystem imgui_;

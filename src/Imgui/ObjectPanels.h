@@ -42,7 +42,7 @@ public:
         if(ImGui::IsKeyPressed(ImGuiKey_Delete,false))removeSelected(*scene);
     }
     static bool drawHierarchy(Scene* scene,const std::string& sceneName) {
-        bool openProperties=false,clearSelection=false,openContext=false,rowHovered=false;auto createKind=CreateKind::None;
+        bool openProperties=false,clearSelection=false,openContext=false,rowHovered=false;CreateRequest creation;
         Object::Id deleteId=0,clickedId=0;std::size_t clickedNode=Scene::noNode;
         std::vector<Scene::SelectionItem> visibleObjects;
         std::size_t count=scene?scene->objectCount():0;
@@ -94,7 +94,7 @@ public:
                         const bool doubleClick=ImGui::IsItemHovered()&&ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
                         if((ImGui::IsItemClicked()&&!ImGui::IsItemToggledOpen())||doubleClick){clickedId=object->id();clickedNode=Scene::noNode;openProperties=doubleClick;}
                         rowHovered|=ImGui::IsItemHovered();
-                        if(hierarchyDeleteMenu(*scene,*object,Scene::noNode,&createKind))deleteId=object->id();
+                        if(hierarchyDeleteMenu(*scene,*object,Scene::noNode,&creation))deleteId=object->id();
                         if(open) {
                             if(object->assembly) {auto& parts=object->assembly->parts();
                             for(std::size_t j=0;j<parts.size();++j) {
@@ -106,7 +106,7 @@ public:
                                 }
                                 if(centerSelection&&selectedId==object->id()&&node==j)ImGui::SetScrollHereY(.5f);
                                 rowHovered|=ImGui::IsItemHovered();
-                                if(hierarchyDeleteMenu(*scene,*object,j,&createKind)){deleteId=object->id();}
+                                if(hierarchyDeleteMenu(*scene,*object,j,&creation)){deleteId=object->id();}
                                 ImGui::PopID();
                             }
                             }
@@ -119,7 +119,7 @@ public:
                         }
                         if(centerSelection&&selectedId==object->id()&&node==Scene::noNode)ImGui::SetScrollHereY(.5f);
                         rowHovered|=ImGui::IsItemHovered();
-                        if(hierarchyDeleteMenu(*scene,*object,Scene::noNode,&createKind))deleteId=object->id();
+                        if(hierarchyDeleteMenu(*scene,*object,Scene::noNode,&creation))deleteId=object->id();
                     }
                     ImGui::PopID();
                 };
@@ -136,7 +136,7 @@ public:
             if(openContext)ImGui::OpenPopup("HierarchyContextMenu");
             ContextMenuLayout layout;
             if(ImGui::BeginPopup("HierarchyContextMenu")){
-                ImGui::BeginDisabled(scene->manipulatingObject());createKind=createMenu();
+                ImGui::BeginDisabled(scene->manipulatingObject());createMenu(*scene,creation);
                 if(ImGui::MenuItem(EditorPresentation::label("presentation/ObjectPanels/text/删除","删除").c_str(),nullptr,false,scene->selectedObject()!=nullptr))deleteId=scene->selectedObject()->id();
                 ImGui::EndDisabled();ImGui::EndPopup();
             }
@@ -147,10 +147,10 @@ public:
         if(scene&&deleteId) {
             removeSelected(*scene);openProperties=false;
         }
-        if(scene&&createKind!=CreateKind::None) {
+        if(scene&&creation.kind!=CreateKind::None) {
             hierarchyError_.clear();
             try {
-                if(auto* object=createHierarchyObject(*scene,createKind)){
+                if(auto* object=createHierarchyObject(*scene,creation)){
                     scene->selectObject(object);openProperties=true;
                 }else hierarchyError_="无法创建地面，请检查 Ground 预制件。";
             }catch(const std::exception& e){hierarchyError_=e.what();}
@@ -342,12 +342,15 @@ private:
     inline static std::size_t hierarchySelectedNode_=Scene::noNode;
     inline static ImGuiTextFilter hierarchyFilter_;
     inline static std::string hierarchyError_;
-    enum class CreateKind { None, PointLight, SpotLight, Player, BatchGenerator, Ground };
-    static Object* createHierarchyObject(Scene& scene,CreateKind kind) {
+    enum class CreateKind { None, PointLight, SpotLight, Player, BatchGenerator, Ground, Special };
+    struct CreateRequest {CreateKind kind=CreateKind::None;std::string typeId;};
+    static Object* createHierarchyObject(Scene& scene,const CreateRequest& request) {
+        const auto kind=request.kind;
         if(kind==CreateKind::Ground)return scene.spawnPrefab("Ground",{0,0,0},20.f,true);
         auto* camera=scene.camera();
         const auto position=camera?camera->position+camera->forward()*3.f:glm::vec3(0,2,0);
         switch(kind){
+        case CreateKind::Special:return &scene.createSpecialObject(request.typeId,{},position);
         case CreateKind::PointLight:return &scene.createPointLight("PointLight",position);
         case CreateKind::SpotLight:{
             auto& object=scene.createSpotLight("SpotLight",position);
@@ -359,12 +362,10 @@ private:
         default:return nullptr;
         }
     }
-    static CreateKind createMenu() {
-        auto kind=CreateKind::None;
+    static bool beginCreateMenu(const std::string& label) {
         auto* draw=ImGui::GetWindowDrawList();
         const auto position=ImGui::GetCursorScreenPos();
         const auto color=ImGui::GetColorU32(ImGuiCol_Text);
-        const auto label=EditorPresentation::label("presentation/ObjectPanels/text/创建","创建");
         const auto labelSize=ImGui::CalcTextSize(label.c_str());
         const float unit=ImGui::GetFontSize();
         // Keep native submenu interaction and draw a smaller indicator beside the label.
@@ -375,7 +376,11 @@ private:
         draw->AddText(position,color,label.c_str());
         const float x=position.x+labelSize.x+unit*.3f,y=position.y+labelSize.y*.5f;
         draw->AddTriangleFilled(ImVec2(x,y-unit*EditorPresentation::number("presentation/ObjectPanels/ImVec2/layout/y/4",.28f)),ImVec2(x+unit*EditorPresentation::number("presentation/ObjectPanels/ImVec2/layout/x/4",.34f),y),ImVec2(x,y+unit*EditorPresentation::number("presentation/ObjectPanels/ImVec2/layout/y/5",.28f)),color);
-        if(open) {
+        return open;
+    }
+    static void createMenu(const Scene& scene,CreateRequest& request) {
+        auto& kind=request.kind;
+        if(beginCreateMenu(EditorPresentation::label("presentation/ObjectPanels/text/创建","创建"))) {
             if(ImGui::MenuItem("地面"))kind=CreateKind::Ground;
             if(ImGui::MenuItem(EditorPresentation::label("presentation/ObjectPanels/text/点光源","点光源").c_str()))kind=CreateKind::PointLight;
             if(ImGui::MenuItem(EditorPresentation::label("presentation/ObjectPanels/text/聚光灯","聚光灯").c_str()))kind=CreateKind::SpotLight;
@@ -383,9 +388,17 @@ private:
             if(ImGui::MenuItem("批量生成器"))kind=CreateKind::BatchGenerator;
             ImGui::EndMenu();
         }
-        return kind;
+        const auto& types=scene.specialObjectTypes();
+        if(!types.empty()&&beginCreateMenu("创建特有对象")){
+            for(const auto& type:types){
+                ImGui::PushID(type.id.c_str());
+                if(ImGui::MenuItem(type.name.c_str()))request={CreateKind::Special,type.id};
+                ImGui::PopID();
+            }
+            ImGui::EndMenu();
+        }
     }
-    static bool hierarchyDeleteMenu(Scene& scene,Object& object,std::size_t node=Scene::noNode,CreateKind* createKind=nullptr) {
+    static bool hierarchyDeleteMenu(Scene& scene,Object& object,std::size_t node=Scene::noNode,CreateRequest* creation=nullptr) {
         bool remove=false;
         ImGui::OpenPopupOnItemClick("ObjectContextMenu",ImGuiPopupFlags_MouseButtonRight);
         if(!ImGui::IsPopupOpen("ObjectContextMenu"))return false;
@@ -396,7 +409,7 @@ private:
                 if(scene.selectedObject()!=&object||scene.selectedNode()!=node){scene.selectObject(nullptr);scene.selectHierarchyObjects({object.id()},node);hierarchyAnchorScene_=scene.editorIdentity();hierarchyAnchor_={object.id(),node};}
             }
             ImGui::BeginDisabled(busy);
-            if(createKind)*createKind=createMenu();
+            if(creation)createMenu(scene,*creation);
             remove=ImGui::MenuItem(EditorPresentation::label("presentation/ObjectPanels/text/删除","删除").c_str(),nullptr,false,scene.selectedObject()!=nullptr);
             ImGui::EndDisabled();
             ImGui::EndPopup();

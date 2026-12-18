@@ -21,6 +21,7 @@ struct SceneMeshDraw {
     std::string_view meshName;
     bool canInstance=false;
     int raySurfaceId=0;std::size_t rayPart=0;
+    InstanceLayout layout=InstanceLayout::Uniform;
 };
 
 // Cache pass-local membership after visibility tests. Share transform storage
@@ -54,7 +55,7 @@ public:
     }
 
     template<class Submit>
-    void draw(Graphics& graphics,std::span<const SceneMeshDraw> draws,bool shadow,Submit&& submit,bool rayInputs=false) {
+    void draw(Graphics& graphics,std::span<const SceneMeshDraw> draws,bool shadow,Submit&& submit,bool rayInputs=false,bool depthOnly=false) {
         draws=mergeSoft(draws,shadow,rayInputs);
         std::vector<SoftBody*> individuals;
         for(const auto& draw:draws)if(draw.object->softBody&&draw.mesh==&draw.object->softBody->GetMesh())individuals.push_back(draw.object->softBody.get());
@@ -67,9 +68,12 @@ public:
             if(group.members.size()<2){submit(first,nullptr,std::string_view{});continue;}
             auto& stored=cache[group.key];stored.last=instanceAge_;
             modelsScratch_.resize(group.members.size());objectsScratch_.resize(group.members.size());colorsScratch_.clear();
+            paramsScratch_.clear();
             for(std::size_t i=0;i<group.members.size();++i){
                 const auto& draw=draws[group.members[i]];modelsScratch_[i]=draw.matrix;objectsScratch_[i]=draw.object;
-                if(rayInputs)colorsScratch_.push_back({1,1,1,float(draw.raySurfaceId)});
+                if(draw.layout!=InstanceLayout::Uniform&&!depthOnly)
+                    paramsScratch_.push_back(packInstanceMaterial(draw.layout,*draw.settings,draw.color,draw.style,1.f,rayInputs?draw.raySurfaceId:0));
+                else if(rayInputs)colorsScratch_.push_back({1,1,1,float(draw.raySurfaceId)});
             }
             if(stored.models!=modelsScratch_||stored.colors!=colorsScratch_) {
                 RasterDiagnostics::Scope diagnosticUpload(RasterDiagnostics::InstanceUpload);
@@ -85,7 +89,9 @@ public:
                     if(!stored.sources.empty())stored.sources+=" | ";stored.sources+=object->name;
                 }
             }
-            submit(first,&stored.gpu,std::string_view(stored.sources));
+            auto representative=first;
+            representative.style.instanceMaterialBuffer=stored.parameters.update(paramsScratch_);
+            submit(representative,&stored.gpu,std::string_view(stored.sources));
         }
     }
     // Explicit frame boundary permits one material validation across all passes.
@@ -313,37 +319,55 @@ private:
     }
     static bool compatible(const SceneMeshDraw& a,const SceneMeshDraw& b) {
         ++instanceStats_.compatibilityChecks;
-        return a.mesh==b.mesh&&a.settings->renderEquivalent(*b.settings)&&a.color==b.color&&
-            a.style.textureTiling==b.style.textureTiling&&a.style.specularStrength==b.style.specularStrength&&
-            a.style.shininess==b.style.shininess&&a.style.instanceRotation==b.style.instanceRotation&&
-            a.style.uniformScaleInstances==b.style.uniformScaleInstances&&
+        return sameInstanceState(a,b);
+    }
+public:
+    static bool sameInstanceState(const SceneMeshDraw& a,const SceneMeshDraw& b) {
+        if(a.mesh!=b.mesh||a.layout!=b.layout)return false;
+        switch(a.layout){
+        case InstanceLayout::Surface:
+            if(a.settings->surfaceSharedKey()!=b.settings->surfaceSharedKey())return false;
+            break;
+        case InstanceLayout::Diamond:
+            if(a.settings->diamondSharedKey()!=b.settings->diamondSharedKey())return false;
+            break;
+        default:
+            if(a.color!=b.color||!a.settings->renderEquivalent(*b.settings))return false;
+        }
+        return a.style.textureTiling==b.style.textureTiling&&
+            (a.layout==InstanceLayout::Surface||(a.style.specularStrength==b.style.specularStrength&&a.style.shininess==b.style.shininess))&&
+            a.style.instanceRotation==b.style.instanceRotation&&a.style.uniformScaleInstances==b.style.uniformScaleInstances&&
             (glm::determinant(glm::mat3(a.matrix))<0)==(glm::determinant(glm::mat3(b.matrix))<0);
     }
+private:
     struct InstanceKey {
         std::uintptr_t mesh=0;std::vector<std::pair<Object::Id,std::size_t>> members;
         bool operator<(const InstanceKey& other)const{return std::tie(mesh,members)<std::tie(other.mesh,other.members);}
     };
     struct InstanceInput {
         Object::Id id=0;const Mesh* mesh=nullptr;std::size_t part=0;std::uint64_t material=0;
-        glm::vec3 color{1};DrawStyle style;bool eligible=false,negative=false;
+        glm::vec3 color{1};DrawStyle style;bool eligible=false,negative=false;InstanceLayout layout=InstanceLayout::Uniform;
         bool operator==(const InstanceInput& b)const{
-            return id==b.id&&mesh==b.mesh&&part==b.part&&material==b.material&&color==b.color&&eligible==b.eligible&&negative==b.negative&&
-                style.textureTiling==b.style.textureTiling&&style.specularStrength==b.style.specularStrength&&style.shininess==b.style.shininess&&
+            return id==b.id&&mesh==b.mesh&&part==b.part&&material==b.material&&layout==b.layout&&(layout!=InstanceLayout::Uniform||color==b.color)&&eligible==b.eligible&&negative==b.negative&&
+                style.textureTiling==b.style.textureTiling&&(layout==InstanceLayout::Surface||(style.specularStrength==b.style.specularStrength&&style.shininess==b.style.shininess))&&
                 style.instanceRotation==b.style.instanceRotation&&style.uniformScaleInstances==b.style.uniformScaleInstances;
         }
     };
     struct InstanceGroup {std::size_t first=0;std::vector<std::size_t> members;InstanceKey key;};
     struct InstanceOrderTest {std::size_t first=0,second=0;bool hit=false;};
     struct InstancePlan {std::vector<InstanceInput> inputs;std::vector<InstanceGroup> groups;std::vector<InstanceOrderTest> tests;std::vector<std::size_t> orderMembers;std::vector<glm::mat4> orderMatrices;std::vector<std::uint64_t> orderGeometry;std::uint64_t last=0;};
-    struct MaterialRecord {MaterialSettings value;std::uint64_t token=0,frame=0;};
-    std::uint64_t materialToken(const MaterialSettings& settings){
+    struct MaterialRecord {MaterialSettings value;std::uint64_t token=0,surfaceToken=0,frame=0;};
+    std::uint64_t materialToken(const MaterialSettings& settings,InstanceLayout layout){
         auto& record=materialRecords_[&settings];
         if(!instanceFrame_||record.frame!=instanceFrame_||!record.token){
             ++instanceStats_.materialChecks;
-            if(!record.token||!record.value.renderEquivalent(settings)){record.value=settings;record.token=++materialToken_;}
+            if(!record.token||!record.value.renderEquivalent(settings)){
+                if(!record.token||record.value.surfaceSharedKey()!=settings.surfaceSharedKey())record.surfaceToken=++materialToken_;
+                record.value=settings;record.token=++materialToken_;
+            }
             record.frame=instanceFrame_;
         }
-        return record.token;
+        return layout==InstanceLayout::Surface?record.surfaceToken:record.token;
     }
     bool validOrder(InstancePlan& plan,std::span<const SceneMeshDraw> draws){
         if(plan.tests.empty())return true;
@@ -373,7 +397,7 @@ private:
         RasterDiagnostics::Scope diagnosticPlan(RasterDiagnostics::InstancePlan);
         inputsScratch_.clear();inputsScratch_.reserve(draws.size());
         bounds_.resize(draws.size());boundsValid_.assign(draws.size(),false);
-        for(const auto& draw:draws)inputsScratch_.push_back({draw.object->id(),draw.mesh,draw.rayPart,materialToken(*draw.settings),draw.color,draw.style,draw.canInstance,glm::determinant(glm::mat3(draw.matrix))<0});
+        for(const auto& draw:draws)inputsScratch_.push_back({draw.object->id(),draw.mesh,draw.rayPart,materialToken(*draw.settings,draw.layout),draw.color,draw.style,draw.canInstance,glm::determinant(glm::mat3(draw.matrix))<0,draw.layout});
         const std::size_t channel=ray?2:shadow?1:0;auto& plans=instancePlans_[channel];
         const auto valid=[&](InstancePlan& plan){return plan.inputs==inputsScratch_&&validOrder(plan,draws);};
         auto* latest=latestPlans_[channel];
@@ -405,7 +429,7 @@ private:
             for(auto index:group.members)group.key.members.emplace_back(draws[index].object->id(),draws[index].rayPart);}
         return plan;
     }
-    struct Cached {std::vector<glm::mat4> models;std::vector<glm::vec4> colors;GpuDrawBatch gpu;std::vector<std::string> names;std::string sources;std::uint64_t last=0;};
+    struct Cached {InstanceMaterialBuffer parameters;std::vector<glm::mat4> models;std::vector<glm::vec4> colors;GpuDrawBatch gpu;std::vector<std::string> names;std::string sources;std::uint64_t last=0;};
     template<class Cache>static void trimCache(Cache& cache){
         while(cache.size()>128){auto oldest=std::min_element(cache.begin(),cache.end(),[](const auto& a,const auto& b){return a.second.last<b.second.last;});cache.erase(oldest);}
     }
@@ -414,6 +438,7 @@ private:
     std::array<InstancePlan*,3> latestPlans_{};
     std::unordered_map<const MaterialSettings*,MaterialRecord> materialRecords_;
     std::vector<InstanceInput> inputsScratch_;
+    std::vector<InstanceMaterialData> paramsScratch_;
     std::vector<glm::mat4> modelsScratch_;std::vector<const Object*> objectsScratch_;std::vector<glm::vec4> colorsScratch_;
     std::uint64_t instanceAge_=0,instanceFrame_=0,materialToken_=0,planAge_=0;
     std::vector<bool> boundsValid_,orderChanged_;

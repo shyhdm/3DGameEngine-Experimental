@@ -1,5 +1,5 @@
 #pragma once
-#include "Rendering/Material.h"
+#include "Rendering/TextureResources.h"
 #include <lua.hpp>
 #include <algorithm>
 #include <cmath>
@@ -169,7 +169,7 @@ private:
         lua_pop(L,1);
     }
 };
-// GPU 资源由渲染器拥有和释放，同一贴图在同一渲染器中只加载一次。
+// Renderer-local leases keep Material references valid. Images are shared per GL context.
 class MaterialTextures final {
 public:
     static float animationSeconds(){return std::chrono::duration<float>(std::chrono::steady_clock::now()-animationStart_).count();}
@@ -246,12 +246,12 @@ public:
     }
     const Texture& get(const std::shared_ptr<const std::vector<std::uint8_t>>& data) {
         auto it=embedded_.find(data);if(it!=embedded_.end())return *it->second;
-        auto texture=std::make_unique<Texture>(std::span<const std::uint8_t>(*data));auto* result=texture.get();embedded_.emplace(data,std::move(texture));return *result;
+        auto texture=TextureResources::get({},data);auto* result=texture.get();embedded_.emplace(data,std::move(texture));return *result;
     }
     const Texture& get(const std::filesystem::path& path) {
         auto it=textures_.find(path);
         if(it!=textures_.end()) return *it->second;
-        auto texture=std::make_unique<Texture>(path);
+        auto texture=TextureResources::get(path);
         auto* result=texture.get();textures_.emplace(path,std::move(texture));return *result;
     }
 private:
@@ -263,7 +263,7 @@ private:
         if(auto it=samplers_.find(key);it!=samplers_.end())return it->second;
         GLuint id=0;gl::GenSamplers(1,&id);gl::SamplerParameteri(id,GL_TEXTURE_WRAP_S,key[0]);gl::SamplerParameteri(id,GL_TEXTURE_WRAP_T,key[1]);gl::SamplerParameteri(id,GL_TEXTURE_MIN_FILTER,key[2]);gl::SamplerParameteri(id,GL_TEXTURE_MAG_FILTER,key[3]);TextureFiltering::applySampler(id,eligible);samplers_.emplace(key,id);return id;
     }
-    std::map<std::filesystem::path,std::unique_ptr<Texture>> textures_;
-    std::map<std::shared_ptr<const std::vector<std::uint8_t>>,std::unique_ptr<Texture>,std::owner_less<std::shared_ptr<const std::vector<std::uint8_t>>>> embedded_;
+    std::map<std::filesystem::path,std::shared_ptr<Texture>> textures_;
+    std::map<std::shared_ptr<const std::vector<std::uint8_t>>,std::shared_ptr<Texture>,std::owner_less<std::shared_ptr<const std::vector<std::uint8_t>>>> embedded_;
 };
 } // namespace engine

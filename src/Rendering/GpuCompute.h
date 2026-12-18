@@ -1,5 +1,5 @@
 #pragma once
-#include "Rendering/OpenGL.h"
+#include "Rendering/ProgramResources.h"
 #include <array>
 #include <fstream>
 #include <sstream>
@@ -29,10 +29,7 @@ public:
             const auto end=source.find('\n');if(end==std::string::npos)throw std::runtime_error("Missing compute shader version");
             source.replace(0,end,"#version 330\n#extension GL_ARB_compute_shader : require\n#extension GL_ARB_shader_storage_buffer_object : require\n#extension GL_ARB_shading_language_420pack : require\n#extension GL_ARB_gpu_shader5 : require");
         }
-        GLuint shader=gl::CreateShader(0x91B9);const char* code=source.c_str();gl::ShaderSource(shader,1,&code,nullptr);gl::CompileShader(shader);GLint ok=0;gl::GetShaderiv(shader,gl::CompileStatus,&ok);
-        if(!ok){std::array<char,4096> log{};gl::GetShaderInfoLog(shader,GLsizei(log.size()),nullptr,log.data());gl::DeleteShader(shader);throw std::runtime_error(std::string("GPU compute compile: ")+log.data());}
-        GLuint program=gl::CreateProgram();gl::AttachShader(program,shader);gl::LinkProgram(program);gl::DeleteShader(shader);gl::GetProgramiv(program,gl::LinkStatus,&ok);
-        if(!ok){std::array<char,4096> log{};gl::GetProgramInfoLog(program,GLsizei(log.size()),nullptr,log.data());gl::DeleteProgram(program);throw std::runtime_error(std::string("GPU compute link: ")+log.data());}
+        GLuint program=ProgramResources::compute(source);
         if(program_)gl::DeleteProgram(program_);program_=program;
     }
     static std::string read(const std::filesystem::path& path){std::ifstream file(path);if(!file)throw std::runtime_error("Missing GPU compute shader: "+path.string());std::ostringstream out;out<<file.rdbuf();return out.str();}

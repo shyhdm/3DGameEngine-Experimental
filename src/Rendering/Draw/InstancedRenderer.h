@@ -5,7 +5,7 @@ namespace engine::detail {
 class InstancedRenderer final : private DrawSupport {
     friend class IndirectRenderer;
 public:
-    ~InstancedRenderer() { if (vao_) gl::DeleteVertexArrays(1,&vao_); if (colorVao_) gl::DeleteVertexArrays(1,&colorVao_); }
+    ~InstancedRenderer() { if (vao_) gl::DeleteVertexArrays(1,&vao_); if (colorVao_) gl::DeleteVertexArrays(1,&colorVao_); if(materialVao_)gl::DeleteVertexArrays(1,&materialVao_); }
     void UploadInstances(GpuDrawBatch& batch,std::span<const glm::mat4> models,
                          std::span<const glm::vec4> colors={}) {
         checkContext(); checkBatchContext(batch); checkInstances(models);
@@ -29,10 +29,14 @@ public:
         checkContext(); checkMesh(mesh); checkBatch(batch);
         if (!batch.count_) return;
         Bindings restore;
-        prepare(mesh,batch,0);
+        if(style.instanceMaterialBuffer&&(batch.colors_||mesh.gpuDeformed()||mesh.skinned()))
+            throw std::invalid_argument("Instance material attributes require a rigid uncolored batch.");
+        prepare(mesh,batch,0,style.instanceMaterialBuffer);
         shader.use(); setDrawUniforms(shader,true,glm::mat4{1},viewProjection,style);
+        if(style.instanceMaterialBuffer)shader.setBool("instanceMaterials",true);
         shader.setBool("instanceColors",bool(batch.colors_));if(mesh.gpuDeformed())mesh.bindSkin(shader);
         drawInstanced(mesh,0,elementCount(mesh),static_cast<GLsizei>(batch.count_));
+        if(style.instanceMaterialBuffer)shader.setBool("instanceMaterials",false);
     }
     void DrawMeshInstanced(const Mesh& mesh,Material& material,GpuDrawBatch& batch,
                            const glm::mat4& viewProjection,const std::string& pass="Default",const DrawStyle& style={}) {
@@ -58,11 +62,11 @@ public:
         DrawMeshInstanced(mesh,material.shader(),models,viewProjection,style);
     }
 private:
-    GLuint vao_=0,colorVao_=0;
+    GLuint vao_=0,colorVao_=0,materialVao_=0;
     GpuDrawBatch streamBatch_;
     static_assert(sizeof(glm::mat4)==16*sizeof(float));
-    void prepare(const Mesh& mesh,const GpuDrawBatch& batch,std::uint32_t firstInstance) {
-        auto& vao=batch.colors_?colorVao_:vao_;
+    void prepare(const Mesh& mesh,const GpuDrawBatch& batch,std::uint32_t firstInstance,GLuint materialBuffer=0) {
+        auto& vao=materialBuffer?materialVao_:(batch.colors_?colorVao_:vao_);
         if (!vao) gl::GenVertexArrays(1,&vao);
         if (!vao) throw std::runtime_error("Cannot allocate Graphics vertex array.");
         gl::BindVertexArray(vao);
@@ -77,6 +81,18 @@ private:
         gl::EnableVertexAttribArray(11);gl::VertexAttribPointer(11,2,GL_FLOAT,GL_FALSE,stride,reinterpret_cast<void*>(offsetof(Vertex,texCoord2)));
         gl::EnableVertexAttribArray(12);gl::VertexAttribPointer(12,4,GL_FLOAT,GL_FALSE,stride,reinterpret_cast<void*>(offsetof(Vertex,color)));
         gl::EnableVertexAttribArray(13);gl::VertexAttribPointer(13,4,GL_FLOAT,GL_FALSE,stride,reinterpret_cast<void*>(offsetof(Vertex,tangent)));
+        if(materialBuffer){
+            // Rigid instances can reuse the color and two skinning slots. Keep a
+            // separate VAO so divisors never leak into skin or indirect draws.
+            gl::BindBuffer(gl::ArrayBuffer,materialBuffer);
+            constexpr GLuint slots[]={9,14,15};
+            for(unsigned i=0;i<3;++i){
+                gl::EnableVertexAttribArray(slots[i]);
+                gl::VertexAttribPointer(slots[i],4,GL_FLOAT,GL_FALSE,sizeof(InstanceMaterialData),
+                    reinterpret_cast<void*>(firstInstance*sizeof(InstanceMaterialData)+i*sizeof(glm::vec4)));
+                gl::VertexAttribDivisor(slots[i],1);
+            }
+        }
         if (batch.colors_) {
             gl::BindBuffer(gl::ArrayBuffer,batch.colors_.id());
             gl::EnableVertexAttribArray(9);

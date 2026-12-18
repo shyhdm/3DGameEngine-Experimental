@@ -176,7 +176,7 @@ public:
         for(const auto* name:materialMapNames)material_.clearTexture(name);
         materialTextures_.clear();
         transparentDraws_.clear();scatterDraws_.clear();bodyDraws_.clear();preparedMainDraws_.clear();preparedShadowDraws_.clear();
-        instanceBatches_.clear();staticBatches_.clear();models_.clearImported();
+        transparentBuffers_.clear();instanceBatches_.clear();staticBatches_.clear();models_.clearImported();
         directionalShadowCache_={};punctualShadowStates_.clear();++fogShadowRevision_;
         cascadeCount_=0;
     }
@@ -606,21 +606,139 @@ private:
     LocalCaustics localCaustics_;
 
     SpecialSurfaceRenderer surfaces_;
-    struct TransparentDraw {const Object* object;const Mesh* mesh;glm::mat4 matrix;const MaterialSettings* settings;glm::vec3 color;DrawStyle style;std::string_view meshName;float depth;};
+    struct TransparentDraw {const Object* object;const Mesh* mesh;glm::mat4 matrix;const MaterialSettings* settings;glm::vec3 color;DrawStyle style;std::string_view meshName;float depth;
+        bool rigid=false;
+        SceneMeshDraw surface(InstanceLayout layout=InstanceLayout::Uniform)const{
+            SceneMeshDraw result{object,mesh,matrix,settings,color,style,meshName};
+            result.layout=layout;return result;
+        }
+    };
+    enum class TransparentKind { Single, Alpha, Gem };
+    static InstanceLayout transparentLayout(TransparentKind kind){
+        if(kind==TransparentKind::Gem)return InstanceLayout::Diamond;
+        if(kind==TransparentKind::Alpha)return InstanceLayout::Surface;
+        return InstanceLayout::Uniform;
+    }
+    struct TransparentGroup {size_t first,last,count;TransparentKind kind;};
+    struct TransparentNode {
+        size_t next=0;
+        std::optional<glm::vec4> rect;
+        float thicknessScale=0;
+    };
+    std::vector<TransparentGroup> transparentGroups_;
+    std::vector<TransparentNode> transparentNodes_;
+    std::vector<glm::mat4> transparentMatrices_;
+    std::vector<InstanceMaterialData> transparentParams_;
+    struct TransparentBuffer {
+        GpuDrawBatch gpu;
+        std::vector<glm::mat4> models;
+        InstanceMaterialBuffer parameters;
+    };
+    std::vector<TransparentBuffer> transparentBuffers_;
+
+    TransparentKind transparentKind(const TransparentDraw& d) {
+        const auto& m=*d.settings;
+        if(scene_.renderSettings().rayTracing||!d.rigid||m.useJelly())return TransparentKind::Single;
+        if(m.transmission<=0&&m.alphaMode==2)return TransparentKind::Alpha;
+        // Per-object framebuffer or thickness captures are ordering barriers.
+        if(m.volumeScatter<=0&&surfaces_.diamondPlanes(d.surface(),usesPbr(),false))return TransparentKind::Gem;
+        return TransparentKind::Single;
+    }
+    void planTransparent(const glm::mat4& vp,int width,int height) {
+        transparentGroups_.clear();
+        transparentNodes_.assign(transparentDraws_.size(),{});
+        auto rect=[&](size_t i)->glm::vec4 {
+            auto& cached=transparentNodes_[i].rect;
+            if(cached)return *cached;
+            const auto& d=transparentDraws_[i];
+            const auto [lo,hi]=d.mesh->worldBounds(d.matrix);
+            glm::vec2 low(1),high(-1);
+            for(int k=0;k<8;++k){
+                const auto p=vp*glm::vec4(k&1?hi.x:lo.x,k&2?hi.y:lo.y,k&4?hi.z:lo.z,1);
+                if(!(p.w>0.00001f)){low=glm::vec2(-1);high=glm::vec2(1);break;}
+                auto xy=glm::clamp(glm::vec2(p)/p.w,glm::vec2(-1),glm::vec2(1));
+                low=glm::min(low,xy);high=glm::max(high,xy);
+            }
+            const glm::vec2 pad(2.f/width,2.f/height);
+            cached=glm::vec4(low-pad,high+pad);
+            return *cached;
+        };
+        size_t begin=0;
+        auto previous=TransparentKind::Single;
+        for(size_t i=0;i<transparentDraws_.size();++i){
+            const auto& d=transparentDraws_[i];
+            const auto kind=transparentKind(d);
+            if(kind!=previous||kind==TransparentKind::Single)begin=transparentGroups_.size();
+            previous=kind;
+            if(kind==TransparentKind::Gem)
+                for(int k=0;k<3;++k)transparentNodes_[i].thicknessScale=std::max(
+                    transparentNodes_[i].thicknessScale,glm::length(glm::vec3(d.matrix[k])));
+            // Preserve sorted instance order. Cross a group only if every intervening
+            // footprint is disjoint. Bound CPU work and fall back to a new draw.
+            int budget=128;
+            bool joined=false;
+            for(size_t j=transparentGroups_.size();j>begin&&budget>0;--j){
+                auto& g=transparentGroups_[j-1];
+                const auto layout=transparentLayout(kind);
+                if(SceneInstanceBatches::sameInstanceState(transparentDraws_[g.first].surface(layout),d.surface(layout))){
+                    transparentNodes_[g.last].next=i;
+                    g.last=i;++g.count;joined=true;break;
+                }
+                if(j==begin+1)break;
+                const auto a=rect(i);
+                for(size_t n=g.first;;n=transparentNodes_[n].next){
+                    const auto b=rect(n);
+                    if(!(a.z<b.x||b.z<a.x||a.w<b.y||b.w<a.y)){budget=0;break;}
+                    if(--budget<=0||n==g.last)break;
+                }
+            }
+            if(!joined)transparentGroups_.push_back({i,i,1,kind});
+        }
+    }
     std::vector<TransparentDraw> transparentDraws_,scatterDraws_;
     void drawTransparent(const glm::mat4& viewProjection,int width,int height) {
-        if(transparentDraws_.empty())return;std::stable_sort(transparentDraws_.begin(),transparentDraws_.end(),[](const auto& a,const auto& b){return a.depth>b.depth;});TransparentState restore;
+        if(transparentDraws_.empty()){transparentBuffers_.clear();return;}
+        std::stable_sort(transparentDraws_.begin(),transparentDraws_.end(),[](const auto& a,const auto& b){return a.depth>b.depth;});TransparentState restore;
         std::vector<SoftBody*> soft;for(const auto& draw:transparentDraws_)if(draw.object->softBody)soft.push_back(draw.object->softBody.get());
         std::sort(soft.begin(),soft.end());soft.erase(std::unique(soft.begin(),soft.end()),soft.end());SoftBody::SyncBatch(soft);
         surfaces_.beginTransparent();
-        for(const auto& draw:transparentDraws_){
+        planTransparent(viewProjection,width,height);
+        transparentBuffers_.resize(std::count_if(transparentGroups_.begin(),transparentGroups_.end(),
+            [](const auto& group){return group.count>1;}));
+        size_t slot=0;
+        for(const auto& group:transparentGroups_){
+            const auto& draw=transparentDraws_[group.first];
             const auto& settings=*draw.settings;
             const SceneMeshDraw surface{draw.object,draw.mesh,draw.matrix,draw.settings,draw.color,draw.style,draw.meshName};
             surfaces_.prepare(surface,material_,materialTextures_,restore,viewProjection,width,height,
                               usesPbr(),scene_.renderSettings().rayTracing,[&]{
                 captureScatterThickness(*draw.mesh,draw.matrix,viewProjection,draw.style);
             });
-            DrawCalls::Scope scope(DrawCalls::Stage::Scene,settings.alphaMode==2?"Transparent":"Transmission",draw.object->name,draw.meshName,draw.object->id());const auto cull=glIsEnabled(GL_CULL_FACE);if(settings.doubleSided)glDisable(GL_CULL_FACE);glFrontFace(glm::determinant(glm::mat3(draw.matrix))<0?GL_CW:GL_CCW);graphics_.DrawMesh(*draw.mesh,material_,draw.matrix,viewProjection,"Lit",draw.style);if(cull)glEnable(GL_CULL_FACE);
+            DrawCalls::Scope scope(DrawCalls::Stage::Scene,settings.alphaMode==2?"Transparent":"Transmission",draw.object->name,
+                group.count>1?"TransparentBatch":draw.meshName,draw.object->id());
+            const auto cull=glIsEnabled(GL_CULL_FACE);
+            if(settings.doubleSided)glDisable(GL_CULL_FACE);
+            glFrontFace(glm::determinant(glm::mat3(draw.matrix))<0?GL_CW:GL_CCW);
+            if(group.count>1){
+                transparentMatrices_.clear();
+                transparentParams_.clear();
+                for(size_t i=group.first;;i=transparentNodes_[i].next){
+                    const auto& item=transparentDraws_[i];
+                    transparentMatrices_.push_back(item.matrix);
+                    transparentParams_.push_back(packInstanceMaterial(transparentLayout(group.kind),
+                        *item.settings,item.color,item.style,transparentNodes_[i].thicknessScale));
+                    if(i==group.last)break;
+                }
+                auto& buffer=transparentBuffers_[slot++];
+                if(buffer.models!=transparentMatrices_){
+                    graphics_.UploadInstances(buffer.gpu,transparentMatrices_);
+                    buffer.models=transparentMatrices_;
+                }
+                auto style=draw.style;
+                style.instanceMaterialBuffer=buffer.parameters.update(transparentParams_);
+                graphics_.DrawMeshInstanced(*draw.mesh,material_,buffer.gpu,viewProjection,"Lit",style);
+            }else graphics_.DrawMesh(*draw.mesh,material_,draw.matrix,viewProjection,"Lit",draw.style);
+            if(cull)glEnable(GL_CULL_FACE);
         }glFrontFace(GL_CCW);
         material_.set("diamondCount",0);
     }
@@ -672,10 +790,16 @@ private:
             if(pass=="Lit"&& &item!=preview)renderedTriangles_+=std::uint64_t(mesh.indexCount()?mesh.indexCount():mesh.vertexCount())/3;
             if(!depthOnly&&!rayInputs&&!giInputs&&!reflectionInputs&&prepared.transparent){
                 const auto center=draw.matrix*glm::vec4(mesh.center(),1);const auto camera=scene_.camera()->view()*center;
-                transparentDraws_.push_back({&item,&mesh,draw.matrix,&settings,draw.color,draw.style,draw.meshName,-camera.z});continue;
+                transparentDraws_.push_back({&item,&mesh,draw.matrix,&settings,draw.color,draw.style,draw.meshName,-camera.z,
+                    !item.softBody&&!(item.assembly&&item.assembly->hasSoft())&&!prepared.animated&&!mesh.skinned()&&!mesh.procedural()});continue;
             }
             draw.canInstance=!(item.assembly&&item.assembly->hasSoft())&&!(item.softBody&&item.softBody->IsImported())&&canReorder&&!prepared.animated&&!mesh.skinned()&&!mesh.procedural()&&!(!shadow&&!rayInputs&&prepared.scatter);
             if(canReorder&&(depthOnly||pass=="Lit"||giInputs||reflectionInputs)&&!prepared.scatter&&terrainBatches_.accepts(draw)){terrainDraws_.push_back(draw);continue;}
+            // All rigid standard surface variants (including future layers) share
+            // the same vertex contract. Skinning and soft geometry own their attributes.
+            if(draw.canInstance&&!item.softBody&&!mesh.gpuDeformed()&&
+               draw.style.specularStrength&&draw.style.shininess)
+                draw.layout=InstanceLayout::Surface;
             bodyDraws_.push_back(draw);
         }
         }
@@ -728,7 +852,7 @@ private:
             }
             else graphics_.DrawMesh(*draw.mesh,drawMaterial,draw.matrix,viewProjection,pass,draw.style);
             glFrontFace(GL_CCW);if(cull)glEnable(GL_CULL_FACE);
-        },rayInputs);
+        },rayInputs,depthOnly);
         terrainBatches_.draw(terrainDraws_,shadow?shadowMaterial_:material_,viewProjection,pass,[&](const SceneMeshDraw& draw){
             if(shadow)materialTextures_.applyShadow(shadowMaterial_,*draw.settings);
             else materialTextures_.apply(material_,*draw.settings,draw.color,usesPbr());

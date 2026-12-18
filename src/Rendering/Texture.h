@@ -31,7 +31,20 @@ public:
         upload(width,height,rgba,options);
     }
     explicit Texture(std::span<const std::uint8_t> encoded) { loadEncoded(encoded); }
+    struct Image {
+        int width=0,height=0;
+        std::vector<std::uint8_t> pixels;
+    };
+    static int maxDimension(){
+        gl::requireContext();GLint limit=0;glGetIntegerv(GL_MAX_TEXTURE_SIZE,&limit);return limit;
+    }
     void loadEncoded(std::span<const std::uint8_t> encoded) {
+        auto image=decodeEmbedded(encoded,maxDimension());
+        TextureOptions options;options.flipVertically=false;
+        upload(image.width,image.height,image.pixels,options);
+    }
+    // Worker-safe CPU decode. No GL queries or file watches on a worker.
+    static Image decodeEmbedded(std::span<const std::uint8_t> encoded,int limit) {
 #ifdef _WIN32
         const HRESULT init=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
         struct Com { HRESULT value;~Com(){if(SUCCEEDED(value))CoUninitialize();} } com{init};
@@ -47,10 +60,10 @@ public:
         ComPtr<IWICFormatConverter> converter;check(factory->CreateFormatConverter(converter.GetAddressOf()));
         check(converter->Initialize(frame.Get(),GUID_WICPixelFormat32bppRGBA,WICBitmapDitherTypeNone,nullptr,0,WICBitmapPaletteTypeCustom));
         UINT width=0,height=0;check(converter->GetSize(&width,&height));
-        GLint limit=0;glGetIntegerv(GL_MAX_TEXTURE_SIZE,&limit);const auto count=std::uint64_t(width)*height*4;
+        const auto count=std::uint64_t(width)*height*4;
         if(!width||!height||width>static_cast<UINT>(limit)||height>static_cast<UINT>(limit)||count>256*1024*1024)throw std::runtime_error("Embedded image exceeds limits.");
         std::vector<std::uint8_t> pixels(static_cast<std::size_t>(count));check(converter->CopyPixels(nullptr,width*4,static_cast<UINT>(count),pixels.data()));
-        TextureOptions options;options.flipVertically=false;upload(width,height,pixels,options);
+        return {int(width),int(height),std::move(pixels)};
 #else
         throw std::runtime_error("Embedded image decoding requires Windows WIC.");
 #endif
@@ -61,6 +74,11 @@ public:
     Texture(Texture&& other) { swap(other);file_=std::move(other.file_);options_=other.options_;LiveFiles::forget(&other);watchFile(); }
     Texture& operator=(Texture&& other) { if (this!=&other) { LiveFiles::forget(this);release(); swap(other);file_=std::move(other.file_);options_=other.options_;LiveFiles::forget(&other);watchFile(); } return *this; }
     void load(const std::filesystem::path& path,TextureOptions options={}) {
+        auto image=decodeFile(path,options,maxDimension());
+        upload(image.width,image.height,image.pixels,options);
+        file_=path;options_=options;watchFile();
+    }
+    static Image decodeFile(const std::filesystem::path& path,TextureOptions options,int maxSize) {
 #ifdef _WIN32
         // WIC provides PNG/JPEG/BMP/TIFF/GIF decoding without an extra library.
         struct ComScope {
@@ -82,7 +100,7 @@ public:
         ComPtr<IWICFormatConverter> converter; check(factory->CreateFormatConverter(converter.GetAddressOf()));
         check(converter->Initialize(frame.Get(),GUID_WICPixelFormat32bppRGBA,WICBitmapDitherTypeNone,nullptr,0,WICBitmapPaletteTypeCustom));
         UINT width=0,height=0; check(converter->GetSize(&width,&height));
-        GLint maxSize=0; gl::requireContext(); glGetIntegerv(GL_MAX_TEXTURE_SIZE,&maxSize);
+
         const auto byteCount=static_cast<std::uint64_t>(width)*height*4;
         if (!width || !height || width>static_cast<UINT>(maxSize) || height>static_cast<UINT>(maxSize) || byteCount>std::numeric_limits<UINT>::max())
             throw std::length_error("Texture exceeds decoder/GPU limits.");
@@ -93,12 +111,43 @@ public:
             for (UINT y=0;y<height/2;++y)
                 std::swap_ranges(pixels.begin()+y*stride,pixels.begin()+(y+1)*stride,pixels.begin()+(height-1-y)*stride);
         }
-        upload(static_cast<int>(width),static_cast<int>(height),pixels,options);
-        file_=path;options_=options;watchFile();
+        return {int(width),int(height),std::move(pixels)};
 #else
         (void)path; (void)options;
         throw std::runtime_error("Texture file decoding currently uses Windows WIC. Use upload() on other platforms.");
 #endif
+    }
+    // The streaming owner keeps this texture private until the last row
+    // and all mip levels are ready. Never bind partially uploaded textures.
+    bool streamRows(const Image& image,int& row,int budget,const std::filesystem::path& file){
+        gl::requireContext();
+        GLint binding=0,alignment=0,unpack=0,rowLength=0;
+        glGetIntegerv(GL_TEXTURE_BINDING_2D,&binding);glGetIntegerv(GL_UNPACK_ALIGNMENT,&alignment);
+        glGetIntegerv(0x88EF,&unpack);glGetIntegerv(GL_UNPACK_ROW_LENGTH,&rowLength);
+        gl::BindBuffer(0x88EC,0);glPixelStorei(GL_UNPACK_ALIGNMENT,1);glPixelStorei(GL_UNPACK_ROW_LENGTH,0);
+        if(!id_){
+            width_=image.width;height_=image.height;identity_=++nextIdentity_;
+            glGenTextures(1,&id_);glBindTexture(GL_TEXTURE_2D,id_);
+            glTexImage2D(GL_TEXTURE_2D,0,gl::Rgba8,width_,height_,0,GL_RGBA,GL_UNSIGNED_BYTE,nullptr);
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_REPEAT);
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_REPEAT);
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR);
+        }else glBindTexture(GL_TEXTURE_2D,id_);
+        const int stride=width_*4;
+        int count=std::min(height_-row,std::max(1,budget/stride));
+        glTexSubImage2D(GL_TEXTURE_2D,0,0,row,width_,count,GL_RGBA,GL_UNSIGNED_BYTE,
+                        image.pixels.data()+static_cast<size_t>(row)*stride);
+        row+=count;
+        if(row==height_){
+            gl::GenerateMipmap(GL_TEXTURE_2D);
+            filterEligible_=true;TextureFiltering::applyBound(GL_TEXTURE_2D,true);
+            filterLevel_=TextureFiltering::requested();
+        }
+        glBindTexture(GL_TEXTURE_2D,binding);glPixelStorei(GL_UNPACK_ALIGNMENT,alignment);
+        glPixelStorei(GL_UNPACK_ROW_LENGTH,rowLength);gl::BindBuffer(0x88EC,unpack);
+        if(row==height_&&!file.empty()){file_=file;watchFile();}
+        return row==height_;
     }
     // Raw pixels are already in OpenGL row order; flipVertically applies only to files.
     void upload(int width,int height,std::span<const std::uint8_t> rgba,TextureOptions options={}) {

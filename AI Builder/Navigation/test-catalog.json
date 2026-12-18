@@ -104,6 +104,7 @@
     "AI Builder/Tests/TestMuseumEnvironment.py",
     "AI Builder/Tests/TestNrdDiffuse.py",
     "AI Builder/Tests/TestObjectDuplicate.py",
+    "AI Builder/Tests/TestPbrInstancesLive.py",
     "AI Builder/Tests/TestPhysicsLaunchInput.py",
     "AI Builder/Tests/TestPlayerController.py",
     "AI Builder/Tests/TestPomRayOcclusion.py",
@@ -119,6 +120,7 @@
     "AI Builder/Tests/TestRayPomVisibility.py",
     "AI Builder/Tests/TestRayTerrainRevision.py",
     "AI Builder/Tests/TestRayTerrainSurface.py",
+    "AI Builder/Tests/TestResourcePipelineLive.py",
     "AI Builder/Tests/TestRoadPrefabScale.py",
     "AI Builder/Tests/TestSceneArchive.py",
     "AI Builder/Tests/TestSceneCatalogLive.py",
@@ -151,6 +153,7 @@
     "AI Builder/Tests/TestTerrainSurfaceShaders.py",
     "AI Builder/Tests/TestTerrainTextures.py",
     "AI Builder/Tests/TestTextureFiltering.py",
+    "AI Builder/Tests/TestTransparentInstancesLive.py",
     "AI Builder/Tests/TextureFilteringTests.h"
   ],
   "sources": [

@@ -17,6 +17,7 @@ namespace engine {
 // always falls back to compiling the expanded GLSL in the shared worker context.
 class SurfaceBinaryCache {
     friend class SurfaceOfflineCompiler;
+    friend class ProgramResources;
     using Parameter=void(APIENTRY*)(GLuint,GLenum,GLint);
     using Read=void(APIENTRY*)(GLuint,GLsizei,GLsizei*,GLenum*,void*);
     using Load=void(APIENTRY*)(GLuint,GLenum,const void*,GLsizei);

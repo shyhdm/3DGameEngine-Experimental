@@ -56,7 +56,14 @@ struct MaterialSettings : SurfaceInputs {
     int alphaMode=0;float opacity=1,alphaCutoff=.5f;
     bool unlit=false;
     // Material labels affect editing, not the pixels submitted to the renderer.
-    auto renderKey()const{return std::tie(jelly,diamond,declaredEffects,images,mappings,extraTextures,metallicChannel,roughnessChannel,doubleSided,texture,normalTexture,metallicTexture,roughnessTexture,aoTexture,emissiveTexture,emissiveColor,normalScale,aoStrength,emissiveStrength,tiling,groundRepeatMeters,metallic,roughness,ambient,diffuse,clearcoat,clearcoatRoughness,clearcoatNormalScale,alphaMode,opacity,alphaCutoff,unlit,sheenColor,specularColor,attenuationColor,diffuseTransmissionColor,sheenRoughness,specularFactor,anisotropy,anisotropyRotation,iridescence,iridescenceIor,iridescenceThicknessMin,iridescenceThicknessMax,transmission,ior,thickness,attenuationDistance,dispersion,diffuseTransmission,retroreflection,volumeScatter,scatterAnisotropy,multiscatterColor);}
+    // Coverage, textures and shader features must match even when the shader
+    // reads individual surface values. Keep full equality for uniform draws.
+    auto sharedStateKey()const{return std::tie(jelly,diamond,declaredEffects,images,mappings,extraTextures,metallicChannel,roughnessChannel,doubleSided,texture,normalTexture,metallicTexture,roughnessTexture,aoTexture,emissiveTexture,normalScale,aoStrength,tiling,groundRepeatMeters,ambient,diffuse,clearcoat,clearcoatRoughness,clearcoatNormalScale,alphaMode,opacity,alphaCutoff,unlit,sheenColor,specularColor,diffuseTransmissionColor,sheenRoughness,specularFactor,anisotropy,anisotropyRotation,iridescence,iridescenceIor,iridescenceThicknessMin,iridescenceThicknessMax,transmission,diffuseTransmission,retroreflection,volumeScatter,scatterAnisotropy,multiscatterColor);}
+    auto opticsKey()const{return std::tie(attenuationColor,ior,thickness,attenuationDistance,dispersion);}
+    auto surfaceKey()const{return std::tie(emissiveColor,emissiveStrength,metallic);}
+    auto surfaceSharedKey()const{return std::make_pair(sharedStateKey(),opticsKey());}
+    auto diamondSharedKey()const{return std::make_pair(sharedStateKey(),surfaceKey());}
+    auto renderKey()const{return std::make_tuple(surfaceSharedKey(),surfaceKey(),roughness);}
     bool renderEquivalent(const MaterialSettings& other)const{return renderKey()==other.renderKey();}
     // A glTF material can combine several independent PBR extensions.
     using Effect=SurfaceProgram::Effect;
@@ -95,11 +102,15 @@ public:
     }
     void setPunctualLighting(bool enabled){punctualLighting_=enabled;}
     bool usesPbr()const{return litPass_!="LitClassic";}
+    static unsigned surfaceMask(const MaterialSettings& m,bool pbr,bool diamond){
+        unsigned key=m.unlit?SurfaceProgram::Unlit:!pbr?0u:diamond?SurfaceProgram::Diamond:
+            m.useJelly()?SurfaceProgram::Jelly:m.effects();
+        if((key&SurfaceProgram::Glass)!=0)key&=~unsigned(SurfaceProgram::Refraction);
+        return key;
+    }
     void prepareSurface(const MaterialSettings& m,bool pbr,bool diamond=false){
         inputs_=m;
-        surfaceKey_=m.unlit?SurfaceProgram::Unlit:!pbr?0u:diamond?SurfaceProgram::Diamond:
-            m.useJelly()?SurfaceProgram::Jelly:m.effects();
-        if((surfaceKey_&SurfaceProgram::Glass)!=0)surfaceKey_&=~unsigned(SurfaceProgram::Refraction);
+        surfaceKey_=surfaceMask(m,pbr,diamond);
         litPass_=pbr?(surfaceKey_?"Lit":"LitBasic"):"LitClassic";
         if(!pbr&&!m.unlit)packet_=surface::Classic{m.diffuse};
         else packet_=surface::packet(surfaceKey_,m);

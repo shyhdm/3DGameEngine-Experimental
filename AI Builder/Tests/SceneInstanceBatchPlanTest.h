@@ -19,6 +19,25 @@ class SceneInstanceBatchPlanTest {
 public:
     static void run(){
         {
+            MaterialSettings base,other;
+            base.diamond=other.diamond=true;
+            SceneMeshDraw a,b;a.settings=&base;b.settings=&other;
+            b.color={.4f,.3f,1.f};
+            check(!SceneInstanceBatches::sameInstanceState(a,b),"Uniform draws must retain tint");
+            a.layout=b.layout=InstanceLayout::Diamond;
+            check(SceneInstanceBatches::sameInstanceState(a,b),"Diamond tint batching failed");
+            b.color=a.color;
+            other.roughness=.05f;other.ior=1.61f;other.dispersion=1.7f;other.thickness=.61f;
+            other.attenuationColor={1,.2f,.8f};other.attenuationDistance=7;
+            check(SceneInstanceBatches::sameInstanceState(a,b)&&!base.renderEquivalent(other),"Instance optics changed uniform equality");
+            other.doubleSided=!base.doubleSided;
+            check(!SceneInstanceBatches::sameInstanceState(a,b),"Mixed culling modes");
+            other=base;other.texture="different.png";
+            check(!SceneInstanceBatches::sameInstanceState(a,b),"Mixed textures");
+            other=base;b.matrix[0].x=-1;
+            check(!SceneInstanceBatches::sameInstanceState(a,b),"Mixed winding");
+        }
+        {
             StaticModelBatches batches;
             Object prop("compact");
             prop.meshRenderer=std::make_unique<MeshRenderer>();
@@ -48,6 +67,31 @@ public:
         Mesh mesh,other;mesh.updateProceduralBounds(glm::vec3(-.5f),glm::vec3(.5f));other.updateProceduralBounds(glm::vec3(-.8f),glm::vec3(.8f));
         std::vector<std::unique_ptr<Object>> objects;std::vector<MaterialSettings> materials(1000);std::vector<SceneMeshDraw> draws;
         for(int i=0;i<1000;++i){objects.push_back(std::make_unique<Object>("Cube"));SceneMeshDraw draw;draw.object=objects.back().get();draw.mesh=&mesh;draw.settings=&materials[i];draw.color=glm::vec3(i%2?.3f:.7f);draw.canInstance=true;draw.matrix=glm::translate(glm::mat4(1),glm::vec3(i*2.f,0,0));draws.push_back(draw);}
+        {
+            SceneInstanceBatches surfaces;
+            auto instances=draws;
+            auto settings=materials;
+            for(int i=0;i<1000;++i){
+                auto& d=instances[i];d.settings=&settings[i];d.layout=InstanceLayout::Surface;
+                settings[i].roughness=float(i)/1000;settings[i].metallic=1-settings[i].roughness;
+                settings[i].emissiveStrength=float(i%8);
+                d.style.specularStrength=.25f;d.style.shininess=float(i+1);
+            }
+            surfaces.beginFrame();
+            check(actual(surfaces,instances).size()==1,"Common surface parameters split one mesh");
+            auto& d=instances[22];const auto data=packInstanceMaterial(d.layout,*d.settings,d.color,d.style,1,73);
+            check(data.base==glm::vec4(d.color,settings[22].roughness)&&data.factors==glm::vec4(settings[22].metallic,.25f,23.f,73.f),"Incorrect instance payload");
+            SceneInstanceBatches::resetInstanceBatchStats();
+            settings[22].metallic=.51f;d.color={1,.2f,.3f};d.style.shininess=5.f;
+            surfaces.beginFrame();
+            check(actual(surfaces,instances).size()==1&&SceneInstanceBatches::instanceBatchStats().planBuilds==0,"Scalar edits rebuilt the batch");
+            settings[22].texture="other.png";surfaces.beginFrame();
+            check(actual(surfaces,instances).size()==2,"Texture edit failed to split");
+            settings[22].texture.clear();surfaces.beginFrame();
+            check(actual(surfaces,instances).size()==1,"Restored texture failed to rejoin");
+            d.layout=InstanceLayout::Uniform;surfaces.beginFrame();
+            check(actual(surfaces,instances).size()==2,"Uniform fallback joined an incompatible group");
+        }
         const auto expected=reference(draws);SceneInstanceBatches::resetInstanceBatchStats();SceneInstanceBatches batch;check(actual(batch,draws)==expected,"Large alternating-material plan differs from reference");auto stats=SceneInstanceBatches::instanceBatchStats();check(stats.compatibilityChecks<4000,"Compatibility checks are still quadratic");
         SceneInstanceBatches::resetInstanceBatchStats();for(int i=0;i<60;++i)check(actual(batch,draws)==expected,"Cached camera-only plan changed");check(SceneInstanceBatches::instanceBatchStats().orderTests==0,"Unchanged geometry repeated overlap tests");
         std::mt19937 rng(7341);draws.resize(32);

@@ -21,7 +21,14 @@ public:
     }
     void draw(LightingModel lighting=LightingModel::CookTorranceGGX,float exposureEV=0.76f,float environmentStrength=0.60f,bool rayTracing=false,const RayTracingSettings& rayParameters={},const CausticSettings& caustics={},const BloomSettings& bloom={false},const PreviewIllumination& illumination={}) {
         if(!open_)return;
-        if(refresh_)refresh(illumination.lighting);
+        if(refresh_){
+            refresh(illumination.lighting);
+            if(auto& shader=illumination.lighting){
+                auto hint=[&](const auto& m){shader->anticipate(Material::surfaceMask(m,true,m.diamond));};
+                hint(draft_.material);
+                for(const auto& slot:draft_.materialSlots)hint(slot.material);
+            }
+        }
         std::optional<Prefab> before;
         EditorHistory::ValueEdit edit([&]{if(!before)before=draft_;renderDirty_=true;});
         const auto* viewport=ImGui::GetMainViewport();
@@ -66,7 +73,9 @@ public:
                         ImGui::Checkbox(EditorPresentation::label("presentation/PrefabPreview/text/只显示碰撞网格","只显示碰撞网格").c_str(),&collisionOnly_);ImGui::EndDisabled();
                     }
                     ImGui::EndChild();
-                    if(renderer_) {
+                    if(renderer_&&renderDirty_&&!TextureResources::prepareModel(draft_)){
+                        ImGui::TextUnformatted("正在加载预览贴图…");
+                    }else if(renderer_) {
                         if(!renderer_->collisionError().empty())ImGui::TextWrapped("%s",renderer_->collisionError().c_str());
                         const auto size=ImGui::GetContentRegionAvail();
                         if(size.x>1 && size.y>1) {

@@ -1,9 +1,9 @@
 {
-  "activeCamera": 120,
-  "activeLight": 121,
+  "activeCamera": 213,
+  "activeLight": 214,
   "defaults": [
-    120,
-    121
+    213,
+    214
   ],
   "objects": [
     {
@@ -12,21 +12,21 @@
       "camera": {
         "farPlane": 180.0,
         "fastMultiplier": 3.0,
-        "fieldOfView": 35.0,
+        "fieldOfView": 60.0,
         "mouseSensitivity": 0.11999999731779099,
         "moveSpeed": 3.0,
         "nearPlane": 0.029999999329447746,
-        "pitch": -3.728726863861084,
+        "pitch": -12.248736381530762,
         "position": [
-          -5.880215167999268,
-          1.7554725408554077,
-          6.789334297180176
+          -3.517056941986084,
+          2.2504520416259766,
+          1.816691279411316
         ],
         "roll": 0.0,
-        "yaw": -48.44648742675781
+        "yaw": -27.326496124267578
       },
       "disableMultiSelection": false,
-      "id": 120,
+      "id": 213,
       "index": 0,
       "light": null,
       "mesh": null,
@@ -79,6 +79,9 @@
         ]
       },
       "softState": null,
+      "specialBox": false,
+      "specialData": {},
+      "specialType": "",
       "spotLight": null,
       "transform": {
         "position": [
@@ -103,7 +106,7 @@
       "batchGenerator": null,
       "camera": null,
       "disableMultiSelection": false,
-      "id": 121,
+      "id": 214,
       "index": 1,
       "light": {
         "angularDiameter": 0.25,
@@ -166,6 +169,9 @@
         ]
       },
       "softState": null,
+      "specialBox": false,
+      "specialData": {},
+      "specialType": "",
       "spotLight": null,
       "transform": {
         "position": [
@@ -190,7 +196,7 @@
       "batchGenerator": null,
       "camera": null,
       "disableMultiSelection": false,
-      "id": 122,
+      "id": 215,
       "index": 2,
       "light": null,
       "mesh": {
@@ -563,6 +569,9 @@
         ]
       },
       "softState": null,
+      "specialBox": false,
+      "specialData": {},
+      "specialType": "",
       "spotLight": null,
       "transform": {
         "position": [
@@ -587,7 +596,7 @@
       "batchGenerator": null,
       "camera": null,
       "disableMultiSelection": false,
-      "id": 123,
+      "id": 216,
       "index": 3,
       "light": null,
       "mesh": {
@@ -2178,6 +2187,9 @@
         ]
       },
       "softState": null,
+      "specialBox": false,
+      "specialData": {},
+      "specialType": "",
       "spotLight": null,
       "transform": {
         "position": [
@@ -2202,7 +2214,7 @@
       "batchGenerator": null,
       "camera": null,
       "disableMultiSelection": false,
-      "id": 124,
+      "id": 217,
       "index": 4,
       "light": null,
       "mesh": {
@@ -4031,6 +4043,9 @@
         ]
       },
       "softState": null,
+      "specialBox": false,
+      "specialData": {},
+      "specialType": "",
       "spotLight": null,
       "transform": {
         "position": [
@@ -4055,7 +4070,7 @@
       "batchGenerator": null,
       "camera": null,
       "disableMultiSelection": false,
-      "id": 125,
+      "id": 218,
       "index": 5,
       "light": null,
       "mesh": null,
@@ -4108,6 +4123,9 @@
         ]
       },
       "softState": null,
+      "specialBox": false,
+      "specialData": {},
+      "specialType": "",
       "spotLight": {
         "color": [
           1.0,
@@ -4146,7 +4164,7 @@
       "batchGenerator": null,
       "camera": null,
       "disableMultiSelection": false,
-      "id": 126,
+      "id": 219,
       "index": 6,
       "light": null,
       "mesh": null,
@@ -4199,6 +4217,9 @@
         ]
       },
       "softState": null,
+      "specialBox": false,
+      "specialData": {},
+      "specialType": "",
       "spotLight": {
         "color": [
           1.0,
@@ -4237,7 +4258,7 @@
       "batchGenerator": null,
       "camera": null,
       "disableMultiSelection": false,
-      "id": 127,
+      "id": 220,
       "index": 7,
       "light": null,
       "mesh": null,
@@ -4290,30 +4311,30 @@
         ]
       },
       "softState": null,
-      "spotLight": null,
-      "transform": {
-        "position": [
-          0,
-          7,
-          0
-        ],
-        "rotationDegrees": [
-          0,
-          0,
-          0
-        ],
-        "scale": [
-          8.7,
-          2.9,
-          8.2
-        ]
-      },
-      "specialType": "museum.diamond-generator",
+      "specialBox": true,
       "specialData": {
         "count": 32,
         "mixSizes": false
       },
-      "specialBox": true
+      "specialType": "museum.diamond-generator",
+      "spotLight": null,
+      "transform": {
+        "position": [
+          0.0,
+          7.0,
+          0.0
+        ],
+        "rotationDegrees": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          8.699999809265137,
+          2.9000000953674316,
+          8.199999809265137
+        ]
+      }
     }
   ],
   "playerView": 0,

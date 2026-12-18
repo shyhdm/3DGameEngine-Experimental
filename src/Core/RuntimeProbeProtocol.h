@@ -48,21 +48,37 @@ inline Json pathCamera(const Json& points,double time){
 inline void validate(const Json& r){
  require(r.is_object(),"Request must be object");require(validId(r.at("id").get<std::string>()),"Invalid request id");require(r.at("session").is_string(),"Missing session");
  const auto command=r.at("command").get<std::string>();require(command=="run"||command=="cancel"||command=="inspect","Unsupported command");if(command!="run")return;
- const auto& p=r.at("profile");const std::set<std::string> fields={"scene","camera","settings","settings_base","objects","sample_frames","warmup_frames","warmup_seconds","timeout_seconds","variants","comparison","fixed_time","pause_simulation","require_stable_image","preview_prefab","temporary_prefabs"};for(auto i=p.begin();i!=p.end();++i)require(fields.contains(i.key()),"Unsupported profile field");const auto scene=p.at("scene").get<std::string>();require(!scene.empty()&&scene.size()<128,"Invalid scene");camera(p.at("camera"));
+ const auto& p=r.at("profile");const std::set<std::string> fields={"scene","camera","settings","settings_base","objects","sample_frames","warmup_frames","warmup_seconds","timeout_seconds","variants","comparison","fixed_time","pause_simulation","require_stable_image","preview_prefab","temporary_prefabs","temporary_generator"};for(auto i=p.begin();i!=p.end();++i)require(fields.contains(i.key()),"Unsupported profile field");const auto scene=p.at("scene").get<std::string>();require(!scene.empty()&&scene.size()<128,"Invalid scene");camera(p.at("camera"));
  require(p.at("sample_frames").is_number_integer(),"sample_frames must be integer");number(p.at("sample_frames"),16,3000);require(p.at("warmup_frames").is_number_integer(),"warmup_frames must be integer");number(p.at("warmup_frames"),8,3000);number(p.at("warmup_seconds"),.1,10);number(p.at("timeout_seconds"),2,180);
  if(p.contains("settings"))settings(p.at("settings"));if(p.contains("objects"))materials(p.at("objects"));
+ if(p.contains("temporary_generator")){
+    const auto& g=p.at("temporary_generator");
+    require(!p.contains("temporary_prefabs")&&!p.contains("preview_prefab")&&p.value("pause_simulation",true)&&g.is_object()&&g.size()==6,"Invalid temporary generator");
+    const auto type=g.at("type").get<std::string>();
+    require(!type.empty()&&type.size()<128&&g.at("options").is_object()&&g.at("count").is_number_integer()&&g.at("seed").is_number_integer(),"Invalid generator fields");
+    number(g.at("count"),1,1024);number(g.at("seed"),0,2147483647);
+    vector3(g.at("position"));vector3(g.at("size"));
+    for(const auto& x:g.at("size"))number(x,.00001,1000);
+ }
  if(p.contains("temporary_prefabs")){
     const auto& items=p.at("temporary_prefabs");
     require(!p.contains("preview_prefab")&&p.value("pause_simulation",true)&&items.is_array()&&!items.empty()&&items.size()<=1024,"Invalid temporary prefab batch");
     for(const auto& item:items){
         const auto name=item.at("name").get<std::string>();
-        require(item.is_object()&&item.size()==2&&!name.empty()&&name.size()<128,"Invalid temporary prefab");
+        require(item.is_object()&&item.size()==2+item.count("pbr")&&!name.empty()&&name.size()<128,"Invalid temporary prefab");
         vector3(item.at("position"));
+        if(item.contains("pbr")){
+            const auto& pbr=item.at("pbr");
+            require(pbr.is_array()&&pbr.size()==5,"Expected RGB, roughness and metallic");
+            for(const auto& x:pbr)number(x,0,1);
+        }
     }
  }
  if(p.contains("preview_prefab")){
     const auto& preview=p.at("preview_prefab");
-    require(p.value("pause_simulation",true)&&preview.is_object()&&preview.size()==2+preview.count("ground_size")+preview.count("panel")+preview.count("material")&&(!preview.contains("panel")||preview.at("panel").is_boolean())&&preview.contains("name")&&preview.contains("position"),"Preview requires paused simulation, name and position");
+    require(p.value("pause_simulation",true)&&preview.is_object()&&preview.size()==2+preview.count("ground_size")+preview.count("panel")+preview.count("material")+preview.count("panel_only")+preview.count("prefetch")&&(!preview.contains("panel")||preview.at("panel").is_boolean())&&preview.contains("name")&&preview.contains("position"),"Preview requires paused simulation, name and position");
+    if(preview.contains("prefetch"))require(preview.at("prefetch").is_boolean()&&preview.value("panel",false),"prefetch requires panel");
+    if(preview.contains("panel_only"))require(preview.at("panel_only").is_boolean()&&preview.value("panel",false),"panel_only requires panel");
     if(preview.contains("ground_size")){require(preview.at("name")=="Ground","ground_size requires Ground");number(preview.at("ground_size"),.1,2000);}
     if(preview.contains("material"))require(preview.at("material").is_string()&&preview.at("material").get<std::string>().size()<128,"Invalid preview material");
     const auto name=preview.at("name").get<std::string>();

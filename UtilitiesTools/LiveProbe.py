@@ -119,20 +119,37 @@ def validate_objects(objects):
 
 def validate_profile(profile):
     if not isinstance(profile,dict):raise ValueError('Profile must be object')
-    fields={'scene','camera','settings','settings_base','objects','sample_frames','warmup_frames','warmup_seconds','timeout_seconds','variants','comparison','fixed_time','pause_simulation','require_stable_image','preview_prefab','temporary_prefabs'}
+    fields={'scene','camera','settings','settings_base','objects','sample_frames','warmup_frames','warmup_seconds','timeout_seconds','variants','comparison','fixed_time','pause_simulation','require_stable_image','preview_prefab','temporary_prefabs','temporary_generator'}
+    if 'temporary_generator' in profile:
+        g=profile['temporary_generator']
+        if ('temporary_prefabs' in profile or 'preview_prefab' in profile or not profile.get('pause_simulation',True)
+                or not isinstance(g,dict) or set(g)!={'type','position','size','count','seed','options'}
+                or not isinstance(g['type'],str) or not 0<len(g['type'].encode())<128
+                or type(g['count']) is not int or not 1<=g['count']<=1024
+                or type(g['seed']) is not int or not 0<=g['seed']<=2147483647 or not isinstance(g['options'],dict)):
+            raise ValueError('Invalid temporary generator')
+        for field in ('position','size'):
+            validate_camera(dict(position=g[field],yaw=0,pitch=0,fov=60))
+        if any(not 0<x<=1000 for x in g['size']):raise ValueError('Invalid generator size')
     if 'temporary_prefabs' in profile:
         items=profile['temporary_prefabs']
         if 'preview_prefab' in profile or not profile.get('pause_simulation',True) or not isinstance(items,list) or not 1<=len(items)<=1024:
             raise ValueError('Expected 1..1024 temporary prefabs with paused simulation')
         for item in items:
-            if not isinstance(item,dict) or set(item)!={'name','position'} or not isinstance(item['name'],str) or not 0<len(item['name'].encode())<128:
+            if not isinstance(item,dict) or set(item)-{'pbr'}!={'name','position'} or not isinstance(item['name'],str) or not 0<len(item['name'].encode())<128:
                 raise ValueError('Invalid temporary prefab')
             validate_camera(dict(position=item['position'],yaw=0,pitch=0,fov=60))
+            if 'pbr' in item:
+                if not isinstance(item['pbr'],list) or len(item['pbr'])!=5:
+                    raise ValueError('Expected [r,g,b,roughness,metallic]')
+                for x in item['pbr']:bounded(x,0,1)
     if 'preview_prefab' in profile:
         preview=profile['preview_prefab']
-        if not profile.get('pause_simulation',True) or not isinstance(preview,dict) or set(preview)-{'panel','material','ground_size'}!={'name','position'} or type(preview.get('panel',False)) is not bool:
+        if not profile.get('pause_simulation',True) or not isinstance(preview,dict) or set(preview)-{'panel','panel_only','prefetch','material','ground_size'}!={'name','position'} or type(preview.get('panel',False)) is not bool:
             raise ValueError('Preview requires paused simulation, name and position')
         if not isinstance(preview['name'],str) or not 0<len(preview['name'].encode())<128:raise ValueError('Invalid preview prefab')
+        if 'prefetch' in preview and (type(preview['prefetch']) is not bool or not preview.get('panel')):raise ValueError('prefetch requires panel')
+        if 'panel_only' in preview and (type(preview['panel_only']) is not bool or not preview.get('panel')):raise ValueError('panel_only requires panel')
         if 'ground_size' in preview and (preview['name']!='Ground' or type(preview['ground_size']) not in (int,float) or not .1<=preview['ground_size']<=2000):raise ValueError('Invalid Ground size')
         if 'material' in preview and (not isinstance(preview['material'],str) or not 0<len(preview['material'].encode())<128):raise ValueError('Invalid preview material')
         validate_camera(dict(position=preview['position'],yaw=0,pitch=0,fov=60))
@@ -268,6 +285,10 @@ def run_profile(profile_path, report_dir, pid=None):
     except FileExistsError:
         raise ValueError('Another client owns the runtime endpoint; inspect stale lock before removing it')
     request = dict(id=uuid.uuid4().hex, session=status['session'], command='run', profile=profile)
+    if len(json.dumps(request,ensure_ascii=False).encode('utf8'))>=256*1024:
+        os.close(descriptor)
+        lock.unlink(missing_ok=True)
+        raise ValueError('Runtime request must be smaller than 256 KiB')
     report_dir = report_dir.resolve()
     report_created = False
     request_sent = False

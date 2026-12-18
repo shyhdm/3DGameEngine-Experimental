@@ -28,6 +28,7 @@ public:
                     selected_=prefab.name;
                     if(ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) preview_.open(prefab);
                 }
+                if(ImGui::IsItemHovered())TextureResources::prepareModel(prefab);
                 if(ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceNoPreviewTooltip)) {
                     ImGui::SetDragDropPayload("ENGINE_PREFAB",prefab.name.c_str(),prefab.name.size()+1);
                     ImGui::EndDragDropSource();

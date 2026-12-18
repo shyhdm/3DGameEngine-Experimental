@@ -2,7 +2,7 @@
 #include "Rendering/OpenGL.h"
 #include "Rendering/LightingUniformState.h"
 #include "Rendering/SurfaceProgram.h"
-#include "Rendering/SurfaceCompiler.h"
+#include "Rendering/ProgramResources.h"
 #include "Core/LiveFiles.h"
 #include <glm/glm.hpp>
 #include <glm/gtc/type_ptr.hpp>
@@ -58,13 +58,26 @@ public:
                 throw std::invalid_argument("Duplicate shader pass: " + normalized);
             names.push_back(normalized);
         }
-        for (const auto& name : names) {
-            const auto macro = name == "Default" ? std::string{} : name;
-            const auto vs = stageSource(source, true, macro);
-            const auto fs = stageSource(source, false, macro);
-            const GLuint program = createProgram(vs, fs, label + " [" + name + "]");
-            try { replacement.passes_.emplace(name, program); }
-            catch (...) { gl::DeleteProgram(program); throw; }
+        // Submit the complete pass group before resolving uniforms. Drain every
+        // ticket on error so failed live edits cannot leak a later program.
+        std::vector<std::future<GLuint>> jobs;
+        jobs.reserve(names.size());
+        try{
+            for(const auto& name:names){
+                const auto macro=name=="Default"?std::string{}:name;
+                auto vs=stageSource(source,true,macro),fs=stageSource(source,false,macro);
+                jobs.push_back(ProgramResources::enqueue(vs,fs,[vs,fs,title=label+" ["+name+"]"](auto parameter,GLenum hint){
+                    return createProgram(vs,fs,title,parameter,hint);
+                }));
+            }
+            for(size_t i=0;i<jobs.size();++i){
+                auto program=jobs[i].get();
+                try{replacement.passes_.emplace(names[i],program);}
+                catch(...){gl::DeleteProgram(program);throw;}
+            }
+        }catch(...){
+            for(auto& job:jobs)if(job.valid())try{gl::DeleteProgram(job.get());}catch(...){}
+            throw;
         }
         replacement.current_ = replacement.passes_.at(names.front());
         replacement.currentName_ = names.front();
@@ -142,6 +155,9 @@ public:
         if (it == passes_.end()) throw std::out_of_range("Shader pass not found: " + key);
         current_ = it->second; currentName_ = key; use();
         if(isolated_)lighting_.enter(current_);
+    }
+    void anticipate(unsigned mask){
+        if(compiler_&&mask&&!surfacePasses_.contains(mask))compiler_->request(mask,true);
     }
     bool supportsSurfaces()const{return bool(compiler_);}
     // Only promote completed programs between frames, never between facet
@@ -247,6 +263,7 @@ private:
             return cache.program(mask,vs,fs,[&](auto parameter,GLenum hint){
                 return createProgram(vs,fs,SurfaceProgram::pass(mask),parameter,hint);
             });
+
         });
         for(unsigned mask:SurfaceProgram::common)compiler_->request(mask,false);
     }

@@ -69,7 +69,25 @@ class RuntimeProbe final {
   std::vector<unsigned char> data(std::size_t(width)*height*3);glReadPixels(0,0,width,height,GL_RGB,GL_UNSIGNED_BYTE,data.data());
   glPixelStorei(GL_PACK_ALIGNMENT,alignment);gl::BindBuffer(0x88EB,buffer);gl::BindFramebuffer(0x8CA8,framebuffer);glReadBuffer(readBuffer);return data;
  }
- void resetPhase(){warmFrames_=stableFrames_=0;thumbnail_.clear();samples_.clear();captured_=ready_=false;skipSample_=true;phaseStart_=Clock::now();}
+ Clock::time_point textureStart_{},textureReady_{};
+ double pumpPeak_=0,waitFramePeak_=0;
+ int textureFrames_=0;
+ bool panelReady(const Json& preview){
+  const auto* model=Prefab::find(preview.at("name").get<std::string>());
+  probe::require(model!=nullptr,"Missing panel model");
+  if(textureStart_==Clock::time_point{})textureStart_=Clock::now();
+  bool ready=false;
+  if(preview.contains("material")){
+   const auto* material=MaterialLibrary::find(preview.at("material").get<std::string>());
+   probe::require(material!=nullptr,"Missing panel material");
+   ready=TextureResources::prepare(material->settings);
+  }else ready=TextureResources::prepareModel(*model);
+  if(auto* pool=TextureResources::current())pumpPeak_=std::max(pumpPeak_,pool->lastPumpMs);
+  if(ready&&textureReady_==Clock::time_point{})textureReady_=Clock::now();
+  if(!ready)++textureFrames_;
+  return ready;
+ }
+ void resetPhase(){textureStart_=textureReady_={};textureFrames_=0;waitFramePeak_=pumpPeak_=0;warmFrames_=stableFrames_=0;thumbnail_.clear();samples_.clear();captured_=ready_=false;skipSample_=true;phaseStart_=Clock::now();}
  static Json stats(const std::vector<double>& data){if(data.empty())return nullptr;auto sorted=data;std::sort(sorted.begin(),sorted.end());double sum=0;for(double v:sorted)sum+=v;return{{"count",sorted.size()},{"mean_ms",sum/sorted.size()},{"p95_ms",sorted[std::size_t(std::ceil(sorted.size()*.95))-1]},{"max_ms",sorted.back()}};}
  static void patchSettings(RenderSettings& out,const Json& values){
   for(auto i=values.begin();i!=values.end();++i){const auto& k=i.key();const auto& v=i.value();
@@ -167,11 +185,23 @@ class RuntimeProbe final {
   glBindTexture(GL_TEXTURE_2D,texture);glGetTexImage(GL_TEXTURE_2D,0,GL_RGB,GL_UNSIGNED_BYTE,data.data());
   glBindTexture(GL_TEXTURE_2D,oldTexture);glPixelStorei(GL_PACK_ALIGNMENT,alignment);gl::BindBuffer(0x88EB,pack);
   const auto ms=[&](auto end){return std::chrono::duration<double,std::milli>(end-start).count();};
+  const auto readback=Clock::now();
+  if(auto* pool=TextureResources::current()){
+   results_.back()["resources"]={{"texture_hits",pool->hits},{"direct",pool->direct},{"started",pool->started},
+      {"streamed",pool->streamed},{"slices",pool->slices},{"stream_bytes",pool->uploadedBytes},
+      {"urgent",pool->urgentLoads},{"failed",pool->failed},{"pump_total_ms",pool->totalPumpMs},
+      {"pump_peak_ms",pumpPeak_},{"waiting_frame_max_ms",waitFramePeak_},{"waiting_frames",textureFrames_},
+      {"load_ms",std::chrono::duration<double,std::milli>(textureReady_-textureStart_).count()},
+      {"request_to_readback_ms",std::chrono::duration<double,std::milli>(readback-textureStart_).count()}};
+  }
+  if(auto* programs=ProgramResources::current())
+   results_.back()["program_cache"]={{"hits",programs->hits()},{"compiled",programs->compiled()},
+      {"saved",programs->saved()},{"prewarmed",programs->warmed},{"draw_variants",programs->drawVariants},{"draw_warmup_ms",programs->drawWarmupMs},{"async",programs->asynchronous()}};
   results_.back()["preview_geometry"]={{"imported",bool(draft.imported)},{"source_reused",reused},
       {"parses",draft.imported&&!reused?1:0},{"mesh_uploads",panel_->modelUploads()-uploads},
       {"mesh_reuses",panel_->modelReuses()-reuses}};
   results_.back()["preview_timing"]={{"cold",cold},{"linked_passes_reused",panel_->reusedLighting()},
-      {"prepare_ms",ms(prepared)},{"submitted_ms",ms(submitted)},{"readback_complete_ms",ms(Clock::now())}};
+      {"prepare_ms",ms(prepared)},{"submitted_ms",ms(submitted)},{"readback_complete_ms",ms(readback)}};
   if(auto lighting=scenes.renderResources()->lighting){
       results_.back()["surface_cache"]=lighting->surfaceStats();
       for(const auto& [pass,program]:lighting->passes())results_.back()["lighting_programs"][pass]=program;
@@ -204,7 +234,7 @@ public:
   if(now>=nextPoll_){nextPoll_=now+std::chrono::milliseconds(100);const auto request=directory_/"request.json";
    if(std::filesystem::exists(request)){
     Json command;try{
-     probe::require(std::filesystem::file_size(request)<65536,"Request is too large");std::ifstream in(request);in>>command;in.close();std::filesystem::remove(request);probe::validate(command);probe::require(command.at("session")==session_,"Runtime session changed; reconnect");
+     probe::require(std::filesystem::file_size(request)<256*1024,"Request is too large");std::ifstream in(request);in>>command;in.close();std::filesystem::remove(request);probe::validate(command);probe::require(command.at("session")==session_,"Runtime session changed; reconnect");
      if(command.at("command")=="inspect"){write(directory_/"response.json",{{"protocol",2},{"session",session_},{"id",command.at("id")},{"status","inspected"},{"snapshot",snapshot(scenes,defaults)}});}
      else if(command.at("command")=="cancel"){if(active_&&command.at("id")==id_)finish(scenes,"Cancelled by client");}
      else{
@@ -228,8 +258,34 @@ public:
     auto* object=scene.spawnPrefab(preview.at("name").get<std::string>(),{p[0].get<float>(),p[1].get<float>(),p[2].get<float>()},preview.value("ground_size",1.f),false);
     probe::require(object!=nullptr,"Preview prefab unavailable");previewIds_.push_back(object->id());
     if(object->meshRenderer)previewMaterial(*object->meshRenderer,preview);
+    if(preview.contains("pbr")){
+        probe::require(bool(object->meshRenderer),"PBR overrides require a mesh");
+        auto& renderer=*object->meshRenderer;
+        const auto& values=preview.at("pbr");
+        renderer.color={values[0].get<float>(),values[1].get<float>(),values[2].get<float>()};
+        auto apply=[&](auto& m){m.roughness=values[3].get<float>();m.metallic=values[4].get<float>();};
+        apply(renderer.material);
+        for(auto& slot:renderer.materialSlots)apply(slot.material);
+    }
    };
-   if(profile_.contains("preview_prefab"))spawn(profile_.at("preview_prefab"));
+   if(profile_.contains("preview_prefab")&&!profile_.at("preview_prefab").value("panel_only",false))spawn(profile_.at("preview_prefab"));
+   if(profile_.contains("temporary_generator")){
+    // Only opt-in, append-only scene generators. Never edit the saved generator.
+    const auto& g=profile_.at("temporary_generator");
+    const auto* type=scene.specialObjectType(g.at("type").get<std::string>());
+    probe::require(type&&type->actions.contains("preview_generate"),"Generator preview not supported");
+    auto vec=[](const Json& a){return glm::vec3(a[0].get<float>(),a[1].get<float>(),a[2].get<float>());};
+    auto source=type->create(scene,vec(g.at("position")));
+    source->specialType=type->id;source->specialData=g.at("options");source->specialData["count"]=g.at("count");
+    auto pose=source->transform();pose.scale=vec(g.at("size"));source->setTransform(pose);
+    const auto first=scene.objectCount(),count=g.at("count").get<std::size_t>();
+    previewIds_.reserve(count);
+    try{
+     scene.specialObjectAction(*source,"preview_generate",g);
+     probe::require(scene.objectCount()==first+count,"Generator capacity below requested count");
+    }catch(...){while(scene.objectCount()>first)scene.destroyObject(scene.objectAt(scene.objectCount()-1)->id());throw;}
+    for(auto i=first;i<scene.objectCount();++i)previewIds_.push_back(scene.objectAt(i)->id());
+   }
    if(profile_.contains("temporary_prefabs")){
     previewIds_.reserve(profile_.at("temporary_prefabs").size());
     for(const auto& item:profile_.at("temporary_prefabs"))spawn(item);
@@ -260,12 +316,14 @@ public:
   if(!runWidth_){runWidth_=width;runHeight_=height;}probe::require(width==runWidth_&&height==runHeight_,"Framebuffer resized during capture");
   probe::require(scenes.current()->scriptError().empty(),"Scene Lua error during capture");
   const auto streaming=scenes.current()->terrainStreamingStatistics();probe::require(streaming.error.empty(),"Terrain streaming failed");if(streaming.pending){stableFrames_=0;return;}
+  if(profile_.contains("preview_prefab")&&profile_.at("preview_prefab").value("prefetch",false)&&textureReady_==Clock::time_point{})
+   panelReady(profile_.at("preview_prefab"));
   if(!ready_){
    const auto image=pixels(width,height);std::vector<unsigned char> thumb;thumb.reserve(32*24*3);for(int y=0;y<24;++y)for(int x=0;x<32;++x){const auto offset=(std::size_t(y*height/24)*width+x*width/32)*3;thumb.insert(thumb.end(),image.begin()+offset,image.begin()+offset+3);}
    double change=0;if(thumb.size()==thumbnail_.size()){for(std::size_t i=0;i<thumb.size();++i)change+=std::abs(int(thumb[i])-int(thumbnail_[i]));change/=thumb.size();}else change=255;thumbnail_=std::move(thumb);++warmFrames_;stableFrames_=change<=.1?stableFrames_+1:0;
    ready_=warmFrames_>=profile_.at("warmup_frames").get<int>()&&(!profile_.value("require_stable_image",true)||stableFrames_>=8)&&std::chrono::duration<double>(Clock::now()-phaseStart_).count()>=profile_.at("warmup_seconds").get<double>();return;
   }
-  if(samples_.size()>=profile_.at("sample_frames").get<std::size_t>()){
+  if(!captured_&&samples_.size()>=profile_.at("sample_frames").get<std::size_t>()){
    saveImage(run_/(std::to_string(variant_)+".ppm"),width,height);captured_=true;
   }
  }
@@ -277,7 +335,9 @@ public:
   for(auto it=expected.begin();it!=expected.end();++it)if(passes.contains(it.key())!=it.value().get<bool>()){
    if(!samples_.empty())throw std::runtime_error("Render pass assertion changed during measurement: "+it.key());ready_=false;stableFrames_=0;return;
   }
+  if(textureFrames_&&textureReady_==Clock::time_point{})waitFramePeak_=std::max(waitFramePeak_,frame);
   if(!ready_)return;if(skipSample_){skipSample_=false;return;}
+  if(captured_&&profile_.contains("preview_prefab")&&profile_.at("preview_prefab").value("panel",false)&&!panelReady(profile_.at("preview_prefab")))return;
   if(!captured_){const auto* c=scenes.current()->camera();samples_.push_back({frame,cpu,update,draw,present,gpu,c->position,c->yaw,c->pitch,scenes.current()->rasterDebugFrame()});return;}
   Json timing;const char* names[]={"frame","cpu_before_present","scene_update","render_submit","present","scene_gpu"};for(int column=0;column<6;++column){std::vector<double> values;for(const auto& s:samples_){const double v=column==0?s.frame:column==1?s.cpu:column==2?s.update:column==3?s.draw:column==4?s.present:s.gpu;if(v>=0&&std::isfinite(v))values.push_back(v);}timing[names[column]]=stats(values);}
   Json rasterTiming=Json::object(),rasterCounters=Json::object();
@@ -285,10 +345,21 @@ public:
   for(int counter=0;counter<RasterDiagnostics::CounterCount;++counter){std::vector<double> values;for(const auto& s:samples_)if(s.raster.valid)values.push_back(double(s.raster.counters[counter]));rasterCounters[RasterDiagnostics::counterNames[counter]]=stats(values);}
   std::ofstream csv(run_/(std::to_string(variant_)+".csv"));csv<<"frame_ms,cpu_before_present_ms,scene_update_ms,render_submit_ms,present_ms,scene_gpu_ms,x,y,z,yaw,pitch\n";for(const auto& s:samples_)csv<<s.frame<<','<<s.cpu<<','<<s.update<<','<<s.draw<<','<<s.present<<','<<s.gpu<<','<<s.position.x<<','<<s.position.y<<','<<s.position.z<<','<<s.yaw<<','<<s.pitch<<'\n';
   csv.flush();if(!csv)throw std::runtime_error("Cannot save probe frame times");csv.close();
-  std::uint64_t decalDraws=0,decalInstances=0;
+  Json passStats=Json::object();
+  for(const auto& event:calls.frame().events){
+    auto& row=passStats[event.pass.empty()?"unlabeled":event.pass];
+    if(row.is_null())row={{"draws",0},{"batches",0},{"instances",0}};
+    row["draws"]=row.at("draws").get<int>()+1;
+    if(event.instances>1){
+        row["batches"]=row.at("batches").get<int>()+1;
+        row["instances"]=row.at("instances").get<std::uint64_t>()+event.instances;
+    }
+  }
+  std::uint64_t decalDraws=0,decalInstances=0,batches=0,batchedInstances=0;
+  for(const auto& event:calls.frame().events)if(event.mesh=="TransparentBatch"){++batches;batchedInstances+=event.instances;}
   for(const auto& event:calls.frame().events)if(event.mesh=="CausticDecals"){++decalDraws;decalInstances+=event.instances;}
   std::uint64_t terrainDraws=0,terrainInstances=0;for(const auto& event:calls.frame().events)if(event.mesh=="TerrainBatch"){++terrainDraws;terrainInstances+=event.instances;}
-  results_.push_back({{"raster_cpu",rasterTiming},{"raster_counters",rasterCounters},{"draw_calls",calls.frame().events.size()},{"decals",{{"draws",decalDraws},{"instances",decalInstances}}},{"terrain_batch_draws",terrainDraws},{"terrain_patch_instances",terrainInstances},{"scene_triangles",scenes.current()->triangleCount()},{"name",profile_["variants"][variant_]["name"]},{"settings",profile_["variants"][variant_].value("settings",Json::object())},{"observed_passes",passes},{"ray_status",scenes.current()->rayTracingDebugText()},{"hardware_ray_tracing",scenes.current()->rayTracingHardwareActive()},{"width",width_},{"height",height_},{"warmup_frames",warmFrames_},{"stable_frames",stableFrames_},{"samples",samples_.size()},{"camera_end",camera(*scenes.current()->camera())},{"timings",timing},{"anisotropic_filtering",{{"requested",TextureFiltering::requested()},{"effective",TextureFiltering::effective()},{"terrain_actual",TerrainSurfaceGpu::acquire()->appliedFiltering()}}},{"terrain_gpu_uploads",TerrainSurfaceGpu::acquire()->uploads()},{"image",std::to_string(variant_)+".ppm"},{"csv",std::to_string(variant_)+".csv"}});
+  results_.push_back({{"raster_cpu",rasterTiming},{"raster_counters",rasterCounters},{"draw_calls",calls.frame().events.size()},{"pass_draws",passStats},{"transparent_batch",{{"batches",batches},{"instances",batchedInstances}}},{"decals",{{"draws",decalDraws},{"instances",decalInstances}}},{"terrain_batch_draws",terrainDraws},{"terrain_patch_instances",terrainInstances},{"scene_triangles",scenes.current()->triangleCount()},{"name",profile_["variants"][variant_]["name"]},{"settings",profile_["variants"][variant_].value("settings",Json::object())},{"observed_passes",passes},{"ray_status",scenes.current()->rayTracingDebugText()},{"hardware_ray_tracing",scenes.current()->rayTracingHardwareActive()},{"width",width_},{"height",height_},{"warmup_frames",warmFrames_},{"stable_frames",stableFrames_},{"samples",samples_.size()},{"camera_end",camera(*scenes.current()->camera())},{"timings",timing},{"anisotropic_filtering",{{"requested",TextureFiltering::requested()},{"effective",TextureFiltering::effective()},{"terrain_actual",TerrainSurfaceGpu::acquire()->appliedFiltering()}}},{"terrain_gpu_uploads",TerrainSurfaceGpu::acquire()->uploads()},{"image",std::to_string(variant_)+".ppm"},{"csv",std::to_string(variant_)+".csv"}});
   if(scenes.current())for(const auto& o:scenes.current()->objects())if(o->softBody&&o->meshRenderer){
    const auto& b=*o->softBody;const auto& m=b.GetPhysicalMaterial();const auto [lo,hi]=b.GetBounds();
    results_.back()["soft_bodies"].push_back({{"name",o->name},{"material",o->meshRenderer->material.id},

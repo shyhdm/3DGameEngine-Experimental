@@ -215,6 +215,11 @@ out vec4 rayPreviousPosition;
 layout(location = 8) in float transformIndex;
 uniform mat4 model;
 uniform bool instanced;
+uniform bool instanceMaterials;
+flat out vec4 instanceBase,instanceExtra,instanceFactors;
+#if defined(SURFACE_DIAMOND) || defined(SURFACE_PENDING)
+flat out mat4 gemWorldToLocal;
+#endif
 uniform mat4 instanceRotation;
 uniform bool uniformScaleInstances;
 uniform bool indexedTransforms;
@@ -304,8 +309,16 @@ out VS_OUT
 void main()
 {
     mat4 objectModel = GetObjectModel();
+#if defined(SURFACE_DIAMOND) || defined(SURFACE_PENDING)
+    gemWorldToLocal = instanced ? inverse(objectModel) : mat4(1.0);
+#endif
+    // The rigid VAO reuses the color and skin attributes. Keep motion IDs
+    // independent of color, since base alpha carries the roughness factor.
+    instanceBase=instanceColor;
+    instanceExtra=jointIndices;
+    instanceFactors=instanceMaterials ? jointWeights : vec4(0);
 #if defined(PASS_RAYINPUTS)
-    raySurfaceToken=instanced&&instanceColors?instanceColor.a:raySurfaceId;
+    raySurfaceToken=instanceMaterials?jointWeights.w:(instanced&&instanceColors?instanceColor.a:raySurfaceId);
     rayCacheToken=texelFetch(rayMotionLookup,int(raySurfaceToken+.5)*5+4).z;
 #endif
     mat4 skin=SkinMatrix();vec3 posedPosition=vec3(skin*vec4(GetPosition(),1));
@@ -330,7 +343,7 @@ void main()
     // The explicit uniform-scale contract avoids the per-vertex inverse for rigid instances.
     v.worldNormal = uniformScaleInstances ? mat3(objectModel) * posedNormal : transpose(inverse(mat3(objectModel))) * posedNormal;
     v.tint = instanceColors ? instanceColor.rgb : vec3(1.0);
-    v.surface = batchSurface;
+    v.surface = instanceMaterials ? jointWeights.yz : batchSurface;
     gl_Position = terrainBatch ? (TerrainMatrix(14)*vec4(posedPosition,1.0)) : (instanced || indexedTransforms) ? (mvp * objectModel * vec4(posedPosition,1.0)) : (mvp * vec4(posedPosition,1.0));
 }
 #endif
@@ -841,6 +854,12 @@ uniform bool hasNormalTexture,hasMetallicTexture,hasRoughnessTexture,hasAoTextur
 #include "Materials/Volume.params.glsl"
 #include "Materials/BlinnPhong.params.glsl"
 #include "Materials/MetallicRoughness.params.glsl"
+// Shared by the pending program, all material variants and auxiliary inputs.
+// Apply texture factors after resolving the per-instance scalar.
+uniform bool instanceMaterials;
+flat in vec4 instanceBase,instanceExtra,instanceFactors;
+float surfaceRoughness(){return instanceMaterials?instanceBase.w:roughness;}
+float surfaceMetallic(){return instanceMaterials?instanceFactors.x:metallic;}
 #include "Materials/Jelly.params.glsl"
 uniform bool hasMap[21];
 uniform int mapCoord[21];
@@ -1587,7 +1606,7 @@ vec3 EnvironmentSurface(Surface s,vec3 V,float ao)
 #if defined(PASS_REFLECTIONINPUTS)
 vec2 ReflectionNormal(vec3 n){n/=abs(n.x)+abs(n.y)+abs(n.z);return n.z>=0.0?n.xy:(1.0-abs(n.yx))*mix(vec2(-1),vec2(1),greaterThanEqual(n.xy,vec2(0)));}
 void StoreReflectionGeometry(vec3 n,vec3 position){
-    float r=unlit?-1.0:clamp(roughness*(hasRoughnessTexture?texture(roughnessTexture,MapUV(3))[clamp(roughnessChannel,0,3)]:1.0),.04,1.0);
+    float r=unlit?-1.0:clamp(surfaceRoughness()*(hasRoughnessTexture?texture(roughnessTexture,MapUV(3))[clamp(roughnessChannel,0,3)]:1.0),.04,1.0);
     reflectionGeometry=vec4(ReflectionNormal(SafeNormalize(mat3(reflectionViewMatrix)*n)),r,max(-(reflectionViewMatrix*vec4(position,1)).z,0.0));
 }
 #endif
@@ -1600,7 +1619,7 @@ void main()
     if(raySceneRadius>0.0&&distance(i.worldPosition,cameraPosition)>raySceneRadius)discard;
     #endif
     rayPreviousWorld=rayPreviousPosition;
-    rayPosition=vec4(i.worldPosition,max(raySurfaceToken,1.0));rayNormal=vec4(SafeNormalize(i.worldNormal),roughness);
+    rayPosition=vec4(i.worldPosition,max(raySurfaceToken,1.0));rayNormal=vec4(SafeNormalize(i.worldNormal),surfaceRoughness());
 #endif
     vec3 geometric=SafeNormalize(i.worldNormal);if(!gl_FrontFacing)geometric=-geometric;
     vec4 baseSample=hasBaseTexture?texture(baseTexture,MapUV(0)):vec4(1);
@@ -1653,12 +1672,21 @@ void main()
     bool valid=rayPreviousPosition.w>.5&&previousClip.w>0.0&&alphaMode!=2&&transmission<=0.0&&!aaReactive;
     outputColor=vec4(previousClip.xy/max(previousClip.w,1e-6)*.5+.5,-(aaPreviousView*vec4(previousPosition,1)).z,valid?1.0:0.0);return;
 #endif
-    vec3 albedo=SrgbToLinear(clamp(materialColor*i.tint,0.0,1.0))*SrgbToLinear(baseSample.rgb)*i.vertexColor.rgb;
-    if(terrainSurface.coverage>0.0)albedo=mix(albedo,terrainSurface.color*SrgbToLinear(clamp(materialColor*i.tint,0.0,1.0))*i.vertexColor.rgb,terrainSurface.coverage);
+    vec3 baseTint=instanceMaterials?instanceBase.rgb:materialColor*i.tint;
+    vec3 albedo=SrgbToLinear(clamp(baseTint,0.0,1.0))*SrgbToLinear(baseSample.rgb)*i.vertexColor.rgb;
+    if(terrainSurface.coverage>0.0)albedo=mix(albedo,terrainSurface.color*SrgbToLinear(clamp(baseTint,0.0,1.0))*i.vertexColor.rgb,terrainSurface.coverage);
     if(jellyCount>0&&!unlit&&transmission<=.001)
         jellyFloorLight+=jellyFocus(i.worldPosition,geometric,albedo);
-    if(hasCaustics&&!unlit&&transmission<=.001){float metal=clamp(metallic*(hasMetallicTexture?texture(metallicTexture,MapUV(2))[clamp(metallicChannel,0,3)]:1.0),0.0,1.0);causticResponse=albedo*(1.0-metal)/3.141592654;}
-    vec3 emission=SrgbToLinear(clamp(emissiveColor,0.0,1.0))*max(emissiveStrength,0.0);if(hasEmissiveTexture)emission*=SrgbToLinear(texture(emissiveTexture,MapUV(5)).rgb);
+    if(hasCaustics&&!unlit&&transmission<=.001){float metal=clamp(surfaceMetallic()*(hasMetallicTexture?texture(metallicTexture,MapUV(2))[clamp(metallicChannel,0,3)]:1.0),0.0,1.0);causticResponse=albedo*(1.0-metal)/3.141592654;}
+    vec4 glow=vec4(emissiveColor,emissiveStrength);
+#if !defined(SURFACE_DIAMOND)
+#if defined(SURFACE_PENDING)
+    if(instanceMaterials&&pendingKind!=1)glow=instanceExtra;
+#else
+    if(instanceMaterials)glow=instanceExtra;
+#endif
+#endif
+    vec3 emission=SrgbToLinear(clamp(glow.rgb,0.0,1.0))*max(glow.w,0.0);if(hasEmissiveTexture)emission*=SrgbToLinear(texture(emissiveTexture,MapUV(5)).rgb);
 #if !defined(PASS_RAYINPUTS)
 #if !defined(PASS_RAYINPUTS) && !defined(PASS_SCATTER) && !defined(PASS_SCATTERDEPTH) && !defined(PASS_GIINPUTS) && !defined(PASS_REFLECTIONINPUTS)
     flareEmission=vec4(0,0,0,alphaMode==2?alpha:1.0);
@@ -1677,14 +1705,14 @@ void main()
     StoreReflectionGeometry(N,surfacePosition);reflectionGeometry.z=clamp(mix(reflectionGeometry.z,terrainSurface.roughness,terrainSurface.coverage),.04,1.0);
 #endif
 #if defined(PASS_RAYINPUTS)
-    rayNormal=vec4(N,clamp(mix(roughness*(hasRoughnessTexture?texture(roughnessTexture,MapUV(3))[clamp(roughnessChannel,0,3)]:1.0),terrainSurface.roughness,terrainSurface.coverage),0.04,1.0));
+    rayNormal=vec4(N,clamp(mix(surfaceRoughness()*(hasRoughnessTexture?texture(roughnessTexture,MapUV(3))[clamp(roughnessChannel,0,3)]:1.0),terrainSurface.roughness,terrainSurface.coverage),0.04,1.0));
 #endif
 #if defined(PASS_RAYINPUTS)
-    if(lightingModel==0){float exponent=dynamicBatch?i.surface.y:shininess;rayNormal.w=clamp(pow(2.0/(max(exponent,1.0)+2.0),.25),.04,1.0);}
+    if(lightingModel==0){float exponent=(dynamicBatch||instanceMaterials)?i.surface.y:shininess;rayNormal.w=clamp(pow(2.0/(max(exponent,1.0)+2.0),.25),.04,1.0);}
     vec3 faceCross=cross(dFdx(i.worldPosition),dFdy(i.worldPosition));
     vec3 faceNormal=dot(faceCross,faceCross)>1e-30?faceCross*inversesqrt(dot(faceCross,faceCross)):geometric;if(dot(faceNormal,geometric)<0.0)faceNormal=-faceNormal;
     // Match PBR shading: the metallic factor alone does not describe textured materials.
-    float rayMetallic=clamp(metallic*(hasMetallicTexture?texture(metallicTexture,MapUV(2))[clamp(metallicChannel,0,3)]:1.0),0.0,1.0);
+    float rayMetallic=clamp(surfaceMetallic()*(hasMetallicTexture?texture(metallicTexture,MapUV(2))[clamp(metallicChannel,0,3)]:1.0),0.0,1.0);
     bool roughReusable=lightingModel!=0&&!unlit&&rayMetallic<=.05&&transmission<=0.0&&clearcoat<=0.0&&dot(sheenColor,sheenColor)<=0.0&&anisotropy<=0.0&&iridescence<=0.0&&diffuseTransmission<=0.0&&retroreflection<=0.0&&volumeScatter<=0.0;
     outputColor=vec4(faceNormal,1.0+(roughReusable?4.0:0.0)+(lightingModel!=0&&transmission>0.0?1.0:0.0)+(unlit?2.0:0.0)+16.0*rayCacheToken);return;
 #endif
@@ -1707,7 +1735,7 @@ void main()
     giGeometry=vec4(SafeNormalize(mat3(giViewMatrix)*N),max(-(giViewMatrix*vec4(surfacePosition,1)).z,0.0));
     vec3 source=emission;
     if(!unlit){
-        float metal=clamp(metallic*(hasMetallicTexture?texture(metallicTexture,MapUV(2))[clamp(metallicChannel,0,3)]:1.0),0.0,1.0);
+        float metal=clamp(surfaceMetallic()*(hasMetallicTexture?texture(metallicTexture,MapUV(2))[clamp(metallicChannel,0,3)]:1.0),0.0,1.0);
         vec3 diffuseWeight=albedo*.96*(1.0-metal)*(1.0-clamp(diffuseTransmission,0.0,1.0))/3.141592654;
         vec3 skyDiffuse=hasEnvironmentMap?texture(environmentIrradiance,N).rgb:EnvironmentColor(N.y);
         float sourceAo=hasAoTexture?mix(1.0,texture(aoTexture,MapUV(4)).r,clamp(aoStrength,0.0,1.0)):1.0;
@@ -1736,8 +1764,8 @@ void main()
 #include "Materials/MetallicRoughness.glsl"
 #else
     Surface s;s.base=albedo;s.N=N;
-    s.metal=clamp(metallic*(hasMetallicTexture?texture(metallicTexture,MapUV(2))[clamp(metallicChannel,0,3)]:1.0),0.0,1.0);
-    s.r=clamp(mix(roughness*(hasRoughnessTexture?texture(roughnessTexture,MapUV(3))[clamp(roughnessChannel,0,3)]:1.0),terrainSurface.roughness,terrainSurface.coverage),0.04,1.0);
+    s.metal=clamp(surfaceMetallic()*(hasMetallicTexture?texture(metallicTexture,MapUV(2))[clamp(metallicChannel,0,3)]:1.0),0.0,1.0);
+    s.r=clamp(mix(surfaceRoughness()*(hasRoughnessTexture?texture(roughnessTexture,MapUV(3))[clamp(roughnessChannel,0,3)]:1.0),terrainSurface.roughness,terrainSurface.coverage),0.04,1.0);
 #if !defined(ENGINE_SURFACE) || defined(SURFACE_SPECULAR)
     applySpecular(s,albedo);
 #else
