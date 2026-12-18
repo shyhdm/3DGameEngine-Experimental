@@ -44,6 +44,7 @@ public:
         if(!filter_){LiveFiles::watch(this,shaderPath,[this]{sourceRevision_=0;});filter_=std::make_unique<Shader>(shaderPath);gl::GenFramebuffers(1,&filterFbo_);gl::GenVertexArrays(1,&filterVao_);}
         glEnable(0x884F);glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);glPolygonMode(GL_FRONT_AND_BACK,GL_FILL);glPixelStorei(GL_PACK_ALIGNMENT,1);
         gl::BindFramebuffer(gl::Framebuffer,filterFbo_);glDrawBuffer(0x8CE0);glReadBuffer(0x8CE0);gl::BindVertexArray(filterVao_);gl::BindSampler(0,0);glBindTexture(0x8513,source);filter_->use();filter_->setInt("sourceSky",0);
+        sky.configureSkyGrade(*filter_);
         const std::array<int,3> slots{0,1,3},sizes{32,128,64},levels{1,8,7};
         for(int mode=0;mode<3;++mode){filter_->setInt("mode",mode);for(int level=0;level<levels[mode];++level){const int size=sizes[mode]>>level;glViewport(0,0,size,size);filter_->setFloat("roughness",levels[mode]==1?0.f:float(level)/float(levels[mode]-1));for(int face=0;face<6;++face){gl::FramebufferTexture2D(gl::Framebuffer,0x8CE0,0x8515+face,textures_[slots[mode]],level);if(gl::CheckFramebufferStatus(gl::Framebuffer)!=0x8CD5)throw std::runtime_error("Environment filter framebuffer incomplete");filter_->setInt("face",face);glDrawArrays(GL_TRIANGLES,0,3);}}}
         sourceRevision_=sky.revision();++revision_;

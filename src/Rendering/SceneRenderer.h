@@ -517,7 +517,7 @@ public:
         material_.set("hasRayReflections",false);
         diagnosticMark(RasterDiagnostics::Transparent);
         glm::vec4 flareSun{-10,-10,0,0};
-        const auto solarClip=scene_.camera()->projection(float(width)/height)*scene_.camera()->view()*glm::vec4(direction,0);
+        const auto solarClip=scene_.camera()->projection(float(width)/height)*scene_.camera()->view()*glm::vec4(SkyboxRenderer::panoramaSun(),0);
         if(settings.skybox&&settings.skyEnvironment==SkyEnvironment::Sky&&solarClip.w>0&&glm::any(glm::greaterThan(radiance,glm::vec3(0)))){
             flareSun=glm::vec4(glm::vec2(solarClip)/solarClip.w*.5f+.5f,scene_.camera()->projection(float(width)/height)[1][1]*std::tan(glm::radians(std::max(source?source->angularDiameter*.5f:0.f,.27f)))*.5f,std::clamp(glm::length(radiance),0.f,1.f));
         }

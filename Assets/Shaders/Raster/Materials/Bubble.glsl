@@ -31,7 +31,18 @@ vec4 bubbleSurface(vec3 n,vec3 V,vec3 L,vec3 tint,float coverage,float occlusion
     vec3 env=max(sky,vec3(.035))*max(environmentStrength,0.0);
     float sun=pow(max(0.,dot(R,L)),mix(1500.,12.,sqrt(clamp(roughness,0.,1.))))*(1.-occlusion);
     float peak=max(film.r,max(film.g,film.b));
-    float a=clamp(coverage*(peak+.32*sun),0.,1.);
-    vec3 light=env*film*1.45+max(lightColor,vec3(0))*sun*(film*3.0+vec3(.08));
-    return vec4(DisplayColor(light*tint/max(.01,peak+.32*sun)),a);
+    // Keep the original phase and flow. Lift reflections and spectral contrast
+    // selectively, leaving neutral areas of the film mostly transparent.
+    float chroma=peak-min(film.r,min(film.g,film.b));
+    float glint=smoothstep(.32,1.65,dot(env,vec3(.213,.715,.072)));
+    float mirror=(.035+.095*(1.-nv)+.19*glint)*smoothstep(0.,.16,environmentStrength)
+                 *smoothstep(1.,1.15,eta);
+    float colorWeight=1.75*chroma*(1.-peak);
+    vec3 hue=film/max(peak,.001);
+    vec3 ambient=hasEnvironmentMap?texture(environmentIrradiance,n).rgb:EnvironmentColor(n.y);
+    ambient*=max(environmentStrength,0.)*max(ambientStrength,0.);
+    float weight=peak+colorWeight+mirror+.32*sun;
+    vec3 light=env*(film*1.65+mirror)+colorWeight*hue*hue*(.85*env+1.6*ambient)
+              +max(lightColor,vec3(0))*sun*(film*3.0+vec3(.08));
+    return vec4(DisplayColor(light*tint/max(.01,weight)),clamp(coverage*weight,0.,1.));
 }

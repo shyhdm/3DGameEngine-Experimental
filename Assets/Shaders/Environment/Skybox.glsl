@@ -3,8 +3,9 @@ uniform samplerCube environmentMap;
 uniform sampler2D panoramaMap;
 uniform bool usePanorama=false,lightingBake=false,panoramaDirect=false;
 uniform vec3 sunDirection;
+uniform mat4 skyGrade;
 uniform int face;
-uniform bool hdrOutput=false;
+uniform bool hdrOutput=false,pureSky=false;
 #ifdef VERTEX_SHADER
 out vec2 uv;
 void main(){uv=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(uv*2-1,1,1);}
@@ -25,7 +26,34 @@ void main(){
  else if(face==2)d=vec3(p.x,1,p.y);else if(face==3)d=vec3(p.x,-1,-p.y);
  else if(face==4)d=vec3(p.x,-p.y,1);else d=vec3(-p.x,-p.y,-1);
  d=normalize(d);
- if(usePanorama){vec2 coord=vec2(atan(d.z,d.x)/6.28318530718+.5,acos(clamp(d.y,-1.,1.))/3.14159265359);if(panoramaDirect){color=vec4(texture(panoramaMap,coord).rgb,1);return;}if(!lightingBake)coord.y=min(coord.y,.5);vec3 c=texture(panoramaMap,coord).rgb;if(!lightingBake){c=clamp(c*.5,0.,.9999);
+ if(usePanorama){vec2 coord=vec2(atan(d.z,d.x)/6.28318530718+.5,acos(clamp(d.y,-1.,1.))/3.14159265359);
+ if(pureSky){
+    vec3 radiance=textureLod(panoramaMap,coord,0.).rgb;
+    if(lightingBake){
+        // The directional light supplies direct sun. Fill the disk from the
+        // surrounding aureole (1.5 degrees), feathering from 0.8 to 1.4 degrees.
+        float disk=smoothstep(cos(radians(1.4)),cos(radians(.8)),dot(d,sunDirection));
+        if(disk>0.){
+            vec2 center=vec2(atan(sunDirection.z,sunDirection.x)/6.28318530718+.5,acos(sunDirection.y)/3.14159265359);
+            vec2 dx=vec2(1.5/(360.*length(sunDirection.xz)),0.);
+            vec2 dy=vec2(0.,1.5/180.);
+            vec3 surround=.25*(textureLod(panoramaMap,center+dx,0.).rgb+textureLod(panoramaMap,center-dx,0.).rgb+
+                               textureLod(panoramaMap,center+dy,0.).rgb+textureLod(panoramaMap,center-dy,0.).rgb);
+            radiance=mix(radiance,surround,disk);
+        }
+        // Calibrate Pure Sky to the existing 0.60 environment strength.
+        color=vec4(radiance*(1./.60),1.);
+    }else{
+        // Match the reference only on the display path. Keep the solar
+        // shoulder finite for half-float bloom and the IBL source ungraded.
+        vec3 exposed=exp((skyGrade*vec4(log(max(radiance,vec3(1e-5))),1.)).rgb);
+        float peak=max(exposed.r,max(exposed.g,exposed.b));
+        if(peak>8.)exposed*=(8.+8.*log(peak/8.))/peak;
+        color=vec4(exposed,1.);
+    }
+    return;
+ }
+ if(panoramaDirect){color=vec4(texture(panoramaMap,coord).rgb,1);return;}if(!lightingBake)coord.y=min(coord.y,.5);vec3 c=texture(panoramaMap,coord).rgb;if(!lightingBake){c=clamp(c*.5,0.,.9999);
  // Only the visible lower hemisphere changes; upper artwork and lighting HDR are untouched.
  if(d.y<0.){vec3 deep=vec3(.008,.045,.16);deep=mix(deep/12.92,pow((deep+.055)/1.055,vec3(2.4)),step(vec3(.04045),deep));c=mix(c,deep,smoothstep(0.,1.,-d.y));}
  c=min(c/max(vec3(1)-c,vec3(.0001)),vec3(64));}color=vec4(c,1);return;}

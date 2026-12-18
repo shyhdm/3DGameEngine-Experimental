@@ -1,6 +1,8 @@
 uniform samplerCube sourceSky;
 uniform int face,mode;
 uniform float roughness;
+uniform bool pureSky;
+uniform mat4 skyGrade;
 #ifdef VERTEX_SHADER
 out vec2 uv;
 void main(){uv=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(uv*2-1,0,1);}
@@ -13,6 +15,14 @@ vec3 cubeDirection(int side,vec2 p){
  if(side==0)return normalize(vec3(1,-p.y,-p.x));if(side==1)return normalize(vec3(-1,-p.y,p.x));
  if(side==2)return normalize(vec3(p.x,1,p.y));if(side==3)return normalize(vec3(p.x,-1,-p.y));
  if(side==4)return normalize(vec3(p.x,-p.y,1));return normalize(vec3(-p.x,-p.y,-1));
+}
+// Grade the filtered result once per texel, never the 128 integration samples.
+vec3 reflectionColor(vec3 c){
+ if(!pureSky)return c;
+ // Undo the Pure Sky bake gain. Compensate only for the default PBR
+ // exposure and strength, so user lighting controls still scale reflections.
+ vec3 mapped=exp((skyGrade*vec4(log(max(c*.60,vec3(1e-5))),1.)).rgb);
+ return mapped/(.60*exp2(.76));
 }
 void main(){
  vec2 p=uv*2-1;vec3 n;
@@ -31,12 +41,12 @@ void main(){
   }
   color=vec4(radiance/max(total,.0001),1);return;
  }
- if(mode!=0&&roughness<.001){color=vec4(textureLod(sourceSky,n,0.0).rgb,1);return;}
+ if(mode!=0&&roughness<.001){color=vec4(reflectionColor(textureLod(sourceSky,n,0.0).rgb),1);return;}
  vec3 t=normalize(cross(abs(n.z)<.999?vec3(0,0,1):vec3(1,0,0),n)),b=cross(n,t),sum=vec3(0);float weight=0;
  for(uint i=0u;i<128u;++i){vec2 xi=vec2((float(i)+.5)/128.0,radical(i));float phi=2*PI*xi.x,ct;
   if(mode==0)ct=sqrt(1-xi.y);else if(mode==1){float a=max(roughness*roughness,.001);ct=sqrt((1-xi.y)/(1+(a*a-1)*xi.y));}else{float st=pow(xi.y,1.0/(2.0+1.0/max(roughness,.01)));ct=sqrt(max(1-st*st,0));}
   float st=sqrt(max(1-ct*ct,0));vec3 h=t*cos(phi)*st+b*sin(phi)*st+n*ct,l=mode==0?h:reflect(-n,h);float w=mode==0?1:max(dot(n,l),0);sum+=textureLod(sourceSky,l,0.0).rgb*w;weight+=w;
  }
- color=vec4(sum/max(weight,.0001),1);
+ color=vec4(reflectionColor(sum/max(weight,.0001)),1);
 }
 #endif

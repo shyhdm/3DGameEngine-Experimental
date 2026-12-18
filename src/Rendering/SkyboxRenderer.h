@@ -6,7 +6,7 @@
 #include <memory>
 
 namespace engine {
-// Procedural sky or paired authored background / full-sphere HDR lighting.
+// Pure Sky bakes two cubemaps from one HDR. Other environments use paired files.
 class SkyboxRenderer final {
 public:
     explicit SkyboxRenderer(std::filesystem::path shader):shaderPath_(std::move(shader)) {}
@@ -23,19 +23,36 @@ public:
         DrawCalls::Scope scope(DrawCalls::Stage::Scene,"Skybox","Skybox","Fullscreen");glDrawArrays(GL_TRIANGLES,0,3);
     }
     // Environment filtering uses authored radiance; draw() uses the display-matched background.
-    GLuint texture(glm::vec3 sun){prepare(sun);return source_!=SkyEnvironment::Sky?lightingTexture_:texture_;}
+    GLuint texture(glm::vec3 sun){prepare(sun);return lightingTexture_;}
+    // Fit Kloofendal linear RGB to the Poly Haven preview in log space,
+    // after undoing the preview sRGB transfer and our final Reinhard curve.
+    // GLM stores columns. The translation column contains the log gains.
+    void configureSkyGrade(Shader& shader)const{
+        const glm::mat4 grade{
+            1.2695f,-.0252f, .0444f,0.f,
+             .2689f,1.4385f,-.2768f,0.f,
+            -.3533f,-.1843f,1.5945f,0.f,
+             .4535f, .4706f, .5512f,1.f};
+        shader.setBool("pureSky",source_==SkyEnvironment::Sky);
+        if(source_==SkyEnvironment::Sky)shader.setMatrix4("skyGrade",grade);
+    }
+    // Solar disk in the fixed Kloofendal panorama (lat-long pixel 2437,479).
+    static glm::vec3 panoramaSun(){
+        constexpr float az=(2437.5f/4096.f-.5f)*6.283185307f,el=(.5f-479.5f/2048.f)*3.141592654f;
+        return {std::cos(az)*std::cos(el),std::sin(el),std::sin(az)*std::cos(el)};
+    }
     std::uint64_t revision()const{return revision_;}
 private:
     std::uint64_t revision_=0;
     SkyEnvironment source_=SkyEnvironment::Sky;GLuint panorama_=0,skyPanorama_=0,lightingTexture_=0;int allocatedSize_=0;
-    std::filesystem::path shaderPath_;std::unique_ptr<Shader> shader_;GLuint texture_=0,framebuffer_=0,vao_=0;bool ready_=false;glm::vec3 sun_{};
+    std::filesystem::path shaderPath_;std::unique_ptr<Shader> shader_;GLuint texture_=0,framebuffer_=0,vao_=0;bool ready_=false;
     static void setup(){glDisable(GL_DEPTH_TEST);glDepthMask(GL_FALSE);glDisable(GL_BLEND);glDisable(GL_CULL_FACE);glDisable(GL_SCISSOR_TEST);glDisable(0x8DB9);glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);glPolygonMode(GL_FRONT_AND_BACK,GL_FILL);}
     void releasePanoramas(){
         if(panorama_)glDeleteTextures(1,&panorama_);if(skyPanorama_)glDeleteTextures(1,&skyPanorama_);if(lightingTexture_)glDeleteTextures(1,&lightingTexture_);
         panorama_=skyPanorama_=lightingTexture_=0;ready_=false;
     }
     void prepare(glm::vec3 sun) {
-        if(ready_&&(source_!=SkyEnvironment::Sky||sun==sun_))return;
+        if(ready_)return;
         State saved;
         if(!shader_) {
             auto shader=std::make_unique<Shader>(shaderPath_,std::initializer_list<std::string>{"Bake","Sky"});
@@ -46,34 +63,37 @@ private:
             for(auto axis:{GL_TEXTURE_WRAP_S,GL_TEXTURE_WRAP_T,0x8072})glTexParameteri(0x8513,axis,gl::ClampToEdge);
             shader_=std::move(shader);
         }
-        const bool authored=source_!=SkyEnvironment::Sky;
-        const int size=source_==SkyEnvironment::Museum?1024:authored?512:256;
-        if(authored)for(int kind=0;kind<2;++kind){
+        const bool paired=source_!=SkyEnvironment::Sky;
+        const int size=source_==SkyEnvironment::SpongeBob?512:1024;
+        for(int kind=paired?0:1;kind<2;++kind){
             auto& panorama=kind?skyPanorama_:panorama_;if(panorama)continue;
             const bool museum=source_==SkyEnvironment::Museum;
-            const auto file=shaderPath_.parent_path().parent_path().parent_path()/"Environments"/(museum?"Museum":"SpongeBob")/(museum?(kind?"museum-sky.hdr":"museum.hdr"):(kind?"spongebob-sky.hdr":"spongebob.hdr"));
-            const auto image=HdrPanorama::load(file);
+            const auto root=shaderPath_.parent_path().parent_path().parent_path()/"Environments";
+            const auto file=!paired?root/"Sky"/"kloofendal_48d_partly_cloudy_puresky_4k.hdr":
+                root/(museum?"Museum":"SpongeBob")/(museum?(kind?"museum-sky.hdr":"museum.hdr"):(kind?"spongebob-sky.hdr":"spongebob.hdr"));
+            // Pure Sky exceeds half-float range. Keep the source in FP32 until both bakes finish.
+            const auto image=HdrPanorama::load(file,!paired);
             LiveFiles::watch(this,file,[this]{releasePanoramas();});
             GLint alignment;glGetIntegerv(GL_UNPACK_ALIGNMENT,&alignment);glPixelStorei(GL_UNPACK_ALIGNMENT,1);
             gl::ActiveTexture(gl::Texture0+1);gl::BindSampler(1,0);glGenTextures(1,&panorama);glBindTexture(GL_TEXTURE_2D,panorama);
-            glTexImage2D(GL_TEXTURE_2D,0,0x881B,image.width,image.height,0,GL_RGB,GL_FLOAT,image.pixels.data());glPixelStorei(GL_UNPACK_ALIGNMENT,alignment);
+            glTexImage2D(GL_TEXTURE_2D,0,paired?0x881B:0x8815,image.width,image.height,0,GL_RGB,GL_FLOAT,image.pixels.data());glPixelStorei(GL_UNPACK_ALIGNMENT,alignment);
             glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
             glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_REPEAT);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,gl::ClampToEdge);
         }
         gl::ActiveTexture(gl::Texture0);gl::BindSampler(0,0);glBindTexture(0x8513,texture_);
         if(allocatedSize_!=size){for(int face=0;face<6;++face)glTexImage2D(0x8515+face,0,0x881A,size,size,0,GL_RGBA,GL_FLOAT,nullptr);allocatedSize_=size;}
-        if(authored&&!lightingTexture_){
+        if(!lightingTexture_){
             glGenTextures(1,&lightingTexture_);glBindTexture(0x8513,lightingTexture_);
             for(int face=0;face<6;++face)glTexImage2D(0x8515+face,0,0x881A,size,size,0,GL_RGBA,GL_FLOAT,nullptr);
             glTexParameteri(0x8513,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR);glTexParameteri(0x8513,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
             for(auto axis:{GL_TEXTURE_WRAP_S,GL_TEXTURE_WRAP_T,0x8072})glTexParameteri(0x8513,axis,gl::ClampToEdge);
         }
         setup();gl::BindFramebuffer(gl::Framebuffer,framebuffer_);glViewport(0,0,size,size);gl::BindVertexArray(vao_);
-        shader_->usePass("Bake");shader_->setVector3("sunDirection",sun);shader_->setBool("usePanorama",authored);shader_->setBool("panoramaDirect",source_==SkyEnvironment::Museum);shader_->setInt("panoramaMap",1);
+        shader_->usePass("Bake");shader_->setVector3("sunDirection",paired?sun:panoramaSun());configureSkyGrade(*shader_);shader_->setBool("usePanorama",true);shader_->setBool("panoramaDirect",source_!=SkyEnvironment::SpongeBob);shader_->setInt("panoramaMap",1);
         gl::ActiveTexture(gl::Texture0+1);gl::BindSampler(1,0);glBindTexture(GL_TEXTURE_2D,panorama_);gl::ActiveTexture(gl::Texture0);
-        for(int stage=0;stage<(authored?2:1);++stage){
+        for(int stage=0;stage<2;++stage){
         const GLuint target=stage?lightingTexture_:texture_;shader_->setBool("lightingBake",stage==1);
-        gl::ActiveTexture(gl::Texture0+1);glBindTexture(GL_TEXTURE_2D,stage?panorama_:skyPanorama_);gl::ActiveTexture(gl::Texture0);
+        gl::ActiveTexture(gl::Texture0+1);glBindTexture(GL_TEXTURE_2D,stage&&paired?panorama_:skyPanorama_);gl::ActiveTexture(gl::Texture0);
         for(int face=0;face<6;++face) {
             gl::FramebufferTexture2D(gl::Framebuffer,0x8CE0,0x8515+face,target,0);glDrawBuffer(0x8CE0);
             if(gl::CheckFramebufferStatus(gl::Framebuffer)!=0x8CD5)throw std::runtime_error("Sky framebuffer is incomplete.");
@@ -83,7 +103,9 @@ private:
         // Preintegrate source footprints for deterministic diffuse convolution.
         gl::ActiveTexture(gl::Texture0);glBindTexture(0x8513,target);gl::GenerateMipmap(0x8513);glTexParameteri(0x8513,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR);
         }
-        sun_=sun;ready_=true;++revision_;
+        // Release the temporary RGB32F lat-long texture. Re-read on source invalidation.
+        if(!paired){glDeleteTextures(1,&skyPanorama_);skyPanorama_=0;}
+        ready_=true;++revision_;
     }
     struct State {
         GLint draw,read,active,cube,sampler,panorama,sampler1,program,vao,viewport[4],polygon[2];GLboolean depth,write,cull,blend,scissor,srgb,seamless,colors[4];
