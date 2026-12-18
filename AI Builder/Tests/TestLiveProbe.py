@@ -39,6 +39,15 @@ class LiveTests(unittest.TestCase):
         for value in ('unknown',0,True,None,[]):
             with self.subTest(value=value),self.assertRaises(ValueError):live.validate_settings({'sky_environment':value})
 
+    def test_ray_controls(self):
+        live.validate_settings(dict(ray_diagnostics=True,ray_resolution=.25,ray_samples=32,
+                                    ray_bounces=4,ray_denoise=False,ray_reuse=True,ray_gi_samples=1))
+        for k,v in [('ray_resolution',.24),('ray_bounces',5),('ray_samples',True),
+                    ('ray_diagnostics',1),('ray_samples',1.5),('ray_gi_samples',0)]:
+            with self.subTest(key=k),self.assertRaises(ValueError):live.validate_settings({k:v})
+        live.validate_objects([dict(name='volume',material=dict(transmission=0,volume_scatter=1,clearcoat=.5))])
+        with self.assertRaises(ValueError):live.validate_objects([dict(name='volume',material=dict(transmission=2))])
+
     def test_gi_modes(self):
         for value in ('per_pixel','radiance_cascades'):live.validate_settings({'gi_mode':value})
         for value in ('unknown',0,True,None,[]):

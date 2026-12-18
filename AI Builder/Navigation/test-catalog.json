@@ -126,6 +126,8 @@
     "AI Builder/Tests/TestShadowHistory.py",
     "AI Builder/Tests/TestShortcutInput.py",
     "AI Builder/Tests/TestSkyEnvironment.py",
+    "AI Builder/Tests/TestSoftMaterialsLive.py",
+    "AI Builder/Tests/TestSoftSampleGeometry.py",
     "AI Builder/Tests/TestSoftTerrainCollision.py",
     "AI Builder/Tests/TestStbnSampling.py",
     "AI Builder/Tests/TestTerrainBaseTexture.py",

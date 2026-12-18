@@ -24,6 +24,8 @@ struct MaterialMapping {
     std::shared_ptr<const TextureRotationAnimation> animation;
 };
 struct MaterialSettings {
+    bool jelly=false;
+    bool useJelly()const{return jelly&&!unlit&&transmission>0&&thickness>0&&metallic<1;}
     bool operator==(const MaterialSettings&)const=default;
     std::string id="material.standard";
     std::string name="Standard";
@@ -47,7 +49,7 @@ struct MaterialSettings {
     float volumeScatter=0,scatterAnisotropy=0;
     glm::vec3 multiscatterColor{0};
     // Material labels affect editing, not the pixels submitted to the renderer.
-    auto renderKey()const{return std::tie(images,mappings,extraTextures,metallicChannel,roughnessChannel,doubleSided,texture,normalTexture,metallicTexture,roughnessTexture,aoTexture,emissiveTexture,emissiveColor,normalScale,aoStrength,emissiveStrength,tiling,metallic,roughness,ambient,diffuse,clearcoat,clearcoatRoughness,clearcoatNormalScale,alphaMode,opacity,alphaCutoff,unlit,sheenColor,specularColor,attenuationColor,diffuseTransmissionColor,sheenRoughness,specularFactor,anisotropy,anisotropyRotation,iridescence,iridescenceIor,iridescenceThicknessMin,iridescenceThicknessMax,transmission,ior,thickness,attenuationDistance,dispersion,diffuseTransmission,retroreflection,volumeScatter,scatterAnisotropy,multiscatterColor);}
+    auto renderKey()const{return std::tie(jelly,images,mappings,extraTextures,metallicChannel,roughnessChannel,doubleSided,texture,normalTexture,metallicTexture,roughnessTexture,aoTexture,emissiveTexture,emissiveColor,normalScale,aoStrength,emissiveStrength,tiling,metallic,roughness,ambient,diffuse,clearcoat,clearcoatRoughness,clearcoatNormalScale,alphaMode,opacity,alphaCutoff,unlit,sheenColor,specularColor,attenuationColor,diffuseTransmissionColor,sheenRoughness,specularFactor,anisotropy,anisotropyRotation,iridescence,iridescenceIor,iridescenceThicknessMin,iridescenceThicknessMax,transmission,ior,thickness,attenuationDistance,dispersion,diffuseTransmission,retroreflection,volumeScatter,scatterAnisotropy,multiscatterColor);}
     bool renderEquivalent(const MaterialSettings& other)const{return renderKey()==other.renderKey();}
     bool advanced()const{for(std::size_t slot=6;slot<materialMapCount;++slot)if(images[slot]||!extraTextures[slot-6].empty())return true;return clearcoat>0||glm::any(glm::greaterThan(sheenColor,glm::vec3(0)))||specularFactor!=1||specularColor!=glm::vec3(1)||anisotropy>0||iridescence>0||transmission>0||ior!=1.5f||diffuseTransmission>0||retroreflection>0||volumeScatter>0;}
     bool transparent(bool pbr=true)const{return alphaMode==2||(pbr&&!unlit&&transmission>0);}

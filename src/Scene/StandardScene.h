@@ -237,7 +237,12 @@ public:
     Object* spawnPrefab(std::string_view name,glm::vec3 position,float size,bool collision=true) override {
         const auto* prefab=Prefab::find(name);if(!prefab)return nullptr;
         if(collision){auto& object=addObject(std::make_unique<Object>(prefab->instantiate(*physics_,position,glm::vec3{size})));
-            try{prefab->applyPhysics(*this,object);}catch(...){destroyObject(object.id());throw;}return &object;}
+            // Scripted soft conversion selects the mesh in the editor. Preserve
+            // an empty selection when constructing a scene from a definition.
+            const bool unselected=!selectedObject();
+            try{prefab->applyPhysics(*this,object);}catch(...){destroyObject(object.id());throw;}
+            if(unselected&&object.softBody&&selectedObject()==&object)selectObject(nullptr);
+            return &object;}
         auto display=*prefab;display.physics.collision.mode=CollisionMode::None;
         for(auto& node:display.nodePhysics)node.collision.mode=CollisionMode::None;
         return &addObject(std::make_unique<Object>(display.instantiate(*physics_,position,glm::vec3{size})));

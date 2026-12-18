@@ -14,13 +14,17 @@ inline void vector3(const Json& v){require(v.is_array()&&v.size()==3,"Expected t
 inline void camera(const Json& c){require(c.is_object(),"Camera must be object");vector3(c.at("position"));number(c.at("yaw"),-360,360);number(c.at("pitch"),-89,89);number(c.at("fov"),1,120);}
 inline void settings(const Json& s){
  require(s.is_object(),"Settings must be object");
- const std::set<std::string> booleans={"ao","ssr","ssgi","bloom","fog","lens_flare","skybox","ray_tracing","depth_test","depth_write","cull_back_faces","terrain_pom_shadows","sample_hdr"};
+ const std::set<std::string> booleans={"ao","ssr","ssgi","bloom","fog","lens_flare","skybox","ray_tracing","depth_test","depth_write","cull_back_faces","terrain_pom_shadows","sample_hdr","ray_diagnostics","ray_denoise","ray_reuse"};
  for(auto i=s.begin();i!=s.end();++i){const auto& key=i.key();if(booleans.contains(key)){require(i.value().is_boolean(),"Setting must be boolean");continue;}
   if(key=="sky_environment"){require(i.value().is_string(),"Sky environment must be string");require(i.value()=="sky"||i.value()=="spongebob"||i.value()=="museum","Invalid sky environment");}
   else if(key=="aa"){require(i.value().is_string(),"AA must be string");const auto a=i.value().get<std::string>();require(a=="off"||a=="fxaa"||a=="smaa"||a=="taa","Unsupported AA");}
   else if(key=="gi_mode"){require(i.value().is_string(),"GI mode must be string");const auto mode=i.value().get<std::string>();require(mode=="per_pixel"||mode=="radiance_cascades","Unsupported GI mode");}
   else if(key=="anisotropic_filtering"){require(i.value().is_number_integer(),"Filtering must be integer");number(i.value(),1,16);const int level=i.value().get<int>();require(level==1||level==2||level==4||level==8||level==16,"Invalid filtering level");}
   else if(key=="ao_quality"||key=="ssr_quality"||key=="ssgi_quality"){require(i.value().is_number_integer(),"Quality must be integer");number(i.value(),0,2);}
+  else if(key=="ray_resolution")number(i.value(),.25,1);
+  else if(key=="ray_samples"||key=="ray_bounces"||key=="ray_gi_samples"){
+   require(i.value().is_number_integer(),"Ray count must be integer");number(i.value(),1,key=="ray_bounces"?4:32);
+  }
   else if(key=="exposure")number(i.value(),-10,10);
   else if(key=="shadow_distance")number(i.value(),1,70000);
   else if(key=="ssr_distance")number(i.value(),.1,10000);
@@ -32,7 +36,7 @@ inline void settings(const Json& s){
 inline void materials(const Json& objects){
  require(objects.is_array()&&objects.size()<=128,"Expected object edits array (max 128)");std::set<std::string> names;
  for(const auto& o:objects){for(auto i=o.begin();i!=o.end();++i)require(i.key()=="name"||i.key()=="material"||i.key()=="terrain","Unsupported object edit");const auto name=o.at("name").get<std::string>();require(!name.empty()&&name.size()<256&&names.insert(name).second,"Invalid or duplicate object selector");if(o.contains("terrain")){const auto& t=o.at("terrain");require(t.is_object(),"Terrain edit must be object");for(auto i=t.begin();i!=t.end();++i)require(i.key()=="layer"||i.key()=="position"||i.key()=="radius"||i.key()=="pom"||i.key()=="height_meters"||i.key()=="tile_meters"||i.key()=="roughness_scale"||i.key()=="roughness_offset"||i.key()=="normal_strength","Unsupported terrain edit");require(t.at("layer").is_number_integer(),"Terrain layer must be integer");number(t.at("layer"),0,15);vector3(t.at("position"));number(t.at("radius"),.1,64);if(t.contains("height_meters"))number(t.at("height_meters"),0,2);if(t.contains("tile_meters"))number(t.at("tile_meters"),0.1,1000);if(t.contains("roughness_scale"))number(t.at("roughness_scale"),0,2);if(t.contains("roughness_offset"))number(t.at("roughness_offset"),-1,1);if(t.contains("normal_strength"))number(t.at("normal_strength"),0,4);for(const auto* key:{"pom"})if(t.contains(key))require(t.at(key).is_boolean(),"Terrain flag must be boolean");}
- const auto m=o.value("material",Json::object());require(m.is_object(),"Expected material edits");for(auto i=m.begin();i!=m.end();++i){if(i.key()=="color"){vector3(i.value());for(const auto& v:i.value())number(v,0,100);}else{require(i.key()=="roughness"||i.key()=="metallic"||i.key()=="opacity","Unsupported material field");number(i.value(),0,1);}}}
+ const auto m=o.value("material",Json::object());require(m.is_object(),"Expected material edits");for(auto i=m.begin();i!=m.end();++i){if(i.key()=="color"){vector3(i.value());for(const auto& v:i.value())number(v,0,100);}else{require(i.key()=="roughness"||i.key()=="metallic"||i.key()=="opacity"||i.key()=="transmission"||i.key()=="volume_scatter"||i.key()=="clearcoat","Unsupported material field");number(i.value(),0,1);}}}
 }
 inline Json pathCamera(const Json& points,double time){
  const double t=std::clamp(time,0.,1.);std::size_t right=1;while(right+1<points.size()&&points[right].at("t").get<double>()<t)++right;

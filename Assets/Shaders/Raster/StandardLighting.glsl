@@ -1158,12 +1158,45 @@ vec4 FogAtSurface(){
 }
 uniform sampler2D causticImage;
 uniform bool hasCaustics=false;
+// Receiver-side approximation. Project the deformed footprint, with a narrow
+// focus behind the rim and a broader fan that fades as the jelly lifts.
+uniform int jellyCount=0;
+uniform vec3 jellyCenter[4],jellyHalf[4];
+uniform bool jellySurface=false;
+uniform mat4 jellyFromWorld;
+float jellyShade=1.0;
+vec3 jellyFocus(vec3 p,vec3 normal,vec3 base)
+{
+    if(normal.y<.45||lightDirection.y>=0.0)return vec3(0);
+    vec3 flux=vec3(0);
+    for(int k=0;k<jellyCount;++k){
+        vec3 h=jellyHalf[k],delta=p-jellyCenter[k];
+        float gap=-delta.y-h.y;
+        if(gap<-.28*h.y||gap>2.2*h.y)continue;
+        vec2 q=(delta.xz-lightDirection.xz*(max(gap,0.0)+h.y*.12)/max(.35,-lightDirection.y))/h.xz;
+        if(max(abs(q.x),abs(q.y))>1.85)continue;
+        vec2 u=q*q;u=u*u;
+        float r=pow(max(dot(u,u),1e-8),.125);
+        float a=atan(q.y,q.x+.0001);
+        jellyShade*=1.0-.58*(1.0-smoothstep(.85,1.55,r))*exp(-max(0.0,gap)/h.y);
+        a+=.05*sin(13.0*q.x+9.0*q.y)+.06*sin(8.0*q.y);
+        float wave=sin(21.0*a+1.8*sin(7.0*a+3.0*r))+sin(33.0*a-4.0*r);
+        float focus=exp(-16.0*abs(r-1.012+.036*wave));
+        float rays=pow(max(0.0,.5+.25*wave),4.0)*exp(-5.0*abs(r-1.12));
+        float spread=exp(-4.5*abs(r-.98));
+        flux+=vec3(.008,.84,1.0)*(.23*spread+2.2*focus+4.1*rays)*
+              exp(-1.7*max(gap/h.y,0.0))*smoothstep(.45,.95,normal.y);
+    }
+    return flux*sqrt(max(base,vec3(0)))*max(lightColor,vec3(0))*max(0.0,-lightDirection.y);
+}
+vec3 jellyFloorLight=vec3(0);
 vec3 causticResponse=vec3(0);
 vec3 DisplayColor(vec3 radiance)
 {
     #if defined(PASS_RAYINPUTS) || defined(PASS_REFLECTIONINPUTS)
     return min(max(radiance,vec3(0)),vec3(60000));
 #endif
+    radiance=radiance*jellyShade+jellyFloorLight;
     if(hasCaustics)radiance+=causticResponse*max(texelFetch(causticImage,ivec2(gl_FragCoord.xy),0).rgb,vec3(0));
     vec4 fog=FogAtSurface();radiance=radiance*fog.a+fog.rgb;
     vec3 exposed=max(radiance,vec3(0.0))*exp2(clamp(exposureEV,-6.0,6.0));
@@ -1500,6 +1533,69 @@ vec3 InverseDisplay(vec3 color)
     if(hdrOutput)return max(color,vec3(0))/exp2(clamp(exposureEV,-6.0,6.0));
     vec3 linear=SrgbToLinear(clamp(color,0.0,0.9999));return linear/max(vec3(1.0)-linear,vec3(0.0001))/exp2(clamp(exposureEV,-6.0,6.0));
 }
+// Screen-space exit estimate for closed, scattering volumes. The depth image
+// belongs to this draw only. Reject missing samples at silhouettes.
+bool ShellPoint(vec2 uv,out vec3 point)
+{
+    if(any(lessThan(uv,vec2(0)))||any(greaterThanEqual(uv,vec2(1))))return false;
+    uv=(floor(uv*scatterViewport)+0.5)/scatterViewport;
+    float z=textureLod(scatterBackDepth,uv,0.0).r;
+    if(z>=1.0)return false;
+    vec4 p=scatterInverseVP*vec4(uv*2.0-1.0,z*2.0-1.0,1);
+    if(p.w<=0.000001)return false;
+    point=p.xyz/p.w;
+    return true;
+}
+bool ShellUV(vec3 point,out vec2 uv)
+{
+    vec4 clip=transmissionViewProjection*vec4(point,1);
+    if(clip.w<=0.000001)return false;
+    uv=clip.xy/clip.w*0.5+0.5;
+    return all(greaterThanEqual(uv,vec2(0)))&&all(lessThan(uv,vec2(1)));
+}
+bool ShellTransmission(vec3 V,vec3 inside,float eta,float rough,float chord,
+                       out vec3 radiance,inout float path)
+{
+    // Project onto the rear plane, then refine against the depth at the displaced pixel.
+    float advance=max(dot(inside,-V),0.25);
+    float t=chord/advance;
+    vec2 uv;
+    vec3 rear;
+    if(!ShellUV(i.worldPosition+inside*t,uv)||!ShellPoint(uv,rear))return false;
+    vec2 stepUV=2.0/scatterViewport;
+    vec3 a,b,c,d;
+    if(!ShellPoint(uv-vec2(stepUV.x,0),a)||!ShellPoint(uv+vec2(stepUV.x,0),b)||
+       !ShellPoint(uv-vec2(0,stepUV.y),c)||!ShellPoint(uv+vec2(0,stepUV.y),d))return false;
+    vec3 inward=SafeNormalize(cross(b-a,d-c));
+    if(dot(inward,V)<0.0)inward=-inward;
+    float cosine=-dot(inside,inward);
+    if(cosine<0.05)return false;
+    float refined=dot(i.worldPosition-rear,inward)/cosine;
+    if(refined<=0.0||refined>t*2.0)return false;
+    vec3 exitPoint=i.worldPosition+inside*refined;
+    vec3 outgoing=refract(inside,inward,eta);
+    // No further interface is available for internal bounces.
+    if(dot(outgoing,outgoing)<0.001)return false;
+    if(!ShellUV(exitPoint,uv))return false;
+    float z=textureLod(sceneDepth,uv,0.0).r;
+    if(z<=gl_FragCoord.z)return false;
+    vec4 bg=scatterInverseVP*vec4(uv*2.0-1.0,z*2.0-1.0,1);
+    if(z<1.0&&bg.w>0.000001){
+        float gap=dot(bg.xyz/bg.w-exitPoint,-V);
+        vec2 shifted;
+        float confidence=smoothstep(0.1,0.65,-dot(outgoing,inward))*smoothstep(0.1,0.6,dot(outgoing,-V));
+        if(gap>0.0&&ShellUV(exitPoint+outgoing*min(gap/max(dot(outgoing,-V),0.2),0.65*chord),shifted)
+           &&textureLod(sceneDepth,shifted,0.0).r>gl_FragCoord.z)uv=mix(uv,shifted,confidence);
+    }
+    float lod=rough*rough*max(log2(max(transmissionViewport.x,transmissionViewport.y))-2.0,0.0);
+    radiance=InverseDisplay(textureLod(sceneColor,uv,lod).rgb);
+    // Fade the correction when the inferred exit hits an adjacent face or
+    // approaches total internal reflection. The measured chord stays continuous.
+    float agreement=smoothstep(0.0,0.5,-dot(outgoing,inward))*
+                    (1.0-smoothstep(0.08,0.42,abs(refined-t)/max(t,0.0001)));
+    path=mix(chord,refined,agreement);
+    return true;
+}
 vec3 TransmissionSample(vec3 N,vec3 V,float r,float eta,float distance)
 {
     if(RaySurfaceValid()){vec4 traced=texture(rayReflectionImage,vec3(gl_FragCoord.xy/rayViewport,5));if(traced.a>.5)return traced.rgb;}
@@ -1513,6 +1609,135 @@ vec3 TransmissionSample(vec3 N,vec3 V,float r,float eta,float distance)
     float lod=r*r*max(log2(max(transmissionViewport.x,transmissionViewport.y))-2.0,0.0);
     return InverseDisplay(textureLod(sceneColor,uv,lod).rgb);
 }
+#if defined(PASS_LIT) && !defined(BASIC_PBR) && !defined(PASS_RAYINPUTS) && !defined(PASS_SCATTER) && !defined(PASS_SCATTERDEPTH)
+#define JELLY_PASS
+// Trace only the cells crossed by the refracted segment. Each cell contains
+// at most one analytic air sphere, fully inside the cell, with no extra meshes.
+vec4 jellyRandom(ivec3 cell)
+{
+    uvec3 p=uvec3(cell);
+    uint n=p.x*73856093u ^ p.y*19349663u ^ p.z*83492791u;
+    n=(n^(n>>16))*0x7feb352du;
+    n=(n^(n>>15))*0x846ca68bu;
+    n^=n>>16;
+    return vec4((uvec4(n)>>uvec4(0,8,16,24))&255u)/255.0;
+}
+vec3 jellyAir(vec3 tint,vec3 start,vec3 delta,float footprint)
+{
+    vec3 o=(start+.5)*8.0,d=delta*8.0;
+    float len=length(d);
+    if(len<.001||footprint>.055)return tint;
+    d/=len;
+    vec3 dir=mix(vec3(-1),vec3(1),greaterThanEqual(d,vec3(0)));
+    vec3 stride=1.0/max(abs(d),vec3(.00001));
+    ivec3 cell=ivec3(floor(o));
+    vec3 nextFace=(.5+dir*(.5-fract(o)))*stride;
+    for(int j=0;j<24;++j){
+        vec4 h=jellyRandom(cell);
+        vec3 center=vec3(cell)+.18+.64*h.xyz;
+        vec3 c=center-o;
+        float t=dot(c,d);
+        float radius=.019+.155*pow(h.w,6.0);
+        vec3 diff=d*t-c;
+        float rr=dot(diff,diff);
+        if(rr<radius*radius&&t>radius&&t<len-radius&&
+           all(lessThan(abs(center-4.0),vec3(3.62)))){
+            vec3 n=diff/radius;
+            float edge=dot(n,n);
+            vec3 bn=n-d*sqrt(max(0.0,1.0-edge));
+            vec3 refl=reflect(d,bn);
+            float sparkle=pow(max(dot(refl,normalize(vec3(-.32,.72,.62))),0.0),14.0);
+            float band=smoothstep(.64,.98,abs(refl.y));
+            vec3 air=tint*(.62-.59*smoothstep(.25,.78,edge))+
+                     vec3(.45,1,1)*(.18*band+1.45*pow(edge,12.0))+vec3(7.0)*sparkle;
+            return mix(tint,air,smoothstep(.12,1.0,radius/max(.001,footprint*8.0))*
+                                (1.0-.46*t/len));
+        }
+        float tNext=min(nextFace.x,min(nextFace.y,nextFace.z));
+        if(tNext>len)break;
+        vec3 stepAxis=step(nextFace,vec3(tNext));
+        cell+=ivec3(stepAxis*dir);
+        nextFace+=stepAxis*stride;
+    }
+    return tint;
+}
+vec3 jellyRadiance(vec3 N,vec3 V,vec3 L,vec3 albedo,float shadow)
+{
+    vec3 p=i.worldPosition;
+    vec3 local=(jellyFromWorld*vec4(p,1)).xyz;
+    float footprint=max(length(dFdx(local)),length(dFdy(local)));
+    float eta=max(1.001,ior);
+    vec3 ray=refract(-V,N,1.0/eta);
+    float path=thickness*thicknessScale;
+    vec2 uv=gl_FragCoord.xy/max(transmissionViewport,vec2(1));
+    if(hasScatterDepth){
+        vec3 rear;
+        if(ShellPoint(uv,rear)&&dot(p-rear,V)>0.0)path=length(p-rear);
+    }
+    float size=max(.001,thicknessScale);
+    float depth=clamp(path/size,0.0,1.65);
+    vec3 inner=mat3(jellyFromWorld)*ray;
+    vec3 R=reflect(-V,N);
+    float nv=clamp(dot(N,V),0.0,1.0);
+    float rim=pow(1.0-nv,3.0);
+    float fresnel=F_Schlick(.028,nv);
+    // A short second projection approximates the exit interface; fall back to
+    // a single offset near silhouettes and reject foreground leaks.
+    vec3 behind;
+    float adjusted=path;
+    if(!hasSceneColor||!ShellTransmission(V,ray,eta,roughness,path,behind,adjusted))
+        behind=TransmissionSample(N,V,roughness,eta,path);
+    float optical=mix(depth,clamp(adjusted/size,0.0,1.6),.4);
+    vec3 opticalTint=Absorption(vec3(1),optical*size);
+    vec3 body=behind*opticalTint*albedo*transmission;
+    // A second, tinted image of the opposed wall. Approximate the dominant
+    // internal reflection using the exit in the moving jelly frame.
+    // Keep the virtual rear wall continuous when the depth lookup switches
+    // to its silhouette fallback. Limit it to the local unit cage.
+    vec3 planes=(.5*sign(inner)-local)*sign(inner)/max(abs(inner),vec3(.0001));
+    float cagePath=max(.001,min(planes.x,min(planes.y,planes.z)));
+    vec3 exitLocal=local+inner*min(path,cagePath);
+    vec3 boundary=abs(exitLocal);
+    vec3 wall=SafeNormalize(sign(exitLocal)*pow(boundary,vec3(5.0)));
+    vec3 bounce=reflect(inner,wall);
+    float boundaryF=1.0-smoothstep(.52,.83,abs(dot(normalize(inner),wall)));
+    vec3 mirror=hasEnvironmentMap?textureLod(environmentSpecular,reflect(ray,N),roughness*environmentMaxLod).rgb:
+                                  EnvironmentColor(bounce.y);
+    float internal=pow(max(0.0,1.0-abs(bounce.y+.46+.12*sin(9.0*exitLocal.x))),14.0);
+    body=mix(body,mirror*opticalTint*vec3(.15,.40,.48)*environmentStrength,.65*boundaryF);
+    body*=vec3(.22,.94,.86);
+    vec3 env=hasEnvironmentMap?textureLod(environmentSpecular,R,roughness*environmentMaxLod).rgb:
+                              EnvironmentColor(R.y);
+    vec3 power=max(lightColor,vec3(0))*(1.0-shadow);
+    vec3 key=power*.55+vec3(max(0.0,ambientStrength))*.75;
+    vec3 aqua=vec3(.004,.81,1.0);
+    float base=1.0-smoothstep(.055,.28,local.y+.5);
+    float bend=clamp(length(N.xz)*abs(N.y)*2.0,0.0,1.0);
+    float line=exp(-24.0*abs(N.y+.39+.12*sin(local.x*16.0+local.z*7.0)));
+    float focus=base*(.07+1.25*pow(bend,5.0)+2.9*line);
+    float edge=smoothstep(.28,.49,max(abs(local.x),abs(local.z)))*(1.0-nv);
+    float ripple=sin(12.0*local.x+9.0*local.z)+.48*cos(26.0*local.x-18.0*local.z);
+    float streak=pow(.5+.5*sin(6.0*R.x+3.0*R.z+5.0*R.y+2.5*ripple),3.0);
+    float curved=pow(1.0-abs(dot(N,normalize(vec3(.001,1,.001)))),3.0);
+    float edgeBand=exp(-22.0*abs(nv-.59));
+    body*=.58+.20*curved-.34*edgeBand;
+    body+=key*aqua*(internal*(.08+.6*base)*boundaryF);
+    float pool=exp(-18.0*abs(local.y+.413+.023*ripple+.016*R.y));
+    body+=key*vec3(.024,.94,1.0)*(base*(.19+.74*streak)*(.25+.75*bend)+
+                                   pool*(.16+2.0*streak));
+    body+=key*vec3(.32,1,1)*base*pow(streak,4.0)*bend*2.45;
+    body+=key*aqua*(.034*optical+.10*rim+focus*(.15+1.38*streak)+edge*streak*.17);
+    body=jellyAir(body,local,inner*min(path,cagePath),footprint);
+    // Soft overhead strips model the broad highlights of a studio light rig.
+    float strip=exp(-65.0*abs(R.y-.48-.18*R.x))*(.09+.91*smoothstep(-.6,.86,R.x))+
+                .48*exp(-18.0*abs(R.z-.36))*smoothstep(.3,.82,R.y)+
+                .78*exp(-65.0*abs(R.x+.55))*smoothstep(.0,.48,R.y);
+    float glint=pow(clamp(dot(R,L),0.0,1.0),mix(550.0,36.0,roughness));
+    vec3 sheen=env*max(environmentStrength,0.0)*(.023+.72*fresnel)*vec3(.37,.86,1.0)+
+               key*strip*(.55+3.8*clearcoat)+power*(glint*3.2);
+    return max(vec3(0),body*(1.0-.62*fresnel)+sheen);
+}
+#endif
 vec3 EnvironmentSurface(Surface s,vec3 V,float ao)
 {
     float nv=max(dot(s.N,V),0.0);vec3 F=s.f0+(max(vec3(1.0-s.r),s.f0)-s.f0)*pow(1.0-nv,5.0);
@@ -1610,6 +1835,8 @@ void main()
 #endif
     vec3 albedo=SrgbToLinear(clamp(materialColor*i.tint,0.0,1.0))*SrgbToLinear(baseSample.rgb)*i.vertexColor.rgb;
     if(terrainSurface.coverage>0.0)albedo=mix(albedo,terrainSurface.color*SrgbToLinear(clamp(materialColor*i.tint,0.0,1.0))*i.vertexColor.rgb,terrainSurface.coverage);
+    if(jellyCount>0&&!unlit&&transmission<=.001)
+        jellyFloorLight=jellyFocus(i.worldPosition,geometric,albedo);
     if(hasCaustics&&!unlit&&transmission<=.001){float metal=clamp(metallic*(hasMetallicTexture?texture(metallicTexture,MapUV(2))[clamp(metallicChannel,0,3)]:1.0),0.0,1.0);causticResponse=albedo*(1.0-metal)/3.141592654;}
     vec3 emission=SrgbToLinear(clamp(emissiveColor,0.0,1.0))*max(emissiveStrength,0.0);if(hasEmissiveTexture)emission*=SrgbToLinear(texture(emissiveTexture,MapUV(5)).rgb);
 #if !defined(PASS_RAYINPUTS)
@@ -1638,6 +1865,12 @@ void main()
     outputColor=vec4(faceNormal,1.0+(roughReusable?4.0:0.0)+(lightingModel!=0&&transmission>0.0?1.0:0.0)+(unlit?2.0:0.0)+16.0*rayCacheToken);return;
 #endif
     vec3 L=SafeNormalize(-lightDirection),V=SafeNormalize(cameraPosition-i.worldPosition);float shadow=CalculateShadow(geometric,L);
+#ifdef JELLY_PASS
+    if(jellySurface){
+        outputColor=vec4(DisplayColor(jellyRadiance(N,V,L,albedo,shadow)+emission),alphaMode==2?alpha:1.0);
+        return;
+    }
+#endif
 #if defined(PASS_GIINPUTS)
     if(alphaMode==2||transmission>0.0)discard;
     giGeometry=vec4(SafeNormalize(mat3(giViewMatrix)*N),max(-(giViewMatrix*vec4(surfacePosition,1)).z,0.0));
@@ -1699,6 +1932,7 @@ void main()
     s.film=clamp(iridescence*(hasMap[14]?texture(iridescenceTexture,MapUV(14)).r:1.0),0.0,1.0);s.filmThickness=hasMap[15]?mix(iridescenceThicknessMin,iridescenceThicknessMax,texture(iridescenceThicknessTexture,MapUV(15)).g):iridescenceThicknessMax;
     s.trans=clamp(transmission*(hasMap[16]?texture(transmissionTexture,MapUV(16)).r:1.0),0.0,1.0);s.dt=clamp(diffuseTransmission*(hasMap[18]?texture(diffuseTransmissionTexture,MapUV(18)).a:1.0),0.0,1.0);s.diffuseColor=diffuseTransmissionColor*(hasMap[19]?SrgbToLinear(texture(diffuseTransmissionColorTexture,MapUV(19)).rgb):vec3(1));s.retro=clamp(retroreflection*(hasMap[20]?texture(retroreflectionTexture,MapUV(20)).r:1.0),0.0,1.0);
     s.scatterWeight=0.0;s.scatterOpticalDepth=0.0;
+    float chord=0.0;
     float backVisibility=1.0-shadow;
     if(volumeScatter>0.0) {
         float distance=thickness*(hasMap[17]?texture(thicknessTexture,MapUV(17)).g:1.0)*max(thicknessScale,0.0);
@@ -1709,7 +1943,10 @@ void main()
                 if(abs(backWorld.w)>0.000001) {
                     vec3 backPosition=backWorld.xyz/backWorld.w;
                     float geometricThickness=length(backPosition-i.worldPosition);
-                    distance*=clamp(geometricThickness/max(scatterExtent,0.001),0.001,1.0);
+                    if(s.trans>0.0){
+                        chord=geometricThickness;
+                        distance=chord*(hasMap[17]?textureLod(thicknessTexture,MapUV(17),0.0).g:1.0);
+                    }else distance*=clamp(geometricThickness/max(scatterExtent,0.001),0.001,1.0);
                     backVisibility=1.0-BackShadow(backPosition);
                 }
             }
@@ -1717,6 +1954,8 @@ void main()
         float opticalDepth=distance/(attenuationDistance>0.0?attenuationDistance:1.0);
         s.scatterOpticalDepth=clamp(opticalDepth,0.0,80.0);
         s.scatterWeight=distance>0.0?clamp(volumeScatter,0.0,1.0):0.0;
+        // Only the scattered fraction leaves the direct transmission lobe.
+        if(s.trans>0.0)s.scatterWeight*=1.0-exp(-0.18*s.scatterOpticalDepth);
     }
 #if defined(PASS_SCATTER)
     if(s.scatterWeight<=0.0||s.metal>=1.0)discard;
@@ -1732,7 +1971,25 @@ void main()
     CausticReceiver(s,V,L);vec3 color=EnvironmentSurface(s,V,ao)+(1.0-shadow)*EvaluatePunctual(s,V,L)*max(lightColor,vec3(0));
     color+=PunctualLighting(s,V);
     if(s.scatterWeight>0.0)color+=(backVisibility-(1.0-shadow))*ScatterBackLight(s,V,L)*max(lightColor,vec3(0))*s.scatterWeight*(1.0-s.coat*F_Schlick(0.04,max(dot(s.C,V),0.0)));
-    if(s.trans>0.0){float volumeThickness=thickness*(hasMap[17]?texture(thicknessTexture,MapUV(17)).g:1.0)*thicknessScale;vec3 refracted=refract(-V,N,1.0/max(ior,1.0));float path=volumeThickness/max(abs(dot(refracted,N)),0.1);vec3 transmitted;if(dispersion>0.0){vec3 r=TransmissionSample(N,V,s.r,SpectralIor(ior,dispersion,0),path);vec3 g=TransmissionSample(N,V,s.r,SpectralIor(ior,dispersion,1),path);vec3 b=TransmissionSample(N,V,s.r,SpectralIor(ior,dispersion,2),path);transmitted=vec3(r.r,g.g,b.b);}else transmitted=TransmissionSample(N,V,s.r,ior,path);vec3 weight=(1.0-Fresnel(s,max(dot(N,V),0.0)))*(1.0-s.metal)*s.trans*(1.0-s.scatterWeight);float coatF=F_Schlick(0.04,max(dot(s.C,V),0.0));color+=(RaySurfaceValid()?transmitted:Absorption(transmitted,path))*albedo*weight*(1.0-s.coat*coatF);}
+    if(s.trans>0.0){
+        float volumeThickness=thickness*(hasMap[17]?texture(thicknessTexture,MapUV(17)).g:1.0)*thicknessScale;
+        vec3 refracted=refract(-V,N,1.0/max(ior,1.0));
+        float path=chord>0.0?chord:volumeThickness/max(abs(dot(refracted,N)),0.1);
+        vec3 transmitted;
+        bool traced=RaySurfaceValid()&&texture(rayReflectionImage,vec3(gl_FragCoord.xy/rayViewport,5)).a>.5;
+        if(dispersion>0.0){
+            vec3 red=TransmissionSample(N,V,s.r,SpectralIor(ior,dispersion,0),path);
+            vec3 green=TransmissionSample(N,V,s.r,SpectralIor(ior,dispersion,1),path);
+            vec3 blue=TransmissionSample(N,V,s.r,SpectralIor(ior,dispersion,2),path);
+            transmitted=vec3(red.r,green.g,blue.b);
+        }else if(traced||chord<=0.0||!hasSceneColor||
+                 !ShellTransmission(V,refracted,max(ior,1.0),s.r,chord,transmitted,path)){
+            transmitted=TransmissionSample(N,V,s.r,ior,path);
+        }
+        vec3 weight=(1.0-Fresnel(s,max(dot(N,V),0.0)))*(1.0-s.metal)*s.trans*(1.0-s.scatterWeight);
+        float coatF=F_Schlick(0.04,max(dot(s.C,V),0.0));
+        color+=(traced?transmitted:Absorption(transmitted,path))*albedo*weight*(1.0-s.coat*coatF);
+    }
     color+=emission*(1.0-s.coat*F_Schlick(0.04,max(dot(s.C,V),0.0)));
     // The clearcoat contribution to IBL is layered over the base and transmission.
     if(s.coat>0.0){float F=F_Schlick(0.04,max(dot(s.C,V),0.0));vec3 baseEnvironment=EnvironmentSurface(s,V,ao);color-=baseEnvironment*s.coat*F;color+=ClearcoatEnvironment(s.C,V,s.coatR)*s.coat*ao;}

@@ -139,6 +139,10 @@ private:
             m.ambient=1.f;
             const auto sourceId=std::filesystem::absolute(path).lexically_normal().generic_u8string();
             m.id="imported:"+std::string(reinterpret_cast<const char*>(sourceId.data()),sourceId.size())+"#"+std::to_string(materials_.size());
+            if(source.contains("extras")&&source.at("extras").is_object()){
+                const auto& extras=source.at("extras");
+                m.jelly=extras.contains("engineShadingModel")&&extras.at("engineShadingModel")=="Jelly";
+            }
             m.name=source.value("name","GLB Material");m.doubleSided=source.value("doubleSided",false);
             const auto alpha=source.value("alphaMode","OPAQUE");if(alpha!="OPAQUE"&&alpha!="MASK"&&alpha!="BLEND")throw std::runtime_error("GLB: invalid alpha mode.");
             m.alphaMode=alpha=="MASK"?1:alpha=="BLEND"?2:0;m.alphaCutoff=source.value("alphaCutoff",.5f);

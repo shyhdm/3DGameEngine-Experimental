@@ -26,6 +26,7 @@ class RuntimeProbe final {
  bool switchPending_=false,announced_=false;
  int runWidth_=0,runHeight_=0;
  int appliedVariant_=-1;
+ bool rayDiagnostics_=false;
  int variant_=0,warmFrames_=0,stableFrames_=0,width_=0,height_=0;std::uint64_t activation_=0;
  Clock::time_point started_{},phaseStart_{},nextPoll_{},nextStatus_{};
  std::vector<unsigned char> thumbnail_;std::vector<Sample> samples_;
@@ -76,6 +77,12 @@ class RuntimeProbe final {
    else if(k=="depth_test")out.depthTest=v.get<bool>();else if(k=="depth_write")out.depthWrite=v.get<bool>();else if(k=="cull_back_faces")out.cullBackFaces=v.get<bool>();
    else if(k=="sky_environment")out.skyEnvironment=v.get<std::string>()=="museum"?SkyEnvironment::Museum:v.get<std::string>()=="spongebob"?SkyEnvironment::SpongeBob:SkyEnvironment::Sky;
    else if(k=="aa"){const auto a=v.get<std::string>();out.antiAliasing.mode=a=="off"?AntiAliasingMode::Off:a=="fxaa"?AntiAliasingMode::FXAA:a=="smaa"?AntiAliasingMode::SMAA:AntiAliasingMode::TAA;}
+   else if(k=="ray_resolution")out.rayParameters.resolution=v.get<float>();
+   else if(k=="ray_samples")out.rayParameters.samples=v.get<int>();
+   else if(k=="ray_gi_samples")out.rayParameters.giSamples=v.get<int>();
+   else if(k=="ray_bounces")out.rayParameters.bounces=v.get<int>();
+   else if(k=="ray_denoise")out.rayParameters.denoise=v.get<bool>();
+   else if(k=="ray_reuse")out.rayParameters.reuse=v.get<bool>();
    else if(k=="gi_mode")out.rayParameters.radianceCascades=v.get<std::string>()=="radiance_cascades";
    else if(k=="terrain_pom_shadows")out.terrainPomShadows=v.get<bool>();
    else if(k=="exposure")out.lighting().exposureEV=v.get<float>();else if(k=="ambient")out.lighting().environmentStrength=v.get<float>();else if(k=="shadow_distance")out.directionalShadows.distance=v.get<float>();
@@ -96,7 +103,10 @@ class RuntimeProbe final {
     if(object->meshRenderer->terrainOwner){for(const auto& o:scene.objects())if(o->meshRenderer&&o->meshRenderer->terrainEnabled&&o->meshRenderer->terrain)capture(*o);const std::array<glm::vec3,1> points{point};scene.brushTerrainWorld(object->meshRenderer->terrainOwner,points,brush,.75f,false,capture);}
     else{capture(*object);auto data=std::make_shared<TerrainData>(*object->meshRenderer->terrain);const auto matrix=object->terrainMatrix();data->brush(glm::vec3(glm::inverse(matrix)*glm::vec4(point,1)),object->transform().scale,brush,.75f);object->meshRenderer->terrain=std::move(data);}
    }
-   const auto values=edit.value("material",Json::object());auto patch=[&](MaterialSettings& m,glm::vec3& color){for(auto i=values.begin();i!=values.end();++i){if(i.key()=="roughness")m.roughness=i.value().get<float>();else if(i.key()=="metallic")m.metallic=i.value().get<float>();else if(i.key()=="opacity")m.opacity=i.value().get<float>();else if(i.key()=="color")color={i.value()[0].get<float>(),i.value()[1].get<float>(),i.value()[2].get<float>()};}};
+   const auto values=edit.value("material",Json::object());auto patch=[&](MaterialSettings& m,glm::vec3& color){for(auto i=values.begin();i!=values.end();++i){if(i.key()=="roughness")m.roughness=i.value().get<float>();else if(i.key()=="metallic")m.metallic=i.value().get<float>();else if(i.key()=="transmission")m.transmission=i.value().get<float>();
+    else if(i.key()=="volume_scatter")m.volumeScatter=i.value().get<float>();
+    else if(i.key()=="clearcoat")m.clearcoat=i.value().get<float>();
+    else if(i.key()=="opacity")m.opacity=i.value().get<float>();else if(i.key()=="color")color={i.value()[0].get<float>(),i.value()[1].get<float>(),i.value()[2].get<float>()};}};
    patch(object->meshRenderer->material,object->meshRenderer->color);for(auto& slot:object->meshRenderer->materialSlots)patch(slot.material,slot.color);
   }
  }
@@ -130,6 +140,7 @@ public:
  }
  ~RuntimeProbe(){std::error_code ec;std::filesystem::remove(directory_/"status.json",ec);}
  bool active()const noexcept{return active_;}
+ bool rayDiagnostics()const noexcept{return active_&&rayDiagnostics_&&settings_.rayTracing;}
  const RenderSettings& settings()const{return settings_;}
  void poll(SceneManager& scenes,const RenderSettings& defaults,const std::string& engineError){
   const auto now=Clock::now();
@@ -146,7 +157,7 @@ public:
       originalScene_=scenes.currentName();haveCamera_=scenes.current()&&scenes.current()->camera();if(haveCamera_)originalCamera_=*scenes.current()->camera();
       switchPending_=true;announced_=false;std::filesystem::create_directories(run_);baseSettings_=profile_.value("settings_base",std::string("current"))=="defaults"?RenderSettings{}:defaults;
       settings_=baseSettings_;appliedVariant_=-1;overlayCaptured_=false;
-      variant_=0;results_=Json::array();materials_.clear();active_=true;prepared_=false;error_.clear();started_=now;activation_=0;runWidth_=runHeight_=0;resetPhase();
+      rayDiagnostics_=false;variant_=0;results_=Json::array();materials_.clear();active_=true;prepared_=false;error_.clear();started_=now;activation_=0;runWidth_=runHeight_=0;resetPhase();
      }
     }catch(const std::exception& e){std::error_code ec;std::filesystem::remove(request,ec);const auto badId=command.is_object()&&command.contains("id")&&command["id"].is_string()?command["id"].get<std::string>():std::string{};write(directory_/"response.json",{{"session",session_},{"id",badId},{"status","failed"},{"error",e.what()}});}
    }
@@ -169,6 +180,10 @@ public:
   if(appliedVariant_!=variant_){
    if(!terrainReady(profile_.value("objects",Json::array()))||!terrainReady(variant.value("objects",Json::array())))return;
    restoreTerrain(scene);
+   // Start a fresh timing window even for material-only comparisons.
+   scene.setRayTracingDiagnostics(false);
+   rayDiagnostics_=variant.value("settings",Json::object()).value("ray_diagnostics",
+       profile_.value("settings",Json::object()).value("ray_diagnostics",false));
    settings_=baseSettings_;if(profile_.at("scene").get<std::string>()!=originalScene_)settings_.terrainPomShadows=scene.terrainPomShadowsDefault();patchSettings(settings_,profile_.value("settings",Json::object()));patchSettings(settings_,variant.value("settings",Json::object()));
    for(const auto& saved:materials_)for(const auto& o:scene.objects())if(o->id()==saved.id&&o->meshRenderer){o->meshRenderer->material=saved.material;o->meshRenderer->color=saved.color;o->meshRenderer->materialSlots=saved.slots;}
    patchObjects(scene,profile_.value("objects",Json::array()));patchObjects(scene,variant.value("objects",Json::array()));appliedVariant_=variant_;
@@ -211,6 +226,14 @@ public:
   csv.flush();if(!csv)throw std::runtime_error("Cannot save probe frame times");csv.close();
   std::uint64_t terrainDraws=0,terrainInstances=0;for(const auto& event:calls.frame().events)if(event.mesh=="TerrainBatch"){++terrainDraws;terrainInstances+=event.instances;}
   results_.push_back({{"raster_cpu",rasterTiming},{"raster_counters",rasterCounters},{"draw_calls",calls.frame().events.size()},{"terrain_batch_draws",terrainDraws},{"terrain_patch_instances",terrainInstances},{"scene_triangles",scenes.current()->triangleCount()},{"name",profile_["variants"][variant_]["name"]},{"settings",profile_["variants"][variant_].value("settings",Json::object())},{"observed_passes",passes},{"ray_status",scenes.current()->rayTracingDebugText()},{"hardware_ray_tracing",scenes.current()->rayTracingHardwareActive()},{"width",width_},{"height",height_},{"warmup_frames",warmFrames_},{"stable_frames",stableFrames_},{"samples",samples_.size()},{"camera_end",camera(*scenes.current()->camera())},{"timings",timing},{"anisotropic_filtering",{{"requested",TextureFiltering::requested()},{"effective",TextureFiltering::effective()},{"terrain_actual",TerrainSurfaceGpu::acquire()->appliedFiltering()}}},{"terrain_gpu_uploads",TerrainSurfaceGpu::acquire()->uploads()},{"image",std::to_string(variant_)+".ppm"},{"csv",std::to_string(variant_)+".csv"}});
+  if(scenes.current())for(const auto& o:scenes.current()->objects())if(o->softBody&&o->meshRenderer){
+   const auto& b=*o->softBody;const auto& m=b.GetPhysicalMaterial();const auto [lo,hi]=b.GetBounds();
+   results_.back()["soft_bodies"].push_back({{"name",o->name},{"material",o->meshRenderer->material.id},
+     {"mesh",o->meshRenderer->modelLabel},{"imported",b.IsImported()},
+     {"slot",o->meshRenderer->materialSlots.empty()?std::string{}:o->meshRenderer->materialSlots.front().material.id},
+     {"stiffness",b.GetBaseStiffness()},{"poisson",m.getPoissons()},{"damping",m.getElasticityDamping()},
+     {"low",{lo.x,lo.y,lo.z}},{"high",{hi.x,hi.y,hi.z}}});
+  }
   if(++variant_>=profile_["variants"].size())finish(scenes);else resetPhase();
  }
  void fail(SceneManager& scenes,const std::string& message)noexcept{try{finish(scenes,message);}catch(...){active_=false;}}

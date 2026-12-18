@@ -160,7 +160,7 @@ public:
                         scene.setDebugOptions(testing?false:debugPanel_.wireframe(),testing?probe_->paused():debugPanel_.paused());
                         scene.setShowIcons(!testing&&debugPanel_.showIcons());
                         scene.setRenderSettings(testing?probe_->settings():debugPanel_.renderSettings());
-                        scene.setRayTracingDiagnostics(!testing&&showDebug_&&debugPanel_.showDebugInfo()&&debugPanel_.renderSettings().rayTracing);
+                        scene.setRayTracingDiagnostics(testing?probe_->rayDiagnostics():showDebug_&&debugPanel_.showDebugInfo()&&debugPanel_.renderSettings().rayTracing);
                         scene.configurePhysics(debugPanel_.physicsSettings());
                         if(!testing){if(scene.playerView())scene.handlePlayerInput(input_,dt,imgui_.capturesMouse(),ImGui::GetIO().WantTextInput);else updateSceneCamera(scene,dt);scene.handleInput(input_,imgui_.capturesMouse());}
                         else{activeCamera_=scene.camera();input_.releaseCursor();}

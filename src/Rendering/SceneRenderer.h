@@ -340,6 +340,18 @@ public:
         glClearColor(background.x,background.y,background.z,1);
         glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);bloom_.clearEmission();
         const auto viewProjection=projection*view;
+        // Project a bounded number of nearby caustics onto opaque receivers.
+        int jellyCount=0;
+        if(usesPbr())for(const auto& prepared:preparedMainDraws_){
+            const auto& draw=prepared.draw;
+            if(!draw.settings->useJelly()||!draw.mesh->visible(viewProjection,draw.matrix))continue;
+            const auto [low,high]=draw.mesh->selectionBounds(draw.matrix);
+            const auto index="["+std::to_string(jellyCount)+"]";
+            material_.set("jellyCenter"+index,(low+high)*.5f);
+            material_.set("jellyHalf"+index,glm::max((high-low)*.5f,glm::vec3(.001f)));
+            if(++jellyCount==4)break;
+        }
+        material_.set("jellyCount",jellyCount);
         material_.set("terrainViewProjection",viewProjection);
         auto fogSettings=settings.volumetricFog;fogSettings.enabled=fogSettings.enabled&&!settings.wireframe&&!probeLodDebug;
         const bool fogLocalShadows=fogSettings.enabled&&!punctualLights.empty();
@@ -412,6 +424,8 @@ public:
                     const auto& m=slot?slot->material:part?part->material:renderer.material;
                     
                     const auto color=part?(slot?slot->color:part->color)*renderer.color:renderer.color;
+                    // Hybrid jelly is composited once over the ray-lit opaque scene.
+                    if(usesPbr()&&m.useJelly())return;
                     const Texture* base=m.images[0]?&materialTextures_.get(m.images[0]):m.texture.empty()?nullptr:&materialTextures_.get(m.texture);
                     entries.push_back({&mesh,matrix,color,m.metallic,m.roughness,&m,base,RayReflections::materialMaps(m,materialTextures_),slot?slot->surface:renderer.surface,object.id()});
                 },true,false,rayRadius);
@@ -569,6 +583,39 @@ private:
         std::vector<SoftBody*> soft;for(const auto& draw:transparentDraws_)if(draw.object->softBody)soft.push_back(draw.object->softBody.get());
         std::sort(soft.begin(),soft.end());soft.erase(std::unique(soft.begin(),soft.end()),soft.end());SoftBody::SyncBatch(soft);
         for(const auto& draw:transparentDraws_){const auto& settings=*draw.settings;if(usesPbr()&&!settings.unlit&&settings.transmission>0)transmissionBuffer_.capture(material_,viewProjection,width,height);restore.apply(settings);materialTextures_.apply(material_,settings,draw.color,usesPbr());if(usesPbr()&&!settings.unlit&&settings.transmission>0)material_.set("thicknessScale",std::max({glm::length(glm::vec3(draw.matrix[0])),glm::length(glm::vec3(draw.matrix[1])),glm::length(glm::vec3(draw.matrix[2]))}));
+            if(usesPbr()&&settings.useJelly()){
+                const auto [low,high]=draw.mesh->selectionBounds(draw.matrix);
+                glm::mat4 cage(1);
+                cage[3]=glm::vec4((low+high)*.5f,1);
+                for(int axis=0;axis<3;++axis)cage[axis][axis]=std::max(.001f,high[axis]-low[axis]);
+                // The generated sample has six ordered face grids. Averaging the
+                // central patches yields a moving coordinate frame even for FEM meshes.
+                const auto vertices=draw.mesh->vertices();
+                constexpr int side=23,face=side*side;
+                if(vertices.size()==6*face){
+                    auto patch=[&](int f){
+                        glm::vec3 p(0);
+                        for(int y=8;y<=14;++y)for(int x=8;x<=14;++x)
+                            p+=vertices[f*face+y*side+x].position;
+                        return glm::vec3(draw.matrix*glm::vec4(p/49.f,1));
+                    };
+                    glm::mat4 fit(1);
+                    glm::vec3 center(0);
+                    for(int a=0;a<3;++a){
+                        const auto lo=patch(2*a),hi=patch(2*a+1);
+                        fit[a]=glm::vec4(hi-lo,0);center+=lo+hi;
+                    }
+                    fit[3]=glm::vec4(center/6.f,1);
+                    if(std::abs(glm::determinant(glm::mat3(fit)))>.08f*cage[0][0]*cage[1][1]*cage[2][2])cage=fit;
+                }
+                material_.set("jellyFromWorld",glm::inverse(cage));
+            }
+            // Transparent draws bypass the opaque scattering pass. Capture the deformed shell
+            // only for participating volumes, using the same winding as the front pass.
+            if(usesPbr()&&!settings.unlit&&settings.transmission>0&&(settings.volumeScatter>0||settings.useJelly())&&
+               settings.thickness>0&&settings.metallic<1) {
+                captureScatterThickness(*draw.mesh,draw.matrix,viewProjection,draw.style);
+            }
             DrawCalls::Scope scope(DrawCalls::Stage::Scene,settings.alphaMode==2?"Transparent":"Transmission",draw.object->name,draw.meshName,draw.object->id());const auto cull=glIsEnabled(GL_CULL_FACE);if(settings.doubleSided)glDisable(GL_CULL_FACE);glFrontFace(glm::determinant(glm::mat3(draw.matrix))<0?GL_CW:GL_CCW);graphics_.DrawMesh(*draw.mesh,material_,draw.matrix,viewProjection,"Lit",draw.style);if(cull)glEnable(GL_CULL_FACE);
         }glFrontFace(GL_CCW);
     }
@@ -613,6 +660,7 @@ private:
         for(const auto& prepared:shadow?preparedShadowDraws_:preparedMainDraws_){
             auto draw=prepared.draw;const auto& item=*draw.object;const auto& mesh=*draw.mesh;const auto& settings=*draw.settings;
             if(!mesh.visible(shadow?lightSpace_:viewProjection,draw.matrix))continue;
+            if(rayInputs&&!aaInputs&&usesPbr()&&settings.useJelly())continue;
             if(rayInputs&&!aaInputs){const auto [low,high]=mesh.selectionBounds(draw.matrix);const auto delta=eye-glm::clamp(eye,low,high);if(glm::dot(delta,delta)>rayRadius*rayRadius)continue;}
             if((depthOnly||giInputs||reflectionInputs)&&prepared.transparent)continue;
             if(shadow&&subset!=ShadowSubset::All&&(prepared.moving!=(subset==ShadowSubset::Dynamic)))continue;

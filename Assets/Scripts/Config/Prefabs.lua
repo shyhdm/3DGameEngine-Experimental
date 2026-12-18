@@ -103,6 +103,30 @@ return {
     },
 
     {
+        group = "软体材质", prefabs = {
+            {
+                name = "橡胶", templateId = "prefab.soft.rubber",
+                model = "Models/SoftSamples/Rubber.glb",
+                collision = "ConvexMesh", physicsType = "Soft", softMaterial = "橡胶", density = 10,
+            },
+            {
+                name = "果冻", templateId = "prefab.soft.jelly",
+                model = "Models/SoftSamples/Jelly.glb",
+                collision = "ConvexMesh", physicsType = "Soft", softMaterial = "果冻", density = 10,
+            },
+            {
+                name = "普通海绵", templateId = "prefab.soft.sponge.regular",
+                model = "Models/SoftSamples/Sponge.glb",
+                collision = "ConvexMesh", physicsType = "Soft", softMaterial = "普通海绵", density = 10,
+            },
+            {
+                name = "记忆海绵", templateId = "prefab.soft.sponge",
+                model = "Models/SoftSamples/Sponge.glb", color = {1, 0.57, 0.32},
+                collision = "ConvexMesh", physicsType = "Soft", softMaterial = "记忆海绵", density = 10,
+            },
+        },
+    },
+    {
         group = "Example Models",
         prefabs = {
             {

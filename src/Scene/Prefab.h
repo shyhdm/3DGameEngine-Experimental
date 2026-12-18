@@ -1,4 +1,5 @@
 #pragma once
+#include "Physics/SoftBody/SoftMaterialPreset.h"
 #include "Scene/Scene.h"
 #include "Scene/Object.h"
 #include "Rendering/Models/GlbImporter.h"
@@ -30,6 +31,7 @@ struct Prefab {
     physx::PxU16 maxVertices=64;
     std::shared_ptr<const ModelData> imported;
     PrefabPhysics physics;
+    const SoftMaterialPreset* softMaterial=nullptr;
     std::vector<PrefabPhysics> nodePhysics;
     std::vector<MaterialSlot> materialSlots;
     std::string parameterModel;
@@ -55,7 +57,13 @@ struct Prefab {
         if(!any)return;
         if(object.assembly) {
             for(std::size_t i=0;i<object.assembly->parts().size();++i){const auto node=object.assembly->parts()[i].node;if(node<nodePhysics.size()?nodePhysics[node].soft:physics.soft)scene.setPhysicsType(object,true,i);}
-        } else if(nodePhysics.empty()?physics.soft:nodePhysics.front().soft)scene.setPhysicsType(object,true);
+        } else if(nodePhysics.empty()?physics.soft:nodePhysics.front().soft){
+            scene.setPhysicsType(object,true);
+            if(softMaterial&&object.softBody){
+                softMaterial->apply(*object.softBody);
+                object.softRestState=std::make_shared<SoftBody::Snapshot>(object.softBody->capture());
+            }
+        }
     }
     void setStatic(bool value) {
         if(groundSlab)return;initializeParameters();isStatic=value;physics.isStatic=value;
@@ -241,6 +249,7 @@ private:
             const auto shape=static_cast<std::size_t>(p.collision);
             if(shape>=std::size(shapes)) throw std::runtime_error("Invalid collision shape.");
             out<<"  { templateId="<<quote(p.templateId)<<", name="<<quote(p.name)<<", model="<<quote(p.modelName)<<", collision="<<quote(shapes[shape])
+               <<(p.softMaterial?", softMaterial="+quote(p.softMaterial->name):"")
                <<", physicsType="<<quote(p.physics.soft?"Soft":"Rigid")<<", density="<<p.density<<", static="<<(p.isStatic?"true":"false")<<", groundSlab="<<(p.groundSlab?"true":"false")
                <<", disableMultiSelection="<<((p.groundSlab||p.disableMultiSelection)?"true":"false")<<", scale={"<<p.initialScale.x<<","<<p.initialScale.y<<","<<p.initialScale.z<<"}"
                <<", material="<<quote(p.material.id)
@@ -381,6 +390,14 @@ private:
                 if(!lua_isnil(L,-1)) {
                     if(lua_type(L,-1)!=LUA_TSTRING)throw std::runtime_error("physicsType must be Rigid or Soft.");
                     const std::string type=lua_tostring(L,-1);if(type!="Rigid"&&type!="Soft")throw std::runtime_error("physicsType must be Rigid or Soft.");entry.physics.soft=type=="Soft";
+                }
+                lua_pop(L,1);
+                lua_getfield(L,-1,"softMaterial");
+                if(!lua_isnil(L,-1)){
+                    if(lua_type(L,-1)!=LUA_TSTRING)throw std::runtime_error("softMaterial requires a preset name.");
+                    const std::string name=lua_tostring(L,-1);
+                    for(const auto& preset:softMaterialPresets)if(name==preset.name)entry.softMaterial=&preset;
+                    if(!entry.softMaterial)throw std::runtime_error("Unknown soft material: "+name);
                 }
                 lua_pop(L,1);
                 entry.disableMultiSelection=boolean(L,"disableMultiSelection",false);

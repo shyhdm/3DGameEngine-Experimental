@@ -51,8 +51,8 @@ def discover(base=None, now=None):
     return results
 
 
-BOOL_SETTINGS={'ao','ssr','ssgi','bloom','fog','lens_flare','skybox','ray_tracing','depth_test','depth_write','cull_back_faces','terrain_pom_shadows','sample_hdr'}
-NUMERIC_SETTINGS={'exposure':(-10,10),'ambient':(0,10),'shadow_distance':(1,70000),'ssr_distance':(.1,10000),'ao_radius':(.01,1000),'ssgi_radius':(.01,1000),'ao_strength':(0,10),'ssr_strength':(0,10),'ssgi_strength':(0,10)}
+BOOL_SETTINGS={'ao','ssr','ssgi','bloom','fog','lens_flare','skybox','ray_tracing','depth_test','depth_write','cull_back_faces','terrain_pom_shadows','sample_hdr','ray_diagnostics','ray_denoise','ray_reuse'}
+NUMERIC_SETTINGS={'ray_resolution':(.25,1),'exposure':(-10,10),'ambient':(0,10),'shadow_distance':(1,70000),'ssr_distance':(.1,10000),'ao_radius':(.01,1000),'ssgi_radius':(.01,1000),'ao_strength':(0,10),'ssr_strength':(0,10),'ssgi_strength':(0,10)}
 
 def bounded(value, low, high):
     if isinstance(value,bool) or not isinstance(value,(int,float)) or not math.isfinite(value) or not low<=value<=high:
@@ -73,6 +73,9 @@ def validate_settings(settings):
         elif key in {'ao_quality','ssr_quality','ssgi_quality'}:
             if type(value) is not int:raise ValueError('Quality must be integer')
             bounded(value,0,2)
+        elif key in {'ray_samples','ray_bounces','ray_gi_samples'}:
+            if type(value) is not int:raise ValueError('Ray count must be integer')
+            bounded(value,1,4 if key=='ray_bounces' else 32)
         elif key=='anisotropic_filtering':
             if type(value) is not int or value not in {1,2,4,8,16}:raise ValueError('Invalid anisotropic filtering')
         elif key=='gi_mode':
@@ -111,7 +114,7 @@ def validate_objects(objects):
             if key=='color':
                 if not isinstance(value,list) or len(value)!=3:raise ValueError('Invalid color')
                 for part in value:bounded(part,0,100)
-            elif key in {'roughness','metallic','opacity'}:bounded(value,0,1)
+            elif key in {'roughness','metallic','opacity','transmission','volume_scatter','clearcoat'}:bounded(value,0,1)
             else:raise ValueError('Unsupported material field')
 
 def validate_profile(profile):
