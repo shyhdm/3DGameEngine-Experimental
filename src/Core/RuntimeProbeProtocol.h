@@ -48,9 +48,23 @@ inline Json pathCamera(const Json& points,double time){
 inline void validate(const Json& r){
  require(r.is_object(),"Request must be object");require(validId(r.at("id").get<std::string>()),"Invalid request id");require(r.at("session").is_string(),"Missing session");
  const auto command=r.at("command").get<std::string>();require(command=="run"||command=="cancel"||command=="inspect","Unsupported command");if(command!="run")return;
- const auto& p=r.at("profile");const std::set<std::string> fields={"scene","camera","settings","settings_base","objects","sample_frames","warmup_frames","warmup_seconds","timeout_seconds","variants","comparison","fixed_time","pause_simulation","require_stable_image","preview_prefab","temporary_prefabs","temporary_generator"};for(auto i=p.begin();i!=p.end();++i)require(fields.contains(i.key()),"Unsupported profile field");const auto scene=p.at("scene").get<std::string>();require(!scene.empty()&&scene.size()<128,"Invalid scene");camera(p.at("camera"));
+ const auto& p=r.at("profile");const std::set<std::string> fields={"scene","camera","settings","settings_base","objects","sample_frames","warmup_frames","warmup_seconds","timeout_seconds","variants","comparison","fixed_time","pause_simulation","require_stable_image","preview_prefab","temporary_prefabs","temporary_generator","surface_test"};for(auto i=p.begin();i!=p.end();++i)require(fields.contains(i.key()),"Unsupported profile field");const auto scene=p.at("scene").get<std::string>();require(!scene.empty()&&scene.size()<128,"Invalid scene");camera(p.at("camera"));
  require(p.at("sample_frames").is_number_integer(),"sample_frames must be integer");number(p.at("sample_frames"),16,3000);require(p.at("warmup_frames").is_number_integer(),"warmup_frames must be integer");number(p.at("warmup_frames"),8,3000);number(p.at("warmup_seconds"),.1,10);number(p.at("timeout_seconds"),2,180);
  if(p.contains("settings"))settings(p.at("settings"));if(p.contains("objects"))materials(p.at("objects"));
+ if(p.contains("surface_test")){
+    const auto& t=p.at("surface_test");
+    require(t.is_object()&&t.size()==5+t.count("gasDensity")+t.count("tension")+t.count("interaction")+t.count("linearDamping")+t.count("collisionLoss")+t.count("filmStiffness")+t.count("damping")+t.count("launch")&&!p.value("pause_simulation",true)&&!p.contains("temporary_prefabs")&&!p.contains("preview_prefab")&&!p.contains("temporary_generator"),"Invalid surface test");
+    require(t.at("count").is_number_integer()&&t.at("squeeze").is_boolean()&&t.at("sheet").is_boolean()&&!t.at("sheet").get<bool>(),"Invalid surface parameters");
+    if(t.contains("interaction"))require(t.at("count")==1&&(t.at("interaction")=="drag"||t.at("interaction")=="edit"||t.at("interaction")=="drift"||t.at("interaction")=="freeze"||t.at("interaction")=="release"),"Invalid surface interaction");
+    if(t.contains("gasDensity"))number(t.at("gasDensity"),.01,5);
+    if(t.contains("linearDamping"))number(t.at("linearDamping"),0,8);
+    if(t.contains("collisionLoss"))number(t.at("collisionLoss"),0,1);
+    if(t.contains("filmStiffness"))number(t.at("filmStiffness"),.05,500);
+    if(t.contains("damping"))number(t.at("damping"),0,8);
+    if(t.contains("launch"))number(t.at("launch"),0,5);
+    if(t.contains("tension"))number(t.at("tension"),.005,.09);
+    number(t.at("count"),0,16);number(t.at("pressure"),0,6);number(t.at("volume"),0,1);
+ }
  if(p.contains("temporary_generator")){
     const auto& g=p.at("temporary_generator");
     require(!p.contains("temporary_prefabs")&&!p.contains("preview_prefab")&&p.value("pause_simulation",true)&&g.is_object()&&g.size()==6,"Invalid temporary generator");

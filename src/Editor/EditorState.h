@@ -31,7 +31,7 @@ public:
     }
     static Json prefab(const Prefab& p) {
         Json nodes=Json::array(),slots=Json::array();for(const auto& n:p.nodePhysics)nodes.push_back(physics(n));for(const auto& s:p.materialSlots)slots.push_back(slot(s));
-        return Json::array({p.name,p.modelName,p.templateId,int(p.model),int(p.collision),vector(p.color),vector(p.initialScale),vector(p.surface),material(p.material),p.groundSlab,p.isStatic,p.density,p.maxVertices,physics(p.physics),nodes,slots,p.parameterModel,p.disableMultiSelection});
+        return Json::array({p.name,p.modelName,p.templateId,int(p.model),int(p.collision),vector(p.color),vector(p.initialScale),vector(p.surface),material(p.material),p.groundSlab,p.isStatic,p.density,p.maxVertices,physics(p.physics),nodes,slots,p.parameterModel,p.disableMultiSelection,p.deformableSurface,p.tension,p.pressure,p.volumeConstraint,p.surfaceDamping,p.linearDamping,p.collisionLoss,p.filmStiffness,p.gasDensity});
     }
     struct Body {
         std::weak_ptr<physics_detail::WorldState> world;

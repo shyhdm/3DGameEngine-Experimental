@@ -2,6 +2,7 @@
 #include "Rendering/SceneInstanceBatches.h"
 #include "Rendering/Effects/AmbientOcclusion.h"
 #include <fstream>
+#include "Rendering/Effects/JellyGpuFrame.h"
 #include <cmath>
 #include <algorithm>
 #include <array>
@@ -97,7 +98,7 @@ public:
         if(instances_)gl::DeleteBuffers(1,&instances_);
     }
     void begin(){
-        previous_.swap(current_);current_.clear();decals_.clear();
+        previous_.swap(current_);current_.clear();decals_.clear();gelCopies_.clear();
     }
     // An off-screen refractor can illuminate a visible receiver. Test the
     // swept receiver box against the six clip planes, not the mesh silhouette.
@@ -152,6 +153,11 @@ public:
                       std::clamp(d.settings->dispersion*.5f,0.f,1.f)),glm::vec2(1.34f*radius,0)});
     }
     void jelly(const SceneMeshDraw& d){
+        if(JellyGpuFrame::available(*d.mesh)){
+            gelCopies_.emplace_back(d.mesh->gpuPositions(),decals_.size());
+            decals_.push_back({{}, {},glm::vec4(d.settings->attenuationColor*d.color,1),{}});
+            return;
+        }
         // Track the entire deformed surface. A projected X/Z face pair can
         // collapse when the jelly rolls, even though its silhouette stays wide.
         const auto vertices=d.mesh->vertices();
@@ -198,6 +204,7 @@ private:
         glm::vec2 shape;
     };
     std::vector<Decal> decals_;
+    std::vector<std::pair<GLuint,size_t>> gelCopies_;
     std::unique_ptr<Shader> shader_;
     GLuint framebuffer_=0,flux_=0,vao_=0,instances_=0;
     int width_=0,height_=0;
@@ -268,6 +275,18 @@ private:
         gl::BindBuffer(gl::ArrayBuffer,instances_);
         gl::BufferData(gl::ArrayBuffer,decals_.size()*sizeof(Decal),decals_.data(),0x88E0 /* STREAM_DRAW */);
         DrawCalls::Scope scope(DrawCalls::Stage::Scene,"LocalCaustics",{},"CausticDecals");
+        if(!gelCopies_.empty()){
+            constexpr GLenum read=0x8F36;
+            GLint prior=0;glGetIntegerv(read,&prior);
+            auto copy=GpuCompute::load<void(APIENTRY*)(GLenum,GLenum,std::ptrdiff_t,std::ptrdiff_t,std::ptrdiff_t)>("glCopyBufferSubData");
+            for(auto [source,index]:gelCopies_){
+                gl::BindBuffer(read,source);
+                const auto offset=sizeof(Decal)*index;
+                copy(read,gl::ArrayBuffer,(JellyGpuFrame::count+8)*16,offset,32);
+                copy(read,gl::ArrayBuffer,(JellyGpuFrame::count+10)*16,offset+offsetof(Decal,parameters)+12,12);
+            }
+            gl::BindBuffer(read,GLuint(prior));
+        }
         gl::DrawArraysInstanced(GL_TRIANGLE_STRIP,0,4,static_cast<GLsizei>(decals_.size()));
         return true;
     }

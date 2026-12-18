@@ -71,52 +71,73 @@ public:
             leftWasDown_=leftDown;
             return;
         }
-        if(!leftDown || !valid) finishDrag();
-        if(leftDown && !leftWasDown_ && valid) {
-            // Source selection: a physical hit limits the ray, then test soft surfaces.
-            float softDistance=100.0f;
-            physx::PxRaycastBuffer physicalHit;
-            const auto origin=scene_.camera()->position;
-            if(physics.GetScene().raycast({origin.x,origin.y,origin.z},{direction.x,direction.y,direction.z},softDistance,physicalHit)&&physicalHit.hasBlock)
-                softDistance=physicalHit.block.distance;
-            Object* hitObject=nullptr;std::size_t hitNode=Scene::noNode;
-            for(const auto& object:scene_.objects()){
-                if(object->softBody&&object->softBody->Raycast(origin,direction,softDistance)){hitObject=object.get();hitNode=Scene::noNode;}
-                if(object->assembly)for(std::size_t i=0;i<object->assembly->parts().size();++i){auto& p=object->assembly->parts()[i];if(p.soft&&p.softCache->Raycast(origin,direction,softDistance)){hitObject=object.get();hitNode=i;}}
+        if(!leftDown || !valid)finishDrag();
+        if(leftDown&&!leftWasDown_&&valid)beginPointer(physics,scene_.camera()->position,direction);
+        if(leftDown&&valid)movePointer(scene_.camera()->position,direction);
+        leftWasDown_=leftDown;
+    }
+    void movePointer(glm::vec3 origin,glm::vec3 direction){
+        if(draggingSurface_)draggingSurface_->moveDrag(origin,direction);
+        if(draggingSoft_)draggingSoft_->MoveDrag(origin,direction);
+        picker_.Move(origin,direction);
+    }
+    void beginPointer(PhysicsWorld& physics,glm::vec3 origin,glm::vec3 direction,Object::Id probeTarget=0){
+        const auto& options=scene_.mouseOptions();
+        // Source selection: a physical hit limits the ray, then test soft surfaces.
+        float softDistance=100.0f;
+        physx::PxRaycastBuffer physicalHit;
+        SurfaceBody::Hit surfaceHit;glm::vec3 normal{};
+        if(physics.GetScene().raycast({origin.x,origin.y,origin.z},{direction.x,direction.y,direction.z},softDistance,physicalHit)&&physicalHit.hasBlock)
+            softDistance=physicalHit.block.distance;
+        Object* hitObject=nullptr;std::size_t hitNode=Scene::noNode;
+        for(const auto& object:scene_.objects()){
+            if(object->surfaceBody&&object->surfaceBody->raycast(origin,direction,softDistance,normal,&surfaceHit)){
+                hitObject=object.get();hitNode=Scene::noNode;
             }
-            if(hitObject) {
-                scene_.selectHierarchyObjects({hitObject->id()},hitNode);
-            } else if(physicalHit.hasBlock) {
-                scene_.selectActor(physicalHit.block.actor);hitObject=scene_.selectedObject();softDistance=physicalHit.block.distance;
-            } else scene_.selectObject(nullptr);
-            if(hitObject) {
-                auto* selected=options.selectParts?hitObject:wholeObject(hitObject);
-                auto* target=options.selectParts?hitObject:selected->physicsDragTarget();
-                const auto node=scene_.selectedNode();
-                if(!options.selectParts)scene_.Scene::selectObject(selected);
-                if(!scene_.paused()) {
-                    dragBefore_=EditorHistory::captureInteraction(scene_,*selected);
-                    auto soft=target->softBody;
-                    if(!options.selectParts&&target->assembly)soft=target->assembly->wholeDragSoftBody();
-                    if(target->assembly&&node<target->assembly->parts().size()&&target->assembly->parts()[node].soft&&
-                       (options.selectParts||!target->body||target->body->GetProperties().isStatic))soft=target->assembly->parts()[node].softCache;
-                    // Static soft bodies retain deformable surfaces. A fixed whole-object
-                    // anchor cannot be dragged, so pull the hit patch while keeping its pins.
-                    if(!soft&&hitNode!=Scene::noNode&&hitObject->assembly&&
-                       (!target->body||target->body->GetProperties().isStatic))soft=hitObject->assembly->parts()[hitNode].softCache;
-                    if(soft) {
-                        soft->BeginDrag(origin,direction,softDistance);draggingSoft_=soft;softDrag_=target->id();
-                    } else {
-                        const auto dragNode=options.selectParts?node:Scene::noNode;
-                        if(picker_.BeginAt(physics,target->physicsDragActor(dragNode),origin+direction*softDistance,softDistance)){rigidDrag_=target->id();rigidDragNode_=dragNode;}
-                    }
+            if(object->softBody&&object->softBody->Raycast(origin,direction,softDistance)){hitObject=object.get();hitNode=Scene::noNode;}
+            if(object->assembly)for(std::size_t i=0;i<object->assembly->parts().size();++i){auto& p=object->assembly->parts()[i];if(p.soft&&p.softCache->Raycast(origin,direction,softDistance)){hitObject=object.get();hitNode=i;}}
+        }
+        if(probeTarget){
+            if(!hitObject||hitObject->id()!=probeTarget||!hitObject->surfaceBody)return;
+        }else if(hitObject) {
+            scene_.selectHierarchyObjects({hitObject->id()},hitNode);
+        } else if(physicalHit.hasBlock) {
+            scene_.selectActor(physicalHit.block.actor);hitObject=scene_.selectedObject();softDistance=physicalHit.block.distance;
+        } else scene_.selectObject(nullptr);
+        if(hitObject&&hitObject->surfaceBody){
+            if(!scene_.paused()&&surfaceHit.anchor>=0){
+                if(!probeTarget)dragBefore_=EditorHistory::captureInteraction(scene_,*hitObject);
+                auto surface=hitObject->surfaceBody;
+                surface->beginDrag(surfaceHit,origin,direction,options.dragStrength,options.dragDamping,options.dragForceLimit);
+                if(surface->dragging()){draggingSurface_=surface;softDrag_=hitObject->id();}
+            }
+            if(!probeTarget)scene_.markSceneSelection();
+            return;
+        }
+        if(hitObject) {
+            auto* selected=options.selectParts?hitObject:wholeObject(hitObject);
+            auto* target=options.selectParts?hitObject:selected->physicsDragTarget();
+            const auto node=scene_.selectedNode();
+            if(!options.selectParts)scene_.Scene::selectObject(selected);
+            if(!scene_.paused()) {
+                dragBefore_=EditorHistory::captureInteraction(scene_,*selected);
+                auto soft=target->softBody;
+                if(!options.selectParts&&target->assembly)soft=target->assembly->wholeDragSoftBody();
+                if(target->assembly&&node<target->assembly->parts().size()&&target->assembly->parts()[node].soft&&
+                   (options.selectParts||!target->body||target->body->GetProperties().isStatic))soft=target->assembly->parts()[node].softCache;
+                // Static soft bodies retain deformable surfaces. A fixed whole-object
+                // anchor cannot be dragged, so pull the hit patch while keeping its pins.
+                if(!soft&&hitNode!=Scene::noNode&&hitObject->assembly&&
+                   (!target->body||target->body->GetProperties().isStatic))soft=hitObject->assembly->parts()[hitNode].softCache;
+                if(soft) {
+                    soft->BeginDrag(origin,direction,softDistance);draggingSoft_=soft;softDrag_=target->id();
+                } else {
+                    const auto dragNode=options.selectParts?node:Scene::noNode;
+                    if(picker_.BeginAt(physics,target->physicsDragActor(dragNode),origin+direction*softDistance,softDistance)){rigidDrag_=target->id();rigidDragNode_=dragNode;}
                 }
             }
-            scene_.markSceneSelection();
         }
-        if(leftDown&&valid&&draggingSoft_)draggingSoft_->MoveDrag(scene_.camera()->position,direction);
-        if(leftDown && valid) picker_.Move((*scene_.camera()).position,direction);
-        leftWasDown_=leftDown;
+        scene_.markSceneSelection();
     }
     void drawMoveGizmo() {
         if(scene_.mouseTool()==Scene::MouseTool::BoxSelect) {
@@ -244,6 +265,7 @@ private:
         SelectionGroup::applyDelta(scene_,batchBefore_,batchPivot_,translation,rotation,factor,batchLocal_);
     }
     void finishDrag() noexcept {
+        if(draggingSurface_)draggingSurface_->endDrag();draggingSurface_.reset();
         if(draggingSoft_)draggingSoft_->StopDrag();draggingSoft_.reset();
         softDrag_=0;
         picker_.ReleaseDrag();rigidDrag_=0;rigidDragNode_=Scene::noNode;
@@ -251,6 +273,7 @@ private:
         try{EditorHistory::finishInteraction(scene_,std::move(before));}
         catch(const std::exception& e){std::fprintf(stderr,"Drag history: %s\n",e.what());}
     }
+    std::shared_ptr<SurfaceBody> draggingSurface_;
     std::shared_ptr<SoftBody> draggingSoft_;
     Object::Id softDrag_=0,rigidDrag_=0;std::size_t rigidDragNode_=Scene::noNode;
     bool leftWasDown_=false,wasPaused_=false;

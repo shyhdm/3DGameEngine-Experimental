@@ -143,10 +143,29 @@ public:
             for(const auto& object:objects_)object->forEachSoftBody([&](SoftBody& body){body.StopDrag();});
             physics_->ClearAccumulator();physicsPaused_=paused();
         }
-        physics_->Update(paused()?0.f:dt,[this](float step){
+        std::vector<SurfaceBody*> surfaces;
+        for(const auto& o:objects_)if(o->hasSurface()){
+            o->prepareSurface(*physics_);
+            if(o->surfaceBody)surfaces.push_back(o->surfaceBody.get());
+        }
+        const auto prepareSurfaces=[&]{
+            if(!surfaces.empty())for(const auto& o:objects_)if(o->surfaceBody)
+                o->surfaceBody->prepare(o->specialData.at("surfaceBody"));
+        };
+        if(!paused())prepareSurfaces();
+        const auto revision=physics_->SimulationRevision();
+        physics_->Update(paused()?0.f:dt,[this,&surfaces](float step){
+            for(auto* surface:surfaces)surface->submit();
             for(const auto& object:objects_)if(object->player)object->player->simulate(step);
             for(const auto& object:objects_)object->forEachSoftBody([&](SoftBody& body){if(body.IsDragging())body.UpdateDrag(step);});
+        },[&surfaces]{
+            for(auto* surface:surfaces)if(!surface->ready())return false;
+            return true;
         });
+        if(!surfaces.empty()&&physics_->SimulationRevision()!=revision){
+            SurfaceBody::finish(surfaces);
+            prepareSurfaces();
+        }
         for(const auto& object:objects_)object->forEachSoftBody([&](SoftBody& body){body.PrepareFrame();});
         if(!paused()&&softContactRecovery_.due(*physics_)){
             std::vector<SoftBody*> softBodies;for(const auto& object:objects_)object->forEachSoftBody([&](SoftBody& body){softBodies.push_back(&body);});
@@ -260,6 +279,11 @@ public:
     bool previewPrefab(std::string_view name,float x,float y,int w,int h) override { return placement_.preview(*physics_,name,x,y,w,h); }
     bool dropPrefab(std::string_view name,float x,float y,int w,int h) override { return placement_.drop(*physics_,name,x,y,w,h); }
     bool manipulatingObject() const noexcept override { return interaction_.active()||terrainInteraction_.active(); }
+    void surfacePointer(Object::Id id,glm::vec3 origin,glm::vec3 direction,bool press,bool down)override{
+        if(!down){interaction_.releasePhysicsDrag();return;}
+        if(press)interaction_.beginPointer(*physics_,origin,direction,id);
+        interaction_.movePointer(origin,direction);
+    }
     PhysicsWorld* editorPhysicsWorld() noexcept override {return physics_.get();}
     std::pair<Object::Id,Object::Id> editorDefaults() const noexcept override {return {defaultCamera_,defaultLight_};}
     void restoreEditorDefaults(std::pair<Object::Id,Object::Id> ids) noexcept override {defaultCamera_=ids.first;defaultLight_=ids.second;}

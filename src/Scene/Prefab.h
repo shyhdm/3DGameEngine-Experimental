@@ -31,6 +31,10 @@ struct Prefab {
     physx::PxU16 maxVertices=64;
     std::shared_ptr<const ModelData> imported;
     PrefabPhysics physics;
+    bool deformableSurface=false;
+    float pressure=1.f,volumeConstraint=.85f,surfaceDamping=1.4f;
+    float tension=.03f,gasDensity=1.204f,linearDamping=1.2f,collisionLoss=.8f,filmStiffness=1.2f;
+    bool isSheet()const{return deformableSurface&&model==ModelType::Box;}
     const SoftMaterialPreset* softMaterial=nullptr;
     std::vector<PrefabPhysics> nodePhysics;
     std::vector<MaterialSlot> materialSlots;
@@ -53,6 +57,20 @@ struct Prefab {
         for(const auto& part:imported->parts)materialSlots.push_back({part.material,part.color,surface});
     }
     void applyPhysics(Scene& scene,Object& object) const {
+        if(deformableSurface){
+            auto* world=scene.editorPhysicsWorld();
+            if(!world||!world->UsesGpu())throw std::runtime_error("表面软体需要 GPU 物理");
+            // Placement uses the primitive for picking and clearance only.
+            auto pose=object.transform();
+            object.body.reset();
+            object.setTransform(pose);
+            object.specialData["surfaceBody"]={{"sheet",isSheet()},{"static",isStatic},{"pressure",pressure},
+                {"tension",tension},{"gasDensity",gasDensity},{"volume",volumeConstraint},{"damping",surfaceDamping},
+                {"linearDamping",linearDamping},{"collisionLoss",collisionLoss},{"filmStiffness",filmStiffness}};
+            object.prepareSurface(*world);
+            if(!object.surfaceBody)throw std::runtime_error(object.surfaceError);
+            return;
+        }
         bool any=physics.soft;for(const auto& node:nodePhysics)any|=node.soft;
         if(!any)return;
         if(object.assembly) {
@@ -94,6 +112,8 @@ struct Prefab {
         validateScale();scale*=initialScale;
         RigidBodyDesc desc;
         desc.shape=imported?BodyShape::ConvexMesh:collision; desc.position=position; desc.size=scale;
+        // A nonuniform placement proxy cannot use PxSphereGeometry.
+        if(deformableSurface&&!isSheet()&&(scale.x!=scale.y||scale.x!=scale.z))desc.shape=BodyShape::Box;
         desc.generation=physics.collision;desc.generation.maxVertices=maxVertices;
         desc.primitiveCollision=!imported;
         desc.density=density; desc.isStatic=isStatic; desc.collisionMaxVertices=maxVertices;
@@ -276,7 +296,12 @@ private:
             if(shape>=std::size(shapes)) throw std::runtime_error("Invalid collision shape.");
             out<<"  { templateId="<<quote(p.templateId)<<", name="<<quote(p.name)<<", model="<<quote(p.modelName)<<", collision="<<quote(shapes[shape])
                <<(p.softMaterial?", softMaterial="+quote(p.softMaterial->name):"")
-               <<", physicsType="<<quote(p.physics.soft?"Soft":"Rigid")<<", density="<<p.density<<", static="<<(p.isStatic?"true":"false")<<", groundSlab="<<(p.groundSlab?"true":"false")
+               <<", physicsType="<<quote(p.deformableSurface?"Surface":p.physics.soft?"Soft":"Rigid");
+            if(p.deformableSurface)out<<", pressure="<<p.pressure<<", volumeConstraint="<<p.volumeConstraint
+                <<", tension="<<p.tension<<", gasDensity="<<p.gasDensity
+                <<", surfaceDamping="<<p.surfaceDamping<<", linearDamping="<<p.linearDamping
+                <<", collisionLoss="<<p.collisionLoss<<", filmStiffness="<<p.filmStiffness;
+            out<<", density="<<p.density<<", static="<<(p.isStatic?"true":"false")<<", groundSlab="<<(p.groundSlab?"true":"false")
                <<", disableMultiSelection="<<((p.groundSlab||p.disableMultiSelection)?"true":"false")<<", scale={"<<p.initialScale.x<<","<<p.initialScale.y<<","<<p.initialScale.z<<"}"
                <<", material="<<(p.material.diamond?
                     "{id="+quote(p.material.id)+",name="+quote(p.material.name)+",shader="+quote("Diamond")+"}":
@@ -410,8 +435,10 @@ private:
                 entry.isStatic=boolean(L,"static",false);
                 lua_getfield(L,-1,"physicsType");
                 if(!lua_isnil(L,-1)) {
-                    if(lua_type(L,-1)!=LUA_TSTRING)throw std::runtime_error("physicsType must be Rigid or Soft.");
-                    const std::string type=lua_tostring(L,-1);if(type!="Rigid"&&type!="Soft")throw std::runtime_error("physicsType must be Rigid or Soft.");entry.physics.soft=type=="Soft";
+                    const std::string type=lua_type(L,-1)==LUA_TSTRING?lua_tostring(L,-1):"";
+                    if(type!="Rigid"&&type!="Soft"&&type!="Surface")throw std::runtime_error("Expected Rigid, Soft or Surface.");
+                    entry.physics.soft=type=="Soft";
+                    entry.deformableSurface=type=="Surface";
                 }
                 lua_pop(L,1);
                 lua_getfield(L,-1,"softMaterial");
@@ -424,6 +451,21 @@ private:
                 lua_pop(L,1);
                 entry.disableMultiSelection=boolean(L,"disableMultiSelection",false);
                 entry.groundSlab=boolean(L,"groundSlab",boolean(L,"checkerGround",false));
+                if(entry.deformableSurface){
+                    if(entry.groundSlab||entry.softMaterial||
+                       !(entry.isSheet()?entry.collision==BodyShape::Box:
+                         entry.model==ModelType::Sphere&&entry.collision==BodyShape::Sphere))
+                        throw std::runtime_error("Surface requires a sphere or thin box.");
+                    entry.gasDensity=number(L,"gasDensity",1.204f,.01f,5.f);
+                    entry.tension=number(L,"tension",.03f,.005f,.09f);
+                    entry.pressure=number(L,"pressure",1,0,6);
+                    entry.volumeConstraint=number(L,"volumeConstraint",.85f,0,1);
+                    entry.surfaceDamping=number(L,"surfaceDamping",1.4f,0,8);
+                    entry.linearDamping=number(L,"linearDamping",entry.isSheet()?.45f:1.2f,0,8);
+                    entry.collisionLoss=number(L,"collisionLoss",entry.isSheet()?0.f:.8f,0,1);
+                    entry.filmStiffness=number(L,"filmStiffness",entry.isSheet()?180.f:1.2f,.05f,500);
+                    if(entry.isSheet())entry.initialScale.z=.012f;
+                }
                 if(entry.groundSlab && (entry.model!=ModelType::Plane || entry.collision!=BodyShape::Box))
                     throw std::runtime_error("groundSlab requires Plane model and Box collision.");
                 std::string materialName=entry.groundSlab?"material.checkerboard":"material.standard";

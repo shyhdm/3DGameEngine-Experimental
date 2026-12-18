@@ -428,9 +428,9 @@ private:
         const int type=scene.physicalType(object,scene.selectedNode());if(type==-2)return false;
         int choice=type;bool changed=false;
         ImGui::BeginDisabled(scene.manipulatingObject()||(object.meshRenderer&&object.meshRenderer->groundSlab));
-        if(ImGui::BeginCombo(EditorPresentation::label("presentation/ObjectPanels/text/物理类型","物理类型").c_str(),type<0?"混合":type==1?"软体":"刚体")) {
+        if(ImGui::BeginCombo(EditorPresentation::label("presentation/ObjectPanels/text/物理类型","物理类型").c_str(),type<0?"混合":type==1?"体积软体":"刚体")) {
             if(ImGui::Selectable(EditorPresentation::label("presentation/ObjectPanels/text/刚体","刚体").c_str(),type==0)){choice=0;changed=type!=0;}
-            if(ImGui::Selectable(EditorPresentation::label("presentation/ObjectPanels/text/软体","软体").c_str(),type==1)){choice=1;changed=type!=1;}
+            if(ImGui::Selectable("体积软体",type==1)){choice=1;changed=type!=1;}
             ImGui::EndCombo();
         }
         ImGui::EndDisabled();
@@ -452,7 +452,7 @@ private:
         if(!soft&&!rigid)return false;
         const int staticState=scene->physicsStaticState(*object,child?node:Scene::noNode);
         bool value=staticState==1;
-        readOnlyText("类型",!child&&object->assembly?"预置件组":soft?(value?"静态软体":"动态软体"):(value?"静态刚体":"动态刚体"));
+        readOnlyText("类型",!child&&object->assembly?"预置件组":soft?(value?"静态体积软体":"动态体积软体"):(value?"静态刚体":"动态刚体"));
         if(physicsTypeControl(*scene,*object))return true;
         if(!child)modelControl(*object);
         CheckboxFlow flags;flags.next("禁止多选");multiSelectionControl(scene,*object);flags.next("静态");
@@ -536,6 +536,50 @@ private:
             if(changed){transform.scale=glm::clamp(transform.scale,glm::vec3(.001f),glm::vec3(1000000));object.setTransform(transform);}
             if(type&&type->drawParameters){const auto draw=type->drawParameters;try{draw(*scene,object);}catch(const std::exception& e){ImGui::TextWrapped("%s",e.what());}}
             else if(!type)ImGui::TextUnformatted("场景未注册此特有类型");
+            ImGui::PopItemWidth();ImGui::PopID();return;
+        }
+        if(object.hasSurface()){
+            auto& config=object.specialData.at("surfaceBody");
+            const bool sheet=config.value("sheet",false);
+            bool fixed=config.value("static",false);
+            readOnlyText("类型",fixed?"静态表面软体":"动态表面软体");
+            readOnlyText("物理类型","表面软体");
+            modelControl(object);
+            if(object.parentId())detachControl(*scene);
+            CheckboxFlow flags;flags.next("禁止多选");multiSelectionControl(scene,object);flags.next("静态");
+            if(EditWidgets::Checkbox("静态",&fixed)){
+                EditorHistory::touch(&object);
+                config["static"]=fixed;object.surfaceError.clear();
+            }
+            auto pose=object.transform();
+            bool changed=editVector("位置",pose.position);
+            changed|=editVector("旋转（度）",pose.rotationDegrees);
+            if(ScaleEditor::draw("缩放",pose.scale,true)){
+                pose.scale=glm::clamp(pose.scale,glm::vec3(.3f),glm::vec3(4.f));changed=true;
+            }
+            if(changed){EditorHistory::touch(&object);object.setTransform(pose);object.surfaceError.clear();}
+            if(ImGui::CollapsingHeader("物理参数",ImGuiTreeNodeFlags_DefaultOpen)){
+                const auto field=[&](const char* label,const char* key,float lo,float hi,float fallback=0.f,float speed=.01f){
+                    float value=config.value(key,std::string_view(key)=="tension"?.03f:fallback);
+                    if(EditWidgets::DragFloat(label,&value,speed,lo,hi,"%.3f",ImGuiSliderFlags_AlwaysClamp)){
+                        EditorHistory::touch(&object);config[key]=value;
+                    }
+                };
+                if(!sheet){
+                    field("表面张力 (N/m)","tension",.005f,.09f);
+                    field("内部气体密度 (kg/m³)","gasDensity",.01f,5.f,1.204f,.001f);
+                    if(object.surfaceBody&&ImGui::IsItemHovered())
+                        ImGui::SetTooltip("当前尺寸的悬浮密度约为 %.3f kg/m³，低于此值上升，高于此值下落。",object.surfaceBody->neutralDensity());
+                    field("气压系数","pressure",0,6);field("体积约束","volume",0,1);
+                }
+                field("形变阻尼","damping",0,8,1.4f);
+                field("线性阻尼","linearDamping",0,8,sheet?.45f:1.2f);
+                field("碰撞耗散","collisionLoss",0,1,sheet?0.f:.8f);
+                field("薄膜刚度 (kPa)","filmStiffness",.05f,500,sheet?180.f:1.2f);
+                if(!sheet&&!fixed&&object.surfaceBody&&ImGui::Button("挤压测试"))object.surfaceBody->squeeze();
+            }
+            MeshProperties::draw(object,pbr,scene);
+            if(!object.surfaceError.empty())ImGui::TextWrapped("%s",object.surfaceError.c_str());
             ImGui::PopItemWidth();ImGui::PopID();return;
         }
         if(object.batchGenerator){generatorProperties(*scene,object);ImGui::PopItemWidth();ImGui::PopID();return;}

@@ -229,6 +229,43 @@ public:
         {physx::PxScopedCudaLock lock(*cuda_);if(cuda_->getCudaContext()->memcpyDtoH(collision_,reinterpret_cast<CUdeviceptr>(actor_->getPositionInvMassBufferD()),bytes))throw std::runtime_error("Soft-body selection geometry readback failed.");}
         ++readbacks_.calls;readbacks_.bytes+=bytes;UpdateSurface();if(mesh_)mesh_->updateCpuVertices(vertices_);cpuRevision_=renderRevision_;
     }
+    // Only collision positions are needed to reject a deep AABB overlap.
+    // Read both actors under a single fence and defer FEM state until a hit.
+    static void contactPair(SoftBody& a,SoftBody& b,Snapshot& x,Snapshot& y,bool full){
+        if(a.cuda_!=b.cuda_||&a==&b)throw std::invalid_argument("Invalid recovery pair");
+        std::optional<EditMirrors> first,second;
+        if(full){first.emplace(a);second.emplace(b);}
+        physx::PxScopedCudaLock lock(*a.cuda_);
+        auto* ctx=a.cuda_->getCudaContext();
+        bool failed=false;
+        auto copy=[&](auto* dst,auto* src,size_t count){
+            const size_t bytes=count*sizeof(physx::PxVec4);
+            failed|=ctx->memcpyDtoHAsync(dst,reinterpret_cast<CUdeviceptr>(src),bytes,nullptr)!=0;
+            ++readbacks_.calls;readbacks_.bytes+=bytes;
+        };
+        for(auto* body:{&a,&b}){
+            auto& actor=*body->actor_;
+            const auto n=actor.getSimulationMesh()->getNbVertices(),c=actor.getCollisionMesh()->getNbVertices();
+            if(!full)copy(body->collision_,actor.getPositionInvMassBufferD(),c);
+            else{
+                copy(body->simulation_,actor.getSimPositionInvMassBufferD(),n);
+                copy(body->velocity_,actor.getSimVelocityBufferD(),n);
+                copy(body->rest_,actor.getRestPositionBufferD(),c);
+            }
+        }
+        if(ctx->streamSynchronize(nullptr)||failed)throw std::runtime_error("Contact recovery transfer failed");
+        auto save=[&](SoftBody& body,Snapshot& state){
+            const auto n=body.actor_->getSimulationMesh()->getNbVertices(),c=body.actor_->getCollisionMesh()->getNbVertices();
+            if(!full)state.collision.assign(body.collision_,body.collision_+c);
+            else{
+                state.simulation.assign(body.simulation_,body.simulation_+n);
+                state.velocity.assign(body.velocity_,body.velocity_+n);
+                state.rest.assign(body.rest_,body.rest_+c);
+                state.isStatic=body.static_;state.centerAnchors=body.centerAnchors_;
+            }
+        };
+        save(a,x);save(b,y);
+    }
     Snapshot capture(){
         EditMirrors edit(*this);download();const auto n=actor_->getSimulationMesh()->getNbVertices(),c=actor_->getCollisionMesh()->getNbVertices();
         Snapshot result{{simulation_,simulation_+n},{velocity_,velocity_+n},{collision_,collision_+c},{rest_,rest_+c},rotation_,scale_,mass_,baseStiffness_,material_->getPoissons(),actor_->getLinearDamping(),material_->getDynamicFriction(),material_->getElasticityDamping(),static_,centerAnchors_};

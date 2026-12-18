@@ -1,6 +1,7 @@
 #pragma once
 #include "Rendering/Mesh.h"
 #include "Rendering/GpuCompute.h"
+#include "Rendering/Effects/JellyGpuFrame.h"
 #include "Physics/SoftBody/ImportedSoftMesh.h"
 #include <cudamanager/PxCudaContext.h>
 #include <cudamanager/PxCudaContextManager.h>
@@ -41,7 +42,11 @@ public:
             map_=load<Map>("cuGraphicsMapResources");unmap_=load<Map>("cuGraphicsUnmapResources");pointer_=load<Pointer>("cuGraphicsResourceGetMappedPointer_v2");
             std::vector<physx::PxVec4> positions;positions.reserve(vertices.size());
             for(const auto& v:vertices)positions.emplace_back(v.position.x,v.position.y,v.position.z,0.f);
-            create(0,positions.data(),bytes_,0x8814);
+            if(!bindings.empty()&&vertices.size()==JellyGpuFrame::count){
+                gel_=std::make_unique<JellyGpuFrame>();
+                positions.resize(positions.size()+JellyGpuFrame::extra,physx::PxVec4(0.f));
+            }
+            create(0,positions.data(),positions.size()*sizeof(physx::PxVec4),0x8814);
             std::vector<std::vector<std::array<std::uint32_t,3>>> faces(vertices.size());
             for(std::size_t i=0;i<indices.size();i+=3)for(int j=0;j<3;++j)faces[indices[i+j]].push_back({indices[i],indices[i+1],indices[i+2]});
             std::vector<std::uint32_t> ranges,adjacency;ranges.reserve(vertices.size()*2);
@@ -69,6 +74,7 @@ vec3 t=basis*v.tangent.xyz;frames[i*2u+1u]=vec4(dot(t,t)>1e-30?normalize(t):vec3
 )GLSL");
             }
             {physx::PxScopedCudaLock lock(cuda_);check(reg_(&resource_,collisionBuffer_?collisionBuffer_:buffers_[0],2),"Cannot share soft-body OpenGL buffer with PhysX CUDA device.");}
+            if(gel_)gel_->update(buffers_[0]);
             ++live_;mesh.setGpuPositions(buffers_[0],textures_);
         }catch(...){release();throw;}
     }
@@ -96,7 +102,8 @@ vec3 t=basis*v.tangent.xyz;frames[i*2u+1u]=vec4(dot(t,t)>1e-30?normalize(t):vec3
     }
 private:
     GLuint collisionBuffer_=0,bindingBuffer_=0,frameBuffer_=0;std::size_t vertexCount_=0;std::unique_ptr<GpuCompute> embedding_;
-    void embed(){GpuCompute::State state;embedding_->use();embedding_->config({static_cast<unsigned>(vertexCount_),0,0,0});GpuCompute::bind(0,collisionBuffer_);GpuCompute::bind(1,bindingBuffer_);GpuCompute::bind(2,buffers_[0]);GpuCompute::bind(3,frameBuffer_);GpuCompute::dispatch(static_cast<unsigned>((vertexCount_+127)/128));GpuCompute::load<void(APIENTRY*)(GLbitfield)>("glMemoryBarrier")(0x2000|0x8|0x1|0x200);}
+    std::unique_ptr<JellyGpuFrame> gel_;
+    void embed(){GpuCompute::State state;embedding_->use();embedding_->config({static_cast<unsigned>(vertexCount_),0,0,0});GpuCompute::bind(0,collisionBuffer_);GpuCompute::bind(1,bindingBuffer_);GpuCompute::bind(2,buffers_[0]);GpuCompute::bind(3,frameBuffer_);GpuCompute::dispatch(static_cast<unsigned>((vertexCount_+127)/128));GpuCompute::load<void(APIENTRY*)(GLbitfield)>("glMemoryBarrier")(0x2000|0x8|0x1|0x200);if(gel_)gel_->update(buffers_[0]);}
     inline static FrameTiming frameTiming_{0,0};
     inline static unsigned syncDepth_=0;
     struct UploadScope {

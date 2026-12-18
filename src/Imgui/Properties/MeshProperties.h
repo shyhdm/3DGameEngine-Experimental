@@ -40,7 +40,7 @@ public:
         if(object.meshRenderer) {
             ImGui::PushID("MeshRenderer");
             auto& mesh=*object.meshRenderer;
-            if(!object.body&&!object.softBody&&!object.camera&&!object.player) {
+            if(!object.hasSurface()&&!object.body&&!object.softBody&&!object.camera&&!object.player) {
                 auto transform=object.transform();
                 bool changed=editVector("位置",transform.position);
                 changed|=editVector("旋转（度）",transform.rotationDegrees,0.5f);

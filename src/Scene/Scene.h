@@ -35,6 +35,7 @@ public:
     virtual ~Scene() = default;
     virtual void setRenderResources(const std::shared_ptr<SceneRenderResources>&) {}
     virtual void releaseRenderSceneResources() {}
+    virtual void surfacePointer(Object::Id,glm::vec3,glm::vec3,bool,bool){}
     virtual PhysicsWorld* editorPhysicsWorld() noexcept {return nullptr;}
     virtual std::pair<Object::Id,Object::Id> editorDefaults() const noexcept {return {};}
     virtual void restoreEditorDefaults(std::pair<Object::Id,Object::Id>) noexcept {}

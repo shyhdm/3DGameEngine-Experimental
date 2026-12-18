@@ -53,6 +53,7 @@ public:
     nlohmann::json softDiagnostics()const{return instanceBatches_.softDiagnostics();}
     Shader& shader() noexcept { return shader_; }
     const Mesh& objectMesh(const Object& object) {
+        if(object.surfaceBody)return object.surfaceBody->mesh();
         if(object.softBody)return object.softBody->GetMesh();
         if(object.meshRenderer->terrainEnabled&&object.meshRenderer->terrain)return object.meshRenderer->terrainMesh();
         if(object.meshRenderer->groundSlab) {
@@ -156,12 +157,17 @@ public:
         } else visitor(objectMesh(object),objectMatrix(object),static_cast<const ImportedPart*>(nullptr));
     }
     bool raycastObject(const Object& object,glm::vec3 origin,glm::vec3 ray,float& distance,glm::vec3& normal,std::size_t* node=nullptr) {
+        if(object.surfaceBody){
+            if(node)*node=Scene::noNode;
+            return object.surfaceBody->raycast(origin,ray,distance,normal);
+        }
         if(object.meshRenderer&&object.meshRenderer->terrainOwner&&object.meshRenderer->terrainOwner!=object.id()){const auto* root=scene_.findObject(object.meshRenderer->terrainOwner);if(!root||!root->meshRenderer||!root->meshRenderer->terrainEnabled||root->meshRenderer->terrainOwner!=root->id())return false;}
         if(object.meshRenderer&&object.meshRenderer->terrainOwner==object.id())return false;
         if(object.meshRenderer&&object.meshRenderer->terrainEnabled&&object.meshRenderer->terrain){if(node)*node=Scene::noNode;return raycastTerrain(*object.meshRenderer->terrain,objectMatrix(object),origin,ray,distance,normal);}
         bool hit=false;visitMeshes(object,[&](const Mesh& mesh,const glm::mat4& matrix,const ImportedPart* part){if(mesh.raycast(matrix,origin,ray,distance,normal)){hit=true;if(node)*node=part?part->node:Scene::noNode;}});return hit;
     }
     static glm::mat4 objectMatrix(const Object& object) {
+        if(object.surfaceBody)return glm::mat4(1);
         auto matrix=object.matrix();
         if(object.meshRenderer->groundSlab) {
             if(object.meshRenderer->terrainEnabled)return object.terrainMatrix();
@@ -761,7 +767,7 @@ private:
     PhysicsDebugRenderer physicsDebug_;
     enum class ShadowSubset {All,Static,Dynamic};
     bool dynamicShadow(const Object& object,const Mesh& mesh,const ImportedPart* part)const {
-        if(object.softBody||(object.assembly&&object.assembly->hasSoft())||mesh.skinned())return true;
+        if(object.surfaceBody||object.softBody||(object.assembly&&object.assembly->hasSoft())||mesh.skinned())return true;
         if(part&&object.meshRenderer->importedModel->animation) {
             const auto i=static_cast<std::size_t>(part-object.meshRenderer->importedModel->parts.data());
             if(object.meshRenderer->pose()->animatedParts[i])return true;
@@ -791,9 +797,9 @@ private:
             if(!depthOnly&&!rayInputs&&!giInputs&&!reflectionInputs&&prepared.transparent){
                 const auto center=draw.matrix*glm::vec4(mesh.center(),1);const auto camera=scene_.camera()->view()*center;
                 transparentDraws_.push_back({&item,&mesh,draw.matrix,&settings,draw.color,draw.style,draw.meshName,-camera.z,
-                    !item.softBody&&!(item.assembly&&item.assembly->hasSoft())&&!prepared.animated&&!mesh.skinned()&&!mesh.procedural()});continue;
+                    !item.surfaceBody&&!item.softBody&&!(item.assembly&&item.assembly->hasSoft())&&!prepared.animated&&!mesh.skinned()&&!mesh.procedural()});continue;
             }
-            draw.canInstance=!(item.assembly&&item.assembly->hasSoft())&&!(item.softBody&&item.softBody->IsImported())&&canReorder&&!prepared.animated&&!mesh.skinned()&&!mesh.procedural()&&!(!shadow&&!rayInputs&&prepared.scatter);
+            draw.canInstance=!item.surfaceBody&&!(item.assembly&&item.assembly->hasSoft())&&!(item.softBody&&item.softBody->IsImported())&&canReorder&&!prepared.animated&&!mesh.skinned()&&!mesh.procedural()&&!(!shadow&&!rayInputs&&prepared.scatter);
             if(canReorder&&(depthOnly||pass=="Lit"||giInputs||reflectionInputs)&&!prepared.scatter&&terrainBatches_.accepts(draw)){terrainDraws_.push_back(draw);continue;}
             // All rigid standard surface variants (including future layers) share
             // the same vertex contract. Skinning and soft geometry own their attributes.

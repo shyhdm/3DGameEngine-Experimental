@@ -63,6 +63,18 @@ struct Context {
     // then packs GPU slots differently and the first body reads the wrong FEM
     // coefficients. Keep handles dense for the shared PxPhysics lifetime and
     // recycle coefficients through one pool instead of releasing scene slots.
+    // Recycle dense material slots. Never edit another live actor's coefficients.
+    std::vector<Owner<physx::PxDeformableSurfaceMaterial>> surfaces;
+    std::vector<physx::PxDeformableSurfaceMaterial*> freeSurfaces;
+    physx::PxDeformableSurfaceMaterial* acquireSurface(float young){
+        if(!freeSurfaces.empty()){
+            auto* m=freeSurfaces.back();freeSurfaces.pop_back();
+            m->setYoungsModulus(young);return m;
+        }
+        if(freeSurfaces.capacity()<=surfaces.size())freeSurfaces.reserve(2*surfaces.size()+8);
+        Owner<physx::PxDeformableSurfaceMaterial> m(Require(physics->createDeformableSurfaceMaterial(young,.32f,.3f,.006f,.00002f)));
+        auto* result=m.get();surfaces.push_back(std::move(m));return result;
+    }
     std::vector<Owner<physx::PxDeformableVolumeMaterial>> softMaterials;
     std::vector<physx::PxDeformableVolumeMaterial*> freeSoftMaterials;
     physx::PxDeformableVolumeMaterial* acquireSoftMaterial(){
@@ -110,7 +122,9 @@ inline physx::PxFilterFlags Filter(physx::PxFilterObjectAttributes a,physx::PxFi
     else {
         flags=physx::PxPairFlag::eCONTACT_DEFAULT;
         const bool deformable=physx::PxGetFilterObjectType(a)==physx::PxFilterObjectType::eDEFORMABLE_VOLUME||
-                              physx::PxGetFilterObjectType(b)==physx::PxFilterObjectType::eDEFORMABLE_VOLUME;
+                              physx::PxGetFilterObjectType(b)==physx::PxFilterObjectType::eDEFORMABLE_VOLUME||
+                              physx::PxGetFilterObjectType(a)==physx::PxFilterObjectType::eDEFORMABLE_SURFACE||
+                              physx::PxGetFilterObjectType(b)==physx::PxFilterObjectType::eDEFORMABLE_SURFACE;
         // Contact modification routes rigid terrain pairs to the CPU. GPU-only
         // FEM contacts must stay on the GPU or the terrain pair has no solver response.
         if(!deformable){
@@ -211,7 +225,7 @@ public:
     static void ResetFrameTiming() noexcept { timing()={}; }
     [[nodiscard]] static double FrameMilliseconds() noexcept { return timing().milliseconds; }
     [[nodiscard]] static FrameTiming CurrentFrameTiming() noexcept { return timing(); }
-    void Update(float deltaTime,const std::function<void(float)>& beforeStep={}) {
+    void Update(float deltaTime,const std::function<void(float)>& beforeStep={},const std::function<bool()>& ready={}) {
         ++timing().worlds;
         timing().gpuWorlds+=UsesGpu()?1u:0u;
         timing().rigid+=state_->scene->getNbActors(physx::PxActorTypeFlag::eRIGID_STATIC|physx::PxActorTypeFlag::eRIGID_DYNAMIC);
@@ -220,6 +234,10 @@ public:
         // draw frame, without additional soft-body substeps or catch-up bursts.
         accumulator_+=std::min(static_cast<double>(deltaTime),step_);
         if(accumulator_<step_) return;
+        // A pending surface kernel owns the velocity buffers. Keep the tick
+        // due for the next frame without blocking rendering or bursting.
+        if(ready&&!ready()){accumulator_=step_;return;}
+        if(ready&&accumulator_>=2*step_)accumulator_=step_;
         const auto begin=std::chrono::steady_clock::now();
         while(accumulator_>=step_) {
             if(beforeStep)beforeStep(static_cast<float>(step_));
@@ -240,6 +258,7 @@ private:
     friend class PlayerController;
     friend class RigidBody;
     friend class SoftBody;
+    friend class SurfaceBody;
 class SoftBody;
     static FrameTiming& timing() noexcept { static thread_local FrameTiming value; return value; }
     std::shared_ptr<physics_detail::WorldState> state_;

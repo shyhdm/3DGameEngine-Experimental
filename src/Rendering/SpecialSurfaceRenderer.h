@@ -1,5 +1,6 @@
 #pragma once
 #include "Rendering/MaterialShading.h"
+#include "Rendering/Effects/JellyGpuFrame.h"
 #include "Rendering/SceneInstanceBatches.h"
 #include "Rendering/MaterialLibrary.h"
 #include "Rendering/TransmissionBuffer.h"
@@ -94,7 +95,7 @@ public:
         textures.apply(material,settings,draw.color,pbr,planes!=nullptr);
         if(pbr&&!settings.unlit&&settings.transmission>0)material.set("thicknessScale",std::max({glm::length(glm::vec3(draw.matrix[0])),glm::length(glm::vec3(draw.matrix[1])),glm::length(glm::vec3(draw.matrix[2]))}));
         if(pbr&&settings.useJelly()){
-            material.set("jellyFromWorld",glm::inverse(jellyFrame(draw)));
+            if(!JellyGpuFrame::available(*draw.mesh))material.set("jellyFromWorld",glm::inverse(jellyFrame(draw)));
         }
         // Transparent draws bypass the opaque scattering pass. Capture the deformed shell
         // only for participating volumes, using the same winding as the front pass.

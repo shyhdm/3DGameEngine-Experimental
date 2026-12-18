@@ -48,6 +48,10 @@ class RuntimeProbe final {
  static Json camera(const Camera& c){return{{"position",{c.position.x,c.position.y,c.position.z}},{"yaw",c.yaw},{"pitch",c.pitch},{"fov",c.fieldOfView}};}
  // Keep the preview out of the saved document and remove it on every exit path.
  std::vector<Object::Id> previewIds_;
+ bool pressed_=false,released_=false,editedSurface_=false,movedSurface_=false;
+ glm::vec3 probeOrigin_{},probeAim_{};
+ float maxTravel_=0,heldTravel_=0,peakPivotError_=0;
+ Json heldSurface_;
  void restore(SceneManager& scenes){
   if(scenes.current()&&scenes.activationRevision()==activation_)
    for(auto id:previewIds_)scenes.current()->destroyObject(id);
@@ -269,6 +273,27 @@ public:
     }
    };
    if(profile_.contains("preview_prefab")&&!profile_.at("preview_prefab").value("panel_only",false))spawn(profile_.at("preview_prefab"));
+   if(profile_.contains("surface_test")){
+    const auto& t=profile_.at("surface_test");
+    pressed_=released_=editedSurface_=movedSurface_=false;maxTravel_=heldTravel_=peakPivotError_=0;heldSurface_=nullptr;
+    const int count=t.at("count").get<int>();
+    previewIds_.reserve(count);
+    for(int i=0;i<count;++i){
+        const int cols=count>4?4:count;
+        auto* instance=scene.spawnPrefab("泡泡",
+            {2.8f+1.65f*(float(i%cols)-.5f*(cols-1)),2.4f,-1.75f*(i/cols)},1.f,true);
+        probe::require(instance!=nullptr,"Missing surface prefab");
+        auto& o=*instance;
+        previewIds_.push_back(o.id());
+        probe::require(o.surfaceBody!=nullptr,"Missing prefab surface physics");
+        auto& config=o.specialData.at("surfaceBody");
+        for(auto key:{"pressure","volume"})config[key]=t.at(key);
+        for(auto key:{"tension","gasDensity","linearDamping","collisionLoss","filmStiffness","damping"})
+            if(t.contains(key))config[key]=t.at(key);
+        if(t.contains("launch"))o.surfaceBody->launchForProbe(t.at("launch").get<float>());
+        if(t.at("squeeze").get<bool>())o.surfaceBody->squeeze();
+    }
+   }
    if(profile_.contains("temporary_generator")){
     // Only opt-in, append-only scene generators. Never edit the saved generator.
     const auto& g=profile_.at("temporary_generator");
@@ -309,6 +334,46 @@ public:
   Json config=variant.value("camera",profile_.at("camera"));
   if(variant.contains("camera_path")){const double t=ready_?std::min(1.,double(samples_.size())/std::max(1,profile_.at("sample_frames").get<int>()-1)):0.;config=probe::pathCamera(variant.at("camera_path"),t);}
   c->position={config["position"][0].get<float>(),config["position"][1].get<float>(),config["position"][2].get<float>()};c->yaw=config["yaw"].get<float>();c->pitch=config["pitch"].get<float>();c->fieldOfView=config["fov"].get<float>();c->reset();
+  if(profile_.contains("surface_test")&&profile_.at("surface_test").contains("interaction")&&!previewIds_.empty()){
+   auto* o=scene.findObject(previewIds_.front());
+   probe::require(o&&o->surfaceBody,"Missing probe surface");
+   const auto& mode=profile_.at("surface_test").at("interaction");
+   auto& body=*o->surfaceBody;
+   const auto tick=body.steps();
+   auto pose=o->transform();
+   const float travel=glm::length(pose.position-glm::vec3(2.8f,2.4f,0));
+   maxTravel_=std::max(maxTravel_,travel);
+   peakPivotError_=std::max(peakPivotError_,glm::length(pose.position-body.center()));
+   if((mode=="freeze"||mode=="release")&&!editedSurface_&&tick>=3){
+    pose.scale={1.1f,1.3f,1.5f};o->setTransform(pose);
+    o->specialData.at("surfaceBody")["static"]=true;
+    o->setMultiSelectionDisabled(true);editedSurface_=true;
+   }
+   if(mode=="release"&&editedSurface_&&!movedSurface_&&tick>=45){
+    o->specialData.at("surfaceBody")["static"]=false;movedSurface_=true;
+   }
+   if(mode=="edit"&&!editedSurface_&&tick>=3){
+    pose.scale=glm::vec3(1.1f);
+    o->setTransform(pose);editedSurface_=true;
+   }
+   else if(mode=="edit"&&editedSurface_&&!movedSurface_&&tick>=8){
+    pose.position+=glm::vec3(.45f,.25f,0);pose.rotationDegrees.y=30;
+    o->setTransform(pose);movedSurface_=true;
+   }
+   if(mode=="drag"&&tick>=3&&!released_){
+    if(!pressed_){probeOrigin_=c->position;probeAim_=pose.position;}
+    const float fraction=std::clamp((float(tick)-3)/36.f,0.f,1.f);
+    const auto ray=glm::normalize(probeAim_+glm::vec3(.8f*fraction,.18f*fraction,0)-probeOrigin_);
+    if(tick>=50){
+     heldTravel_=travel;heldSurface_=body.verifyGeometry(pose.position);
+     scene.surfacePointer(o->id(),probeOrigin_,ray,false,false);released_=true;
+    }else{
+     scene.surfacePointer(o->id(),probeOrigin_,ray,!pressed_,true);
+     probe::require(body.dragging(),"Surface pick or drag failed");
+     pressed_=true;
+    }
+   }
+  }
  }
  void afterScene(SceneManager& scenes,int width,int height){
   width_=width;height_=height;if(!active_||!prepared_||appliedVariant_!=variant_)return;
@@ -321,6 +386,7 @@ public:
   if(!ready_){
    const auto image=pixels(width,height);std::vector<unsigned char> thumb;thumb.reserve(32*24*3);for(int y=0;y<24;++y)for(int x=0;x<32;++x){const auto offset=(std::size_t(y*height/24)*width+x*width/32)*3;thumb.insert(thumb.end(),image.begin()+offset,image.begin()+offset+3);}
    double change=0;if(thumb.size()==thumbnail_.size()){for(std::size_t i=0;i<thumb.size();++i)change+=std::abs(int(thumb[i])-int(thumbnail_[i]));change/=thumb.size();}else change=255;thumbnail_=std::move(thumb);++warmFrames_;stableFrames_=change<=.1?stableFrames_+1:0;
+   SoftBody::resetReadbackStats();
    ready_=warmFrames_>=profile_.at("warmup_frames").get<int>()&&(!profile_.value("require_stable_image",true)||stableFrames_>=8)&&std::chrono::duration<double>(Clock::now()-phaseStart_).count()>=profile_.at("warmup_seconds").get<double>();return;
   }
   if(!captured_&&samples_.size()>=profile_.at("sample_frames").get<std::size_t>()){
@@ -359,7 +425,21 @@ public:
   for(const auto& event:calls.frame().events)if(event.mesh=="TransparentBatch"){++batches;batchedInstances+=event.instances;}
   for(const auto& event:calls.frame().events)if(event.mesh=="CausticDecals"){++decalDraws;decalInstances+=event.instances;}
   std::uint64_t terrainDraws=0,terrainInstances=0;for(const auto& event:calls.frame().events)if(event.mesh=="TerrainBatch"){++terrainDraws;terrainInstances+=event.instances;}
-  results_.push_back({{"raster_cpu",rasterTiming},{"raster_counters",rasterCounters},{"draw_calls",calls.frame().events.size()},{"pass_draws",passStats},{"transparent_batch",{{"batches",batches},{"instances",batchedInstances}}},{"decals",{{"draws",decalDraws},{"instances",decalInstances}}},{"terrain_batch_draws",terrainDraws},{"terrain_patch_instances",terrainInstances},{"scene_triangles",scenes.current()->triangleCount()},{"name",profile_["variants"][variant_]["name"]},{"settings",profile_["variants"][variant_].value("settings",Json::object())},{"observed_passes",passes},{"ray_status",scenes.current()->rayTracingDebugText()},{"hardware_ray_tracing",scenes.current()->rayTracingHardwareActive()},{"width",width_},{"height",height_},{"warmup_frames",warmFrames_},{"stable_frames",stableFrames_},{"samples",samples_.size()},{"camera_end",camera(*scenes.current()->camera())},{"timings",timing},{"anisotropic_filtering",{{"requested",TextureFiltering::requested()},{"effective",TextureFiltering::effective()},{"terrain_actual",TerrainSurfaceGpu::acquire()->appliedFiltering()}}},{"terrain_gpu_uploads",TerrainSurfaceGpu::acquire()->uploads()},{"image",std::to_string(variant_)+".ppm"},{"csv",std::to_string(variant_)+".csv"}});
+  Json surfaces=Json::array();
+  if(profile_.contains("surface_test"))for(auto id:previewIds_){
+    auto* o=scenes.current()->findObject(id);
+    probe::require(o&&o->surfaceBody,"Missing deformable surface");
+    surfaces.push_back(o->surfaceBody->stats());
+    if(profile_.at("surface_test").contains("interaction")){
+        auto pose=o->transform();
+        surfaces.back()["interaction"]={{"pressed",pressed_},{"released",released_},{"edited",editedSurface_},
+          {"max_travel",maxTravel_},{"held_travel",heldTravel_},{"held",heldSurface_},{"pivot_sync_error",peakPivotError_},
+          {"fixed",o->surfaceBody->fixed()},{"single",o->multiSelectionDisabled()},{"scale",pose.scale.x},{"yaw",pose.rotationDegrees.y},{"geometry",o->surfaceBody->verifyGeometry(pose.position)}};
+    }
+  }
+  results_.push_back({{"surfaces",surfaces},{"raster_cpu",rasterTiming},{"raster_counters",rasterCounters},{"draw_calls",calls.frame().events.size()},{"pass_draws",passStats},{"transparent_batch",{{"batches",batches},{"instances",batchedInstances}}},{"decals",{{"draws",decalDraws},{"instances",decalInstances}}},{"terrain_batch_draws",terrainDraws},{"terrain_patch_instances",terrainInstances},{"scene_triangles",scenes.current()->triangleCount()},{"name",profile_["variants"][variant_]["name"]},{"settings",profile_["variants"][variant_].value("settings",Json::object())},{"observed_passes",passes},{"ray_status",scenes.current()->rayTracingDebugText()},{"hardware_ray_tracing",scenes.current()->rayTracingHardwareActive()},{"width",width_},{"height",height_},{"warmup_frames",warmFrames_},{"stable_frames",stableFrames_},{"samples",samples_.size()},{"camera_end",camera(*scenes.current()->camera())},{"timings",timing},{"anisotropic_filtering",{{"requested",TextureFiltering::requested()},{"effective",TextureFiltering::effective()},{"terrain_actual",TerrainSurfaceGpu::acquire()->appliedFiltering()}}},{"terrain_gpu_uploads",TerrainSurfaceGpu::acquire()->uploads()},{"image",std::to_string(variant_)+".ppm"},{"csv",std::to_string(variant_)+".csv"}});
+  const auto readbacks=SoftBody::readbackStats();
+  results_.back()["volume_readbacks"]={{"calls",readbacks.calls},{"bytes",readbacks.bytes}};
   if(scenes.current())for(const auto& o:scenes.current()->objects())if(o->softBody&&o->meshRenderer){
    const auto& b=*o->softBody;const auto& m=b.GetPhysicalMaterial();const auto [lo,hi]=b.GetBounds();
    results_.back()["soft_bodies"].push_back({{"name",o->name},{"material",o->meshRenderer->material.id},

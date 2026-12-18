@@ -43,7 +43,7 @@ public:
                 if(!world_||(gpu&&!world_->UsesGpu()))world_=std::make_unique<PhysicsWorld>(gpu);
                 auto replacement=std::make_unique<PreviewScene>(*world_);
                 auto& root=replacement->addObject(std::make_unique<Object>(snapshot_.instantiate(*world_,glm::vec3(0),glm::vec3(1))));
-                snapshot_.applyPhysics(*replacement,root);
+                if(!snapshot_.deformableSurface)snapshot_.applyPhysics(*replacement,root);
                 object_=&root;scene_=std::move(replacement);applied_=requested_;++revision_;
             }catch(const std::exception& e){error_=e.what();}
             pending_=false;

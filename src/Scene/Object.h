@@ -2,6 +2,7 @@
 #include "Physics/Player/PlayerController.h"
 #include "Physics/RigidBody/RigidBody.h"
 #include "Physics/SoftBody/SoftBody.h"
+#include "Physics/SoftBody/SurfaceBody.h"
 #include "Scene/PrefabAssembly.h"
 #include "Scene/Components.h"
 #include "Scene/SpecialObjectType.h"
@@ -57,6 +58,8 @@ public:
             value.position=p.position;value.rotationDegrees=p.rotationDegrees;value.scale=p.scale;
         } else if(softBody) {
             value.position=softBody->GetPosition();value.rotationDegrees=softBody->GetRotation();value.scale=softBody->GetScaleXYZ();
+        } else if(surfaceBody&&surfaceBody->matches(transform_.matrix(),surfaceBody->sheet())) {
+            value.position=surfaceBody->center();
         } else if(camera) {
             value.position=camera->position;value.rotationDegrees={camera->pitch,-camera->yaw-90.f,0};
         } else if(light) value.rotationDegrees={-light->elevation,light->azimuth,0};
@@ -114,7 +117,11 @@ public:
     }
     [[nodiscard]] glm::mat4 matrix() const {
         if(player)return glm::translate(glm::mat4(1),player->visualPosition())*glm::mat4_cast(player->visualOrientation())*glm::scale(glm::mat4(1),transform_.scale);
-        if(parent_&&!softBody&&!body&&!player)return parent_->matrix()*transform_.matrix();
+        if(parent_&&!softBody&&!body&&!player){
+            auto world=parent_->matrix()*transform_.matrix();
+            if(surfaceBody&&surfaceBody->matches(world,surfaceBody->sheet()))world[3]=glm::vec4(surfaceBody->center(),1);
+            return world;
+        }
         return body?body->GetMatrix():transform().matrix();
     }
     [[nodiscard]] glm::mat4 terrainMatrix()const{return body?glm::translate(matrix(),body->GetCollisionOffset()):matrix();}
@@ -158,6 +165,34 @@ public:
     std::optional<RigidBody::Properties> rigidParameters;
     std::shared_ptr<const SoftBody::Snapshot> softRestState;
 
+    std::shared_ptr<SurfaceBody> surfaceBody;
+    std::string surfaceError;
+    bool hasSurface()const{return specialType.empty()&&specialData.contains("surfaceBody")&&meshRenderer&&!body&&!softBody;}
+    void prepareSurface(PhysicsWorld& world){
+        if(!hasSurface())return;
+        if(!world.UsesGpu()){surfaceError="表面软体需要 GPU 物理";return;}
+        const bool sheet=specialData.at("surfaceBody").value("sheet",false);
+        // Runtime motion must never invalidate the authored rest pose.
+        const auto pose=parent_?parent_->matrix()*transform_.matrix():transform_.matrix();
+        const bool fixed=specialData.at("surfaceBody").value("static",false);
+        if(surfaceBody&&surfaceBody->matches(pose,sheet)&&surfaceBody->fixed()==fixed)return;
+        if(!surfaceError.empty())return;
+        try{
+            if(std::abs(glm::determinant(glm::mat3(pose)))<1.e-7f)throw std::runtime_error("Invalid surface scale");
+            if(surfaceBody&&surfaceBody->matches(pose,sheet)){
+                surfaceBody->setFixed(fixed);return;
+            }
+            if(surfaceBody&&surfaceBody->sheet()==sheet&&surfaceBody->sameSize(pose)){
+                surfaceBody->transferFrom(*surfaceBody,pose);
+            }else{
+                auto next=std::make_shared<SurfaceBody>(world,pose,sheet);
+                if(surfaceBody&&surfaceBody->sheet()==sheet)next->transferFrom(*surfaceBody,pose);
+                surfaceBody=std::move(next);
+            }
+            surfaceBody->setFixed(fixed);
+        }
+        catch(const std::exception& e){surfaceError=e.what();}
+    }
     std::string specialType;
     nlohmann::json specialData=nlohmann::json::object();
     bool specialBox=false;

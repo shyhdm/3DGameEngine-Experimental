@@ -51,7 +51,10 @@ vec3 jellyAir(vec3 tint,vec3 start,vec3 delta,float footprint)
 vec3 jellyRadiance(vec3 N,vec3 V,vec3 L,vec3 albedo,float shadow)
 {
     vec3 p=i.worldPosition;
-    vec3 local=(jellyFromWorld*vec4(p,1)).xyz;
+    mat4 gelFrame=jellyFromWorld;
+    if(gelGpuFrame)gelFrame=mat4(texelFetch(softPositions,3174),texelFetch(softPositions,3175),
+                                 texelFetch(softPositions,3176),texelFetch(softPositions,3177));
+    vec3 local=(gelFrame*vec4(p,1)).xyz;
     float footprint=max(length(dFdx(local)),length(dFdy(local)));
     float eta=max(1.001,ior);
     vec3 ray=refract(-V,N,1.0/eta);
@@ -63,7 +66,7 @@ vec3 jellyRadiance(vec3 N,vec3 V,vec3 L,vec3 albedo,float shadow)
     }
     float size=max(.001,thicknessScale);
     float depth=clamp(path/size,0.0,1.65);
-    vec3 inner=mat3(jellyFromWorld)*ray;
+    vec3 inner=mat3(gelFrame)*ray;
     vec3 R=reflect(-V,N);
     float nv=clamp(dot(N,V),0.0,1.0);
     float rim=pow(1.0-nv,3.0);

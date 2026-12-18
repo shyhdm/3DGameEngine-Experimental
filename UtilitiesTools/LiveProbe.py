@@ -119,7 +119,20 @@ def validate_objects(objects):
 
 def validate_profile(profile):
     if not isinstance(profile,dict):raise ValueError('Profile must be object')
-    fields={'scene','camera','settings','settings_base','objects','sample_frames','warmup_frames','warmup_seconds','timeout_seconds','variants','comparison','fixed_time','pause_simulation','require_stable_image','preview_prefab','temporary_prefabs','temporary_generator'}
+    fields={'scene','camera','settings','settings_base','objects','sample_frames','warmup_frames','warmup_seconds','timeout_seconds','variants','comparison','fixed_time','pause_simulation','require_stable_image','preview_prefab','temporary_prefabs','temporary_generator','surface_test'}
+    if 'surface_test' in profile:
+        test=profile['surface_test']
+        if (not isinstance(test,dict) or set(test)-{'tension','gasDensity','interaction','linearDamping','collisionLoss','filmStiffness','damping','launch'}!={'count','squeeze','sheet','pressure','volume'}
+                or type(test['count']) is not int or not 0<=test['count']<=16
+                or test['sheet'] is not False or type(test['squeeze']) is not bool
+                or profile.get('pause_simulation',True) or set(profile)&{'temporary_prefabs','temporary_generator','preview_prefab'}):
+            raise ValueError('Invalid surface test')
+        if 'interaction' in test and (test['count'] != 1 or test['interaction'] not in ('drag','edit','drift','freeze','release')):
+            raise ValueError('Invalid surface interaction')
+        bounded(test.get('tension',.03),.005,.09)
+        for key,lo,hi in [('gasDensity',.01,5),('linearDamping',0,8),('collisionLoss',0,1),('filmStiffness',.05,500),('damping',0,8),('launch',0,5)]:
+            if key in test:bounded(test[key],lo,hi)
+        bounded(test['pressure'],0,6);bounded(test['volume'],0,1)
     if 'temporary_generator' in profile:
         g=profile['temporary_generator']
         if ('temporary_prefabs' in profile or 'preview_prefab' in profile or not profile.get('pause_simulation',True)

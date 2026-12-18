@@ -10,6 +10,7 @@
 #include <imgui.h>
 #include <imgui_stdlib.h>
 #include <cfloat>
+#include <cstdio>
 #include <tuple>
 
 namespace engine {
@@ -116,6 +117,7 @@ public:
                         if(EditWidgets::Checkbox(EditorPresentation::label("presentation/PrefabPreview/text/禁止多选","禁止多选").c_str(),&value))draft_.disableMultiSelection=value;
                         ImGui::EndDisabled();
                     };
+                    ImGui::BeginDisabled(draft_.deformableSurface);
                     EditWidgets::InputText(EditorPresentation::label("presentation/PrefabPreview/text/模型资源","模型资源").c_str(),&draft_.modelName);
                     if(ImGui::IsItemDeactivatedAfterEdit()) refresh_=true;
                     int modelIndex=draft_.model==ModelType::Imported?static_cast<int>(ModelType::Imported):static_cast<int>(draft_.model);
@@ -123,25 +125,52 @@ public:
                         if(modelIndex<static_cast<int>(ModelType::Imported)){draft_.modelName=Object::ModelName(static_cast<ModelType>(modelIndex));refresh_=true;}
                         else {draft_.model=ModelType::Imported;draft_.modelName="Models/";refresh_=false;error_.clear();}
                     }
+                    ImGui::EndDisabled();
                     const bool assembly=draft_.imported&&!draft_.imported->parts.empty();
                     draft_.initializeParameters();
                     if(selectedNode_>=static_cast<int>(draft_.nodePhysics.size()))selectedNode_=-1;
-                    if(assembly&&selectedNode_<0) {
+                    if(draft_.deformableSurface){
+                        auto info=[](const char* label,const char* value){
+                            char text[64];std::snprintf(text,sizeof(text),"%s",value);
+                            ImGui::InputText(label,text,sizeof(text),ImGuiInputTextFlags_ReadOnly);
+                        };
+                        info("类型",draft_.isStatic?"静态表面软体":"动态表面软体");
+                        info("物理类型","表面软体");
+                        CheckboxFlow flags;flags.next("禁止多选");multiSelectionControl();flags.next("静态");
+                        if(EditWidgets::Checkbox("静态",&draft_.isStatic))draft_.physics.isStatic=draft_.isStatic;
+                        if(ScaleEditor::draw("缩放",draft_.initialScale,true))
+                            draft_.initialScale=glm::clamp(draft_.initialScale,glm::vec3(.3f),glm::vec3(4.f));
+                        if(ImGui::CollapsingHeader("物理参数",ImGuiTreeNodeFlags_DefaultOpen)){
+                            auto field=[](const char* label,float& value,float lo,float hi,float speed=.01f){
+                                return EditWidgets::DragFloat(label,&value,speed,lo,hi,"%.3f",ImGuiSliderFlags_AlwaysClamp);
+                            };
+                            if(!draft_.isSheet()){
+                                field("表面张力 (N/m)",draft_.tension,.005f,.09f);
+                                field("内部气体密度 (kg/m³)",draft_.gasDensity,.01f,5.f,.001f);
+                                field("气压系数",draft_.pressure,0,6);
+                                field("体积约束",draft_.volumeConstraint,0,1);
+                            }
+                            field("形变阻尼",draft_.surfaceDamping,0,8);
+                            field("线性阻尼",draft_.linearDamping,0,8);
+                            field("碰撞耗散",draft_.collisionLoss,0,1);
+                            field("薄膜刚度 (kPa)",draft_.filmStiffness,.05f,500);
+                        }
+                    }else if(assembly&&selectedNode_<0) {
                         int type=draft_.nodePhysics.empty()?int(draft_.physics.soft):int(draft_.nodePhysics.front().soft);
                         for(const auto& node:draft_.nodePhysics)if(int(node.soft)!=type){type=-1;break;}
-                        if(ImGui::BeginCombo(EditorPresentation::label("presentation/PrefabPreview/text/物理类型","物理类型").c_str(),type<0?"混合":type?"软体":"刚体")) {
-                            for(int i=0;i<2;++i)if(ImGui::Selectable(i?"软体":"刚体",type==i)){EditorHistory::touch();draft_.physics.soft=i!=0;for(auto& node:draft_.nodePhysics)node.soft=i!=0;}
+                        if(ImGui::BeginCombo(EditorPresentation::label("presentation/PrefabPreview/text/物理类型","物理类型").c_str(),type<0?"混合":type?"体积软体":"刚体")) {
+                            for(int i=0;i<2;++i)if(ImGui::Selectable(i?"体积软体":"刚体",type==i)){EditorHistory::touch();draft_.physics.soft=i!=0;for(auto& node:draft_.nodePhysics)node.soft=i!=0;}
                             ImGui::EndCombo();
                         }
                     } else if(assembly) {
                         auto& physics=draft_.nodePhysics[selectedNode_];
-                        int type=physics.soft?1:0;if(EditWidgets::Combo(EditorPresentation::label("presentation/PrefabPreview/text/物理类型","物理类型").c_str(),&type,"刚体\0软体\0"))physics.soft=type==1;
+                        int type=physics.soft?1:0;if(EditWidgets::Combo(EditorPresentation::label("presentation/PrefabPreview/text/物理类型","物理类型").c_str(),&type,"刚体\0体积软体\0"))physics.soft=type==1;
                     } else {
                         int type=draft_.physics.soft?1:0;ImGui::BeginDisabled(draft_.groundSlab);
-                        if(EditWidgets::Combo(EditorPresentation::label("presentation/PrefabPreview/text/物理类型","物理类型").c_str(),&type,"刚体\0软体\0"))draft_.physics.soft=type==1;
+                        if(EditWidgets::Combo(EditorPresentation::label("presentation/PrefabPreview/text/物理类型","物理类型").c_str(),&type,"刚体\0体积软体\0"))draft_.physics.soft=type==1;
                         ImGui::EndDisabled();
                     }
-                    if(selectedNode_<0||!assembly) {
+                    if(!draft_.deformableSurface&&(selectedNode_<0||!assembly)) {
                         ScaleEditor::draw(draft_.groundSlab?"尺寸":"初始缩放",draft_.initialScale,false,draft_.groundSlab);
                     }
                     if(assembly) {
@@ -176,6 +205,9 @@ public:
                                 ImGui::PopID();
                             }
                         }
+                    } else if(draft_.deformableSurface){
+                        if(ImGui::CollapsingHeader("材质参数",ImGuiTreeNodeFlags_DefaultOpen))
+                            MaterialEditor::draw(draft_.material,draft_.color,draft_.surface,lighting==LightingModel::CookTorranceGGX,nullptr,true,false);
                     } else {
                         CheckboxFlow flags;flags.next("禁止多选");multiSelectionControl();flags.next("静态");
                         ImGui::BeginDisabled(draft_.groundSlab);

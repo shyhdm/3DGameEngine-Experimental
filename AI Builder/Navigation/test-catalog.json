@@ -139,6 +139,7 @@
     "AI Builder/Tests/TestSoftTerrainCollision.py",
     "AI Builder/Tests/TestSpecialSurfacePreviewLive.py",
     "AI Builder/Tests/TestStbnSampling.py",
+    "AI Builder/Tests/TestSurfacePhysicsLive.py",
     "AI Builder/Tests/TestTerrainBaseTexture.py",
     "AI Builder/Tests/TestTerrainBoundsCache.py",
     "AI Builder/Tests/TestTerrainCheckerTiling.py",

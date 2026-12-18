@@ -11,7 +11,7 @@ class SoftContactRecovery final {
     struct PairState {glm::vec3 relative{0},normal{0};std::uint64_t seen=0,firstDeep=0,nextQuery=0,activeSince=0;std::shared_ptr<SoftBody::ContactRecoveryMask> mask;};
     struct BodyState {
         SoftBody& body;SoftBody::Snapshot state;std::vector<Paths::Indices> simulationTets,collisionTets;Paths paths;
-        BodyState(SoftBody& b):body(b),state(b.capture()),simulationTets(indices(*b.GetActor().getSimulationMesh())),collisionTets(indices(*b.GetActor().getCollisionMesh())),paths(positions(state.collision),collisionTets,restPositions(*b.GetActor().getCollisionMesh())){}
+        BodyState(SoftBody& b,SoftBody::Snapshot data):body(b),state(std::move(data)),simulationTets(indices(*b.GetActor().getSimulationMesh())),collisionTets(indices(*b.GetActor().getCollisionMesh())),paths(positions(state.collision),collisionTets,restPositions(*b.GetActor().getCollisionMesh())){}
         static std::vector<Paths::Indices> indices(const physx::PxTetrahedronMesh& mesh){std::vector<Paths::Indices> result(mesh.getNbTetrahedrons());const auto* raw=mesh.getTetrahedrons();const bool useShort=mesh.getTetrahedronMeshFlags().isSet(physx::PxTetrahedronMeshFlag::e16_BIT_INDICES);for(unsigned i=0;i<result.size();++i)for(unsigned j=0;j<4;++j)result[i][j]=useShort?unsigned(static_cast<const physx::PxU16*>(raw)[i*4+j]):static_cast<const physx::PxU32*>(raw)[i*4+j];return result;}
         static std::vector<Point> positions(const std::vector<physx::PxVec4>& p){std::vector<Point> result;for(auto v:p)result.emplace_back(v.x,v.y,v.z);return result;}
         static std::vector<Point> restPositions(const physx::PxTetrahedronMesh& mesh){std::vector<Point> result;for(unsigned i=0;i<mesh.getNbVertices();++i){auto v=mesh.getVertices()[i];result.emplace_back(v.x,v.y,v.z);}return result;}
@@ -49,7 +49,9 @@ public:
             if(!state.mask&&revision-state.firstDeep<8)continue;
             if(!state.mask&&(revision<state.nextQuery||a.body->HasContactRecovery()||b.body->HasContactRecovery()))continue;
             if(state.mask&&revision-state.activeSince>120){state.mask->active=false;a.body->ClearInactiveContactRecovery();b.body->ClearInactiveContactRecovery();state.mask.reset();state.firstDeep=revision;state.nextQuery=revision+30;continue;}
-            BodyState first(*a.body),second(*b.body);std::vector<Contact> contacts;
+            SoftBody::Snapshot x{},y{};
+            SoftBody::contactPair(*a.body,*b.body,x,y,false);
+            BodyState first(*a.body,std::move(x)),second(*b.body,std::move(y));std::vector<Contact> contacts;
             const auto normal=key.first==a.body?state.normal:-state.normal;collect(first,second,contacts,false,thickness,normal);collect(second,first,contacts,true,thickness,-normal);
             if(contacts.empty()){
                 state.nextQuery=revision+30;
@@ -57,6 +59,7 @@ public:
                 continue;
             }
             if(!state.mask){state.mask=a.body->BeginContactRecovery(*b.body);if(!state.mask)continue;state.activeSince=revision;}
+            SoftBody::contactPair(*a.body,*b.body,first.state,second.state,true);
             if(project(world,first,second,contacts,thickness,std::clamp(dt,1.f/60,.1f)))++recoveries_;
         }
         std::erase_if(pairs_,[&](const auto& item){

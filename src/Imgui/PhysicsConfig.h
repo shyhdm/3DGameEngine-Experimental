@@ -21,7 +21,7 @@ public:
             row();ImGui::BeginDisabled(!settings.useGpu);choice("迭代",settings.softIterations,4,8,16);ImGui::EndDisabled();
             ImGui::TableNextColumn();ImGui::BeginDisabled(!settings.useGpu);ImGui::Checkbox(EditorPresentation::label("presentation/PhysicsConfig/text/自碰撞","自碰撞").c_str(),&settings.softSelfCollision);ImGui::EndDisabled();
             row();ImGui::BeginDisabled(!settings.useGpu);choice("精度",settings.softResolution,4,6,10);ImGui::EndDisabled();
-            if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))ImGui::SetTooltip("%s",EditorPresentation::text("presentation/PhysicsConfig/text/控制新建软体的模拟网格精度","控制新建软体的模拟网格精度").c_str());
+            if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))ImGui::SetTooltip("%s",EditorPresentation::text("presentation/PhysicsConfig/text/控制新建体积软体的模拟网格精度","控制新建体积软体的模拟网格精度").c_str());
             ImGui::EndTable();
         }
         if(!settings.error.empty()) ImGui::TextWrapped("%s",settings.error.c_str());
@@ -29,7 +29,7 @@ public:
         if(ImGui::TreeNode(EditorPresentation::label("presentation/PhysicsConfig/text/发射","发射").c_str())) {
             ImGui::Checkbox(EditorPresentation::label("presentation/PhysicsConfig/text/中键发射","中键发射").c_str(),&settings.middleLaunch);
             int projectileKind=0;ImGui::Combo(EditorPresentation::label("presentation/PhysicsConfig/text/发射物","发射物").c_str(),&projectileKind,"物体\0");
-            if(ImGui::Combo(EditorPresentation::label("presentation/PhysicsConfig/text/类型","类型").c_str(),&settings.projectileType,"刚体\0软体\0")&&settings.projectileType==1)settings.useGpu=true;
+            if(ImGui::Combo(EditorPresentation::label("presentation/PhysicsConfig/text/类型","类型").c_str(),&settings.projectileType,"刚体\0体积软体\0")&&settings.projectileType==1)settings.useGpu=true;
             ImGui::Combo(EditorPresentation::label("presentation/PhysicsConfig/text/模型","模型").c_str(),&settings.projectile,"方块\0平面\0球体\0圆柱\0圆锥\0胶囊\0圆环\0三棱柱\0");
             ImGui::DragFloat(EditorPresentation::label("presentation/PhysicsConfig/text/速度","速度").c_str(),&settings.launchSpeed,EditorPresentation::number<float>("presentation/PhysicsConfig/DragFloat/速度/speed/1",.25f),EditorPresentation::number<float>("presentation/PhysicsConfig/DragFloat/速度/minimum/1",0),EditorPresentation::number<float>("presentation/PhysicsConfig/DragFloat/速度/maximum/1",100),"%.3f",ImGuiSliderFlags_AlwaysClamp);
             ImGui::DragFloat(EditorPresentation::label("presentation/PhysicsConfig/text/发射大小","发射大小").c_str(),&settings.launchSize,EditorPresentation::number<float>("presentation/PhysicsConfig/DragFloat/发射大小/speed/1",.05f),EditorPresentation::number<float>("presentation/PhysicsConfig/DragFloat/发射大小/minimum/1",.1f),EditorPresentation::number<float>("presentation/PhysicsConfig/DragFloat/发射大小/maximum/1",10),"%.3f",ImGuiSliderFlags_AlwaysClamp);

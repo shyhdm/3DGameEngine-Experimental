@@ -111,7 +111,7 @@ return {
     },
 
     {
-        group = "软体材质", prefabs = {
+        group = "体积软体", prefabs = {
             {
                 name = "橡胶", templateId = "prefab.soft.rubber",
                 model = "Models/SoftSamples/Rubber.glb",
@@ -131,6 +131,19 @@ return {
                 name = "记忆海绵", templateId = "prefab.soft.sponge",
                 model = "Models/SoftSamples/Sponge.glb", color = {1, 0.57, 0.32},
                 collision = "ConvexMesh", physicsType = "Soft", softMaterial = "记忆海绵", density = 10,
+            },
+        },
+    },
+    {
+        group = "表面软体", prefabs = {
+            {
+                name = "泡泡", templateId = "prefab.surface.bubble",
+                model = "Sphere", collision = "Sphere", physicsType = "Surface",
+                scale = {1.3, 1.3, 1.3}, tension = 0.030, gasDensity = 1.204, pressure = 1.000, volumeConstraint = 0.850,
+                surfaceDamping = 0.000, linearDamping = 0.200, collisionLoss = 0.000, filmStiffness = 0.520,
+                color = {0.45, 0.86, 1}, roughness = 0.08, doubleSided = true,
+                alphaMode = "BLEND", opacity = 0.38, iridescence = 1,
+                iridescenceIor = 1.33, iridescenceThicknessMax = 550,
             },
         },
     },

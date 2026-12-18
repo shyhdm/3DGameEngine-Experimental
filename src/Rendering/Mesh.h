@@ -164,6 +164,7 @@ public:
     }
     void bindSkin(Shader& shader)const {
         if(gpuRefresh_)gpuRefresh_();shader.setBool("terrainGpu",procedural());if(proceduralBind_)proceduralBind_(shader);shader.setBool("softGpu",gpuDeformed());shader.setBool("softAuthoredFrame",gpuFrameBuffer_!=0);
+        shader.setBool("gelGpuFrame",gpuFrameBuffer_&&vertexCount_==6*23*23);
         if(gpuDeformed()){
             GLint active=0;glGetIntegerv(0x84E0,&active);
             const char* names[]={"softPositions","softRanges","softFaces"};
