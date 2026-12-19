@@ -44,7 +44,12 @@ public:
             near_=.05f;far_=std::clamp(settings.distance,1.f,100.f);viewport_={float(width),float(height)};
             forward_=glm::normalize(glm::vec3(glm::inverse(view)*glm::vec4(0,0,-1,0)));
             gl::UseProgram(program_);vector("volumeSize",glm::vec3(columns,rows,slices));gl::Uniform1i(location("fogVolume"),0);matrix("inverseProjection",glm::inverse(projection));matrix("inverseView",glm::inverse(view));matrix("lightSpace",lightSpace);
-            vector("cameraPosition",camera);vector("sunDirection",sun);vector("sunRadiance",glm::max(radiance,glm::vec3(0))*std::clamp(settings.sunScatter,0.f,128.f));vector("fogAlbedo",glm::clamp(settings.albedo,glm::vec3(0),glm::vec3(1)));
+            vector("cameraPosition",camera);vector("sunDirection",sun);vector("sunRadiance",glm::max(radiance,glm::vec3(0)));
+            const float gain=std::clamp(settings.sunScatter,0.f,128.f);
+            const float base=settings.adaptiveSunScatter?std::min(gain,1.f):gain;
+            const glm::vec2 sunGain{base,gain-base};
+            gl::Uniform2fv(location("sunGain"),1,glm::value_ptr(sunGain));
+            vector("fogAlbedo",glm::clamp(settings.albedo,glm::vec3(0),glm::vec3(1)));
             glm::vec4 medium{std::clamp(settings.density,0.f,.2f),std::clamp(settings.anisotropy,-.9f,.9f),std::clamp(settings.heightFalloff,0.f,2.f),settings.baseHeight};
             gl::Uniform4fv(location("fogMedium"),1,glm::value_ptr(medium));glm::vec2 range{near_,far_};gl::Uniform2fv(location("depthRange"),1,glm::value_ptr(range));
             glBindTexture(GL_TEXTURE_2D,shadow);gl::Uniform1i(location("sunShadow"),0);

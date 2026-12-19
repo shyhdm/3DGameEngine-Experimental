@@ -7,9 +7,12 @@ int main(){
  engine::probe::validate(request);int checked=1;
  auto reject=[&](Json bad){bool rejected=false;try{engine::probe::validate(bad);}catch(...){rejected=true;}if(!rejected)throw std::runtime_error("Malformed request was accepted");++checked;};
  auto fog=request;
+ fog["profile"]["sample_luma"]=true;
  auto& controls=fog["profile"]["variants"][1]["settings"];
- controls={{"fog",true},{"fog_density",.003},{"fog_sun",24},{"fog_local",4},{"fog_ambient",.5},{"fog_sky",1}};
+ controls={{"fog_adaptive",false},{"fog",true},{"fog_density",.003},{"fog_sun",24},{"fog_local",4},{"fog_ambient",.5},{"fog_sky",1}};
  engine::probe::validate(fog);++checked;
+ fog["profile"]["sample_luma"]=1;reject(fog);fog["profile"]["sample_luma"]=true;
+ controls["fog_adaptive"]=2;reject(fog);controls["fog_adaptive"]=true;
  controls["fog_density"]=-.001;reject(fog);
  controls["fog_density"]=0;controls["fog_sun"]=129;reject(fog);
  auto bad=request;bad["id"]="../write";reject(bad);

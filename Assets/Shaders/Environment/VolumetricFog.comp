@@ -14,6 +14,7 @@ uniform mat4 localShadowMatrix[16];
 uniform mat4 inverseProjection,inverseView,lightSpace;
 uniform vec3 cameraPosition,sunDirection,sunRadiance,fogAlbedo;
 uniform vec4 fogMedium;
+uniform vec2 sunGain; // open-air baseline and extra shaft gain
 uniform vec2 depthRange;
 uniform vec3 volumeSize;
 uniform int shadowCascadeCount;
@@ -87,9 +88,8 @@ float scatteringPhase(float mu){
     float g=fogMedium.y;
     return (1-g*g)/(12.566370614*pow(max(1+g*g-2*g*mu,.001),1.5));
 }
-vec3 incidentLight(vec3 world,vec3 ray,float sunPhase){
+vec3 localIncidentLight(vec3 world,vec3 ray){
     vec3 light=vec3(0);
-    if(any(greaterThan(sunRadiance,vec3(0))))light=sunRadiance*sunPhase*visibility(world);
     for(int index=0;index<localLightCount;++index){
         vec4 color=localColorRadius[index];if(!any(greaterThan(color.rgb,vec3(0))))continue;
         vec3 delta=world-localPositionRange[index].xyz;float distanceToLight=length(delta),range=localPositionRange[index].w;
@@ -130,7 +130,9 @@ void main(){
     // the clear-weather reference for unit gain. Preserve the zero-density limit.
     const float referenceDensity=.003;
     float directScale=referenceDensity/max(fogMedium.x,1e-6);
-    float phase=scatteringPhase(dot(ray,sunDirection));
+    bool hasSun=sunGain.x>0. && any(greaterThan(sunRadiance,vec3(0)));
+    vec3 sunColor=sunRadiance*scatteringPhase(dot(ray,sunDirection))*fogAlbedo;
+    float sunIntegral=0.,shadowLength=0.;
     vec3 ambient=environmentScatter(ray);
     vec3 scatter=vec3(0);float transmittance=1,previous=depthRange.x;
     imageStore(fogVolume,ivec3(cell,0),vec4(0,0,0,1));
@@ -145,9 +147,23 @@ void main(){
             float segment=exp(-min(tau,80.0));
             // Avoid cancellation in thin near-camera cells.
             float integral=tau<.001 ? referenceDensity*pathLength*(1.-.5*tau) : directScale*(1.-segment);
-            scatter+=transmittance*integral*fogAlbedo*incidentLight(world,ray,phase);
+            float weight=transmittance*integral;
+            if(hasSun){
+                float lit=visibility(world);
+                sunIntegral+=weight*lit;
+                shadowLength+=length*(1.-lit);
+            }
+            if(localLightCount>0)scatter+=weight*fogAlbedo*localIncidentLight(world,ray);
             transmittance*=segment;
         }
-        imageStore(fogVolume,ivec3(cell,z),vec4(scatter+ambient*(1.-transmittance),transmittance));previous=depth;
+        // Reuse the PCF visibility along this ray up to the current slice.
+        // Ramp the bonus over 15% shadow coverage. A 10 cm minimum
+        // prevents tiny near-camera occluders from switching on full gain.
+        float span=max(.10,.15*(depth-depthRange.x)*rayScale);
+        float shaft=smoothstep(0.,span,shadowLength);
+        float gain=sunGain.x+sunGain.y*shaft;
+        vec3 light=scatter+sunColor*(sunIntegral*gain)+ambient*(1.-transmittance);
+        imageStore(fogVolume,ivec3(cell,z),vec4(light,transmittance));
+        previous=depth;
     }
 }

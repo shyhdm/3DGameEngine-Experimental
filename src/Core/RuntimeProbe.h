@@ -31,6 +31,7 @@ class RuntimeProbe final {
  bool rayDiagnostics_=false;
  int variant_=0,warmFrames_=0,stableFrames_=0,width_=0,height_=0;std::uint64_t activation_=0;
  Clock::time_point started_{},phaseStart_{},nextPoll_{},nextStatus_{};
+ Json lumaTrace_=Json::array();
  std::vector<unsigned char> thumbnail_;std::vector<Sample> samples_;
  struct MaterialBackup{std::uint64_t id;MaterialSettings material;glm::vec3 color;std::vector<MaterialSlot> slots;};std::vector<MaterialBackup> materials_;
  struct TerrainBackup{std::uint64_t id;std::shared_ptr<const TerrainData> data;};std::vector<TerrainBackup> terrainBackups_;struct SurfaceBackup{bool pom;float height,tile,roughnessScale,roughnessOffset,normalStrength;};std::map<int,SurfaceBackup> pomBackups_;
@@ -178,11 +179,12 @@ class RuntimeProbe final {
   if(!ready)++textureFrames_;
   return ready;
  }
- void resetPhase(){textureStart_=textureReady_={};textureFrames_=0;waitFramePeak_=pumpPeak_=0;warmFrames_=stableFrames_=0;thumbnail_.clear();samples_.clear();captured_=ready_=false;skipSample_=true;phaseStart_=Clock::now();}
+ void resetPhase(){textureStart_=textureReady_={};textureFrames_=0;waitFramePeak_=pumpPeak_=0;warmFrames_=stableFrames_=0;thumbnail_.clear();lumaTrace_=Json::array();samples_.clear();captured_=ready_=false;skipSample_=true;phaseStart_=Clock::now();}
  static Json stats(const std::vector<double>& data){if(data.empty())return nullptr;auto sorted=data;std::sort(sorted.begin(),sorted.end());double sum=0;for(double v:sorted)sum+=v;return{{"count",sorted.size()},{"mean_ms",sum/sorted.size()},{"p95_ms",sorted[std::size_t(std::ceil(sorted.size()*.95))-1]},{"max_ms",sorted.back()}};}
  static void patchSettings(RenderSettings& out,const Json& values){
   for(auto i=values.begin();i!=values.end();++i){const auto& k=i.key();const auto& v=i.value();
    if(k=="ao")out.ambientOcclusion.enabled=v.get<bool>();else if(k=="ssr")out.screenSpaceReflections.enabled=v.get<bool>();else if(k=="ssgi")out.screenSpaceGI.enabled=v.get<bool>();else if(k=="bloom")out.bloom.enabled=v.get<bool>();else if(k=="fog")out.volumetricFog.enabled=v.get<bool>();else if(k=="lens_flare")out.lensFlare.enabled=v.get<bool>();else if(k=="skybox")out.skybox=v.get<bool>();else if(k=="ray_tracing")out.rayTracing=v.get<bool>();
+   else if(k=="fog_adaptive")out.volumetricFog.adaptiveSunScatter=v.get<bool>();
    else if(k=="fog_sun")out.volumetricFog.sunScatter=v.get<float>();
    else if(k=="fog_local")out.volumetricFog.localScatter=v.get<float>();
    else if(k=="fog_ambient")out.volumetricFog.ambientScatter=v.get<float>();
@@ -482,6 +484,20 @@ public:
    SoftBody::resetReadbackStats();
    ready_=warmFrames_>=profile_.at("warmup_frames").get<int>()&&(!profile_.value("require_stable_image",true)||stableFrames_>=8)&&std::chrono::duration<double>(Clock::now()-phaseStart_).count()>=profile_.at("warmup_seconds").get<double>();return;
   }
+  // Opt-in diagnostic only: synchronous readback invalidates throughput timings.
+  if(!skipSample_&&!captured_&&profile_.value("sample_luma",false)&&samples_.size()<profile_.at("sample_frames").get<std::size_t>()){
+   const auto rgb=pixels(width,height);
+   std::array<double,12> sums{};
+   std::array<unsigned,12> counts{};
+   for(int y=0;y<height;y+=3)for(int x=0;x<width;x+=3){
+    const auto i=(std::size_t(y)*width+x)*3;
+    const int tile=4*(y*3/height)+x*4/width;
+    sums[tile]+=.2126*rgb[i]+.7152*rgb[i+1]+.0722*rgb[i+2];
+    ++counts[tile];
+   }
+   for(int i=0;i<12;++i)if(counts[i])sums[i]=std::round(100*sums[i]/counts[i])*.01;
+   lumaTrace_.push_back(sums);
+  }
   if(!captured_&&samples_.size()>=profile_.at("sample_frames").get<std::size_t>()){
    saveImage(run_/(std::to_string(variant_)+".ppm"),width,height);captured_=true;
   }
@@ -532,6 +548,7 @@ public:
   }
   results_.push_back({{"surfaces",surfaces},{"raster_cpu",rasterTiming},{"raster_counters",rasterCounters},{"draw_calls",calls.frame().events.size()},{"pass_draws",passStats},{"transparent_batch",{{"batches",batches},{"instances",batchedInstances}}},{"decals",{{"draws",decalDraws},{"instances",decalInstances}}},{"terrain_batch_draws",terrainDraws},{"terrain_patch_instances",terrainInstances},{"scene_triangles",scenes.current()->triangleCount()},{"shadow_triangles",scenes.current()->shadowTriangleCount()},{"name",profile_["variants"][variant_]["name"]},{"settings",profile_["variants"][variant_].value("settings",Json::object())},{"observed_passes",passes},{"ray_status",scenes.current()->rayTracingDebugText()},{"hardware_ray_tracing",scenes.current()->rayTracingHardwareActive()},{"width",width_},{"height",height_},{"warmup_frames",warmFrames_},{"stable_frames",stableFrames_},{"samples",samples_.size()},{"camera_end",camera(*scenes.current()->camera())},{"timings",timing},{"anisotropic_filtering",{{"requested",TextureFiltering::requested()},{"effective",TextureFiltering::effective()},{"terrain_actual",TerrainSurfaceGpu::acquire()->appliedFiltering()}}},{"terrain_gpu_uploads",TerrainSurfaceGpu::acquire()->uploads()},{"image",std::to_string(variant_)+".ppm"},{"csv",std::to_string(variant_)+".csv"}});
   const auto readbacks=SoftBody::readbackStats();
+  if(!lumaTrace_.empty())results_.back()["luma_tiles_4x3"]=std::move(lumaTrace_);
   if(!collisionChecks_.empty())results_.back()["collision_roundtrip"]=collisionChecks_;
   results_.back()["volume_readbacks"]={{"calls",readbacks.calls},{"bytes",readbacks.bytes}};
   if(scenes.current())for(const auto& o:scenes.current()->objects())if(o->softBody&&o->meshRenderer){

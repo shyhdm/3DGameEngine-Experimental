@@ -51,7 +51,7 @@ def discover(base=None, now=None):
     return results
 
 
-BOOL_SETTINGS={'ao','ssr','ssgi','bloom','fog','lens_flare','skybox','ray_tracing','depth_test','depth_write','cull_back_faces','terrain_pom_shadows','ray_diagnostics','ray_denoise','ray_reuse'}
+BOOL_SETTINGS={'ao','ssr','ssgi','bloom','fog','fog_adaptive','lens_flare','skybox','ray_tracing','depth_test','depth_write','cull_back_faces','terrain_pom_shadows','ray_diagnostics','ray_denoise','ray_reuse'}
 NUMERIC_SETTINGS={'fog_sun':(0,128),'fog_local':(0,128),'fog_ambient':(0,4),'fog_sky':(0,1),'fog_density':(0,0.2),'ray_resolution':(.25,1),'exposure':(-10,10),'ambient':(0,10),'shadow_distance':(1,70000),'ssr_distance':(.1,10000),'ao_radius':(.01,1000),'ssgi_radius':(.01,1000),'ao_strength':(0,10),'ssr_strength':(0,10),'ssgi_strength':(0,10)}
 
 def bounded(value, low, high):
@@ -119,7 +119,7 @@ def validate_objects(objects):
 
 def validate_profile(profile):
     if not isinstance(profile,dict):raise ValueError('Profile must be object')
-    fields={'scene','camera','settings','settings_base','objects','sample_frames','warmup_frames','warmup_seconds','timeout_seconds','variants','comparison','fixed_time','pause_simulation','require_stable_image','preview_prefab','temporary_prefabs','temporary_generator','surface_test'}
+    fields={'scene','camera','settings','settings_base','objects','sample_frames','warmup_frames','warmup_seconds','timeout_seconds','variants','comparison','fixed_time','pause_simulation','require_stable_image','sample_luma','preview_prefab','temporary_prefabs','temporary_generator','surface_test'}
     if 'surface_test' in profile:
         test=profile['surface_test']
         if (not isinstance(test,dict) or set(test)-{'tension','gasDensity','interaction','linearDamping','collisionLoss','filmStiffness','damping','launch'}!={'count','squeeze','sheet','pressure','volume'}
@@ -176,7 +176,7 @@ def validate_profile(profile):
         bounded(profile[key],low,high)
     bounded(profile['warmup_seconds'],.1,10);bounded(profile['timeout_seconds'],2,180)
     if profile.get('settings_base','current') not in {'current','defaults'}:raise ValueError('Invalid settings_base')
-    for key in ['pause_simulation','require_stable_image']:
+    for key in ['pause_simulation','require_stable_image','sample_luma']:
         if key in profile and type(profile[key]) is not bool:raise ValueError('Invalid boolean option')
     if profile.get('fixed_time') is not None:bounded(profile['fixed_time'],0,1e6)
     validate_settings(profile.get('settings',{}));validate_objects(profile.get('objects',[]))
