@@ -18,8 +18,13 @@ public:
             if(ImGui::Combo(EditorPresentation::label("presentation/PhysicsConfig/text/计算","计算").c_str(),&compute,"CPU\0GPU\0")){settings.useGpu=compute==1;if(!settings.useGpu)settings.projectileType=0;}
             if(ImGui::IsItemHovered()) ImGui::SetTooltip("%s",EditorPresentation::text("presentation/PhysicsConfig/text/切换将重新加载当前场景并清除发射物；软体需要 GPU","切换将重新加载当前场景并清除发射物；软体需要 GPU").c_str());
             ImGui::TableNextColumn();ImGui::BeginDisabled(renderWireframe);ImGui::Checkbox(EditorPresentation::label("presentation/PhysicsConfig/text/碰撞网格","碰撞网格").c_str(),&settings.collisionGrid);ImGui::EndDisabled();
-            row();ImGui::BeginDisabled(!settings.useGpu);choice("迭代",settings.softIterations,4,8,16);ImGui::EndDisabled();
+            row();
+            const char* solvers[]={"PGS","TGS"};
+            int solver=static_cast<int>(settings.solver);
+            if(ImGui::Combo("求解器",&solver,solvers,2))settings.solver=static_cast<PhysicsSolver>(solver);
+            if(ImGui::IsItemHovered())ImGui::SetTooltip("更换求解器会重新加载场景，未保存的修改将丢失。");
             ImGui::TableNextColumn();ImGui::BeginDisabled(!settings.useGpu);ImGui::Checkbox(EditorPresentation::label("presentation/PhysicsConfig/text/自碰撞","自碰撞").c_str(),&settings.softSelfCollision);ImGui::EndDisabled();
+            row();ImGui::BeginDisabled(!settings.useGpu);choice("迭代",settings.softIterations,4,8,16);ImGui::EndDisabled();
             row();ImGui::BeginDisabled(!settings.useGpu);choice("精度",settings.softResolution,4,6,10);ImGui::EndDisabled();
             if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))ImGui::SetTooltip("%s",EditorPresentation::text("presentation/PhysicsConfig/text/控制新建体积软体的模拟网格精度","控制新建体积软体的模拟网格精度").c_str());
             ImGui::EndTable();

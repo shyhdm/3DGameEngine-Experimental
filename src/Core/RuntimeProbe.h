@@ -1,5 +1,6 @@
 #pragma once
 #include "Core/RuntimeProbeProtocol.h"
+#include "Physics/SoftBody/SoftContactRecovery.h"
 #include "Editor/SceneArchiveCodec.h"
 #include "Rendering/Preview/PrefabPreviewRenderer.h"
 #include "Rendering/TerrainSurfaceLibrary.h"
@@ -26,6 +27,54 @@ class RuntimeProbe final {
  Json profile_,results_=Json::array();RenderSettings settings_,baseSettings_;
  Camera originalCamera_;bool haveCamera_=false,restoreCamera_=false,active_=false,prepared_=false,captured_=false,ready_=false,skipSample_=false,overlayCaptured_=false;
  bool switchPending_=false,announced_=false;
+ PhysicsSettings originalPhysics_;
+ unsigned physicsSteps_=0;
+ double physicsMs_=0,physicsWall_=0;
+ bool physicsConfigured_=false;
+ void beginPhysics(Scene& scene,const PhysicsSettings& defaults){
+    originalPhysics_=defaults;
+    auto requested=defaults;
+    const auto mode=profile_.at("physics_mode").get<std::string>();
+    requested.useGpu=mode.starts_with("GPU");
+    requested.solver=mode.ends_with("TGS")?PhysicsSolver::TGS:PhysicsSolver::PGS;
+    requested.error.clear();
+    physicsConfigured_=true;
+    scene.configurePhysics(requested);
+    if(!requested.error.empty())throw std::runtime_error(requested.error);
+    auto* world=scene.editorPhysicsWorld();
+    probe::require(world&&world->UsesGpu()==mode.starts_with("GPU")&&
+        (world->GetScene().getSolverType()==physx::PxSolverType::eTGS)==mode.ends_with("TGS"),"Wrong PhysX mode");
+    physicsSteps_=0;physicsMs_=physicsWall_=0;
+    if(profile_.at("scene")=="Default"){
+        for(int i=0;i<8;++i){
+            auto* box=scene.spawnPrefab("Cube",{3.f,.55f+1.04f*i,0.f},1.f,true);
+            probe::require(box&&box->body,"Missing rigid cube");
+            previewIds_.push_back(box->id());
+        }
+    }
+ }
+ Json physicsResult(Scene& scene){
+    auto& world=*scene.editorPhysicsWorld();
+    Json data={{"gpu",world.UsesGpu()},{"solver",world.GetScene().getSolverType()==physx::PxSolverType::eTGS?"TGS":"PGS"},
+        {"steps",physicsSteps_},{"wall_ms",physicsWall_},{"step_total_ms",physicsMs_}};
+    std::vector<SoftBody*> soft;
+    for(const auto& o:scene.objects())if(o->softBody)soft.push_back(o->softBody.get());
+    data["soft_count"]=soft.size();
+    if(!soft.empty()){
+        data["embedded_vertices"]=SoftContactRecovery::embeddedVertices(soft);
+        for(auto* b:soft){
+            auto [lo,hi]=b->GetBounds();
+            data["soft_bounds"].push_back({lo.x,lo.y,lo.z,hi.x,hi.y,hi.z});
+        }
+    }
+    if(profile_.at("scene")=="Default")for(auto id:previewIds_){
+        auto* box=scene.findObject(id);
+        probe::require(box&&box->body,"Lost rigid cube");
+        const auto p=box->transform().position;
+        data["rigid_stack"].push_back({p.x,p.y,p.z});
+    }
+    return data;
+ }
  int runWidth_=0,runHeight_=0;
  int appliedVariant_=-1;
  bool rayDiagnostics_=false;
@@ -140,13 +189,23 @@ class RuntimeProbe final {
  glm::vec3 probeOrigin_{},probeAim_{};
  float maxTravel_=0,heldTravel_=0,peakPivotError_=0;
  Json heldSurface_;
+ unsigned clothStart_=0,releaseTick_=0;
+ Json throwSample_,beforeRelease_,afterRelease_;
+ Json stackChecks_;
+ unsigned stackLast_=0;
  void restore(SceneManager& scenes){
+  if(pressed_&&!released_&&(profile_.contains("cloth_drag")||profile_.contains("cloth_stack"))&&scenes.current()&&scenes.activationRevision()==activation_)
+    scenes.current()->surfacePointer({}, {}, {},false,false);
   if(scenes.current()&&scenes.activationRevision()==activation_)
    for(auto id:previewIds_)scenes.current()->destroyObject(id);
   previewIds_.clear();
   if(scenes.currentName()==profile_.value("scene",std::string{})&&scenes.current())restoreTerrain(*scenes.current());
   if(scenes.currentName()==profile_.value("scene",std::string{})&&scenes.current())for(const auto& saved:materials_)for(const auto& o:scenes.current()->objects())if(o->id()==saved.id&&o->meshRenderer){o->meshRenderer->material=saved.material;o->meshRenderer->color=saved.color;o->meshRenderer->materialSlots=saved.slots;}
   materials_.clear();
+  if(physicsConfigured_){
+    physicsConfigured_=false;
+    if(scenes.current()&&scenes.activationRevision()==activation_)scenes.current()->configurePhysics(originalPhysics_);
+  }
   if(scenes.currentName()==originalScene_){if(haveCamera_&&scenes.current()&&scenes.current()->camera())static_cast<Camera&>(*scenes.current()->camera())=originalCamera_;}
   else if(!originalScene_.empty()){scenes.requestSwitch(originalScene_);restoreCamera_=haveCamera_;}
  }
@@ -184,6 +243,7 @@ class RuntimeProbe final {
  static void patchSettings(RenderSettings& out,const Json& values){
   for(auto i=values.begin();i!=values.end();++i){const auto& k=i.key();const auto& v=i.value();
    if(k=="ao")out.ambientOcclusion.enabled=v.get<bool>();else if(k=="ssr")out.screenSpaceReflections.enabled=v.get<bool>();else if(k=="ssgi")out.screenSpaceGI.enabled=v.get<bool>();else if(k=="bloom")out.bloom.enabled=v.get<bool>();else if(k=="fog")out.volumetricFog.enabled=v.get<bool>();else if(k=="lens_flare")out.lensFlare.enabled=v.get<bool>();else if(k=="skybox")out.skybox=v.get<bool>();else if(k=="ray_tracing")out.rayTracing=v.get<bool>();
+   else if(k=="fog_reference")out.volumetricFog.referenceFogSampling=v.get<bool>();
    else if(k=="fog_adaptive")out.volumetricFog.adaptiveSunScatter=v.get<bool>();
    else if(k=="fog_sun")out.volumetricFog.sunScatter=v.get<float>();
    else if(k=="fog_local")out.volumetricFog.localScatter=v.get<float>();
@@ -345,10 +405,12 @@ public:
   }
   if(now>=nextStatus_){nextStatus_=now+std::chrono::milliseconds(500);Json status={{"protocol",2},{"session",session_},{"heartbeat_ms",epoch()},{"busy",active_},{"takeover",active_},{"scene",scenes.currentName()},{"width",width_},{"height",height_},{"phase",active_?(ready_?"sampling":"warming"):"idle"},{"error",engineError.empty()?error_:engineError},{"id",id_},{"gpu",reinterpret_cast<const char*>(glGetString(GL_RENDERER))}};if(scenes.current()&&scenes.current()->camera())status["camera"]=camera(*scenes.current()->camera());write(directory_/"status.json",status);}
  }
- void beforeScene(Scene& scene,SceneManager& scenes){
+ bool testingPhysics() const {return physicsConfigured_;}
+ void beforeScene(Scene& scene,SceneManager& scenes,const PhysicsSettings& defaults){
   if(!active_){if(restoreCamera_&&scenes.currentName()==originalScene_&&scene.camera()){static_cast<Camera&>(*scene.camera())=originalCamera_;scene.camera()->reset();restoreCamera_=false;}return;}if(switchPending_)return;probe::require(scenes.currentName()==profile_.at("scene").get<std::string>(),"Scene changed during capture");
   if(!prepared_){
    activation_=scenes.activationRevision();prepared_=true;collisionChecks_=Json::array();
+   if(profile_.contains("physics_mode"))beginPhysics(scene,defaults);
    auto spawn=[&](const Json& preview){
     const auto& p=preview.at("position");
     auto* object=scene.spawnPrefab(preview.at("name").get<std::string>(),{p[0].get<float>(),p[1].get<float>(),p[2].get<float>()},preview.value("ground_size",1.f),preview.contains("collision_roundtrip"));
@@ -366,6 +428,25 @@ public:
     }
    };
    if(profile_.contains("preview_prefab")&&!profile_.at("preview_prefab").value("panel_only",false))spawn(profile_.at("preview_prefab"));
+   if(profile_.contains("cloth_stack")){
+    stackChecks_=Json::array();stackLast_=0;pressed_=released_=false;
+    int j=0;
+    for(const auto& preset:clothPresets){
+     auto* o=scene.spawnPrefab(preset.label,{-5.f+.04f*j,.12f+.18f*j,5.f+.035f*j},.87f,true);
+     probe::require(o!=nullptr,"Missing stack prefab");
+     previewIds_.push_back(o->id());
+     probe::require(o->surfaceBody&&o->surfaceBody->cloth(),"Missing stack actor");
+     if(profile_.contains("cloth_tuning")){
+      const auto& key=profile_.at("cloth_tuning");
+      o->surfaceBody->tuneClothForProbe(key=="12x2"?12:key=="6x1"?6:8,key=="12x2"||key=="8x2"?2:1,key=="8x1-native");
+     }
+     ++j;
+    }
+   }
+   if(profile_.contains("cloth_drag")){
+    stackChecks_=Json::array();stackLast_=0;
+    pressed_=released_=false;maxTravel_=0;heldSurface_=nullptr;throwSample_=beforeRelease_=afterRelease_=nullptr;
+   }
    if(profile_.contains("surface_test")){
     const auto& t=profile_.at("surface_test");
     pressed_=released_=editedSurface_=movedSurface_=false;maxTravel_=heldTravel_=peakPivotError_=0;heldSurface_=nullptr;
@@ -427,6 +508,72 @@ public:
   Json config=variant.value("camera",profile_.at("camera"));
   if(variant.contains("camera_path")){const double t=ready_?std::min(1.,double(samples_.size())/std::max(1,profile_.at("sample_frames").get<int>()-1)):0.;config=probe::pathCamera(variant.at("camera_path"),t);}
   c->position={config["position"][0].get<float>(),config["position"][1].get<float>(),config["position"][2].get<float>()};c->yaw=config["yaw"].get<float>();c->pitch=config["pitch"].get<float>();c->fieldOfView=config["fov"].get<float>();c->reset();
+  if(profile_.contains("cloth_stack")){
+   auto* o=scene.findObject(previewIds_.back());
+   auto& body=*o->surfaceBody;
+   const unsigned tick=body.steps();
+   if(tick!=stackLast_&&tick<=450&&tick%5==0&&profile_.at("cloth_stack")=="geometry"){
+    stackLast_=tick;
+    Json cuts=Json::array(),self=Json::array(),speed=Json::array();
+    for(auto id:previewIds_){
+     auto& cloth=*scene.findObject(id)->surfaceBody;
+     self.push_back(cloth.verifyGeometry(cloth.center()).at("crossings"));
+     speed.push_back(cloth.peakSpeedForProbe());
+    }
+    for(size_t i=0;i<previewIds_.size();++i)for(size_t j=i+1;j<previewIds_.size();++j)
+     cuts.push_back(scene.findObject(previewIds_[i])->surfaceBody->pairCrossings(*scene.findObject(previewIds_[j])->surfaceBody));
+    stackChecks_.push_back({{"tick",tick},{"pairs",cuts},{"self",self},{"peak_speed",speed}});
+   }
+   if(tick>=150&&!released_){
+    const float t=float(tick-150);
+    const float a=.085f*t;
+    const glm::vec3 offset=t<120?glm::vec3(.75f*std::sin(a),.36f-.42f*std::cos(a),.38f*std::sin(2*a)):
+       glm::mix(glm::vec3(.75f*std::sin(10.2f),.36f-.42f*std::cos(10.2f),.38f*std::sin(20.4f)),
+                glm::vec3(0,-.14f,0),std::min(1.f,(t-120.f)/35.f));
+    const auto origin=glm::vec3(-4.88f,3.f,5.105f)+offset;
+    scene.surfacePointer(o->id(),origin,{0,-1,0},!pressed_,tick<330);
+    pressed_=true;released_=tick>=330;
+    probe::require(released_||body.dragging(),"Stack pick failed");
+   }
+  }
+  if(profile_.contains("cloth_drag")&&(!released_||(profile_.value("cloth_throw",false)&&throwSample_.is_null()))){
+   for(const auto& o:scene.objects()){
+    if(!o->surfaceBody||!o->surfaceBody->cloth()||profile_.at("cloth_drag")!=o->surfaceBody->cloth()->id)continue;
+    auto& body=*o->surfaceBody;
+    const bool throwing=profile_.value("cloth_throw",false);
+    if(released_){
+     if(body.steps()>releaseTick_&&afterRelease_.is_null())afterRelease_=body.verifyGeometry(body.center());
+     if(body.steps()-releaseTick_>=30)throwSample_=body.verifyGeometry(body.center());
+     break;
+    }
+    if(body.steps()<(throwing?210u:120u))break;
+    if(!pressed_){clothStart_=body.steps();probeAim_=body.center();probeOrigin_={probeAim_.x,3.f,probeAim_.z};}
+    const auto elapsed=body.steps()-clothStart_;
+    const float a=(profile_.value("cloth_fold",false)?.19f:.045f)*elapsed;
+    auto origin=probeOrigin_+glm::vec3(.85f*std::sin(a),.55f-.65f*std::cos(a),.42f*std::sin(2*a));
+    if(throwing){
+     // Lift, hold, then flick away from the other supports over nine 60 Hz steps.
+     const float f=std::clamp((float(elapsed)-89.f)/9.f,0.f,1.f);
+     origin=probeOrigin_+glm::vec3((probeAim_.x<0?-1.35f:1.35f)*f,1.2f*std::min(1.f,elapsed/70.f)+.36f*f,0);
+    }
+    maxTravel_=std::max(maxTravel_,glm::distance(body.center(),probeAim_));
+    if(throwing&&elapsed==98&&beforeRelease_.is_null())beforeRelease_=body.verifyGeometry(body.center());
+    if(profile_.value("cloth_fold",false)&&elapsed%5==0&&stackLast_!=body.steps()){
+     stackLast_=body.steps();
+     stackChecks_.push_back(body.verifyGeometry(body.center()).at("crossings"));
+    }
+    if(elapsed>=(throwing?99u:120u)){
+     releaseTick_=body.steps();
+     heldSurface_=body.verifyGeometry(body.center());
+     scene.surfacePointer(o->id(),origin,{0,-1,0},false,false);released_=true;
+    }else{
+     scene.surfacePointer(o->id(),origin,{0,-1,0},!pressed_,true);
+     pressed_=true;
+     probe::require(body.dragging(),"Cloth pick or drag failed");
+    }
+    break;
+   }
+  }
   if(profile_.contains("surface_test")&&profile_.at("surface_test").contains("interaction")&&!previewIds_.empty()){
    auto* o=scene.findObject(previewIds_.front());
    probe::require(o&&o->surfaceBody,"Missing probe surface");
@@ -511,6 +658,10 @@ public:
   if(textureFrames_&&textureReady_==Clock::time_point{})waitFramePeak_=std::max(waitFramePeak_,frame);
   if(!ready_)return;if(skipSample_){skipSample_=false;return;}
   if(captured_&&profile_.contains("preview_prefab")&&profile_.at("preview_prefab").value("panel",false)&&!panelReady(profile_.at("preview_prefab")))return;
+  if(physicsConfigured_&&!captured_){
+    const auto t=PhysicsWorld::CurrentFrameTiming();
+    physicsSteps_+=t.steps;physicsMs_+=t.milliseconds;physicsWall_+=frame;
+  }
   if(!captured_){const auto* c=scenes.current()->camera();samples_.push_back({frame,cpu,update,draw,present,gpu,c->position,c->yaw,c->pitch,scenes.current()->rasterDebugFrame()});return;}
   Json timing;const char* names[]={"frame","cpu_before_present","scene_update","render_submit","present","scene_gpu"};for(int column=0;column<6;++column){std::vector<double> values;for(const auto& s:samples_){const double v=column==0?s.frame:column==1?s.cpu:column==2?s.update:column==3?s.draw:column==4?s.present:s.gpu;if(v>=0&&std::isfinite(v))values.push_back(v);}timing[names[column]]=stats(values);}
   Json rasterTiming=Json::object(),rasterCounters=Json::object();
@@ -546,6 +697,35 @@ public:
   }
   results_.push_back({{"surfaces",surfaces},{"raster_cpu",rasterTiming},{"raster_counters",rasterCounters},{"draw_calls",calls.frame().events.size()},{"pass_draws",passStats},{"transparent_batch",{{"batches",batches},{"instances",batchedInstances}}},{"decals",{{"draws",decalDraws},{"instances",decalInstances}}},{"terrain_batch_draws",terrainDraws},{"terrain_patch_instances",terrainInstances},{"scene_triangles",scenes.current()->triangleCount()},{"shadow_triangles",scenes.current()->shadowTriangleCount()},{"name",profile_["variants"][variant_]["name"]},{"settings",profile_["variants"][variant_].value("settings",Json::object())},{"observed_passes",passes},{"ray_status",scenes.current()->rayTracingDebugText()},{"hardware_ray_tracing",scenes.current()->rayTracingHardwareActive()},{"width",width_},{"height",height_},{"warmup_frames",warmFrames_},{"stable_frames",stableFrames_},{"samples",samples_.size()},{"camera_end",camera(*scenes.current()->camera())},{"timings",timing},{"anisotropic_filtering",{{"requested",TextureFiltering::requested()},{"effective",TextureFiltering::effective()},{"terrain_actual",TerrainSurfaceGpu::acquire()->appliedFiltering()}}},{"terrain_gpu_uploads",TerrainSurfaceGpu::acquire()->uploads()},{"image",std::to_string(variant_)+".ppm"},{"csv",std::to_string(variant_)+".csv"}});
   const auto readbacks=SoftBody::readbackStats();
+  if(physicsConfigured_)results_.back()["physics"]=physicsResult(*scenes.current());
+  results_.back()["fog_status"]=scenes.current()->volumetricFogStatus();
+  if(profile_.contains("cloth_stack")){
+   auto& check=results_.back()["cloth_stack"];
+   check={{"samples",stackChecks_},{"released",released_}};
+   for(auto id:previewIds_){
+    auto& cloth=*scenes.current()->findObject(id)->surfaceBody;
+    check["bodies"].push_back({{"preset",cloth.cloth()->id},{"stats",cloth.clothDiagnostics()},{"geometry",cloth.verifyGeometry(cloth.center())}});
+   }
+  }
+  for(const auto& o:scenes.current()->objects())if(o->surfaceBody&&o->surfaceBody->cloth()&&o->meshRenderer){
+   auto& body=*o->surfaceBody;
+   results_.back()["cloth_bodies"].push_back({{"name",o->name},{"preset",body.cloth()->id},
+      {"material",o->meshRenderer->material.id},{"geometry",body.verifyGeometry(body.center())}});
+   auto& test=results_.back()["cloth_bodies"].back()["test"];
+   test=body.clothDiagnostics();
+   if(profile_.contains("cloth_drag")&&profile_.at("cloth_drag")==body.cloth()->id){
+    if(profile_.value("cloth_fold",false))test["fold_crossings"]=stackChecks_;
+    test["released"]=released_;test["max_travel"]=maxTravel_;test["held"]=heldSurface_;
+    if(profile_.value("cloth_throw",false)&&released_){
+     test["before_release"]=beforeRelease_;
+     test["after_release"]=afterRelease_;
+     test["after_throw"]=throwSample_;
+     const float x=heldSurface_.at("mean_x").get<float>();
+     if(!throwSample_.is_null())test["distance_30"]=std::abs(throwSample_.at("mean_x").get<float>()-x);
+     test["distance_end"]=std::abs(results_.back()["cloth_bodies"].back()["geometry"]["mean_x"].get<float>()-x);
+    }
+   }
+  }
   if(!lumaTrace_.empty())results_.back()["luma_tiles_4x3"]=std::move(lumaTrace_);
   if(!collisionChecks_.empty())results_.back()["collision_roundtrip"]=collisionChecks_;
   results_.back()["volume_readbacks"]={{"calls",readbacks.calls},{"bytes",readbacks.bytes}};

@@ -13,7 +13,7 @@ public:
     void setEnvironment(SkyEnvironment source){if(source_!=source){LiveFiles::forget(this);releasePanoramas();source_=source;allocatedSize_=0;}}
     ~SkyboxRenderer(){LiveFiles::forget(this);if(skyPanorama_)glDeleteTextures(1,&skyPanorama_);if(lightingTexture_)glDeleteTextures(1,&lightingTexture_);if(panorama_)glDeleteTextures(1,&panorama_);if(texture_)glDeleteTextures(1,&texture_);if(framebuffer_)gl::DeleteFramebuffers(1,&framebuffer_);if(vao_)gl::DeleteVertexArrays(1,&vao_);}
     SkyboxRenderer(const SkyboxRenderer&)=delete;
-    void draw(const glm::mat4& projection,const glm::mat4& view,glm::vec3 sunDirection,bool hdr,bool fogReady,float exposureEV,glm::vec2 depthRange,float heightFalloff,float skyInfluence) {
+    void draw(const glm::mat4& projection,const glm::mat4& view,glm::vec3 sunDirection,bool hdr,bool fogReady,float exposureEV,glm::vec2 depthRange,float heightFalloff,float skyInfluence,bool filterFog) {
         State saved;
         prepare(sunDirection);
         setup();glEnable(0x884F);
@@ -22,6 +22,7 @@ public:
         // VolumetricFog::bind has already bound the same volume used by surfaces.
         shader_->setInt("fogVolume",29);
         shader_->setBool("applyFog",fogReady&&skyInfluence>0.f);
+        if(fogReady)shader_->setBool("filterFog",filterFog);
         if(fogReady)shader_->setFloat("skyFogInfluence",std::clamp(skyInfluence,0.f,1.f));
         // Pure Sky was calibrated at the default EV. Other backgrounds are display-referred.
         const float exposure=std::exp2(std::clamp(exposureEV,-6.f,6.f));

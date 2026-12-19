@@ -53,6 +53,7 @@ public:
             else for(const auto& variant:original->variants)
                 if(variant.material.id==material.id){source=&variant.material;break;}
         }
+        if(!source&&local&&local->material.id==material.id)source=&local->material;
         if(!source)if(const auto* preset=MaterialLibrary::find(material.id))source=&preset->settings;
         const auto shader=MaterialShading::resolve(material,pbr,soft,source);
         PropertyWidgets::readOnlyText(EditorPresentation::text("presentation/MaterialEditor/text/Shader","Shader").c_str(),shader.displayName().c_str());

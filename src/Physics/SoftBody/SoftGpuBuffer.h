@@ -34,7 +34,7 @@ public:
     private:
         bool active_=false,outer_=false;std::chrono::steady_clock::time_point start_{};
     };
-    SoftGpuBuffer(physx::PxCudaContextManager& cuda,Mesh& mesh,std::span<const Vertex> vertices,std::span<const std::uint32_t> indices,std::span<const SoftVertexBinding> bindings={},std::size_t collisionCount=0)
+    SoftGpuBuffer(physx::PxCudaContextManager& cuda,Mesh& mesh,std::span<const Vertex> vertices,std::span<const std::uint32_t> indices,std::span<const SoftVertexBinding> bindings={},std::size_t collisionCount=0,unsigned clothSide=0)
         :cuda_(cuda),bytes_(vertices.size()*sizeof(physx::PxVec4)) {
         try {
             driver_=LoadLibraryW(L"nvcuda.dll");if(!driver_)throw std::runtime_error("Cannot load NVIDIA CUDA driver.");
@@ -52,7 +52,46 @@ public:
             std::vector<std::uint32_t> ranges,adjacency;ranges.reserve(vertices.size()*2);
             for(const auto& list:faces){ranges.push_back(static_cast<std::uint32_t>(adjacency.size()));ranges.push_back(static_cast<std::uint32_t>(list.size()));for(const auto& face:list)adjacency.insert(adjacency.end(),face.begin(),face.end());}
             create(1,ranges.data(),ranges.size()*sizeof(std::uint32_t),0x823C);create(2,adjacency.data(),adjacency.size()*sizeof(std::uint32_t),0x8236);
-            if(!bindings.empty()) {
+            if(clothSide){
+                if(clothSide<2||collisionCount!=clothSide*clothSide||!GpuCompute::supported())
+                    throw std::runtime_error("Invalid cloth grid");
+                GLint old=0;glGetIntegerv(gl::ArrayBufferBinding,&old);
+                gl::GenBuffers(1,&collisionBuffer_);
+                gl::BindBuffer(gl::ArrayBuffer,collisionBuffer_);
+                gl::BufferData(gl::ArrayBuffer,collisionCount*sizeof(physx::PxVec4),nullptr,gl::StaticDraw);
+                gl::BindBuffer(gl::ArrayBuffer,old);
+                vertexCount_=vertices.size();
+                gridWidth_=static_cast<unsigned>(std::sqrt(double(vertexCount_)));
+                clothWidth_=clothSide;
+                // Separable quadratic B-spline. Keep the outer UV boundary interpolating.
+                embedding_=std::make_unique<GpuCompute>();embedding_->source(R"GLSL(#version 430
+layout(local_size_x=128) in;
+layout(std430,binding=0) readonly buffer Collision { vec4 p[]; };
+layout(std430,binding=2) writeonly buffer Render { vec4 result[]; };
+uniform uvec4 gpuConfig;
+vec3 basis(float t,int center,int last){
+    if(center==0)return vec3(0.,1.-t,t);
+    if(center==last)return vec3(-t,1.+t,0.);
+    return vec3(.5*(.5-t)*(.5-t),.75-t*t,.5*(.5+t)*(.5+t));
+}
+void main(){
+    uint i=gl_GlobalInvocationID.x;
+    if(i>=gpuConfig.x)return;
+    uint side=gpuConfig.y;
+    int last=int(gpuConfig.z)-1;
+    vec2 uv=vec2(i%side,i/side)*float(last)/float(side-1u);
+    ivec2 c=ivec2(floor(uv+.5));
+    vec2 t=uv-vec2(c);
+    vec3 u=basis(t.x,c.x,last),v=basis(t.y,c.y,last);
+    vec3 sum=vec3(0.);
+    for(int y=0;y<3;++y)for(int x=0;x<3;++x){
+        ivec2 q=clamp(c+ivec2(x,y)-ivec2(1),ivec2(0),ivec2(last));
+        sum+=p[q.y*(last+1)+q.x].xyz*u[x]*v[y];
+    }
+    result[i]=vec4(sum,0.);
+}
+)GLSL");
+            }else if(!bindings.empty()) {
                 if(bindings.size()!=vertices.size()||!collisionCount||!GpuCompute::supported())throw std::runtime_error("Imported soft bodies require GPU compute.");
                 const auto make=[&](GLuint& id,const void* data,std::size_t size){GLint old=0;glGetIntegerv(gl::ArrayBufferBinding,&old);gl::GenBuffers(1,&id);gl::BindBuffer(gl::ArrayBuffer,id);gl::BufferData(gl::ArrayBuffer,static_cast<std::ptrdiff_t>(size),data,gl::StaticDraw);gl::BindBuffer(gl::ArrayBuffer,old);};
                 make(collisionBuffer_,nullptr,collisionCount*sizeof(physx::PxVec4));make(bindingBuffer_,bindings.data(),bindings.size_bytes());vertexCount_=vertices.size();
@@ -101,9 +140,10 @@ vec3 t=basis*v.tangent.xyz;frames[i*2u+1u]=vec4(dot(t,t)>1e-30?normalize(t):vec3
         for(const auto& update:updates)if(update.buffer->embedding_)update.buffer->embed();
     }
 private:
+    unsigned gridWidth_=0,clothWidth_=0;
     GLuint collisionBuffer_=0,bindingBuffer_=0,frameBuffer_=0;std::size_t vertexCount_=0;std::unique_ptr<GpuCompute> embedding_;
     std::unique_ptr<JellyGpuFrame> gel_;
-    void embed(){GpuCompute::State state;embedding_->use();embedding_->config({static_cast<unsigned>(vertexCount_),0,0,0});GpuCompute::bind(0,collisionBuffer_);GpuCompute::bind(1,bindingBuffer_);GpuCompute::bind(2,buffers_[0]);GpuCompute::bind(3,frameBuffer_);GpuCompute::dispatch(static_cast<unsigned>((vertexCount_+127)/128));GpuCompute::load<void(APIENTRY*)(GLbitfield)>("glMemoryBarrier")(0x2000|0x8|0x1|0x200);if(gel_)gel_->update(buffers_[0]);}
+    void embed(){GpuCompute::State state;embedding_->use();embedding_->config({static_cast<unsigned>(vertexCount_),gridWidth_,clothWidth_,0});GpuCompute::bind(0,collisionBuffer_);GpuCompute::bind(1,bindingBuffer_);GpuCompute::bind(2,buffers_[0]);GpuCompute::bind(3,frameBuffer_);GpuCompute::dispatch(static_cast<unsigned>((vertexCount_+127)/128));GpuCompute::load<void(APIENTRY*)(GLbitfield)>("glMemoryBarrier")(0x2000|0x8|0x1|0x200);if(gel_)gel_->update(buffers_[0]);}
     inline static FrameTiming frameTiming_{0,0};
     inline static unsigned syncDepth_=0;
     struct UploadScope {

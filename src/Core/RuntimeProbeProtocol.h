@@ -14,7 +14,7 @@ inline void vector3(const Json& v){require(v.is_array()&&v.size()==3,"Expected t
 inline void camera(const Json& c){require(c.is_object(),"Camera must be object");vector3(c.at("position"));number(c.at("yaw"),-360,360);number(c.at("pitch"),-89,89);number(c.at("fov"),1,120);}
 inline void settings(const Json& s){
  require(s.is_object(),"Settings must be object");
- const std::set<std::string> booleans={"ao","ssr","ssgi","bloom","fog","fog_adaptive","lens_flare","skybox","ray_tracing","depth_test","depth_write","cull_back_faces","terrain_pom_shadows","ray_diagnostics"};
+ const std::set<std::string> booleans={"ao","ssr","ssgi","bloom","fog","fog_reference","fog_adaptive","lens_flare","skybox","ray_tracing","depth_test","depth_write","cull_back_faces","terrain_pom_shadows","ray_diagnostics"};
  for(auto i=s.begin();i!=s.end();++i){const auto& key=i.key();if(booleans.contains(key)){require(i.value().is_boolean(),"Setting must be boolean");continue;}
   if(key=="sky_environment"){require(i.value().is_string(),"Sky environment must be string");require(i.value()=="sky"||i.value()=="spongebob"||i.value()=="museum","Invalid sky environment");}
   else if(key=="aa"){require(i.value().is_string(),"AA must be string");const auto a=i.value().get<std::string>();require(a=="off"||a=="fxaa"||a=="smaa"||a=="taa","Unsupported AA");}
@@ -52,9 +52,35 @@ inline Json pathCamera(const Json& points,double time){
 inline void validate(const Json& r){
  require(r.is_object(),"Request must be object");require(validId(r.at("id").get<std::string>()),"Invalid request id");require(r.at("session").is_string(),"Missing session");
  const auto command=r.at("command").get<std::string>();require(command=="run"||command=="cancel"||command=="inspect","Unsupported command");if(command!="run")return;
- const auto& p=r.at("profile");const std::set<std::string> fields={"scene","camera","settings","settings_base","objects","sample_frames","warmup_frames","warmup_seconds","timeout_seconds","variants","comparison","fixed_time","pause_simulation","require_stable_image","sample_luma","preview_prefab","temporary_prefabs","temporary_generator","surface_test"};for(auto i=p.begin();i!=p.end();++i)require(fields.contains(i.key()),"Unsupported profile field");const auto scene=p.at("scene").get<std::string>();require(!scene.empty()&&scene.size()<128,"Invalid scene");camera(p.at("camera"));
+ const auto& p=r.at("profile");const std::set<std::string> fields={"scene","camera","settings","settings_base","objects","sample_frames","warmup_frames","warmup_seconds","timeout_seconds","variants","comparison","fixed_time","pause_simulation","require_stable_image","sample_luma","preview_prefab","temporary_prefabs","temporary_generator","surface_test","cloth_drag","cloth_throw","cloth_fold","cloth_stack","cloth_tuning","physics_mode"};for(auto i=p.begin();i!=p.end();++i)require(fields.contains(i.key()),"Unsupported profile field");const auto scene=p.at("scene").get<std::string>();require(!scene.empty()&&scene.size()<128,"Invalid scene");camera(p.at("camera"));
  require(p.at("sample_frames").is_number_integer(),"sample_frames must be integer");number(p.at("sample_frames"),16,3000);require(p.at("warmup_frames").is_number_integer(),"warmup_frames must be integer");number(p.at("warmup_frames"),8,3000);number(p.at("warmup_seconds"),.1,10);number(p.at("timeout_seconds"),2,180);
  if(p.contains("settings"))settings(p.at("settings"));if(p.contains("objects"))materials(p.at("objects"));
+ if(p.contains("physics_mode")){
+    const auto mode=p.at("physics_mode").get<std::string>();
+    const bool gpu=mode=="GPU_PGS"||mode=="GPU_TGS";
+    require((gpu||mode=="CPU_PGS"||mode=="CPU_TGS")&&
+        (scene=="Default"||(gpu&&(scene=="SoftPenetrationTest"||scene=="ClothMaterials")))&&
+        !p.value("pause_simulation",true)&&p.at("variants").size()==1&&
+        !p.contains("temporary_prefabs")&&!p.contains("temporary_generator")&&!p.contains("preview_prefab")&&
+        !p.contains("surface_test")&&!p.contains("objects"),"Invalid physics benchmark");
+ }
+ if(p.contains("cloth_tuning")){
+    const auto& key=p.at("cloth_tuning");
+    require(p.contains("cloth_stack")&&(key=="12x2"||key=="8x2"||key=="8x1"||key=="6x1"||key=="8x1-native"),"Invalid cloth tuning");
+ }
+ if(p.contains("cloth_stack")){
+    require(scene=="ClothMaterials"&&(p.at("cloth_stack")=="geometry"||p.at("cloth_stack")=="timing")&&
+        !p.value("pause_simulation",true)&&p.at("variants").size()==1&&!p.contains("cloth_drag")&&!p.contains("surface_test")&&
+        !p.contains("temporary_prefabs")&&!p.contains("temporary_generator")&&!p.contains("preview_prefab"),"Invalid cloth stack");
+ }
+ if(p.contains("cloth_fold"))require(p.contains("cloth_drag")&&p.at("cloth_fold").is_boolean()&&!p.value("cloth_throw",false),"Invalid cloth fold");
+ if(p.contains("cloth_throw"))require(p.contains("cloth_drag")&&p.at("cloth_throw").is_boolean(),"Invalid cloth throw");
+ if(p.contains("cloth_drag")){
+    const auto& id=p.at("cloth_drag");
+    require(scene=="ClothMaterials"&&(id=="Silk"||id=="Cotton"||id=="Denim"||id=="Leather")&&
+        !p.value("pause_simulation",true)&&p.at("variants").size()==1&&!p.contains("surface_test")&&
+        !p.contains("temporary_prefabs")&&!p.contains("temporary_generator")&&!p.contains("preview_prefab"),"Invalid cloth drag");
+ }
  if(p.contains("surface_test")){
     const auto& t=p.at("surface_test");
     require(t.is_object()&&t.size()==5+t.count("gasDensity")+t.count("tension")+t.count("interaction")+t.count("linearDamping")+t.count("collisionLoss")+t.count("filmStiffness")+t.count("damping")+t.count("launch")&&!p.value("pause_simulation",true)&&!p.contains("temporary_prefabs")&&!p.contains("preview_prefab")&&!p.contains("temporary_generator"),"Invalid surface test");

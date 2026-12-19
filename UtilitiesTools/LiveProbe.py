@@ -51,7 +51,7 @@ def discover(base=None, now=None):
     return results
 
 
-BOOL_SETTINGS={'ao','ssr','ssgi','bloom','fog','fog_adaptive','lens_flare','skybox','ray_tracing','depth_test','depth_write','cull_back_faces','terrain_pom_shadows','ray_diagnostics'}
+BOOL_SETTINGS={'ao','ssr','ssgi','bloom','fog','fog_reference','fog_adaptive','lens_flare','skybox','ray_tracing','depth_test','depth_write','cull_back_faces','terrain_pom_shadows','ray_diagnostics'}
 NUMERIC_SETTINGS={'fog_sun':(0,128),'fog_local':(0,128),'fog_ambient':(0,4),'fog_sky':(0,1),'fog_density':(0,0.2),'ray_resolution':(.25,1),'exposure':(-10,10),'ambient':(0,10),'shadow_distance':(1,70000),'ssr_distance':(.1,10000),'ao_radius':(.01,1000),'ssgi_radius':(.01,1000),'ao_strength':(0,10),'ssr_strength':(0,10),'ssgi_strength':(0,10)}
 
 def bounded(value, low, high):
@@ -119,7 +119,31 @@ def validate_objects(objects):
 
 def validate_profile(profile):
     if not isinstance(profile,dict):raise ValueError('Profile must be object')
-    fields={'scene','camera','settings','settings_base','objects','sample_frames','warmup_frames','warmup_seconds','timeout_seconds','variants','comparison','fixed_time','pause_simulation','require_stable_image','sample_luma','preview_prefab','temporary_prefabs','temporary_generator','surface_test'}
+    fields={'scene','camera','settings','settings_base','objects','sample_frames','warmup_frames','warmup_seconds','timeout_seconds','variants','comparison','fixed_time','pause_simulation','require_stable_image','sample_luma','preview_prefab','temporary_prefabs','temporary_generator','surface_test','cloth_drag','cloth_throw','cloth_fold','cloth_stack','cloth_tuning','physics_mode'}
+    if 'physics_mode' in profile:
+        mode=profile['physics_mode']
+        if (mode not in ('CPU_PGS','CPU_TGS','GPU_PGS','GPU_TGS')
+                or profile.get('scene') not in (('Default','SoftPenetrationTest','ClothMaterials') if mode.startswith('GPU') else ('Default',))
+                or profile.get('pause_simulation',True) or len(profile.get('variants',[]))!=1
+                or set(profile)&{'temporary_prefabs','temporary_generator','preview_prefab','surface_test','objects'}):
+            raise ValueError('Invalid physics benchmark')
+    if 'cloth_tuning' in profile:
+        if 'cloth_stack' not in profile or profile['cloth_tuning'] not in ('12x2','8x2','8x1','6x1','8x1-native'):
+            raise ValueError('Invalid cloth tuning')
+    if 'cloth_stack' in profile:
+        if (profile.get('scene')!='ClothMaterials' or profile['cloth_stack'] not in ('geometry','timing')
+                or profile.get('pause_simulation',True) or len(profile.get('variants',[]))!=1
+                or set(profile)&{'temporary_prefabs','temporary_generator','preview_prefab','surface_test','cloth_drag'}):
+            raise ValueError('Invalid cloth stack')
+    if 'cloth_fold' in profile and ('cloth_drag' not in profile or type(profile['cloth_fold']) is not bool or profile.get('cloth_throw')):
+        raise ValueError('Invalid cloth fold')
+    if 'cloth_throw' in profile and ('cloth_drag' not in profile or type(profile['cloth_throw']) is not bool):
+        raise ValueError('Invalid cloth throw')
+    if 'cloth_drag' in profile:
+        if (profile.get('scene')!='ClothMaterials' or profile['cloth_drag'] not in ('Silk','Cotton','Denim','Leather')
+                or profile.get('pause_simulation',True) or len(profile.get('variants',[]))!=1
+                or set(profile)&{'temporary_prefabs','temporary_generator','preview_prefab','surface_test'}):
+            raise ValueError('Invalid cloth drag')
     if 'surface_test' in profile:
         test=profile['surface_test']
         if (not isinstance(test,dict) or set(test)-{'tension','gasDensity','interaction','linearDamping','collisionLoss','filmStiffness','damping','launch'}!={'count','squeeze','sheet','pressure','volume'}

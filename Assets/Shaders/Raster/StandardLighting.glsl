@@ -1163,14 +1163,21 @@ vec3 ClearcoatEnvironment(vec3 N,vec3 V,float r)
 }
 uniform bool hasVolumetricFog=false;
 uniform sampler3D volumetricFogTexture;
+uniform bool filterFog;
 uniform vec3 fogCameraForward;
 uniform vec4 fogParameters;
 vec4 FogAtSurface(){
     if(!hasVolumetricFog)return vec4(0,0,0,1);
     float depth=dot(i.worldPosition-cameraPosition,fogCameraForward);
     float z=clamp(log(max(depth,fogParameters.x)/fogParameters.x)/log(fogParameters.y/fogParameters.x),0.0,1.0);
-    float slices=float(textureSize(volumetricFogTexture,0).z);
-    return texture(volumetricFogTexture,vec3(gl_FragCoord.xy/fogParameters.zw,(z*(slices-1.0)+.5)/slices));
+    vec3 grid=vec3(textureSize(volumetricFogTexture,0));
+    vec3 q=vec3(gl_FragCoord.xy/fogParameters.zw,(z*(grid.z-1.0)+.5)/grid.z);
+    if(!filterFog)return textureLod(volumetricFogTexture,q,0.);
+    // Four overlapping trilinear footprints, all at the receiver depth.
+    // This filters the medium only, never the wall color or its silhouette.
+    vec3 d=vec3(.65/grid.xy,0.),e=vec3(d.x,-d.y,0.);
+    return .25*(textureLod(volumetricFogTexture,q+d,0.)+textureLod(volumetricFogTexture,q-d,0.)+
+                textureLod(volumetricFogTexture,q+e,0.)+textureLod(volumetricFogTexture,q-e,0.));
 }
 uniform sampler2D causticImage;
 uniform bool hasCaustics=false;

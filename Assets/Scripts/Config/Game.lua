@@ -13,6 +13,7 @@ return {
         {name = "Castle", file = "Scene/Test/GlobalIllumination/data/scene.json"},
         {name = "RayTracingTest", file = "Scene/Test/RayTracing/data/scene.json"},
         {name = "SoftMaterials", file = "Scene/Test/SoftMaterials/data/scene.json"},
+        {name = "ClothMaterials", file = "Scene/Test/ClothMaterials/data/scene.json"},
         {name = "SoftPenetrationTest", file = "Scene/Test/SoftPenetrationTest/data/scene.json"},
         {name = "PlayerTest", file = "Scene/Test/PlayerTest/data/scene.json"},
         {name = "Museum", file = "Scene/Test/Museum/data/scene.json"},

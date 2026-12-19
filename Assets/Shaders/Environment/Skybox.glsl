@@ -89,6 +89,7 @@ void main(){
 uniform sampler3D fogVolume;
 uniform bool applyFog;
 uniform float skyFogInfluence;
+uniform bool filterFog;
 uniform vec2 skyExposure; // inverse reference exposure, current exposure
 in vec4 skyRay;
 flat in vec2 fogSliceScale;
@@ -100,8 +101,11 @@ void main(){
     // rays use the same full path as distant geometry at the horizon.
     float rise=max(skyRay.y,0.)/max(skyRay.w,1e-6);
     float slice=max(0.,1.-log2(1.+rise*fogSliceScale.x)*fogSliceScale.y);
-    float count=float(textureSize(fogVolume,0).z);
-    vec4 fog=textureLod(fogVolume,vec3(uv,(slice*(count-1.)+.5)/count),0.);
+    vec3 grid=vec3(textureSize(fogVolume,0));
+    vec3 q=vec3(uv,(slice*(grid.z-1.)+.5)/grid.z);
+    vec3 d=vec3(.65/grid.xy,0.),e=vec3(d.x,-d.y,0.);
+    vec4 fog=filterFog?.25*(textureLod(fogVolume,q+d,0.)+textureLod(fogVolume,q-d,0.)+
+                            textureLod(fogVolume,q+e,0.)+textureLod(fogVolume,q-e,0.)):textureLod(fogVolume,q,0.);
     fog=mix(vec4(0,0,0,1),fog,skyFogInfluence);
     sky=(sky*skyExposure.x*fog.a+fog.rgb)*skyExposure.y;
  }else{

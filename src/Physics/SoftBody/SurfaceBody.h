@@ -9,6 +9,22 @@
 #include <nlohmann/json.hpp>
 
 namespace engine {
+// SI units except for the inspector's Young modulus (kPa).
+struct ClothPreset {
+    const char* id;
+    const char* label;
+    float density, young, poisson, friction, thickness, bend, bendDamping, linear;
+};
+inline constexpr ClothPreset clothPresets[]={
+    {"Silk","丝绸",.075f,155.f,.30f,.32f,.00035f,.000003f,.008f,.75f},
+    {"Cotton","棉布",.16f,220.f,.31f,.49f,.0008f,.00006f,.025f,1.1f},
+    {"Denim","牛仔布",.36f,390.f,.28f,.58f,.0014f,.002f,.012f,1.5f},
+    {"Leather","皮革",.64f,490.f,.36f,.65f,.0026f,.021f,.018f,1.9f}
+};
+inline const ClothPreset* clothPreset(const std::string& id){
+    for(auto& p:clothPresets)if(id==p.id)return &p;
+    return nullptr;
+}
 // One closed or open simulation triangle mesh. No tetrahedra or volume actor.
 class SurfaceBody final {
     friend class SurfaceContactRecovery;
@@ -24,7 +40,7 @@ class SurfaceBody final {
     struct Gpu {
         physx::PxCudaContextManager* cuda=nullptr;
         CUmodule module=nullptr;
-        CUfunction kernel=nullptr;
+        CUfunction kernel=nullptr,recover=nullptr,settle=nullptr;
         CUevent finished=nullptr;
         CUdeviceptr ring=0,metrics=0;
         ~Gpu(){
@@ -49,8 +65,30 @@ class SurfaceBody final {
     std::unique_ptr<SoftGpuBuffer> graphics_;
     glm::mat4 pose_;
     bool sheet_,fixed_=false;
+    static constexpr U clothSegments=20;
+    const ClothPreset* cloth_=nullptr;
+    bool nativeCloth_=false,probeNoLoss_=false;
+    static constexpr unsigned clothIterations=8,clothSubsteps=1;
+    static constexpr float movingSleepThreshold=.18f,settledSleepThreshold=.55f;
     float initial_=0;
     unsigned ticks_=0;
+    // Use the world bounds already maintained by PhysX. Require sustained
+    // low motion before fading the final contact oscillations.
+    static constexpr unsigned settleDelay=16,settleDuration=52;
+    unsigned quietSteps_=0,lastSleepTick_=0;
+    physx::PxBounds3 quietBounds_{};
+    float clothFade(){
+        const auto box=actor_->getWorldBounds(1.f);
+        if(!quietSteps_||
+           (box.minimum-quietBounds_.minimum).magnitudeSquared()>.025f*.025f||
+           (box.maximum-quietBounds_.maximum).magnitudeSquared()>.025f*.025f){
+            quietBounds_=box;
+            quietSteps_=1;
+        }else ++quietSteps_;
+        if(quietSteps_%12==0)quietBounds_=box;
+        const float t=std::clamp((float(quietSteps_)-settleDelay)/settleDuration,0.f,1.f);
+        return t*t*(3.f-2.f*t);
+    }
     int squeeze_=0;
     struct Drag {
         int anchor=-1;
@@ -121,13 +159,35 @@ public:
         const float radius=std::max(.025f,std::sqrt(restArea_)*(sheet_?.24f:.23f));
         drag_={hit.anchor,hit.offset,{},hit.depth,radius,
             std::clamp(strength,0.f,2000.f),std::clamp(damping,0.f,200.f)};
-        maxDelta_=std::min(1.8f,limit/60.f);
+        if(cloth_){
+            // Match the CUDA spring's squared falloff in rest space. A grip
+            // near a corner needs a wider patch to support the same load.
+            constexpr float fraction=.12f;
+            float low=0,high=0;
+            const V anchor=points_[hit.anchor];
+            for(const auto& p:points_)high=std::max(high,glm::distance(p,anchor));
+            high*=2.f;
+            for(int pass=0;pass<10;++pass){
+                const float r=(low+high)*.5f;
+                float mass=0;
+                for(size_t i=0;i<points_.size();++i){
+                    const V d=points_[i]-anchor;
+                    const float w=std::max(0.f,1.f-glm::dot(d,d)/(r*r));
+                    mass+=w*w/invMass_[i];
+                }
+                if(mass<cloth_->density*restArea_*fraction)low=r;else high=r;
+            }
+            drag_.radius=high;
+            drag_.strength/=fraction;
+            drag_.damping/=std::sqrt(fraction);
+            maxDelta_=limit/60.f;
+        }else maxDelta_=std::min(1.8f,limit/60.f);
         moveDrag(origin,direction);
         centerOffset_=center_-drag_.target;
         actor_->setWakeCounter(.4f);
     }
     void moveDrag(V origin,V direction){drag_.target=origin+direction*drag_.depth+drag_.offset;}
-    void endDrag(){drag_.anchor=-1;}
+    void endDrag(){if(dragging())quietSteps_=0;drag_.anchor=-1;}
     // Explicit editor changes only. Reuse the actor for rigid edits; a new
     // cooked rest mesh is needed for scale. Carry the deformed pose across.
     void transferFrom(SurfaceBody& old,const glm::mat4& pose){
@@ -165,16 +225,23 @@ public:
         for(int i=0;i<3;++i)if(std::abs(glm::length(V(pose[i]))-glm::length(V(pose_[i])))>1.e-5f)return false;
         return glm::determinant(glm::mat3(pose))*glm::determinant(glm::mat3(pose_))>0;
     }
+    const ClothPreset* cloth()const{return cloth_;}
     bool sheet()const{return sheet_;}
 private:
     V centerOffset_{0};
     float maxDelta_=1.8f;
     void geometry(){
         if(sheet_){
-            constexpr U n=12;
+            const U n=cloth_?clothSegments:12u;
             for(U j=0;j<=n;++j)for(U i=0;i<=n;++i){
-                points_.push_back({float(i)/n-.5f,.5f-float(j)/n,0});
-                if(i<n&&j<n){U a=j*(n+1)+i,b=a+n+1;ids_.insert(ids_.end(),{a,b,a+1,b,b+1,a+1});}
+                const float u=float(i)/n-.5f,v=float(j)/n-.5f;
+                points_.push_back(cloth_?V(u,0,v):V(u,-v,0));
+                if(i<n&&j<n){
+                    const U a=j*(n+1)+i,b=a+n+1;
+                    // Alternating diagonals avoid a preferred fold direction.
+                    if(cloth_&&((i+j)&1))ids_.insert(ids_.end(),{a,b,b+1,a,b+1,a+1});
+                    else ids_.insert(ids_.end(),{a,b,a+1,b,b+1,a+1});
+                }
             }
         }else{
             points_={{1,0,0},{0,1,0},{-1,0,0},{0,-1,0},{0,0,1},{0,0,-1}};
@@ -211,12 +278,13 @@ private:
             grad_[a]+=normal;grad_[b]+=normal;grad_[c]+=normal;
         }
         for(size_t i=0;i<points_.size();++i){
+            if(cloth_)vertices_[i].texCoord={float(i%(clothSegments+1))/clothSegments,float(i/(clothSegments+1))/clothSegments};
             vertices_[i].position=points_[i];vertices_[i].normal=glm::normalize(grad_[i]);
         }
     }
 public:
-    SurfaceBody(PhysicsWorld& world,const glm::mat4& pose,bool sheet)
-        :state_(world.state_),cuda_(state_->context->gpuContext()),pose_(pose),sheet_(sheet){
+    SurfaceBody(PhysicsWorld& world,const glm::mat4& pose,bool sheet,const ClothPreset* cloth=nullptr)
+        :state_(world.state_),cuda_(state_->context->gpuContext()),pose_(pose),sheet_(sheet),cloth_(sheet?cloth:nullptr){
         using namespace physx;
         if(!world.UsesGpu())throw std::runtime_error("表面软体需要 GPU 物理");
         geometry();restGeometry();
@@ -240,20 +308,41 @@ public:
         }
         constexpr float thickness=.006f;
         actor_.reset(physics_detail::Require(physics.createDeformableSurface(*cuda_)));
-        young_=sheet_?180.f:1.2f;
+        nativeCloth_=cloth_&&state_->scene->getSolverType()==PxSolverType::eTGS;
+        young_=cloth_?cloth_->young:(sheet_?180.f:1.2f);
         auto context=state_->context;
         material_={context->acquireSurface(young_*1000.f),[context](PxDeformableSurfaceMaterial* m){context->freeSurfaces.push_back(m);}};
+        // Material slots are pooled. Always reset the sheet-specific values on reuse.
+        material_->setElasticityDamping(0.f); // Pooled materials can return from a TGS cloth.
+        material_->setPoissons(cloth_?cloth_->poisson:.32f);
+        material_->setDynamicFriction(cloth_?cloth_->friction:.3f);
+        material_->setThickness(cloth_?cloth_->thickness:.006f);
+        // PxgFEMClothUtil multiplies the supplied coefficient by thickness cubed.
+        // Presets specify flexural rigidity (N m), independent of the chosen thickness.
+        const float t=material_->getThickness();
+        material_->setBendingStiffness(cloth_?cloth_->bend/(t*t*t):.00002f);
+        material_->setBendingDamping(cloth_?cloth_->bendDamping:0.f);
         PxDeformableSurfaceMaterial* materials[]={material_.get()};
         physics_detail::Owner<PxShape> shape(physics_detail::Require(physics.createShape(PxTriangleMeshGeometry(cooked_.get()),materials,PxU16(1),true,
             PxShapeFlag::eSIMULATION_SHAPE|PxShapeFlag::eSCENE_QUERY_SHAPE|PxShapeFlag::eVISUALIZATION)));
         if(!actor_->attachShape(*shape))throw std::runtime_error("Cannot attach surface");
-        shape->setContactOffset(.018f);shape->setRestOffset(thickness);
-        actor_->setSolverIterationCounts(sheet_?12:5,1);
-        actor_->setNbCollisionSubsteps(sheet_?2:1);
+        // Allow clearance for the chord between neighbouring cloth vertices on curved supports.
+        shape->setContactOffset(cloth_?.039f:.018f);
+        shape->setRestOffset(cloth_?.022f:thickness);
+        actor_->setSolverIterationCounts(nativeCloth_?clothIterations:(sheet_?12:5),1);
+        actor_->setNbCollisionSubsteps(nativeCloth_?clothSubsteps:(sheet_?2:1));
+        if(cloth_&&state_->clothPairUpdates)
+            actor_->setNbCollisionPairUpdatesPerTimestep(state_->clothPairUpdates);
         actor_->setMaxLinearVelocity(12.f);
-        actor_->setLinearDamping(0.f); // Exponential damping in advanceSurface.
-        actor_->setActorFlag(PxActorFlag::eDISABLE_GRAVITY,true);
-        actor_->setDeformableBodyFlag(PxDeformableBodyFlag::eDISABLE_SELF_COLLISION,true);
+        actor_->setLinearDamping(0.f); // TGS cloth sets this on first prepare. Other surfaces use advanceSurface.
+        actor_->setActorFlag(PxActorFlag::eDISABLE_GRAVITY,!cloth_);
+        if(cloth_){
+            // Native gravity lets supported cloth sleep without CPU readbacks.
+            actor_->setSleepThreshold(nativeCloth_?movingSleepThreshold:settledSleepThreshold);
+            actor_->setSettlingThreshold(nativeCloth_?.65f:1.6f);
+            actor_->setSettlingDamping(nativeCloth_?12.f:0.f);
+        }
+        actor_->setDeformableBodyFlag(PxDeformableBodyFlag::eDISABLE_SELF_COLLISION,!cloth_);
         world.GetScene().addActor(*actor_);
         if(!actor_->getScene())throw std::runtime_error("PhysX rejected the surface actor");
         const U n=U(points_.size());
@@ -275,7 +364,8 @@ public:
         for(U i=0;i<n;++i){
             csr[i]=U(csr.size());csr.insert(csr.end(),neighbors[i].begin(),neighbors[i].end());
             auto p=points_[i];
-            float w=sheet_&&(i==0||i==12)?0.f:total/(.35f*weights[i]);
+            const float mass=cloth_?cloth_->density*restArea_:.35f;
+            float w=sheet_&&!cloth_&&(i==0||i==12)?0.f:total/(mass*weights[i]);
             invMass_.push_back(w);
             x[i]=PxVec4(p.x,p.y,p.z,w);v[i]=PxVec4(0,0,0,w);
         }
@@ -284,9 +374,11 @@ public:
         {
             PxScopedCudaLock lock(*cuda_);
             auto* ctx=cuda_->getCudaContext();
-            std::vector<float> zero(24+(sheet_?3*n:0));
+            std::vector<float> zero(24+(cloth_?6*n:sheet_?3*n:0));
             if(ctx->moduleLoadDataEx(&gpu_.module,surfacePtx,0,nullptr,nullptr)||
                ctx->moduleGetFunction(&gpu_.kernel,gpu_.module,"advanceSurface")||
+               (cloth_&&ctx->moduleGetFunction(&gpu_.recover,gpu_.module,"recoverCloth"))||
+               (nativeCloth_&&ctx->moduleGetFunction(&gpu_.settle,gpu_.module,"settleCloth"))||
                ctx->eventCreate(&gpu_.finished,2u)||
                ctx->memAlloc(&gpu_.ring,csr.size()*sizeof(U))||
                ctx->memAlloc(&gpu_.metrics,zero.size()*sizeof(float))||
@@ -321,8 +413,14 @@ public:
         }
         actor_->markDirty(physx::PxDeformableSurfaceDataFlag::ePOSITION_INVMASS);
         actor_->markDirty(physx::PxDeformableSurfaceDataFlag::eVELOCITY);
-        fixed_=value;endDrag();squeeze_=0;queued_=skip_=false;
+        fixed_=value;quietSteps_=0;endDrag();squeeze_=0;queued_=skip_=false;
         actor_->setWakeCounter(.4f);
+    }
+    void tuneClothForProbe(unsigned iterations,unsigned substeps,bool noLoss){
+        if(!nativeCloth_||ticks_)throw std::runtime_error("Expected a fresh TGS cloth");
+        actor_->setSolverIterationCounts(iterations,1);
+        actor_->setNbCollisionSubsteps(substeps);
+        probeNoLoss_=noLoss;
     }
     void launchForProbe(float speed){launch_=speed;}
     void squeeze(){if(!sheet_)squeeze_=8;}
@@ -343,21 +441,41 @@ public:
         // Buoyancy and added mass already account for the reduced net acceleration.
         auto g=state_->scene->getGravity();
         const std::array<float,11> inputs{damping,pressure,stiffness,sigma,g.x,g.y,g.z,linear,loss,young,gasDensity};
-        const bool external=dragging()||!g.isZero();
+        const bool external=dragging()||(!cloth_&&!g.isZero());
         const bool changed=inputs!=last_;
         last_=inputs;
-        skip_=!sheet_&&!changed&&!external&&!squeeze_&&actor_->isSleeping();
+        skip_=(!sheet_||cloth_)&&!changed&&!external&&!squeeze_&&actor_->isSleeping();
         queued_=true;
-        if(skip_)return;
+        if(skip_){quietSteps_=0;return;}
         if(!sheet_&&changed){
             actor_->setSleepThreshold(external?.0001f:.05f);
             actor_->setSettlingDamping(external?0.f:10.f);
         }
-        if(sheet_||changed||squeeze_||(external&&actor_->getWakeCounter()<.05f))actor_->setWakeCounter(.4f);
+        if((sheet_&&!cloth_)||changed||squeeze_||(external&&actor_->getWakeCounter()<.05f))actor_->setWakeCounter(.4f);
+        if(nativeCloth_){
+            if(changed||dragging())quietSteps_=0;
+            // PhysX checks the unfiltered contact displacement. Once residual
+            // motion has faded, allow small support impulses without keeping
+            // the whole island awake. Never force sleep or extend the timer.
+            const float threshold=quietSteps_>=settleDelay+settleDuration?
+                settledSleepThreshold:movingSleepThreshold;
+            if(actor_->getSleepThreshold()!=threshold)actor_->setSleepThreshold(threshold);
+            if(changed){
+                actor_->setLinearDamping(linear);
+                material_->setElasticityDamping(damping);
+            }
+            // Keep the authored extra impact loss and mouse spring separate
+            // from the two damping terms already integrated by PhysX.
+            if(probeNoLoss_)loss=0.f;
+        }else if(cloth_){
+            g=physx::PxVec3(0);
+            if(changed||dragging())quietSteps_=0;
+            if(quietSteps_<settleDelay+settleDuration)actor_->setWakeCounter(.6f);
+        }
         auto* positions=actor_->getPositionInvMassBufferD();
         auto* velocities=actor_->getVelocityBufferD();
         // Pinned frames do not initialize the kernel's running extrema.
-        int n=int(points_.size()),tick=int(launches_),sheet=sheet_,squeeze=squeeze_;
+        int n=int(points_.size()),tick=int(launches_),sheet=nativeCloth_?3:(cloth_?2:sheet_),squeeze=squeeze_;
         float dt=1.f/60.f;
         auto* rest=actor_->getRestPositionBufferD();
         V goal=drag_.target+centerOffset_;
@@ -377,6 +495,34 @@ public:
         if(error)throw std::runtime_error("Surface CUDA task failed");
         return true;
     }
+    void finishClothStep(){
+        if(!cloth_||fixed_||skip_)return;
+        auto* x=actor_->getPositionInvMassBufferD();
+        auto* v=actor_->getVelocityBufferD();
+        static_assert((clothSegments+1)*(clothSegments+1)<=512);
+        int side=clothSegments+1;
+        int sleeping=actor_->isSleeping();
+        if(sleeping)lastSleepTick_=ticks_;
+        float fade=dragging()?-1.f:clothFade();
+        // Fold recovery is expensive. On TGS only a held cloth runs it.
+        // Free cloth gets a lightweight final settle after sustained low motion.
+        if(nativeCloth_&&!dragging()){
+            if(fade<=0.f&&!sleeping)return;
+            void* args[]={&x,&v,&gpu_.metrics,&side,&fade,&sleeping};
+            physx::PxScopedCudaLock lock(*cuda_);
+            if(cuda_->getCudaContext()->launchKernel(gpu_.settle,1,1,1,512,1,1,0,nullptr,args,nullptr,__FILE__,__LINE__))
+                throw std::runtime_error("Cloth settling failed");
+            actor_->markDirty(physx::PxDeformableSurfaceDataFlag::ePOSITION_INVMASS);
+            actor_->markDirty(physx::PxDeformableSurfaceDataFlag::eVELOCITY);
+            return;
+        }
+        void* args[]={&x,&v,&gpu_.metrics,&side,&fade,&sleeping,&drag_.anchor};
+        physx::PxScopedCudaLock lock(*cuda_);
+        if(cuda_->getCudaContext()->launchKernel(gpu_.recover,1,1,1,512,1,1,0,nullptr,args,nullptr,__FILE__,__LINE__))
+            throw std::runtime_error("Cloth contact recovery failed");
+        actor_->markDirty(physx::PxDeformableSurfaceDataFlag::ePOSITION_INVMASS);
+        actor_->markDirty(physx::PxDeformableSurfaceDataFlag::eVELOCITY);
+    }
     void submit(){
         if(!skip_)actor_->markDirty(physx::PxDeformableSurfaceDataFlag::eVELOCITY);
     }
@@ -386,6 +532,7 @@ public:
         for(auto* b:bodies){
             ++b->ticks_;b->queued_=false;
             if(b->fixed_||(b->skip_&&b->actor_->isSleeping())){++b->asleep_;continue;}
+            b->finishClothStep();
             b->ensureMesh();
             const auto bounds=b->actor_->getWorldBounds(1.f);
             auto a=bounds.minimum,z=bounds.maximum;
@@ -397,11 +544,80 @@ public:
     }
     void ensureMesh(){
         if(graphics_)return;
+        if(cloth_&&GpuCompute::supported()){
+            constexpr U n=clothSegments*3;
+            std::vector<Vertex> display((n+1)*(n+1));
+            std::vector<U> indices;
+            indices.reserve(n*n*6);
+            for(U y=0;y<=n;++y)for(U x=0;x<=n;++x){
+                const U a=y*(n+1)+x,b=a+n+1;
+                auto& v=display[a];
+                v.texCoord={float(x)/n,float(y)/n};
+                v.normal=vertices_[0].normal;
+                v.position=V(pose_*glm::vec4(v.texCoord.x-.5f,0,v.texCoord.y-.5f,1));
+                if(x<n&&y<n)indices.insert(indices.end(),{a,b,a+1,b,b+1,a+1});
+            }
+            if(glm::determinant(glm::mat3(pose_))<0)
+                for(size_t k=0;k<indices.size();k+=3)std::swap(indices[k],indices[k+1]);
+            mesh_=std::make_unique<Mesh>(display,indices);
+            graphics_=std::make_unique<SoftGpuBuffer>(*cuda_,*mesh_,display,indices,
+                std::span<const SoftVertexBinding>{},points_.size(),clothSegments+1);
+            return;
+        }
         mesh_=std::make_unique<Mesh>(vertices_,ids_);
         graphics_=std::make_unique<SoftGpuBuffer>(*cuda_,*mesh_,vertices_,ids_);
     }
     const Mesh& mesh(){ensureMesh();return *mesh_;}
     // Probe-only reference, never invoked for normal frames.
+    // Independent CPU check only when the live probe requests a snapshot.
+    float peakSpeedForProbe()const{
+        float peak=0;
+        for(const auto& v:read(actor_->getVelocityBufferD()))peak=std::max(peak,glm::length(xyz(v)));
+        return peak;
+    }
+    int pairCrossings(const SurfaceBody& other)const{
+        auto x=read(actor_->getPositionInvMassBufferD());
+        auto y=other.read(other.actor_->getPositionInvMassBufferD());
+        x.insert(x.end(),y.begin(),y.end());
+        return clothCrossings(x,true);
+    }
+    int clothCrossings(const std::vector<Node>& positions,bool pair=false)const{
+        std::vector<V> x;
+        for(const auto& p:positions)x.push_back(xyz(p));
+        struct Tri{U i,j,k;V lo,hi;};
+        std::vector<Tri> tris;
+        const U count=U(points_.size());
+        for(U off=0;off<x.size();off+=count)for(size_t t=0;t<ids_.size();t+=3){
+            const U i=off+ids_[t],j=off+ids_[t+1],k=off+ids_[t+2];
+            tris.push_back({i,j,k,glm::min(x[i],glm::min(x[j],x[k])),glm::max(x[i],glm::max(x[j],x[k]))});
+        }
+        std::sort(tris.begin(),tris.end(),[](const Tri& a,const Tri& b){return a.lo.x<b.lo.x;});
+        auto hits=[&](const Tri& a,const Tri& b){
+            const V e=x[b.j]-x[b.i],f=x[b.k]-x[b.i];
+            for(auto seg:{std::pair(a.i,a.j),std::pair(a.j,a.k),std::pair(a.k,a.i)}){
+                const V p=x[seg.first],r=x[seg.second]-p,h=glm::cross(r,f),s=p-x[b.i],q=glm::cross(s,e);
+                const float d=glm::dot(e,h);
+                if(std::abs(d)<1e-10f)continue;
+                const float u=glm::dot(s,h)/d,v=glm::dot(r,q)/d,t=glm::dot(f,q)/d;
+                if(u>1e-4&&v>1e-4&&u+v<.9999&&t>1e-4&&t<.9999)return true;
+            }
+            return false;
+        };
+        int n=0;
+        for(size_t i=0;i<tris.size();++i){
+            const auto& a=tris[i];
+            for(size_t j=i+1;j<tris.size();++j){
+                const auto& b=tris[j];
+                if(b.lo.x>a.hi.x)break;
+                if(a.hi.y<b.lo.y||a.hi.z<b.lo.z||b.hi.y<a.lo.y||b.hi.z<a.lo.z)continue;
+                if(pair&&a.i/count==b.i/count)continue;
+                bool common=false;
+                for(U k:{a.i,a.j,a.k})if(k==b.i||k==b.j||k==b.k)common=true;
+                if(!common&&(hits(a,b)||hits(b,a)))n++;
+            }
+        }
+        return n;
+    }
     Json verifyGeometry(V pivot)const{
         auto x=read(actor_->getPositionInvMassBufferD());
         V low=xyz(x.front()),high=low,mean(0);
@@ -409,7 +625,20 @@ public:
         mean/=float(x.size());
         const auto size=high-low;
         return {{"pivot_error",glm::length(pivot-(low+high)*.5f)},{"mean_offset",glm::length(pivot-mean)},
-            {"extent",{size.x,size.y,size.z}},{"pin_error",sheet_?std::max(glm::length(xyz(x[0])-points_[0]),glm::length(xyz(x[12])-points_[12])):0.f}};
+            {"extent",{size.x,size.y,size.z}},{"low_y",low.y},{"high_y",high.y},{"mean_y",mean.y},{"mean_x",mean.x},
+            {"bending",material_->getBendingStiffness()},{"mass",cloth_?cloth_->density*restArea_:.35f},
+            {"young_kpa",material_->getYoungsModulus()*.001f},{"ticks",ticks_},
+            {"crossings",cloth_?clothCrossings(x):0},{"sleep",actor_->isSleeping()},{"pin_error",sheet_&&!cloth_?std::max(glm::length(xyz(x[0])-points_[0]),glm::length(xyz(x[12])-points_[12])):0.f}};
+    }
+    Json clothDiagnostics()const{
+        float sample[24]{};
+        physx::PxScopedCudaLock lock(*cuda_);
+        if(cuda_->getCudaContext()->memcpyDtoH(sample,gpu_.metrics,sizeof(sample)))
+            throw std::runtime_error("Cloth diagnostics unavailable");
+        physx::PxU32 iterations=0,velocityIterations=0;
+        actor_->getSolverIterationCounts(iterations,velocityIterations);
+        return {{"iterations",iterations},{"substeps",actor_->getNbCollisionSubsteps()},{"native",nativeCloth_},{"last_active_mm",sample[15]},{"drag_steps",sample[10]},{"frozen_steps",sample[11]},{"grip_peak_mm",sample[12]},
+            {"grip_corrections",sample[13]},{"unresolved_steps",sample[14]},{"pair_updates",actor_->getNbCollisionPairUpdatesPerTimestep()},{"tgs",state_->scene->getSolverType()==physx::PxSolverType::eTGS},{"recoveries",sample[22]},{"sleep_steps",asleep_},{"sleep_tick",lastSleepTick_},{"sleep_peak_mm",sample[23]}};
     }
     Json stats()const{
         // Only the live probe requests this aggregate, after sampling.

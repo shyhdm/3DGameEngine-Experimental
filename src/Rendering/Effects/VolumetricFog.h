@@ -13,7 +13,7 @@ namespace engine {
 class VolumetricFog final {
 public:
     explicit VolumetricFog(std::filesystem::path path):path_(std::move(path)){}
-    ~VolumetricFog(){if(program_)gl::DeleteProgram(program_);if(texture_)glDeleteTextures(1,&texture_);}
+    ~VolumetricFog(){for(auto program:programs_)if(program)gl::DeleteProgram(program);if(texture_)glDeleteTextures(1,&texture_);if(noise_)glDeleteTextures(1,&noise_);}
     VolumetricFog(const VolumetricFog&)=delete;
     bool prepare(int width,int height,const glm::mat4& projection,const glm::mat4& view,
                  glm::vec3 camera,glm::vec3 sun,glm::vec3 radiance,const glm::mat4& lightSpace,
@@ -32,7 +32,7 @@ public:
             if(cached_&&*cached_==inputs){active_=true;reused_=true;return true;}
             // Commit only after a successful dispatch; exceptions never validate stale data.
             cached_.reset();reused_=false;
-            initialize();State saved(getIndexed_,bindImage_);
+            initialize(settings.referenceFogSampling);State saved(getIndexed_,bindImage_);
             const int columns=std::clamp((width+3)/4,1,384),rows=std::clamp((height+3)/4,1,216);
             gl::ActiveTexture(gl::Texture0);gl::BindSampler(0,0);glBindTexture(0x806F,texture_);
             if(columns!=columns_||rows!=rows_){
@@ -74,6 +74,9 @@ public:
             gl::ActiveTexture(gl::Texture0+2);gl::BindSampler(2,0);glBindTexture(0x8513,fogRadianceMap);
             gl::Uniform1i(location("fogRadiance"),2);
             gl::Uniform1f(location("fogEnvironmentStrength"),inputs.environmentStrength*std::clamp(settings.ambientScatter,0.f,4.f));
+            gl::ActiveTexture(gl::Texture0+3);gl::BindSampler(3,0);
+            glBindTexture(GL_TEXTURE_2D,noise_);
+            gl::Uniform1i(location("fogBlueNoise"),3);
             bindImage_(0,texture_,0,GL_TRUE,0,0x88B9,0x881A);
             {RayGpuTimer::Scope timing(&timer_);dispatch_((columns+7)/8,(rows+7)/8,1);barrier_(0x20|0x8);}
             cached_=std::move(inputs);active_=true;return true;
@@ -82,6 +85,7 @@ public:
     glm::vec2 depthRange()const{return {near_,far_};}
     void bind(Material& material)const {
         material.set("hasVolumetricFog",active_);material.set("volumetricFogTexture",29);
+        material.set("filterFog",active_&&cached_&&!cached_->settings.referenceFogSampling);
         material.set("fogCameraForward",forward_);material.set("fogParameters",glm::vec4(near_,far_,viewport_));
         if(active_){GLint old=0;glGetIntegerv(0x84E0,&old);gl::ActiveTexture(gl::Texture0+29);gl::BindSampler(29,0);glBindTexture(0x806F,texture_);gl::ActiveTexture(old);}
     }
@@ -92,24 +96,44 @@ private:
     using Dispatch=void(APIENTRY*)(GLuint,GLuint,GLuint);using Barrier=void(APIENTRY*)(GLbitfield);
     using BindImage=void(APIENTRY*)(GLuint,GLuint,GLint,GLboolean,GLint,GLenum,GLenum);using GetIndexed=void(APIENTRY*)(GLenum,GLuint,GLint*);
     Dispatch dispatch_=nullptr;Barrier barrier_=nullptr;BindImage bindImage_=nullptr;GetIndexed getIndexed_=nullptr;
-    std::filesystem::path path_;GLuint program_=0,texture_=0;int columns_=0,rows_=0;float near_=.05f,far_=40;glm::vec2 viewport_{1};glm::vec3 forward_{0,0,-1};bool active_=false;std::string error_;RayGpuTimer timer_;
+    std::filesystem::path path_;GLuint program_=0,texture_=0,noise_=0;int columns_=0,rows_=0;float near_=.05f,far_=40;glm::vec2 viewport_{1};glm::vec3 forward_{0,0,-1};bool active_=false;std::string error_;RayGpuTimer timer_;
+    std::array<GLuint,2> programs_{};
     GLint location(const char* name)const{return gl::GetUniformLocation(program_,name);}
     void matrix(const char* name,const glm::mat4& value){gl::UniformMatrix4fv(location(name),1,GL_FALSE,glm::value_ptr(value));}
     void vector(const char* name,glm::vec3 value){gl::Uniform3fv(location(name),1,glm::value_ptr(value));}
-    void initialize(){
+    void initialize(bool reference){
+        program_=programs_[reference];
         if(program_)return;
         auto context=glfwGetCurrentContext();int major=glfwGetWindowAttrib(context,GLFW_CONTEXT_VERSION_MAJOR),minor=glfwGetWindowAttrib(context,GLFW_CONTEXT_VERSION_MINOR);
         if((major<4||(major==4&&minor<3))&&(!glfwExtensionSupported("GL_ARB_compute_shader")||!glfwExtensionSupported("GL_ARB_shader_image_load_store")))throw std::runtime_error("驱动不支持计算着色器和体积纹理写入");
         dispatch_=reinterpret_cast<Dispatch>(glfwGetProcAddress("glDispatchCompute"));barrier_=reinterpret_cast<Barrier>(glfwGetProcAddress("glMemoryBarrier"));bindImage_=reinterpret_cast<BindImage>(glfwGetProcAddress("glBindImageTexture"));getIndexed_=reinterpret_cast<GetIndexed>(glfwGetProcAddress("glGetIntegeri_v"));
         if(!dispatch_||!barrier_||!bindImage_||!getIndexed_)throw std::runtime_error("驱动不支持体积光计算");
-        std::ifstream input(path_,std::ios::binary);if(!input)throw std::runtime_error("Cannot read "+path_.string());std::ostringstream stream;stream<<input.rdbuf();program_=ProgramResources::compute(stream.str());
+        std::ifstream input(path_,std::ios::binary);if(!input)throw std::runtime_error("Cannot read "+path_.string());std::ostringstream stream;stream<<input.rdbuf();auto source=stream.str();
+        // Compile the original kernel only for a requested live comparison.
+        if(reference)source.insert(source.find('\n')+1,"#define FOG_REFERENCE 1\n");
+        programs_[reference]=program_=ProgramResources::compute(source);
+        if(texture_)return;
         glGenTextures(1,&texture_);
+        // Only the first STBN plane: the sampling pattern never depends on frame time.
+        std::array<unsigned char,128*128*4> plane{};
+        std::ifstream noise(path_.parent_path().parent_path().parent_path()/"Textures"/"STBN"/"stbn_vec2_128x128x64.rgba8.bin",std::ios::binary);
+        if(!noise.read(reinterpret_cast<char*>(plane.data()),plane.size()))plane.fill(128);
+        GLint oldTexture=0,oldUnpack=0;
+        glGetIntegerv(GL_TEXTURE_BINDING_2D,&oldTexture);glGetIntegerv(0x88EF,&oldUnpack);
+        gl::BindBuffer(0x88EC,0);
+        glGenTextures(1,&noise_);glBindTexture(GL_TEXTURE_2D,noise_);
+        glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,128,128,0,GL_RGBA,GL_UNSIGNED_BYTE,plane.data());
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
+        glBindTexture(GL_TEXTURE_2D,oldTexture);gl::BindBuffer(0x88EC,oldUnpack);
     }
     struct State {
-        GLint program,active,texture2d,texture3d,sampler,localArray,localSampler,environmentCube,environmentSampler,image[6]{};BindImage bind;
+        GLint program,active,texture2d,texture3d,sampler,localArray,localSampler,environmentCube,environmentSampler,noiseTexture,noiseSampler,image[6]{};BindImage bind;
         State(GetIndexed get,BindImage b):bind(b){glGetIntegerv(gl::CurrentProgram,&program);glGetIntegerv(0x84E0,&active);gl::ActiveTexture(gl::Texture0);glGetIntegerv(GL_TEXTURE_BINDING_2D,&texture2d);glGetIntegerv(0x806A,&texture3d);glGetIntegerv(0x8919,&sampler);const GLenum keys[]={0x8F3A,0x8F3B,0x8F3C,0x8F3D,0x8F3E,0x906E};for(int i=0;i<6;++i)get(keys[i],0,&image[i]);gl::ActiveTexture(gl::Texture0+1);glGetIntegerv(0x8C1D,&localArray);glGetIntegerv(0x8919,&localSampler);
-            gl::ActiveTexture(gl::Texture0+2);glGetIntegerv(0x8514,&environmentCube);glGetIntegerv(0x8919,&environmentSampler);}
-        ~State(){gl::ActiveTexture(gl::Texture0+2);glBindTexture(0x8513,environmentCube);gl::BindSampler(2,environmentSampler);
+            gl::ActiveTexture(gl::Texture0+2);glGetIntegerv(0x8514,&environmentCube);glGetIntegerv(0x8919,&environmentSampler);
+            gl::ActiveTexture(gl::Texture0+3);glGetIntegerv(GL_TEXTURE_BINDING_2D,&noiseTexture);glGetIntegerv(0x8919,&noiseSampler);}
+        ~State(){gl::ActiveTexture(gl::Texture0+3);glBindTexture(GL_TEXTURE_2D,noiseTexture);gl::BindSampler(3,noiseSampler);
+            gl::ActiveTexture(gl::Texture0+2);glBindTexture(0x8513,environmentCube);gl::BindSampler(2,environmentSampler);
             gl::ActiveTexture(gl::Texture0+1);glBindTexture(0x8C1A,localArray);gl::BindSampler(1,localSampler);gl::ActiveTexture(gl::Texture0);bind(0,image[0],image[1],GLboolean(image[2]),image[3],image[4],image[5]);glBindTexture(GL_TEXTURE_2D,texture2d);glBindTexture(0x806F,texture3d);gl::BindSampler(0,sampler);gl::ActiveTexture(active);gl::UseProgram(program);}
     };
 };

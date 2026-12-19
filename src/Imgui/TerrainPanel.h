@@ -49,7 +49,7 @@ public:
         }catch(const std::exception& e){editor.status=e.what();}
         ImGui::PopID();
     }
-    static void draw(Scene& scene,Object& object) {
+    static void draw(Scene& scene,Object& object,bool* terrainPomShadows=nullptr) {
         if(!object.meshRenderer||!object.meshRenderer->groundSlab||!object.body)return;
         auto& mesh=*object.meshRenderer;auto& editor=scene.terrainEditor();
         ImGui::PushID("Terrain");
@@ -100,6 +100,7 @@ public:
                         TerrainSurfaceHistory::record(surface,before);
                         ImGui::TreePop();
                     }
+                    if(terrainPomShadows)ImGui::Checkbox("POM 阴影",terrainPomShadows);
                     if(!surface.error.empty())ImGui::TextWrapped("%s",surface.error.c_str());
                     else if(surface.pending.valid())ImGui::TextUnformatted("纹理后台加载中…");
                 }

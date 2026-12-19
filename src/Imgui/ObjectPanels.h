@@ -158,7 +158,7 @@ public:
         if(!hierarchyError_.empty())ImGui::TextWrapped("%s",hierarchyError_.c_str());
         return openProperties;
     }
-    static void drawProperties(Scene* scene) {
+    static void drawProperties(Scene* scene,bool* terrainPomShadows=nullptr) {
         if(scene&&scene->selectionCount()>1){
             if(batchEditable(*scene))groupProperties(*scene);
             return;
@@ -193,7 +193,7 @@ public:
             if(physicsOpen)HingeProperties::draw(part);
             if(ImGui::CollapsingHeader(EditorPresentation::label("presentation/ObjectPanels/text/材质参数","材质参数").c_str(),ImGuiTreeNodeFlags_DefaultOpen))MeshProperties::materialSlots(*object,scene->renderSettings().lightingModel==LightingModel::CookTorranceGGX,part.node);
             ImGui::PopItemWidth();ImGui::PopID();
-        } else properties(scene,*object,scene->renderSettings().lightingModel==LightingModel::CookTorranceGGX);
+        } else properties(scene,*object,scene->renderSettings().lightingModel==LightingModel::CookTorranceGGX,terrainPomShadows);
     }
 
 private:
@@ -280,9 +280,9 @@ private:
             const MaterialSlot before{*active.material,*active.color,*active.surface};auto after=before;
             bool preset=false;
             ImGui::PushID("SelectionMaterials");ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x*EditorPresentation::number("presentation/ObjectPanels/PushItemWidth/layout/width/2",.60f));
-            const auto* local=active.original?nullptr:Prefab::localMaterial(active.object->meshRenderer->modelLabel,active.object->hasSurface());
+            const auto* local=active.original?nullptr:Prefab::localMaterial(*active.object);
             if(local)for(const auto& target:materials){
-                const auto* other=target.original?nullptr:Prefab::localMaterial(target.object->meshRenderer->modelLabel,target.object->hasSurface());
+                const auto* other=target.original?nullptr:Prefab::localMaterial(*target.object);
                 if(!other||other->material.id!=local->material.id){local=nullptr;break;}
             }
             MaterialEditor::draw(after.material,after.color,after.surface,scene.renderSettings().lightingModel==LightingModel::CookTorranceGGX,active.original,true,bool(active.object->softBody),&preset,local);
@@ -523,7 +523,7 @@ private:
         if(prefab&&!capacity)ImGui::TextUnformatted("生成尺寸不足以容纳预制件");
         if(!generatorError_.empty())ImGui::TextWrapped("%s",generatorError_.c_str());
     }
-    static void properties(Scene* scene,Object& object,bool pbr) {
+    static void properties(Scene* scene,Object& object,bool pbr,bool* terrainPomShadows) {
         const auto id=std::to_string(object.id());
         ImGui::PushID(id.c_str());
         ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x*EditorPresentation::number("presentation/ObjectPanels/PushItemWidth/layout/width/3",0.60f));
@@ -554,8 +554,11 @@ private:
             auto pose=object.transform();
             bool changed=editVector("位置",pose.position);
             changed|=editVector("旋转（度）",pose.rotationDegrees);
-            if(ScaleEditor::draw("缩放",pose.scale,true)){
+            const bool clothSheet=sheet&&config.contains("cloth");
+            if(ScaleEditor::draw("缩放",pose.scale,true,clothSheet)){
+                const float thickness=pose.scale.y;
                 pose.scale=glm::clamp(pose.scale,glm::vec3(.3f),glm::vec3(4.f));changed=true;
+                if(clothSheet)pose.scale.y=thickness;
             }
             if(changed){EditorHistory::touch(&object);object.setTransform(pose);object.surfaceError.clear();}
             if(ImGui::CollapsingHeader("物理参数",ImGuiTreeNodeFlags_DefaultOpen)){
@@ -565,7 +568,22 @@ private:
                         EditorHistory::touch(&object);config[key]=value;
                     }
                 };
-                if(!sheet){
+                if(sheet){
+                    if(const auto* preset=clothPreset(config.value("cloth",std::string{}))){
+                        if(ImGui::BeginCombo("物理材质",preset->label)){
+                            for(auto& option:clothPresets)if(ImGui::Selectable(option.label,preset==&option)){
+                                EditorHistory::touch(&object);
+                                if(!config.contains("sourcePrefab"))
+                                    if(const auto* base=Prefab::localMaterial(object))config["sourcePrefab"]=base->templateId;
+                                config["cloth"]=option.id;
+                                config["filmStiffness"]=option.young;
+                                config["linearDamping"]=option.linear;
+                                object.surfaceError.clear();
+                            }
+                            ImGui::EndCombo();
+                        }
+                    }
+                }else{
                     field("表面张力 (N/m)","tension",.005f,.09f);
                     field("内部气体密度 (kg/m³)","gasDensity",.01f,5.f,1.204f,.001f);
                     if(object.surfaceBody&&ImGui::IsItemHovered())
@@ -575,7 +593,7 @@ private:
                 field("形变阻尼","damping",0,8,1.4f);
                 field("线性阻尼","linearDamping",0,8,sheet?.45f:1.2f);
                 field("碰撞耗散","collisionLoss",0,1,sheet?0.f:.8f);
-                field("薄膜刚度 (kPa)","filmStiffness",.05f,500,sheet?180.f:1.2f);
+                field(sheet?"杨氏模量 (kPa)":"薄膜刚度 (kPa)","filmStiffness",.05f,500,sheet?180.f:1.2f);
                 if(!sheet&&!fixed&&object.surfaceBody&&ImGui::Button("挤压测试"))object.surfaceBody->squeeze();
             }
             MeshProperties::draw(object,pbr,scene);
@@ -594,7 +612,7 @@ private:
         if(!object.body&&!object.softBody)multiSelectionControl(scene,object);
         if(object.body) {
             if(staticControl(scene,&object)){ImGui::PopItemWidth();ImGui::PopID();return;}
-            const bool physicsOpen=RigidBodyProperties::draw(*object.body,scaleError_,true,object.assembly!=nullptr,&object,scene->manipulatingObject()&&scene->mouseTool()==Scene::MouseTool::Scale,scene);
+            const bool physicsOpen=RigidBodyProperties::draw(*object.body,scaleError_,true,object.assembly!=nullptr,&object,scene->manipulatingObject()&&scene->mouseTool()==Scene::MouseTool::Scale,scene,terrainPomShadows);
             if(physicsOpen&&object.softSource)HingeProperties::draw(*object.softSource);
             if(physicsOpen&&!object.assembly&&!(object.meshRenderer&&(object.meshRenderer->groundSlab||object.meshRenderer->terrainEnabled)))CollisionEditor::body(*object.body,scene,object.id());
         }

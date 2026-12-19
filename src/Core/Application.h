@@ -159,7 +159,14 @@ public:
                             catch(const std::exception& e){std::fprintf(stderr,"Preview prewarm: %s\n",e.what());}
                         }
                         debugPanel_.syncSceneRenderDefaults(scene);
-                        if(probe_)try{probe_->beforeScene(scene,scenes_);}catch(const std::exception& e){probe_->fail(scenes_,e.what());}
+                        if(probe_)try{
+                            const bool wasTesting=probe_->testingPhysics();
+                            probe_->beforeScene(scene,scenes_,debugPanel_.physicsSettings());
+                            if(!wasTesting&&probe_->testingPhysics()){
+                                debugPanel_.history().clearScene();
+                                // beginFrame rebinds history after takeover; its previous scene may already be gone.
+                            }
+                        }catch(const std::exception& e){probe_->fail(scenes_,e.what());}
                         const bool testing=probe_&&probe_->active();
                         scene.setMouseTool(debugPanel_.mouseTool(),showEditorUi_&&!testing);
                         scene.setMouseOptions(debugPanel_.mouseOptions());
@@ -169,7 +176,7 @@ public:
                         scene.setShowIcons(showEditorUi_&&!testing&&debugPanel_.showIcons());
                         scene.setRenderSettings(testing?probe_->settings():debugPanel_.renderSettings());
                         scene.setRayTracingDiagnostics(testing?probe_->rayDiagnostics():debugPanel_.showDebugInfo()&&debugPanel_.renderSettings().rayTracing);
-                        scene.configurePhysics(debugPanel_.physicsSettings());
+                        if(!testing||!probe_->testingPhysics())scene.configurePhysics(debugPanel_.physicsSettings());
                         if(!testing){if(scene.playerView())scene.handlePlayerInput(input_,dt,imgui_.capturesMouse(),ImGui::GetIO().WantTextInput);else updateSceneCamera(scene,dt);scene.handleInput(input_,imgui_.capturesMouse());}
                         else{activeCamera_=scene.camera();input_.releaseCursor();}
                     });

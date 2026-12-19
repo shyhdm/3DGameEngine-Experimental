@@ -21,6 +21,16 @@ class LiveTests(unittest.TestCase):
         self.root=Path(self.temp.name)
         self.profile=json.loads((root/'AI Builder/Profiles/ssr-room.json').read_text(encoding='utf-8'))
 
+    def test_cloth_tuning_only_applies_to_stack(self):
+        self.profile.update(scene='ClothMaterials',pause_simulation=False,cloth_tuning='8x2',
+                            variants=[dict(name='stack',settings={})])
+        self.profile.pop('comparison',None)
+        with self.assertRaises(ValueError):live.validate_profile(self.profile)
+        self.profile['cloth_stack']='geometry'
+        live.validate_profile(self.profile)
+        self.profile['cloth_tuning']='0x0'
+        with self.assertRaises(ValueError):live.validate_profile(self.profile)
+
     def test_preview_prefab(self):
         self.profile.update(preview_prefab=dict(name='CarConcept',position=[0,1,2]),pause_simulation=True)
         live.validate_profile(self.profile)
@@ -43,6 +53,10 @@ class LiveTests(unittest.TestCase):
         for value in ('sky','spongebob','museum'):live.validate_settings({'sky_environment':value})
         for value in ('unknown',0,True,None,[]):
             with self.subTest(value=value),self.assertRaises(ValueError):live.validate_settings({'sky_environment':value})
+
+    def test_fog_reference(self):
+        live.validate_settings(dict(fog=True,fog_reference=True,fog_adaptive=True))
+        with self.assertRaises(ValueError):live.validate_settings(dict(fog_reference=1))
 
     def test_ray_controls(self):
         live.validate_settings(dict(ray_diagnostics=True,ray_resolution=.25,ray_samples=32,

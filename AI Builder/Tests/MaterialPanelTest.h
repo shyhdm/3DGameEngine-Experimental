@@ -108,6 +108,22 @@ int main()try{
     panel(glass,"Glass","透射强度","绒光颜色");
     check(!MaterialLibrary::find("material.diamond"),"diamond leaked into shared library");
     check(!Prefab::localMaterial("Cube")&&!Prefab::localMaterial("Models/Other.obj"),"unrelated model has diamond");
+    for(auto id:{"prefab.surface.silk","prefab.surface.cotton","prefab.surface.denim","prefab.surface.leather","prefab.surface.bubble"}){
+        const auto* base=Prefab::defaults(id);
+        check(base&&base->surfaceMaterial()==base&&!MaterialLibrary::find(base->material.id),"surface local preset");
+        auto copy=*base;
+        copy.material=get("material.standard");
+        check(copy.surfaceMaterial()==base,"preview lost surface material");
+        MeshRenderer mesh;
+        mesh.modelLabel=base->modelName;
+        mesh.material=copy.material;
+        nlohmann::json config={{"sheet",base->isSheet()}};
+        if(base->cloth)config["cloth"]=base->cloth->id;
+        check(Prefab::localMaterial(mesh,&config)==base,"legacy surface restoration");
+        config["sourcePrefab"]=id;
+        if(base->cloth)config["cloth"]="Denim";
+        check(Prefab::localMaterial(mesh,&config)==base,"physics changed render source");
+    }
     const auto* large=Prefab::localMaterial("Models/BrilliantDiamond.obj");
     const auto* smallDiamond=Prefab::localMaterial("Models/LowPolyDiamond.obj");
     check(large&&smallDiamond&&large->material==smallDiamond->material,"missing shared local definition");

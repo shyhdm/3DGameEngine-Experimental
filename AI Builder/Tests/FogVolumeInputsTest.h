@@ -27,6 +27,7 @@ int main(){
  require(base==base);require(base==FogVolumeInputs::capture(1440,900,glm::mat4(1),glm::mat4(1),glm::vec3(0),glm::vec3(0,1,0),glm::vec3(3),glm::mat4(1),1,settings,lights,info,matrices,2,&cascades,17));
  const auto different=[&](auto change){auto next=base;change(next);require(next!=base);};
  different([](auto& x){++x.fogRadianceMap;});
+ different([](auto& x){x.settings.referenceFogSampling=true;});
  different([](auto& x){x.settings.adaptiveSunScatter=false;});
  different([](auto& x){x.settings.sunScatter-=.5f;});
  different([](auto& x){x.settings.localScatter-=.5f;});

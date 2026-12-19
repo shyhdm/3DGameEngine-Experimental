@@ -25,7 +25,13 @@
 #include <vector>
 
 namespace engine {
+enum class PhysicsSolver { PGS, TGS };
+inline constexpr PhysicsSolver defaultPhysicsSolver=PhysicsSolver::TGS;
+inline constexpr auto resolveSolver(PhysicsSolver solver) noexcept {
+    return solver==PhysicsSolver::TGS?physx::PxSolverType::eTGS:physx::PxSolverType::ePGS;
+}
 struct PhysicsSettings {
+    PhysicsSolver solver=defaultPhysicsSolver;
     bool collisionGrid=false,useGpu=true,middleLaunch=false;
     // Global settings shared by every scene; resolution applies to new soft bodies.
     unsigned softIterations=8,softResolution=4;
@@ -149,14 +155,14 @@ struct WorldState {
     Owner<physx::PxScene> scene;
     Owner<physx::PxControllerManager> controllers;
     physx::PxControllerManager& playerControllers(){if(!controllers)controllers.reset(Require(PxCreateControllerManager(*scene)));return *controllers;}
-    explicit WorldState(bool useGpu) {
+    const unsigned clothPairUpdates;
+    explicit WorldState(bool useGpu,unsigned updates=0,PhysicsSolver solver=defaultPhysicsSolver):clothPairUpdates(solver==PhysicsSolver::TGS?updates:0) {
         physx::PxSceneDesc desc(context->physics->getTolerancesScale());
         desc.gravity={0,PhysicsDefaults::gravity,0};
         desc.cpuDispatcher=dispatcher.get();
         desc.filterShader=Filter;desc.contactModifyCallback=&terrainContacts;
         desc.flags|=physx::PxSceneFlag::eENABLE_CCD;
-        // Match Opengl_Physx Scene: GPU scenes use the PGS solver.
-        desc.solverType=useGpu?physx::PxSolverType::ePGS:physx::PxSolverType::eTGS;
+        desc.solverType=resolveSolver(solver);
         if(useGpu) {
             // Keep CUDA modules/context alive across scene replacements. Each
             // world owns its PxScene; the shared foundation owns the GPU context.
@@ -165,6 +171,7 @@ struct WorldState {
             desc.broadPhaseType=physx::PxBroadPhaseType::eGPU;
         }
         scene.reset(Require(context->physics->createScene(desc)));
+        if(scene->getSolverType()!=desc.solverType)throw std::runtime_error("PhysX solver mismatch");
         if(useGpu && (!scene->getFlags().isSet(physx::PxSceneFlag::eENABLE_GPU_DYNAMICS) ||
                       scene->getBroadPhaseType()!=physx::PxBroadPhaseType::eGPU))
             throw std::runtime_error("PhysX did not enable the requested GPU simulation.");
@@ -177,7 +184,7 @@ class SoftBody;
 // Call from the scene thread. Update waits for simulation before returning.
 class PhysicsWorld final {
 public:
-    explicit PhysicsWorld(bool useGpu=true):state_(std::make_shared<physics_detail::WorldState>(useGpu)) {}
+    explicit PhysicsWorld(bool useGpu=true,unsigned clothUpdates=0,PhysicsSolver solver=defaultPhysicsSolver):state_(std::make_shared<physics_detail::WorldState>(useGpu,clothUpdates,solver)) {}
     PhysicsWorld(const PhysicsWorld&)=delete;
     PhysicsWorld& operator=(const PhysicsWorld&)=delete;
     [[nodiscard]] bool UsesGpu() const noexcept {

@@ -34,6 +34,7 @@ struct Prefab {
     bool deformableSurface=false;
     float pressure=1.f,volumeConstraint=.85f,surfaceDamping=1.4f;
     float tension=.03f,gasDensity=1.204f,linearDamping=1.2f,collisionLoss=.8f,filmStiffness=1.2f;
+    const ClothPreset* cloth=nullptr;
     bool isSheet()const{return deformableSurface&&model==ModelType::Box;}
     const SoftMaterialPreset* softMaterial=nullptr;
     std::vector<PrefabPhysics> nodePhysics;
@@ -67,6 +68,11 @@ struct Prefab {
             object.specialData["surfaceBody"]={{"sheet",isSheet()},{"static",isStatic},{"pressure",pressure},
                 {"tension",tension},{"gasDensity",gasDensity},{"volume",volumeConstraint},{"damping",surfaceDamping},
                 {"linearDamping",linearDamping},{"collisionLoss",collisionLoss},{"filmStiffness",filmStiffness}};
+            if(cloth){
+                auto& config=object.specialData["surfaceBody"];
+                config["cloth"]=cloth->id;
+                config["sourcePrefab"]=templateId;
+            }
             object.prepareSurface(*world);
             if(!object.surfaceBody)throw std::runtime_error(object.surfaceError);
             return;
@@ -181,6 +187,33 @@ struct Prefab {
         for(const auto& base:defaults_)
             if((base.material.diamond||(bubble&&base.material.useBubble()))&&base.modelName==model)return &base;
         return nullptr;
+    }
+    // Sheets share the same placement cube. Render identity must survive a physics preset change.
+    const Prefab* surfaceMaterial()const {
+        const auto* base=defaults(templateId);
+        return base&&base->deformableSurface&&(base->cloth||base->material.useBubble())?base:nullptr;
+    }
+    static const Prefab* localMaterial(const Object& object){
+        if(!object.meshRenderer)return nullptr;
+        return localMaterial(*object.meshRenderer,object.hasSurface()?&object.specialData.at("surfaceBody"):nullptr);
+    }
+    static const Prefab* localMaterial(const MeshRenderer& mesh,const nlohmann::json* surface){
+        if(surface&&surface->value("sheet",false)){
+            const auto& config=*surface;
+            if(config.contains("sourcePrefab")){
+                auto* base=defaults(config.at("sourcePrefab").get_ref<const std::string&>());
+                if(base&&base->cloth)return base;
+            }
+            // Legacy instances stored only a material id and a physics preset.
+            const auto* preset=clothPreset(config.value("cloth",std::string{}));
+            const Prefab* fallback=nullptr;
+            for(const auto& base:defaults_)if(base.cloth){
+                if(base.material.id==mesh.material.id)return &base;
+                if(base.cloth==preset)fallback=&base;
+            }
+            return fallback;
+        }
+        return localMaterial(mesh.modelLabel,surface!=nullptr);
     }
     static Prefab prepare(Prefab draft,bool* reused=nullptr) {
         if(reused)*reused=false;
@@ -297,13 +330,17 @@ private:
             out<<"  { templateId="<<quote(p.templateId)<<", name="<<quote(p.name)<<", model="<<quote(p.modelName)<<", collision="<<quote(shapes[shape])
                <<(p.softMaterial?", softMaterial="+quote(p.softMaterial->name):"")
                <<", physicsType="<<quote(p.deformableSurface?"Surface":p.physics.soft?"Soft":"Rigid");
+            if(p.cloth)out<<", cloth="<<quote(p.cloth->id);
             if(p.deformableSurface)out<<", pressure="<<p.pressure<<", volumeConstraint="<<p.volumeConstraint
                 <<", tension="<<p.tension<<", gasDensity="<<p.gasDensity
                 <<", surfaceDamping="<<p.surfaceDamping<<", linearDamping="<<p.linearDamping
                 <<", collisionLoss="<<p.collisionLoss<<", filmStiffness="<<p.filmStiffness;
             out<<", density="<<p.density<<", static="<<(p.isStatic?"true":"false")<<", groundSlab="<<(p.groundSlab?"true":"false")
                <<", disableMultiSelection="<<((p.groundSlab||p.disableMultiSelection)?"true":"false")<<", scale={"<<p.initialScale.x<<","<<p.initialScale.y<<","<<p.initialScale.z<<"}"
-               <<", material="<<((p.material.diamond||p.material.useBubble())?
+               <<", material="<<(p.material.id.starts_with("material.cloth.")?
+                    "{id="+quote(p.material.id)+",name="+quote(p.material.name)+",shader="+quote(
+                        p.material.declaredEffects==SurfaceProgram::Brushed?"Anisotropy":p.material.declaredEffects==SurfaceProgram::Velvet?"Sheen":"StandardLighting")+"}":
+                    (p.material.diamond||p.material.useBubble())?
                     "{id="+quote(p.material.id)+",name="+quote(p.material.name)+",shader="+quote(p.material.useBubble()?"Bubble":"Diamond")+"}":
                     quote(p.material.id))
                <<", texture="<<quote(utf8Path(p.material.texture))<<", normalTexture="<<quote(utf8Path(p.material.normalTexture))
@@ -464,7 +501,15 @@ private:
                     entry.linearDamping=number(L,"linearDamping",entry.isSheet()?.45f:1.2f,0,8);
                     entry.collisionLoss=number(L,"collisionLoss",entry.isSheet()?0.f:.8f,0,1);
                     entry.filmStiffness=number(L,"filmStiffness",entry.isSheet()?180.f:1.2f,.05f,500);
-                    if(entry.isSheet())entry.initialScale.z=.012f;
+                    lua_getfield(L,-1,"cloth");
+                    if(!lua_isnil(L,-1)){
+                        if(!entry.isSheet()||lua_type(L,-1)!=LUA_TSTRING||!(entry.cloth=clothPreset(lua_tostring(L,-1))))
+                            throw std::runtime_error("Invalid cloth preset");
+                        lua_pop(L,1);
+                        entry.filmStiffness=number(L,"filmStiffness",entry.cloth->young,.05f,500);
+                        entry.linearDamping=number(L,"linearDamping",entry.cloth->linear,0,8);
+                    }else lua_pop(L,1);
+                    if(entry.isSheet()&&!entry.cloth)entry.initialScale.z=.012f;
                 }
                 if(entry.groundSlab && (entry.model!=ModelType::Plane || entry.collision!=BodyShape::Box))
                     throw std::runtime_error("groundSlab requires Plane model and Box collision.");

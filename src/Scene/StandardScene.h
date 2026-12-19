@@ -28,7 +28,19 @@ public:
         auto scripts=scriptPath.empty()?ShaderAssets::rootFromLighting(shaderPath).parent_path()/"Scripts":LuaPaths::scripts(scriptPath);
         if(!std::filesystem::exists(scripts/"Config"/"Prefabs.lua"))scripts=ShaderAssets::rootFromLighting(shaderPath).parent_path()/"Scripts";
         Prefab::ensureLoaded(scripts/"Config"/"Prefabs.lua",scripts.parent_path());
-        physics_=std::make_unique<PhysicsWorld>(useGpu);settings_.useGpu=useGpu;
+        if(!scriptPath_.empty()){
+            const auto config=SceneDataFiles::home(scriptPath_)/"physics.json";
+            if(std::filesystem::is_regular_file(config)){
+                const auto settings=nlohmann::json::parse(SceneDataFiles::read(config));
+                if(settings.contains("clothPairUpdates")){
+                    const auto& updates=settings.at("clothPairUpdates");
+                    if(!updates.is_number_unsigned()||updates.get<std::uint64_t>()>12)
+                        throw std::runtime_error("clothPairUpdates must be an integer in [0,12]");
+                    clothPairUpdates_=updates.get<unsigned>();
+                }
+            }
+        }
+        physics_=std::make_unique<PhysicsWorld>(useGpu,clothPairUpdates_);settings_.useGpu=useGpu;
         if(!scriptPath_.empty())SpecialObjectProviders::install(*this,SceneDataFiles::home(scriptPath_));
         ensureDefaults();watchPrefabAssets();
     }
@@ -53,13 +65,19 @@ public:
     std::string physicsLaunchStatus()const override{return launcher_.status();}
     PhysicsSettings physicsSettings()const override {auto result=settings_;result.error=launcher_.error();return result;}
     void configurePhysics(PhysicsSettings& settings) override {
-        if(settings.useGpu!=physics_->UsesGpu()) {
+        const auto requested=resolveSolver(settings.solver);
+        if(settings.useGpu!=physics_->UsesGpu()||requested!=physics_->GetScene().getSolverType()) {
             try {
-                auto replacement=std::make_unique<PhysicsWorld>(settings.useGpu);
+                if(!settings.useGpu)for(const auto& o:objects_){
+                    bool deformable=bool(o->surfaceBody);
+                    o->forEachSoftBody([&](SoftBody&){deformable=true;});
+                    if(deformable)throw std::runtime_error("当前场景包含软体或布料，需要 GPU 物理世界");
+                }
+                auto replacement=std::make_unique<PhysicsWorld>(settings.useGpu,clothPairUpdates_,settings.solver);
                 clearContents();physics_=std::move(replacement);
                 if(!loadScript({}))settings.error=script_.error();else settings.error.clear();
             } catch(const std::exception& error) {
-                settings.useGpu=physics_->UsesGpu();settings.error=error.what();
+                settings.useGpu=physics_->UsesGpu();settings.solver=settings_.solver;settings.error=error.what();
             }
         }
         const auto valid=[](float value,float previous,float low,float high){
@@ -422,6 +440,7 @@ private:
     SurfaceContactRecovery surfaceRecovery_;
     bool softFailureSaved_=false;
     SceneRenderer renderer_;
+    unsigned clothPairUpdates_=0;
     std::unique_ptr<PhysicsWorld> physics_;
     SceneInteraction interaction_;
     TerrainInteraction terrainInteraction_;

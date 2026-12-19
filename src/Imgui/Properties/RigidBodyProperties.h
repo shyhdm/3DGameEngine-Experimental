@@ -8,7 +8,7 @@
 namespace engine {
 class RigidBodyProperties final : private PropertyWidgets {
 public:
-    static bool draw(RigidBody& body,std::string& scaleError,bool editablePose=true,bool anchor=false,Object* scaleOwner=nullptr,bool disableScale=false,Scene* scene=nullptr) {
+    static bool draw(RigidBody& body,std::string& scaleError,bool editablePose=true,bool anchor=false,Object* scaleOwner=nullptr,bool disableScale=false,Scene* scene=nullptr,bool* terrainPomShadows=nullptr) {
         ImGui::PushID("RigidBody");
         auto p=body.GetProperties();
         if(editablePose) {
@@ -26,7 +26,7 @@ public:
             ImGui::EndDisabled();
             if(!scaleError.empty())ImGui::TextWrapped("%s",scaleError.c_str());
         } else readOnlyVector("缩放",p.scale);
-        if(scene&&scaleOwner)TerrainPanel::draw(*scene,*scaleOwner);
+        if(scene&&scaleOwner)TerrainPanel::draw(*scene,*scaleOwner,terrainPomShadows);
         bool physicsOpen=false;
         const auto livePhysics=[&](const char* raw){
             const std::string_view key=raw;

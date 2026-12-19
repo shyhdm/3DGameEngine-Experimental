@@ -392,7 +392,7 @@ public:
             fogSettings.enabled?skybox_.texture(direction):0,environment_.revision(),settings.lighting().environmentStrength);
         fog_.bind(material_);
         bloom_.emissionOutput(false);
-        if(settings.skybox)skybox_.draw(projection,view,direction,hdr,fogReady,settings.lighting().exposureEV,fog_.depthRange(),fogSettings.heightFalloff,fogSettings.skyInfluence);
+        if(settings.skybox)skybox_.draw(projection,view,direction,hdr,fogReady,settings.lighting().exposureEV,fog_.depthRange(),fogSettings.heightFalloff,fogSettings.skyInfluence,!fogSettings.referenceFogSampling);
         bloom_.emissionOutput(true);
         if(settings.depthTest) glEnable(GL_DEPTH_TEST); else glDisable(GL_DEPTH_TEST);
         glDepthMask(settings.depthWrite?GL_TRUE:GL_FALSE);

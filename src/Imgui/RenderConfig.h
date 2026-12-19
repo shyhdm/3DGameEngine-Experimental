@@ -141,7 +141,6 @@ private:
         if(ImGui::Combo(EditorPresentation::label("presentation/RenderConfig/text/天空盒","天空盒").c_str(),&skybox,"无\0天空\0海绵宝宝\0博物馆\0")){settings.skybox=skybox!=0;if(skybox)settings.skyEnvironment=static_cast<SkyEnvironment>(skybox-1);}
         settings.directionalShadows.cascaded=true; // Normal rendering always selects cascaded sun shadows.
         {ImGui::SliderFloat("阴影距离（米）",&settings.directionalShadows.distance,10.f,20000.f,"%.0f",ImGuiSliderFlags_Logarithmic|ImGuiSliderFlags_AlwaysClamp);if(ImGui::IsItemHovered())ImGui::SetTooltip("四层太阳阴影，覆盖距离受相机远裁剪面限制。扩大距离会增加远处投影物的绘制开销。");}
-        ImGui::Checkbox("POM 阴影",&settings.terrainPomShadows);
         ImGui::Checkbox(EditorPresentation::label("presentation/RenderConfig/text/Bloom 泛光","Bloom 泛光").c_str(),&settings.bloom.enabled);
         if(settings.bloom.enabled&&ImGui::TreeNode(EditorPresentation::label("presentation/RenderConfig/text/泛光参数","泛光参数").c_str())){
             ImGui::SliderFloat(EditorPresentation::label("presentation/RenderConfig/text/强度","强度").c_str(),&settings.bloom.strength,EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/强度/minimum/1",0),EditorPresentation::number<float>("presentation/RenderConfig/SliderFloat/强度/maximum/1",2),"%.3f",ImGuiSliderFlags_AlwaysClamp);

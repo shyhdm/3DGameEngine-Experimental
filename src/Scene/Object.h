@@ -173,21 +173,23 @@ public:
         if(!hasSurface())return;
         if(!world.UsesGpu()){surfaceError="表面软体需要 GPU 物理";return;}
         const bool sheet=specialData.at("surfaceBody").value("sheet",false);
+        const auto* cloth=sheet?clothPreset(specialData.at("surfaceBody").value("cloth",std::string{})):nullptr;
+        const bool compatible=surfaceBody&&surfaceBody->cloth()==cloth;
         // Runtime motion must never invalidate the authored rest pose.
         const auto pose=parent_?parent_->matrix()*transform_.matrix():transform_.matrix();
         const bool fixed=specialData.at("surfaceBody").value("static",false);
-        if(surfaceBody&&surfaceBody->matches(pose,sheet)&&surfaceBody->fixed()==fixed)return;
+        if(compatible&&surfaceBody->matches(pose,sheet)&&surfaceBody->fixed()==fixed)return;
         if(!surfaceError.empty())return;
         try{
             if(std::abs(glm::determinant(glm::mat3(pose)))<1.e-7f)throw std::runtime_error("Invalid surface scale");
-            if(surfaceBody&&surfaceBody->matches(pose,sheet)){
+            if(compatible&&surfaceBody->matches(pose,sheet)){
                 surfaceBody->setFixed(fixed);return;
             }
-            if(surfaceBody&&surfaceBody->sheet()==sheet&&surfaceBody->sameSize(pose)){
+            if(compatible&&surfaceBody->sheet()==sheet&&surfaceBody->sameSize(pose)){
                 surfaceBody->transferFrom(*surfaceBody,pose);
             }else{
-                auto next=std::make_shared<SurfaceBody>(world,pose,sheet);
-                if(surfaceBody&&surfaceBody->sheet()==sheet)next->transferFrom(*surfaceBody,pose);
+                auto next=std::make_shared<SurfaceBody>(world,pose,sheet,cloth);
+                if(surfaceBody&&surfaceBody->sheet()==sheet&&bool(surfaceBody->cloth())==bool(cloth))next->transferFrom(*surfaceBody,pose);
                 surfaceBody=std::move(next);
             }
             surfaceBody->setFixed(fixed);

@@ -51,7 +51,17 @@ private:
         if(tool==selected_) ImGui::PushStyleColor(ImGuiCol_Button,ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
         const bool pressed=ImGui::Button("##Tool",ImVec2(EditorPresentation::number("presentation/MouseTools/ImVec2/layout/x/1",36)*dpi,EditorPresentation::number("presentation/MouseTools/ImVec2/layout/y/1",32)*dpi));
         if(tool==selected_) ImGui::PopStyleColor();
-        if(pressed) selected_=tool;
+        // ImGui reports a double-click on the second press, before Button returns true.
+        if(ImGui::IsItemClicked(ImGuiMouseButton_Left)&&ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)){
+            selected_=tool;
+            const Scene::MouseOptions defaults{};
+            options_.selectParts=defaults.selectParts;
+            if(tool==Scene::MouseTool::Drag){
+                options_.dragStrength=defaults.dragStrength;
+                options_.dragDamping=defaults.dragDamping;
+                options_.dragForceLimit=defaults.dragForceLimit;
+            }else options_.localSpace=defaults.localSpace;
+        }else if(pressed)selected_=tool;
         auto* draw=ImGui::GetWindowDrawList();
         const auto pt=[p,dpi](float x,float y){ return ImVec2(p.x+x*dpi,p.y+y*dpi); };
         const auto color=ImGui::GetColorU32(ImGuiCol_Text);

@@ -43,8 +43,9 @@ public:
             return *hardwareCapability_;
         };
         const bool previousGpu=physicsSettings_.useGpu;
-        drawPanel(fps,debugText,imgui,scene,sceneName);
+        const auto previousSolver=physicsSettings_.solver;
         const bool previousPomShadows=renderLayers_.effective.terrainPomShadows;
+        drawPanel(fps,debugText,imgui,scene,sceneName);
         settingsPanel_.draw(imgui,renderLayers_.effective,physicsSettings_,hardwareSupported,scene?scene->rayTracingStatus():std::string{},detectHardware);
         if(previousPomShadows!=renderLayers_.effective.terrainPomShadows)EditorHistory::record("render:terrain-pom-shadows",previousPomShadows,renderLayers_.effective.terrainPomShadows,[this](bool restored){renderLayers_.effective.terrainPomShadows=restored;});
         renderLayers_.commitEdits();
@@ -54,9 +55,10 @@ public:
         prefabs_.drop(scene);
         // Inherited settings are session preferences; explicit overrides belong to the scene. A compute-mode
         // switch rebuilds the world, so invalidate history tied to its old objects.
-        if(scene&&previousGpu!=physicsSettings_.useGpu){
+        if(scene&&(previousGpu!=physicsSettings_.useGpu||previousSolver!=physicsSettings_.solver)){
+            const auto* previousWorld=scene->editorPhysicsWorld();
             scene->configurePhysics(physicsSettings_);
-            if(previousGpu!=physicsSettings_.useGpu){history_.clearScene();history_.resetSceneTracking();}
+            if(previousWorld!=scene->editorPhysicsWorld()){history_.clearScene();history_.resetSceneTracking();}
         }
         history_.endFrame();
     }
@@ -69,7 +71,7 @@ public:
     void setDebugSceneName(const std::string& name){debugSceneName_=name;}
     [[nodiscard]] bool showDebugInfo() const noexcept { return showDebugInfo_; }
     std::string combinedDebugText(const Scene* scene,const char* physics,double fps,int width,int height)const {
-        std::string text=commonHeader(scene,fps,width,height)+"\n\n物理\n"+(physics?physics:"");
+        std::string text=commonHeader(scene,fps,width,height,true)+"\n\n物理\n"+(physics?physics:"");
         if(scene)text+="\n\n普通渲染\n"+scene->rasterDebugText();
         text+="\n\n光线追踪\n";
         const auto rayText=renderLayers_.effective.rayTracing&&scene?scene->rayTracingDebugText():std::string("光线追踪关闭");
@@ -236,7 +238,7 @@ private:
         ImGui::End();
         ImGui::SetNextWindowSizeConstraints(ImVec2(EditorPresentation::number("presentation/DebugPanel/ImVec2/layout/x/3",120)*scale,EditorPresentation::number("presentation/DebugPanel/ImVec2/layout/y/3",60)*scale),ImVec2(FLT_MAX,FLT_MAX));
         if(openProperties) ImGui::SetNextWindowFocus();
-        if(ImGui::Begin(EditorPresentation::label("presentation/DebugPanel/text/Properties","Properties").c_str(),nullptr,flags)) ObjectPanels::drawProperties(scene);
+        if(ImGui::Begin(EditorPresentation::label("presentation/DebugPanel/text/Properties","Properties").c_str(),nullptr,flags)) ObjectPanels::drawProperties(scene,&renderLayers_.effective.terrainPomShadows);
         ImGui::End();
         ImGui::SetNextWindowSizeConstraints(ImVec2(EditorPresentation::number("presentation/DebugPanel/ImVec2/layout/x/4",120)*scale,EditorPresentation::number("presentation/DebugPanel/ImVec2/layout/y/4",60)*scale),ImVec2(FLT_MAX,FLT_MAX));
         if(ImGui::Begin(EditorPresentation::label("presentation/DebugPanel/text/Prefabs","Prefabs").c_str(),nullptr,flags)) prefabs_.draw(scene);
@@ -244,10 +246,10 @@ private:
         ImGui::PopStyleVar();
     }
 
-    std::string commonHeader(const Scene* scene,double fps,int width,int height)const {
+    std::string commonHeader(const Scene* scene,double fps,int width,int height,bool includeShadowCount=false)const {
         char resolution[64],rate[64];std::snprintf(resolution,sizeof(resolution)," | %dx%d | Triangles ",width,height);
         std::snprintf(rate,sizeof(rate)," | FPS %.1f",fps);
-        return "Scene "+(debugSceneName_.empty()?std::string("N/A"):debugSceneName_)+resolution+(scene?std::to_string(scene->triangleCount())+" | Shadow Triangles "+std::to_string(scene->shadowTriangleCount()):"N/A")+rate;
+        return "Scene "+(debugSceneName_.empty()?std::string("N/A"):debugSceneName_)+resolution+(scene?std::to_string(scene->triangleCount())+(includeShadowCount?" | Shadow Triangles "+std::to_string(scene->shadowTriangleCount()):""):"N/A")+rate;
     }
     static void addField(std::vector<std::string>& result,const std::string& text,std::string_view prefix,std::string_view label){
         std::size_t start=0;

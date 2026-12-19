@@ -4,6 +4,7 @@
 layout(local_size_x=8,local_size_y=8) in;
 layout(rgba16f) writeonly uniform image3D fogVolume;
 uniform sampler2D sunShadow;
+uniform sampler2D fogBlueNoise;
 uniform samplerCube fogRadiance;
 uniform float fogEnvironmentStrength;
 uniform sampler2DArray localShadowMap;
@@ -126,6 +127,15 @@ void main(){
     vec3 viewRay=normalize(v.xyz/v.w);
     vec3 ray=normalize(mat3(inverseView)*viewRay);
     float rayScale=1.0/max(-viewRay.z,.001);
+#ifndef FOG_REFERENCE
+    vec2 noise=(texelFetch(fogBlueNoise,cell & ivec2(127),0).rg*255.+.5)/256.;
+    // Integrate over a froxel footprint using four symmetric quadrature points.
+    // The existing trilinear volume fetch then interpolates these filtered columns.
+    vec3 dx=inverseView[0].xyz*(.85*inverseProjection[0][0]/volumeSize.x);
+    vec3 dy=inverseView[1].xyz*(.85*inverseProjection[1][1]/volumeSize.y);
+    vec3 diagonal=dx+dy,opposite=dx-dy;
+    vec3 rayStep=ray*rayScale;
+#endif
     // Density controls transmission. Integrate direct light per metre, using
     // the clear-weather reference for unit gain. Preserve the zero-density limit.
     const float referenceDensity=.003;
@@ -136,12 +146,30 @@ void main(){
     vec3 ambient=environmentScatter(ray);
     vec3 scatter=vec3(0);float transmittance=1,previous=depthRange.x;
     imageStore(fogVolume,ivec3(cell,0),vec4(0,0,0,1));
+#ifndef FOG_REFERENCE
+    float penultimateShadow=0.,shaftIntegral=0.;
+#endif
     for(int z=1;z<size.z;++z){
         float depth=depthRange.x*pow(depthRange.y/depthRange.x,float(z)/float(size.z-1));
         float length=(depth-previous)*rayScale*.25;
+#ifndef FOG_REFERENCE
+        float priorShadow=shadowLength;
+        float priorSun=sunIntegral;
+        // One stratified sample per quarter, paired to preserve the slice centroid.
+        // Rotate the sequence in depth, never between frames.
+        vec2 jitter=(fract(noise+float(z)*vec2(.618034,.414214))-.5)*.65;
+        vec4 offsets=vec4(jitter,-jitter.yx)+vec4(.5,1.5,2.5,3.5);
+#endif
         for(int step=0;step<4;++step){
+#ifdef FOG_REFERENCE
             float t=mix(previous,depth,(float(step)+.5)*.25);
             vec3 world=cameraPosition+ray*(t*rayScale);
+#else
+            float t=mix(previous,depth,offsets[step]*.25);
+            vec3 offset=(step==0||step==3)?diagonal:opposite;
+            if(step==2||step==3)offset=-offset;
+            vec3 world=cameraPosition+(rayStep+offset)*t;
+#endif
             float pathLength=length*exp(clamp(-fogMedium.z*(world.y-fogMedium.w),-8.0,8.0));
             float tau=fogMedium.x*pathLength;
             float segment=exp(-min(tau,80.0));
@@ -160,9 +188,27 @@ void main(){
         // Ramp the bonus over 15% shadow coverage. A 10 cm minimum
         // prevents tiny near-camera occluders from switching on full gain.
         float span=max(.10,.15*(depth-depthRange.x)*rayScale);
-        float shaft=smoothstep(0.,span,shadowLength);
-        float gain=sunGain.x+sunGain.y*shaft;
-        vec3 light=scatter+sunColor*(sunIntegral*gain)+ambient*(1.-transmittance);
+        // Surface depth lies between two stored slices. The far endpoint may
+        // sample a wall from behind. Limit newly detected shadow to support
+        // from the previous slice before interpolation; retain existing shafts.
+#ifdef FOG_REFERENCE
+        float supportedShadow=shadowLength;
+#else
+        // A short causal depth filter avoids a hard knee when an occluder
+        // enters the integration interval. Only the bonus is delayed.
+        float supportedShadow=mix(penultimateShadow,priorShadow,.75);
+        penultimateShadow=priorShadow;
+#endif
+        float shaft=smoothstep(0.,span,supportedShadow);
+#ifdef FOG_REFERENCE
+        float directSun=sunIntegral*(sunGain.x+sunGain.y*shaft);
+#else
+        // A shadow at the receiver must not amplify sunlit air in front of it.
+        // Only the current slice inherits the filtered upstream shadow coverage.
+        shaftIntegral+=(sunIntegral-priorSun)*shaft;
+        float directSun=sunGain.x*sunIntegral+sunGain.y*shaftIntegral;
+#endif
+        vec3 light=scatter+sunColor*directSun+ambient*(1.-transmittance);
         imageStore(fogVolume,ivec3(cell,z),vec4(light,transmittance));
         previous=depth;
     }

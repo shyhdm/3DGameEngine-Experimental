@@ -21,6 +21,20 @@ class SoftContactRecovery final {
     std::map<std::pair<SoftBody*,SoftBody*>,PairState> pairs_;
     std::uint64_t revision_=0;std::size_t recoveries_=0;
 public:
+    // Diagnostic only: sample the actual collision tetrahedra after timing.
+    static std::size_t embeddedVertices(std::span<SoftBody*> bodies){
+        std::vector<std::unique_ptr<BodyState>> data;
+        for(auto* b:bodies)data.push_back(std::make_unique<BodyState>(*b,b->capture()));
+        std::size_t count=0;
+        for(const auto& src:data)for(const auto& dst:data)if(src!=dst){
+            for(const auto& p:src->state.collision){
+                if(!std::isfinite(p.x)||!std::isfinite(p.y)||!std::isfinite(p.z))
+                    throw std::runtime_error("Non-finite soft collision vertex");
+                if(!dst->paths.containing(Point(p.x,p.y,p.z)).empty())++count;
+            }
+        }
+        return count;
+    }
     void clear(){for(auto& [key,state]:pairs_)if(state.mask)state.mask->active=false;pairs_.clear();revision_=0;recoveries_=0;}
     std::size_t recoveries()const noexcept{return recoveries_;}
     bool due(const PhysicsWorld& world)const noexcept{const auto r=world.SimulationRevision();return r<revision_||r-revision_>=interval();}

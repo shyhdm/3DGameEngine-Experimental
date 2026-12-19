@@ -138,12 +138,23 @@ public:
                         info("物理类型","表面软体");
                         CheckboxFlow flags;flags.next("禁止多选");multiSelectionControl();flags.next("静态");
                         if(EditWidgets::Checkbox("静态",&draft_.isStatic))draft_.physics.isStatic=draft_.isStatic;
-                        if(ScaleEditor::draw("缩放",draft_.initialScale,true))
+                        if(ScaleEditor::draw("缩放",draft_.initialScale,true,draft_.cloth!=nullptr)){
+                            const float thickness=draft_.initialScale.y;
                             draft_.initialScale=glm::clamp(draft_.initialScale,glm::vec3(.3f),glm::vec3(4.f));
+                            if(draft_.cloth)draft_.initialScale.y=thickness;
+                        }
                         if(ImGui::CollapsingHeader("物理参数",ImGuiTreeNodeFlags_DefaultOpen)){
                             auto field=[](const char* label,float& value,float lo,float hi,float speed=.01f){
                                 return EditWidgets::DragFloat(label,&value,speed,lo,hi,"%.3f",ImGuiSliderFlags_AlwaysClamp);
                             };
+                            if(draft_.cloth&&ImGui::BeginCombo("物理材质",draft_.cloth->label)){
+                                for(auto& option:clothPresets)if(ImGui::Selectable(option.label,draft_.cloth==&option)){
+                                    draft_.cloth=&option;
+                                    draft_.filmStiffness=option.young;
+                                    draft_.linearDamping=option.linear;
+                                }
+                                ImGui::EndCombo();
+                            }
                             if(!draft_.isSheet()){
                                 field("表面张力 (N/m)",draft_.tension,.005f,.09f);
                                 field("内部气体密度 (kg/m³)",draft_.gasDensity,.01f,5.f,.001f);
@@ -153,7 +164,7 @@ public:
                             field("形变阻尼",draft_.surfaceDamping,0,8);
                             field("线性阻尼",draft_.linearDamping,0,8);
                             field("碰撞耗散",draft_.collisionLoss,0,1);
-                            field("薄膜刚度 (kPa)",draft_.filmStiffness,.05f,500);
+                            field(draft_.isSheet()?"杨氏模量 (kPa)":"薄膜刚度 (kPa)",draft_.filmStiffness,.05f,500);
                         }
                     }else if(assembly&&selectedNode_<0) {
                         int type=draft_.nodePhysics.empty()?int(draft_.physics.soft):int(draft_.nodePhysics.front().soft);
@@ -207,7 +218,7 @@ public:
                         }
                     } else if(draft_.deformableSurface){
                         if(ImGui::CollapsingHeader("材质参数",ImGuiTreeNodeFlags_DefaultOpen))
-                            MaterialEditor::draw(draft_.material,draft_.color,draft_.surface,lighting==LightingModel::CookTorranceGGX,nullptr,true,false);
+                            MaterialEditor::draw(draft_.material,draft_.color,draft_.surface,lighting==LightingModel::CookTorranceGGX,nullptr,true,false,nullptr,draft_.surfaceMaterial());
                     } else {
                         CheckboxFlow flags;flags.next("禁止多选");multiSelectionControl();flags.next("静态");
                         ImGui::BeginDisabled(draft_.groundSlab);
