@@ -386,11 +386,13 @@ public:
         const bool fogLocalShadows=fogSettings.enabled&&!punctualLights.empty();
         if(fogLocalShadows)renderPunctualShadows(punctualLights,cubeStyle,preview);
         material_.set("hasPunctualShadowMap",false);
-        fog_.prepare(width,height,projection,view,cameraPosition,direction,radiance,lightSpace,shadow_.textureId(),fogSettings,punctualLights,punctualShadowInfo_,punctualShadowMatrices_,fogLocalShadows?punctualShadows_.textureId():0,&cascades_,fogShadowRevision_);fog_.bind(material_);
-        bloom_.emissionOutput(false);
         skybox_.setEnvironment(settings.skyEnvironment);
         environment_.update(skybox_,direction,rayShaderPath_/"Environment"/"EnvironmentFilter.glsl");
-        if(settings.skybox)skybox_.draw(projection,view,direction,hdr);
+        const bool fogReady=fog_.prepare(width,height,projection,view,cameraPosition,direction,radiance,lightSpace,shadow_.textureId(),fogSettings,punctualLights,punctualShadowInfo_,punctualShadowMatrices_,fogLocalShadows?punctualShadows_.textureId():0,&cascades_,fogShadowRevision_,
+            fogSettings.enabled?skybox_.texture(direction):0,environment_.revision(),settings.lighting().environmentStrength);
+        fog_.bind(material_);
+        bloom_.emissionOutput(false);
+        if(settings.skybox)skybox_.draw(projection,view,direction,hdr,fogReady,settings.lighting().exposureEV,fog_.depthRange(),fogSettings.heightFalloff,fogSettings.skyInfluence);
         bloom_.emissionOutput(true);
         if(settings.depthTest) glEnable(GL_DEPTH_TEST); else glDisable(GL_DEPTH_TEST);
         glDepthMask(settings.depthWrite?GL_TRUE:GL_FALSE);

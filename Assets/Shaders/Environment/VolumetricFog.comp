@@ -4,6 +4,8 @@
 layout(local_size_x=8,local_size_y=8) in;
 layout(rgba16f) writeonly uniform image3D fogVolume;
 uniform sampler2D sunShadow;
+uniform samplerCube fogRadiance;
+uniform float fogEnvironmentStrength;
 uniform sampler2DArray localShadowMap;
 uniform int localLightCount;
 uniform vec4 localPositionRange[16],localColorRadius[16],localDirectionCone[16],localConeType[16];
@@ -103,6 +105,19 @@ vec3 incidentLight(vec3 world,vec3 ray,float sunPhase){
     }
     return light;
 }
+// First-order real SH in Cartesian form. Opposite 1x1 mip faces give
+// equal-area averages of the sun-free radiance cube, not diffuse irradiance.
+// A cube face has mean axial cosine ~0.831. HG scales band 1 by g.
+// Constant illumination is invariant; this is evaluated once per column.
+vec3 faceMean(vec3 axis){return textureLod(fogRadiance,axis,16.).rgb;}
+vec3 environmentScatter(vec3 ray){
+    if(fogEnvironmentStrength<=0.)return vec3(0);
+    vec3 x=vec3(1,0,0),y=x.zxy,z=x.yzx;
+    vec3 px=faceMean(x),nx=faceMean(-x),py=faceMean(y),ny=faceMean(-y),pz=faceMean(z),nz=faceMean(-z);
+    vec3 dc=(px+nx+py+ny+pz+nz)/6.;
+    vec3 first=((px-nx)*ray.x+(py-ny)*ray.y+(pz-nz)*ray.z)*(.5/.831);
+    return fogAlbedo*fogEnvironmentStrength*max(dc+fogMedium.y*first,vec3(0));
+}
 void main(){
     ivec3 size=ivec3(volumeSize);ivec2 cell=ivec2(gl_GlobalInvocationID.xy);
     if(any(greaterThanEqual(cell,size.xy)))return;
@@ -111,7 +126,12 @@ void main(){
     vec3 viewRay=normalize(v.xyz/v.w);
     vec3 ray=normalize(mat3(inverseView)*viewRay);
     float rayScale=1.0/max(-viewRay.z,.001);
+    // Density controls transmission. Integrate direct light per metre, using
+    // the clear-weather reference for unit gain. Preserve the zero-density limit.
+    const float referenceDensity=.003;
+    float directScale=referenceDensity/max(fogMedium.x,1e-6);
     float phase=scatteringPhase(dot(ray,sunDirection));
+    vec3 ambient=environmentScatter(ray);
     vec3 scatter=vec3(0);float transmittance=1,previous=depthRange.x;
     imageStore(fogVolume,ivec3(cell,0),vec4(0,0,0,1));
     for(int z=1;z<size.z;++z){
@@ -120,11 +140,14 @@ void main(){
         for(int step=0;step<4;++step){
             float t=mix(previous,depth,(float(step)+.5)*.25);
             vec3 world=cameraPosition+ray*(t*rayScale);
-            float extinction=fogMedium.x*exp(clamp(-fogMedium.z*(world.y-fogMedium.w),-8.0,8.0));
-            float segment=exp(-min(extinction*length,80.0));
-            scatter+=transmittance*(1-segment)*fogAlbedo*incidentLight(world,ray,phase);
+            float pathLength=length*exp(clamp(-fogMedium.z*(world.y-fogMedium.w),-8.0,8.0));
+            float tau=fogMedium.x*pathLength;
+            float segment=exp(-min(tau,80.0));
+            // Avoid cancellation in thin near-camera cells.
+            float integral=tau<.001 ? referenceDensity*pathLength*(1.-.5*tau) : directScale*(1.-segment);
+            scatter+=transmittance*integral*fogAlbedo*incidentLight(world,ray,phase);
             transmittance*=segment;
         }
-        imageStore(fogVolume,ivec3(cell,z),vec4(scatter,transmittance));previous=depth;
+        imageStore(fogVolume,ivec3(cell,z),vec4(scatter+ambient*(1.-transmittance),transmittance));previous=depth;
     }
 }

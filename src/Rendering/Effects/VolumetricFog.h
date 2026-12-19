@@ -19,12 +19,16 @@ public:
                  glm::vec3 camera,glm::vec3 sun,glm::vec3 radiance,const glm::mat4& lightSpace,
                  GLuint shadow,const VolumetricFogSettings& settings,
                  const std::vector<PunctualLightData>& lights,const std::array<glm::vec4,16>& shadowInfo,
-                 const std::array<glm::mat4,16>& shadowMatrices,GLuint localShadow,const DirectionalCascades* cascades=nullptr,std::uint64_t shadowRevision=0) {
+                 const std::array<glm::mat4,16>& shadowMatrices,GLuint localShadow,const DirectionalCascades* cascades=nullptr,std::uint64_t shadowRevision=0,
+                 GLuint fogRadianceMap=0,std::uint64_t environmentRevision=0,float environmentStrength=0.f) {
         active_=false;
         if(!settings.enabled){timer_.Reset();cached_.reset();reused_=false;error_.clear();return false;}
         if(!error_.empty())return false;
         try {
             auto inputs=FogVolumeInputs::capture(width,height,projection,view,camera,sun,radiance,lightSpace,shadow,settings,lights,shadowInfo,shadowMatrices,localShadow,cascades,shadowRevision);
+            inputs.fogRadianceMap=fogRadianceMap;
+            inputs.environmentRevision=environmentRevision;
+            inputs.environmentStrength=fogRadianceMap?std::max(environmentStrength,0.f):0.f;
             if(cached_&&*cached_==inputs){active_=true;reused_=true;return true;}
             // Commit only after a successful dispatch; exceptions never validate stale data.
             cached_.reset();reused_=false;
@@ -40,7 +44,7 @@ public:
             near_=.05f;far_=std::clamp(settings.distance,1.f,100.f);viewport_={float(width),float(height)};
             forward_=glm::normalize(glm::vec3(glm::inverse(view)*glm::vec4(0,0,-1,0)));
             gl::UseProgram(program_);vector("volumeSize",glm::vec3(columns,rows,slices));gl::Uniform1i(location("fogVolume"),0);matrix("inverseProjection",glm::inverse(projection));matrix("inverseView",glm::inverse(view));matrix("lightSpace",lightSpace);
-            vector("cameraPosition",camera);vector("sunDirection",sun);vector("sunRadiance",glm::max(radiance,glm::vec3(0)));vector("fogAlbedo",glm::clamp(settings.albedo,glm::vec3(0),glm::vec3(1)));
+            vector("cameraPosition",camera);vector("sunDirection",sun);vector("sunRadiance",glm::max(radiance,glm::vec3(0))*std::clamp(settings.sunScatter,0.f,128.f));vector("fogAlbedo",glm::clamp(settings.albedo,glm::vec3(0),glm::vec3(1)));
             glm::vec4 medium{std::clamp(settings.density,0.f,.2f),std::clamp(settings.anisotropy,-.9f,.9f),std::clamp(settings.heightFalloff,0.f,2.f),settings.baseHeight};
             gl::Uniform4fv(location("fogMedium"),1,glm::value_ptr(medium));glm::vec2 range{near_,far_};gl::Uniform2fv(location("depthRange"),1,glm::value_ptr(range));
             glBindTexture(GL_TEXTURE_2D,shadow);gl::Uniform1i(location("sunShadow"),0);
@@ -50,7 +54,7 @@ public:
             gl::Uniform1i(location("localLightCount"),count);
             for(int index=0;index<count;++index){
                 const auto& light=lights[index];const auto key="["+std::to_string(index)+"]";
-                const glm::vec4 position(light.position,light.range),color(light.color*std::max(light.intensity,0.f),light.radius);
+                const glm::vec4 position(light.position,light.range),color(light.color*std::max(light.intensity,0.f)*std::clamp(settings.localScatter,0.f,128.f),light.radius);
                 const glm::vec4 direction(light.direction,light.outerCos),cone(light.innerCos,float(light.type),0,0);
                 gl::Uniform4fv(location(("localPositionRange"+key).c_str()),1,glm::value_ptr(position));
                 gl::Uniform4fv(location(("localColorRadius"+key).c_str()),1,glm::value_ptr(color));
@@ -62,11 +66,15 @@ public:
                 gl::UniformMatrix4fv(location("localShadowMatrix[0]"),count,GL_FALSE,glm::value_ptr(shadowMatrices[0]));
             }
             gl::ActiveTexture(gl::Texture0+1);gl::BindSampler(1,0);glBindTexture(0x8C1A,localShadow);gl::Uniform1i(location("localShadowMap"),1);
+            gl::ActiveTexture(gl::Texture0+2);gl::BindSampler(2,0);glBindTexture(0x8513,fogRadianceMap);
+            gl::Uniform1i(location("fogRadiance"),2);
+            gl::Uniform1f(location("fogEnvironmentStrength"),inputs.environmentStrength*std::clamp(settings.ambientScatter,0.f,4.f));
             bindImage_(0,texture_,0,GL_TRUE,0,0x88B9,0x881A);
             {RayGpuTimer::Scope timing(&timer_);dispatch_((columns+7)/8,(rows+7)/8,1);barrier_(0x20|0x8);}
             cached_=std::move(inputs);active_=true;return true;
         }catch(const std::exception& e){error_=e.what();return false;}
     }
+    glm::vec2 depthRange()const{return {near_,far_};}
     void bind(Material& material)const {
         material.set("hasVolumetricFog",active_);material.set("volumetricFogTexture",29);
         material.set("fogCameraForward",forward_);material.set("fogParameters",glm::vec4(near_,far_,viewport_));
@@ -93,9 +101,11 @@ private:
         glGenTextures(1,&texture_);
     }
     struct State {
-        GLint program,active,texture2d,texture3d,sampler,localArray,localSampler,image[6]{};BindImage bind;
-        State(GetIndexed get,BindImage b):bind(b){glGetIntegerv(gl::CurrentProgram,&program);glGetIntegerv(0x84E0,&active);gl::ActiveTexture(gl::Texture0);glGetIntegerv(GL_TEXTURE_BINDING_2D,&texture2d);glGetIntegerv(0x806A,&texture3d);glGetIntegerv(0x8919,&sampler);const GLenum keys[]={0x8F3A,0x8F3B,0x8F3C,0x8F3D,0x8F3E,0x906E};for(int i=0;i<6;++i)get(keys[i],0,&image[i]);gl::ActiveTexture(gl::Texture0+1);glGetIntegerv(0x8C1D,&localArray);glGetIntegerv(0x8919,&localSampler);}
-        ~State(){gl::ActiveTexture(gl::Texture0+1);glBindTexture(0x8C1A,localArray);gl::BindSampler(1,localSampler);gl::ActiveTexture(gl::Texture0);bind(0,image[0],image[1],GLboolean(image[2]),image[3],image[4],image[5]);glBindTexture(GL_TEXTURE_2D,texture2d);glBindTexture(0x806F,texture3d);gl::BindSampler(0,sampler);gl::ActiveTexture(active);gl::UseProgram(program);}
+        GLint program,active,texture2d,texture3d,sampler,localArray,localSampler,environmentCube,environmentSampler,image[6]{};BindImage bind;
+        State(GetIndexed get,BindImage b):bind(b){glGetIntegerv(gl::CurrentProgram,&program);glGetIntegerv(0x84E0,&active);gl::ActiveTexture(gl::Texture0);glGetIntegerv(GL_TEXTURE_BINDING_2D,&texture2d);glGetIntegerv(0x806A,&texture3d);glGetIntegerv(0x8919,&sampler);const GLenum keys[]={0x8F3A,0x8F3B,0x8F3C,0x8F3D,0x8F3E,0x906E};for(int i=0;i<6;++i)get(keys[i],0,&image[i]);gl::ActiveTexture(gl::Texture0+1);glGetIntegerv(0x8C1D,&localArray);glGetIntegerv(0x8919,&localSampler);
+            gl::ActiveTexture(gl::Texture0+2);glGetIntegerv(0x8514,&environmentCube);glGetIntegerv(0x8919,&environmentSampler);}
+        ~State(){gl::ActiveTexture(gl::Texture0+2);glBindTexture(0x8513,environmentCube);gl::BindSampler(2,environmentSampler);
+            gl::ActiveTexture(gl::Texture0+1);glBindTexture(0x8C1A,localArray);gl::BindSampler(1,localSampler);gl::ActiveTexture(gl::Texture0);bind(0,image[0],image[1],GLboolean(image[2]),image[3],image[4],image[5]);glBindTexture(GL_TEXTURE_2D,texture2d);glBindTexture(0x806F,texture3d);gl::BindSampler(0,sampler);gl::ActiveTexture(active);gl::UseProgram(program);}
     };
 };
 }

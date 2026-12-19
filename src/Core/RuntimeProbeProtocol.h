@@ -26,6 +26,10 @@ inline void settings(const Json& s){
    require(i.value().is_number_integer(),"Ray count must be integer");number(i.value(),1,key=="ray_bounces"?4:32);
   }
   else if(key=="exposure")number(i.value(),-10,10);
+  else if(key=="fog_density")number(i.value(),0,.2);
+  else if(key=="fog_sun"||key=="fog_local")number(i.value(),0,128);
+  else if(key=="fog_ambient")number(i.value(),0,4);
+  else if(key=="fog_sky")number(i.value(),0,1);
   else if(key=="shadow_distance")number(i.value(),1,70000);
   else if(key=="ssr_distance")number(i.value(),.1,10000);
   else if(key=="ao_radius"||key=="ssgi_radius")number(i.value(),.01,1000);

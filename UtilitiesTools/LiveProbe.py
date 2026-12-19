@@ -52,7 +52,7 @@ def discover(base=None, now=None):
 
 
 BOOL_SETTINGS={'ao','ssr','ssgi','bloom','fog','lens_flare','skybox','ray_tracing','depth_test','depth_write','cull_back_faces','terrain_pom_shadows','ray_diagnostics','ray_denoise','ray_reuse'}
-NUMERIC_SETTINGS={'ray_resolution':(.25,1),'exposure':(-10,10),'ambient':(0,10),'shadow_distance':(1,70000),'ssr_distance':(.1,10000),'ao_radius':(.01,1000),'ssgi_radius':(.01,1000),'ao_strength':(0,10),'ssr_strength':(0,10),'ssgi_strength':(0,10)}
+NUMERIC_SETTINGS={'fog_sun':(0,128),'fog_local':(0,128),'fog_ambient':(0,4),'fog_sky':(0,1),'fog_density':(0,0.2),'ray_resolution':(.25,1),'exposure':(-10,10),'ambient':(0,10),'shadow_distance':(1,70000),'ssr_distance':(.1,10000),'ao_radius':(.01,1000),'ssgi_radius':(.01,1000),'ao_strength':(0,10),'ssr_strength':(0,10),'ssgi_strength':(0,10)}
 
 def bounded(value, low, high):
     if isinstance(value,bool) or not isinstance(value,(int,float)) or not math.isfinite(value) or not low<=value<=high:

@@ -61,6 +61,7 @@ public:
         for(int mode=0;mode<3;++mode){glBindTexture(0x8513,textures_[slots[mode]]);for(int level=0;level<levels[mode];++level){const int size=sizes[mode]>>level;for(int face=0;face<6;++face){const auto start=next[mode].size();next[mode].resize(start+size*size);glGetTexImage(0x8515+face,level,GL_RGBA,GL_FLOAT,next[mode].data()+start);}}}
         filtered_=std::move(next);filteredRevision_=revision_;return filtered_;
     }
+    GLuint irradianceMap()const{return textures_[0];}
     std::uint64_t revision()const{return revision_;}
     static void configure(Material& material) {
         material.set("hasEnvironmentMap",true);material.set("environmentIrradiance",7);material.set("environmentSpecular",8);material.set("environmentBrdf",9);material.set("environmentMaxLod",7.f);material.set("environmentCharlie",27);material.set("environmentCharlieLut",9);material.set("charlieMaxLod",6.f);

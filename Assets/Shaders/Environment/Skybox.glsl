@@ -8,7 +8,19 @@ uniform int face;
 uniform bool hdrOutput=false,pureSky=false;
 #ifdef VERTEX_SHADER
 out vec2 uv;
-void main(){uv=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(uv*2-1,1,1);}
+#ifndef PASS_BAKE
+out vec4 skyRay; // world direction and positive view depth, both unnormalized
+uniform vec3 skyFogRange;
+flat out vec2 fogSliceScale;
+#endif
+void main(){uv=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(uv*2-1,1,1);
+#ifndef PASS_BAKE
+    vec3 p=(inverseProjection*gl_Position).xyz;
+    skyRay=vec4(mat3(inverseView)*p,abs(p.z));
+    fogSliceScale=vec2(skyFogRange.y*skyFogRange.z,
+        1./log2(max(2.,skyFogRange.y/max(skyFogRange.x,1e-6))));
+#endif
+}
 #endif
 #ifdef FRAGMENT_SHADER
 in vec2 uv;out vec4 color;
@@ -74,6 +86,28 @@ void main(){
  color=vec4(min(c/max(vec3(1)-c,vec3(.0001)),vec3(64)),1);
 }
 #else
-void main(){vec4 p=inverseProjection*vec4(uv*2-1,1,1);vec3 d=mat3(inverseView)*normalize(p.xyz/p.w);vec3 sky=texture(environmentMap,d).rgb;if(!hdrOutput){sky=sky/(vec3(1)+sky);sky=mix(sky*12.92,1.055*pow(sky,vec3(1.0/2.4))-.055,step(vec3(.0031308),sky));}color=vec4(sky,1);}
+uniform sampler3D fogVolume;
+uniform bool applyFog;
+uniform float skyFogInfluence;
+uniform vec2 skyExposure; // inverse reference exposure, current exposure
+in vec4 skyRay;
+flat in vec2 fogSliceScale;
+void main(){
+ vec3 sky=texture(environmentMap,skyRay.xyz).rgb;
+ if(applyFog){
+    // Photographic sky already includes distant haze. Keep the local
+    // layer, smoothly limiting its reach on ascending rays. Horizontal
+    // rays use the same full path as distant geometry at the horizon.
+    float rise=max(skyRay.y,0.)/max(skyRay.w,1e-6);
+    float slice=max(0.,1.-log2(1.+rise*fogSliceScale.x)*fogSliceScale.y);
+    float count=float(textureSize(fogVolume,0).z);
+    vec4 fog=textureLod(fogVolume,vec3(uv,(slice*(count-1.)+.5)/count),0.);
+    fog=mix(vec4(0,0,0,1),fog,skyFogInfluence);
+    sky=(sky*skyExposure.x*fog.a+fog.rgb)*skyExposure.y;
+ }else{
+    sky*=skyExposure.x*skyExposure.y;
+ }
+ sky=min(sky,vec3(60000.));
+ if(!hdrOutput){sky=sky/(vec3(1)+sky);sky=mix(sky*12.92,1.055*pow(sky,vec3(1.0/2.4))-.055,step(vec3(.0031308),sky));}color=vec4(sky,1);}
 #endif
 #endif

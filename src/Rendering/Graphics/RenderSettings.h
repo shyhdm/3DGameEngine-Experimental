@@ -33,8 +33,10 @@ struct RayTracingSettings {
 };
 struct VolumetricFogSettings {
     bool enabled=true;
-    float density=.035f,anisotropy=.5f,distance=40.f;
+    float density=.003f,anisotropy=.5f,distance=40.f;
     float heightFalloff=.1f,baseHeight=0.f;
+    // Direct scattering is authored relative to 0.003/m, independent of extinction.
+    float sunScatter=16.f,localScatter=1.f,ambientScatter=1.f,skyInfluence=.15f;
     glm::vec3 albedo{.9f};
     bool operator==(const VolumetricFogSettings&)const=default;
 };

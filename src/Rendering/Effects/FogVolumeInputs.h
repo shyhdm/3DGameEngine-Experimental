@@ -15,6 +15,9 @@ struct FogVolumeInputs {
     int cascadeCount=1;glm::vec4 splits{0},biasScales{0};std::array<glm::mat4,4> matrices{};
     std::vector<std::array<glm::vec4,4>> lights;
     std::vector<glm::vec4> shadowInfo;std::vector<glm::mat4> shadowMatrices;
+    std::uint32_t fogRadianceMap=0;
+    std::uint64_t environmentRevision=0;
+    float environmentStrength=0.f;
     bool operator==(const FogVolumeInputs&)const=default;
     static FogVolumeInputs capture(int width,int height,const glm::mat4& projection,const glm::mat4& view,
         glm::vec3 camera,glm::vec3 sun,glm::vec3 radiance,const glm::mat4& lightSpace,

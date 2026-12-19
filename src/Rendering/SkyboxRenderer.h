@@ -13,12 +13,21 @@ public:
     void setEnvironment(SkyEnvironment source){if(source_!=source){LiveFiles::forget(this);releasePanoramas();source_=source;allocatedSize_=0;}}
     ~SkyboxRenderer(){LiveFiles::forget(this);if(skyPanorama_)glDeleteTextures(1,&skyPanorama_);if(lightingTexture_)glDeleteTextures(1,&lightingTexture_);if(panorama_)glDeleteTextures(1,&panorama_);if(texture_)glDeleteTextures(1,&texture_);if(framebuffer_)gl::DeleteFramebuffers(1,&framebuffer_);if(vao_)gl::DeleteVertexArrays(1,&vao_);}
     SkyboxRenderer(const SkyboxRenderer&)=delete;
-    void draw(const glm::mat4& projection,const glm::mat4& view,glm::vec3 sunDirection,bool hdr=false) {
+    void draw(const glm::mat4& projection,const glm::mat4& view,glm::vec3 sunDirection,bool hdr,bool fogReady,float exposureEV,glm::vec2 depthRange,float heightFalloff,float skyInfluence) {
         State saved;
         prepare(sunDirection);
         setup();glEnable(0x884F);
         shader_->usePass("Sky");shader_->setBool("hdrOutput",hdr);shader_->setMatrix4("inverseProjection",glm::inverse(projection));shader_->setMatrix4("inverseView",glm::inverse(view));
         gl::ActiveTexture(gl::Texture0);gl::BindSampler(0,0);glBindTexture(0x8513,texture_);shader_->setInt("environmentMap",0);
+        // VolumetricFog::bind has already bound the same volume used by surfaces.
+        shader_->setInt("fogVolume",29);
+        shader_->setBool("applyFog",fogReady&&skyInfluence>0.f);
+        if(fogReady)shader_->setFloat("skyFogInfluence",std::clamp(skyInfluence,0.f,1.f));
+        // Pure Sky was calibrated at the default EV. Other backgrounds are display-referred.
+        const float exposure=std::exp2(std::clamp(exposureEV,-6.f,6.f));
+        const float reference=source_==SkyEnvironment::Sky?std::exp2(LightingSettings{}.exposureEV):exposure;
+        shader_->setVector2("skyExposure",{1.f/reference,exposure});
+        if(fogReady)shader_->setVector3("skyFogRange",{depthRange,source_==SkyEnvironment::Sky?std::clamp(heightFalloff,0.f,2.f):0.f});
         gl::BindVertexArray(vao_);
         DrawCalls::Scope scope(DrawCalls::Stage::Scene,"Skybox","Skybox","Fullscreen");glDrawArrays(GL_TRIANGLES,0,3);
     }

@@ -1,6 +1,7 @@
 #pragma once
 #include "Core/Window.h"
 #include "Imgui/PlayerMouseInput.h"
+#include "Imgui/PanelLayout.h"
 #include <imgui.h>
 #include <imgui_impl_glfw.h>
 #include <imgui_impl_opengl3.h>
@@ -17,6 +18,7 @@
 namespace engine {
 class ImGuiSystem final {
     PlayerMouseInput playerMouseInput_;
+    PanelLayout panelLayout_;
 public:
     explicit ImGuiSystem(Window& window):window_(window) {
         IMGUI_CHECKVERSION();
@@ -83,6 +85,7 @@ public:
         }
         playerMouseInput_.prepare(playerMouseCaptured);
         ImGui_ImplOpenGL3_NewFrame(); ImGui_ImplGlfw_NewFrame();
+        panelLayout_.beforeFrame(ImGui::GetIO().DisplaySize);
         playerMouseInput_.filterEvents();ImGui::NewFrame();playerMouseInput_.finish();
         frameActive_=true;
     }

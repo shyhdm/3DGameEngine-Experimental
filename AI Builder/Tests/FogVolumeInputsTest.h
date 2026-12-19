@@ -1,4 +1,5 @@
 #include "Rendering/Effects/FogVolumeInputs.h"
+#include "Rendering/Graphics/RenderSettingsLayers.h"
 #include <iostream>
 #include <stdexcept>
 using namespace engine;
@@ -6,8 +7,33 @@ int main(){
  int checks=0;const auto require=[&](bool x){++checks;if(!x)throw std::runtime_error("Fog input cache invalidation mismatch");};
  VolumetricFogSettings settings;std::vector<PunctualLightData> lights(2);std::array<glm::vec4,16> info{};std::array<glm::mat4,16> matrices{};
  DirectionalCascades cascades;const auto base=FogVolumeInputs::capture(1440,900,glm::mat4(1),glm::mat4(1),glm::vec3(0),glm::vec3(0,1,0),glm::vec3(3),glm::mat4(1),1,settings,lights,info,matrices,2,&cascades,17);
+ RenderSettings scene;
+ const auto defaults=scene.volumetricFog;
+ using Codec=RenderSettingsCodec;
+ require(defaults.sunScatter==16.f&&defaults.skyInfluence==.15f&&defaults.density==.003f);
+ RenderSettingsLayers layers;
+ layers.activate(Codec::Json{{"volumetricFog",{{"sunScatter",2.f}}}});
+ require(layers.effective.volumetricFog.sunScatter==2.f);
+ layers.activate(Codec::Json::object());
+ require(layers.effective.volumetricFog==defaults);
+ Codec::apply(scene,Codec::Json{{"volumetricFog",{{"sunScatter",24.f}}}});
+ require(scene.volumetricFog.density==defaults.density&&scene.volumetricFog.sunScatter==24.f);
+ scene.volumetricFog.localScatter=4.f;scene.volumetricFog.skyInfluence=.25f;scene.volumetricFog.ambientScatter=.5f;
+ RenderSettings restored;
+ Codec::apply(restored.volumetricFog,Codec::encode(scene.volumetricFog));
+ require(restored.volumetricFog==scene.volumetricFog);
+ Codec::apply(restored.volumetricFog,Codec::Json{{"density",.01f}});
+ require(restored.volumetricFog.sunScatter==24.f&&restored.volumetricFog.localScatter==4.f);
  require(base==base);require(base==FogVolumeInputs::capture(1440,900,glm::mat4(1),glm::mat4(1),glm::vec3(0),glm::vec3(0,1,0),glm::vec3(3),glm::mat4(1),1,settings,lights,info,matrices,2,&cascades,17));
  const auto different=[&](auto change){auto next=base;change(next);require(next!=base);};
+ different([](auto& x){++x.fogRadianceMap;});
+ different([](auto& x){x.settings.sunScatter-=.5f;});
+ different([](auto& x){x.settings.localScatter-=.5f;});
+ different([](auto& x){x.settings.ambientScatter-=.5f;});
+ different([](auto& x){x.settings.skyInfluence-=.5f;});
+
+ different([](auto& x){++x.environmentRevision;});
+ different([](auto& x){x.environmentStrength+=.1f;});
  different([](auto& x){++x.width;});different([](auto& x){++x.height;});different([](auto& x){++x.shadow;});different([](auto& x){++x.localShadow;});different([](auto& x){++x.shadowRevision;});different([](auto& x){++x.cascadeCount;});
  for(int c=0;c<4;++c){different([&](auto& x){x.splits[c]+=.001f;});different([&](auto& x){x.biasScales[c]+=.001f;});
   for(int r=0;r<4;++r){different([&](auto& x){x.projection[c][r]+=.001f;});different([&](auto& x){x.view[c][r]+=.001f;});different([&](auto& x){x.lightSpace[c][r]+=.001f;});
