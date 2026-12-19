@@ -6,6 +6,9 @@ int main(){
  Json request={{"id",std::string(32,'a')},{"session","runtime"},{"command","run"},{"profile",{{"scene","GITestRoom"},{"camera",{{"position",{0,2,15}},{"yaw",-90},{"pitch",-16},{"fov",72}}},{"sample_frames",120},{"warmup_frames",24},{"warmup_seconds",.25},{"timeout_seconds",60},{"variants",Json::array({{{"name","off"},{"settings",{{"ssr",false}}}},{{"name","on"},{"settings",{{"ssr",true}}}}})}}}};
  engine::probe::validate(request);int checked=1;
  auto reject=[&](Json bad){bool rejected=false;try{engine::probe::validate(bad);}catch(...){rejected=true;}if(!rejected)throw std::runtime_error("Malformed request was accepted");++checked;};
+ for(auto key:{"ray_denoise","ray_reuse"}){
+  auto retired=request;retired["profile"]["variants"][0]["settings"][key]=false;reject(retired);
+ }
  auto fog=request;
  fog["profile"]["sample_luma"]=true;
  auto& controls=fog["profile"]["variants"][1]["settings"];

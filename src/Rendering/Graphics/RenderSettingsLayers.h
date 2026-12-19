@@ -10,9 +10,12 @@ namespace engine {
 class RenderSettingsCodec final {
 public:
     using Json=nlohmann::json;
+    inline static constexpr const char* retiredRayKeys[]={
+        "sampleHDR","denoise","reuse","roughReflectionReuse","spatialProbeLod"
+    };
     template<class F> static void visit(DirectionalShadowSettings& v,F&& f){f("cascaded",v.cascaded);f("distance",v.distance);}
     template<class F> static void visit(LightingSettings& v,F&& f){f("exposureEV",v.exposureEV);f("environmentStrength",v.environmentStrength);}
-    template<class F> static void visit(RayTracingSettings& v,F&& f){f("resolution",v.resolution);f("sceneRadius",v.sceneRadius);f("samples",v.samples);f("bounces",v.bounces);f("giSamples",v.giSamples);f("denoise",v.denoise);f("reuse",v.reuse);f("hardware",v.hardware);f("directTextureSampling",v.directTextureSampling);f("textureResolution",v.textureResolution);f("radianceCascades",v.radianceCascades);f("spatialProbeLod",v.spatialProbeLod);f("probeLodDebug",v.probeLodDebug);f("showProbes",v.showProbes);f("probeLodPixels",v.probeLodPixels);f("cascadeCount",v.cascadeCount);f("gatherCascade",v.gatherCascade);f("cascadeDistanceMultiplier",v.cascadeDistanceMultiplier);f("probeStepMultiplier",v.probeStepMultiplier);f("roughReflectionReuse",v.roughReflectionReuse);}
+    template<class F> static void visit(RayTracingSettings& v,F&& f){f("resolution",v.resolution);f("sceneRadius",v.sceneRadius);f("samples",v.samples);f("bounces",v.bounces);f("giSamples",v.giSamples);f("hardware",v.hardware);f("directTextureSampling",v.directTextureSampling);f("textureResolution",v.textureResolution);f("radianceCascades",v.radianceCascades);f("probeLodDebug",v.probeLodDebug);f("showProbes",v.showProbes);f("probeLodPixels",v.probeLodPixels);f("cascadeCount",v.cascadeCount);f("gatherCascade",v.gatherCascade);f("cascadeDistanceMultiplier",v.cascadeDistanceMultiplier);f("probeStepMultiplier",v.probeStepMultiplier);}
     template<class F> static void visit(VolumetricFogSettings& v,F&& f){f("enabled",v.enabled);f("density",v.density);f("anisotropy",v.anisotropy);f("distance",v.distance);f("heightFalloff",v.heightFalloff);f("baseHeight",v.baseHeight);f("sunScatter",v.sunScatter);f("localScatter",v.localScatter);f("ambientScatter",v.ambientScatter);f("skyInfluence",v.skyInfluence);f("albedo",v.albedo);}
     template<class F> static void visit(BloomSettings& v,F&& f){f("enabled",v.enabled);f("strength",v.strength);f("threshold",v.threshold);f("radius",v.radius);}
     template<class F> static void visit(LensFlareSettings& v,F&& f){f("enabled",v.enabled);f("strength",v.strength);f("threshold",v.threshold);f("ghostSpacing",v.ghostSpacing);f("haloRadius",v.haloRadius);f("chromaticAberration",v.chromaticAberration);f("starStrength",v.starStrength);f("starLength",v.starLength);f("rotation",v.rotation);f("apertureSoftness",v.apertureSoftness);f("apertureShape",v.apertureShape);}
@@ -36,9 +39,10 @@ public:
         }else if constexpr(std::is_enum_v<T>){int n=0;apply(n,patch);const int max=std::is_same_v<T,SkyEnvironment>?2:std::is_same_v<T,LightingModel>?1:3;if(n<0||n>max)throw std::runtime_error("Invalid scene setting enum.");value=static_cast<T>(n);}
         else if constexpr(requires{T::length();}){if(!patch.is_array()||patch.size()!=T::length())throw std::runtime_error("Invalid scene setting vector.");for(int i=0;i<T::length();++i)apply(value[i],patch.at(i));}
         else{if(!patch.is_object())throw std::runtime_error("Scene settings must be an object.");for(auto i=patch.begin();i!=patch.end();++i){
-            // Old scenes may still contain the retired transmission switch.
             if constexpr(std::is_same_v<T,RayTracingSettings>){
-                if(i.key()=="sampleHDR"&&i.value().is_boolean())continue;
+                bool retired=false;
+                for(auto key:retiredRayKeys)if(i.key()==key){retired=true;break;}
+                if(retired&&i.value().is_boolean())continue;
             }
             bool found=false;visit(value,[&](const char* key,auto& member){if(i.key()==key){apply(member,i.value());found=true;}});if(!found)throw std::runtime_error("Unknown scene setting: "+i.key());}}
     }
@@ -52,7 +56,7 @@ public:
     nlohmann::json overrides=nlohmann::json::object();
     void activate(const nlohmann::json& patch){RenderSettingsCodec::validate(patch);overrides=patch;
         if(auto ray=overrides.find("rayParameters");ray!=overrides.end()){
-            ray->erase("sampleHDR");
+            for(auto key:RenderSettingsCodec::retiredRayKeys)ray->erase(key);
             if(ray->empty())overrides.erase(ray);
         }
         effective=global;RenderSettingsCodec::apply(effective,overrides);observed=effective;}

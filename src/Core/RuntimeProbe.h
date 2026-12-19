@@ -197,8 +197,6 @@ class RuntimeProbe final {
    else if(k=="ray_samples")out.rayParameters.samples=v.get<int>();
    else if(k=="ray_gi_samples")out.rayParameters.giSamples=v.get<int>();
    else if(k=="ray_bounces")out.rayParameters.bounces=v.get<int>();
-   else if(k=="ray_denoise")out.rayParameters.denoise=v.get<bool>();
-   else if(k=="ray_reuse")out.rayParameters.reuse=v.get<bool>();
    else if(k=="gi_mode")out.rayParameters.radianceCascades=v.get<std::string>()=="radiance_cascades";
    else if(k=="terrain_pom_shadows")out.terrainPomShadows=v.get<bool>();
    else if(k=="exposure")out.lighting().exposureEV=v.get<float>();else if(k=="ambient")out.lighting().environmentStrength=v.get<float>();else if(k=="shadow_distance")out.directionalShadows.distance=v.get<float>();

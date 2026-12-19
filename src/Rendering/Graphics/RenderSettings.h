@@ -17,18 +17,18 @@ struct RayTracingSettings {
     float resolution=1.f;
     float sceneRadius=200.f; // Camera-centered ray geometry; distant scenery remains rasterized.
     int samples=10,bounces=2,giSamples=2;
-    bool denoise=true,reuse=true;
+    // Fixed rendering features, shared by the scene and prefab preview.
+    static constexpr bool denoise=true, reuse=true;
+    static constexpr bool roughReflectionReuse=true, spatialProbeLod=true;
     bool hardware=true;
     bool directTextureSampling=true;
     int textureResolution=0; // 0: automatic; fixed resolution permits equal-quality comparisons.
     bool radianceCascades=false;
-    bool spatialProbeLod=false;
     bool probeLodDebug=false;
     bool showProbes=false;
     float probeLodPixels=64.f;
     int cascadeCount=3,gatherCascade=0;
     float cascadeDistanceMultiplier=1.f,probeStepMultiplier=1.f;
-    bool roughReflectionReuse=true;
     bool operator==(const RayTracingSettings&)const=default;
 };
 struct VolumetricFogSettings {
