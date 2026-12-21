@@ -1,4 +1,5 @@
 #pragma once
+#include "Diagnostics/CudaDiagnostics.h"
 #include "Core/RuntimeProbeProtocol.h"
 #include "Physics/SoftBody/SoftContactRecovery.h"
 #include "Editor/SceneArchiveCodec.h"
@@ -196,6 +197,7 @@ class RuntimeProbe final {
  bool dropTrace_=false;
  Json dropSamples_,placementSamples_;
  void restore(SceneManager& scenes){
+  CudaDiagnostics::reset();
   if(pressed_&&!released_&&(profile_.contains("cloth_drag")||profile_.contains("cloth_stack"))&&scenes.current()&&scenes.activationRevision()==activation_)
     scenes.current()->surfacePointer({}, {}, {},false,false);
   if(scenes.current()&&scenes.activationRevision()==activation_)
@@ -378,9 +380,9 @@ public:
 #else
   const auto pid=0;
 #endif
-  directory_=base/std::to_string(pid);std::filesystem::create_directories(directory_);session_=std::to_string(epoch())+"-"+std::to_string(Clock::now().time_since_epoch().count());
+  directory_=base/std::to_string(pid);CudaDiagnostics::setLog(directory_/"cuda-errors.log");std::filesystem::create_directories(directory_);session_=std::to_string(epoch())+"-"+std::to_string(Clock::now().time_since_epoch().count());
  }
- ~RuntimeProbe(){std::error_code ec;std::filesystem::remove(directory_/"status.json",ec);}
+ ~RuntimeProbe(){CudaDiagnostics::reset();std::error_code ec;std::filesystem::remove(directory_/"status.json",ec);}
  bool active()const noexcept{return active_;}
  bool rayDiagnostics()const noexcept{return active_&&rayDiagnostics_&&settings_.rayTracing;}
  const RenderSettings& settings()const{return settings_;}
@@ -412,10 +414,14 @@ public:
   if(!active_){if(restoreCamera_&&scenes.currentName()==originalScene_&&scene.camera()){static_cast<Camera&>(*scene.camera())=originalCamera_;scene.camera()->reset();restoreCamera_=false;}return;}if(switchPending_)return;probe::require(scenes.currentName()==profile_.at("scene").get<std::string>(),"Scene changed during capture");
   if(!prepared_){
    activation_=scenes.activationRevision();prepared_=true;collisionChecks_=Json::array();
+   if(profile_.contains("cuda_diagnostics")){
+    const auto mode=profile_.at("cuda_diagnostics").get<std::string>();
+    CudaDiagnostics::reset(mode.starts_with("sync"),mode.ends_with("_no_pairs"));
+   }
    if(profile_.contains("physics_mode"))beginPhysics(scene,defaults);
    auto spawn=[&](const Json& preview){
     const auto& p=preview.at("position");
-    auto* object=scene.spawnPrefab(preview.at("name").get<std::string>(),{p[0].get<float>(),p[1].get<float>(),p[2].get<float>()},preview.value("ground_size",1.f),preview.contains("collision_roundtrip"));
+    auto* object=scene.spawnPrefab(preview.at("name").get<std::string>(),{p[0].get<float>(),p[1].get<float>(),p[2].get<float>()},preview.value("ground_size",1.f),profile_.contains("cuda_diagnostics")||preview.contains("collision_roundtrip"));
     probe::require(object!=nullptr,"Preview prefab unavailable");previewIds_.push_back(object->id());
     if(preview.contains("collision_roundtrip"))roundTrip(scene,*object,preview.at("collision_roundtrip").get<std::string>());
     if(object->meshRenderer)previewMaterial(*object->meshRenderer,preview);
@@ -752,6 +758,13 @@ public:
     }
   }
   results_.push_back({{"surfaces",surfaces},{"raster_cpu",rasterTiming},{"raster_counters",rasterCounters},{"draw_calls",calls.frame().events.size()},{"pass_draws",passStats},{"transparent_batch",{{"batches",batches},{"instances",batchedInstances}}},{"decals",{{"draws",decalDraws},{"instances",decalInstances}}},{"terrain_batch_draws",terrainDraws},{"terrain_patch_instances",terrainInstances},{"scene_triangles",scenes.current()->triangleCount()},{"shadow_triangles",scenes.current()->shadowTriangleCount()},{"name",profile_["variants"][variant_]["name"]},{"settings",profile_["variants"][variant_].value("settings",Json::object())},{"observed_passes",passes},{"ray_status",scenes.current()->rayTracingDebugText()},{"hardware_ray_tracing",scenes.current()->rayTracingHardwareActive()},{"width",width_},{"height",height_},{"warmup_frames",warmFrames_},{"stable_frames",stableFrames_},{"samples",samples_.size()},{"camera_end",camera(*scenes.current()->camera())},{"timings",timing},{"anisotropic_filtering",{{"requested",TextureFiltering::requested()},{"effective",TextureFiltering::effective()},{"terrain_actual",TerrainSurfaceGpu::acquire()->appliedFiltering()}}},{"terrain_gpu_uploads",TerrainSurfaceGpu::acquire()->uploads()},{"image",std::to_string(variant_)+".ppm"},{"csv",std::to_string(variant_)+".csv"}});
+  if(profile_.contains("cuda_diagnostics")){
+   const auto& t=CudaDiagnostics::trace();
+   auto& info=results_.back()["cuda"];
+   info={{"sync",t.sync},{"skip_pairs",t.skipPairs},{"pairs_skipped",t.skipped},{"maps",t.maps}};
+   for(unsigned k=0;k<CudaDiagnostics::Count;++k)
+    info["kernels"][CudaDiagnostics::names[k]]={{"submitted",t.launches[k]},{"sync_verified",t.completed[k]}};
+  }
   const auto readbacks=SoftBody::readbackStats();
   if(profile_.contains("placement_test")){
    results_.back()["placement"]=placementSamples_;
@@ -805,6 +818,6 @@ public:
       capturePanel(scenes,profile_.at("preview_prefab"));
   if(++variant_>=profile_["variants"].size())finish(scenes);else resetPhase();
  }
- void fail(SceneManager& scenes,const std::string& message)noexcept{try{finish(scenes,message);}catch(...){active_=false;}}
+ void fail(SceneManager& scenes,const std::string& message)noexcept{try{finish(scenes,message);}catch(...){CudaDiagnostics::reset();active_=false;}}
 };
 }

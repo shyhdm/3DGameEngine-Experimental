@@ -10,11 +10,13 @@
 #include <gpu/PxGpu.h>
 #include <cudamanager/PxCudaContextManager.h>
 #include <cudamanager/PxCudaContext.h>
+#include "Diagnostics/CudaDiagnostics.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <condition_variable>
 #include <cstdio>
+#include <cstring>
 #include <deque>
 #include <malloc.h>
 #include <memory>
@@ -53,6 +55,15 @@ class Allocator final : public physx::PxAllocatorCallback {
 };
 class Errors final : public physx::PxErrorCallback {
     void reportError(physx::PxErrorCode::Enum code,const char* message,const char* file,int line) override {
+        // PhysX can report the original asynchronous failure before GL interop does.
+        if(code!=physx::PxErrorCode::eDEBUG_INFO && message &&
+           (std::strstr(message,"CUDA")||std::strstr(message,"cuda")||std::strstr(message,"GPU")||
+            code==physx::PxErrorCode::eINTERNAL_ERROR||code==physx::PxErrorCode::eABORT)){
+            try {
+                CudaDiagnostics::report("PhysX ["+std::to_string(int(code))+"] "+message+
+                    " ("+(file?file:"?")+":"+std::to_string(line)+")");
+            }catch(...){ /* Never propagate through an SDK callback. */ }
+        }
         std::fprintf(stderr,"PhysX [%d]: %s (%s:%d)\n",static_cast<int>(code),message,file,line);
     }
 };
@@ -95,7 +106,7 @@ struct Context {
         if(!cuda){
             physx::PxCudaContextManagerDesc desc;
             Owner<physx::PxCudaContextManager> next(PxCreateCudaContextManager(*foundation,desc,PxGetProfilerCallback()));
-            if(!next||!next->contextIsValid())throw std::runtime_error("PhysX GPU initialization failed. Check the NVIDIA driver and PhysXGpu_64.dll beside the executable.");
+            if(!next||!next->contextIsValid())throw std::runtime_error(engine::CudaDiagnostics::initializationFailure(bool(next)));
             cuda=std::move(next);
         }
         return cuda.get();

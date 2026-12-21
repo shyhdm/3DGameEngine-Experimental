@@ -27,14 +27,14 @@ class SurfaceContactRecovery final {
             int ma=!a->fixed_&&!a->skip_,mb=!b->fixed_&&!b->skip_;
             if(!ma&&!mb)continue;
             if(a->hi_.y<b->lo_.y||a->lo_.y>b->hi_.y||a->hi_.z<b->lo_.z||a->lo_.z>b->hi_.z)continue;
+            if(CudaDiagnostics::trace().skipPairs){++CudaDiagnostics::trace().skipped;continue;}
             auto *xa=a->actor_->getPositionInvMassBufferD(),*xb=b->actor_->getPositionInvMassBufferD();
             auto *va=a->actor_->getVelocityBufferD(),*vb=b->actor_->getVelocityBufferD();
             int na=a->clothSegments+1,nb=b->clothSegments+1;
             void* args[]={&xa,&va,&a->gpu_.metrics,&na,&ma,&xb,&vb,&b->gpu_.metrics,&nb,&mb};
             {
                 physx::PxScopedCudaLock lock(*a->cuda_);
-                if(a->cuda_->getCudaContext()->launchKernel(a->gpu_.separate,1,1,1,512,1,1,0,nullptr,args,nullptr,__FILE__,__LINE__))
-                    throw std::runtime_error("Cloth pair recovery failed");
+                CudaDiagnostics::launch(a->cuda_->getCudaContext(),CudaDiagnostics::Pair,a->gpu_.separate,args,na*na,nb*nb);
             }
             for(auto* body:{a,b})if(!body->fixed_&&!body->skip_){
                 body->actor_->markDirty(physx::PxDeformableSurfaceDataFlag::ePOSITION_INVMASS);

@@ -5,6 +5,7 @@
 #include "Physics/SoftBody/ImportedSoftMesh.h"
 #include <cudamanager/PxCudaContext.h>
 #include <cudamanager/PxCudaContextManager.h>
+#include "Diagnostics/CudaDiagnostics.h"
 #include <array>
 #include <span>
 #include <chrono>
@@ -112,7 +113,7 @@ n*=d<0.0?-1.0:1.0;frames[i*2u]=vec4(dot(n,n)>1e-30?normalize(n):vec3(0,1,0),0);
 vec3 t=basis*v.tangent.xyz;frames[i*2u+1u]=vec4(dot(t,t)>1e-30?normalize(t):vec3(0),v.tangent.w*(d<0.0?-1.0:1.0));}
 )GLSL");
             }
-            {physx::PxScopedCudaLock lock(cuda_);check(reg_(&resource_,collisionBuffer_?collisionBuffer_:buffers_[0],2),"Cannot share soft-body OpenGL buffer with PhysX CUDA device.");}
+            {physx::PxScopedCudaLock lock(cuda_);CudaDiagnostics::check(reg_(&resource_,collisionBuffer_?collisionBuffer_:buffers_[0],2),"cuGraphicsGLRegisterBuffer");}
             if(gel_)gel_->update(buffers_[0]);
             ++live_;mesh.setGpuPositions(buffers_[0],textures_);
         }catch(...){release();throw;}
@@ -127,16 +128,16 @@ vec3 t=basis*v.tangent.xyz;frames[i*2u+1u]=vec4(dot(t,t)>1e-30?normalize(t):vec3
         std::span<void*> resources=updates.size()<=inlineResources.size()?std::span(inlineResources).first(updates.size()):std::span(overflow);
         std::size_t resourceIndex=0;
         for(const auto& update:updates){if(&update.buffer->cuda_!=&first.cuda_)throw std::invalid_argument("Soft buffers must share a CUDA context.");resources[resourceIndex++]=update.buffer->resource_;}
-        const auto count=static_cast<unsigned>(resources.size());check(first.map_(count,resources.data(),nullptr),"Cannot map soft-body graphics buffers.");++counters_.maps;
+        const auto count=static_cast<unsigned>(resources.size());CudaDiagnostics::check(first.map_(count,resources.data(),nullptr),"cuGraphicsMapResources",count);++counters_.maps;++CudaDiagnostics::trace().maps;
         try {
             for(const auto& update:updates){CUdeviceptr destination=0;std::size_t size=0;
-                check(first.pointer_(&destination,&size,update.buffer->resource_),"Cannot access soft-body graphics buffer.");
+                CudaDiagnostics::check(first.pointer_(&destination,&size,update.buffer->resource_),"cuGraphicsResourceGetMappedPointer");
                 for(const auto& region:update.regions){if(!region.source||region.offset>size||region.bytes>size-region.offset)throw std::runtime_error("Invalid soft-body GPU copy region.");
-                    check(first.cuda_.getCudaContext()->memcpyDtoDAsync(destination+region.offset,reinterpret_cast<CUdeviceptr>(region.source),region.bytes,nullptr),"Cannot copy soft-body vertices on GPU.");
+                    CudaDiagnostics::check(first.cuda_.getCudaContext()->memcpyDtoDAsync(destination+region.offset,reinterpret_cast<CUdeviceptr>(region.source),region.bytes,nullptr),"cuMemcpyDtoDAsync");
                     ++counters_.copies;counters_.deviceBytes+=region.bytes;}
             }
         }catch(...){first.unmap_(count,resources.data(),nullptr);throw;}
-        check(first.unmap_(count,resources.data(),nullptr),"Cannot release soft-body graphics buffers.");
+        CudaDiagnostics::check(first.unmap_(count,resources.data(),nullptr),"cuGraphicsUnmapResources",count);
         for(const auto& update:updates)if(update.buffer->embedding_)update.buffer->embed();
     }
 private:
@@ -157,7 +158,6 @@ private:
     GLuint buffers_[3]{};std::array<GLuint,3> textures_{};
     inline static Counters counters_{0,0,0};inline static std::uint64_t live_=0;
     template<class T>T load(const char* name){auto fn=reinterpret_cast<T>(GetProcAddress(driver_,name));if(!fn)throw std::runtime_error("CUDA graphics interop function unavailable.");return fn;}
-    static void check(int code,const char* why){if(code)throw std::runtime_error(why);}
     void create(int index,const void* data,std::size_t bytes,GLenum format){
         GLint buffer=0,texture=0;glGetIntegerv(gl::ArrayBufferBinding,&buffer);glGetIntegerv(0x8C2C,&texture);
         gl::GenBuffers(1,&buffers_[index]);gl::BindBuffer(gl::ArrayBuffer,buffers_[index]);gl::BufferData(gl::ArrayBuffer,static_cast<std::ptrdiff_t>(bytes),data,gl::StaticDraw);

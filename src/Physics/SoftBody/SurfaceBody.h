@@ -138,8 +138,7 @@ class SurfaceBody final {
         std::vector<Node> result(points_.size());
         physx::PxScopedCudaLock lock(*cuda_);
         auto* ctx=cuda_->getCudaContext();
-        if(ctx->memcpyDtoH(result.data(),reinterpret_cast<CUdeviceptr>(source),result.size()*sizeof(Node)))
-            throw std::runtime_error("Surface vertex read failed");
+        CudaDiagnostics::check(ctx->memcpyDtoH(result.data(),reinterpret_cast<CUdeviceptr>(source),result.size()*sizeof(Node)).value,"cuMemcpyDtoH Surface vertex read failed");
         return result;
     }
     void bounds(V lo,V hi){
@@ -263,9 +262,8 @@ public:
             physx::PxScopedCudaLock lock(*cuda_);
             auto* ctx=cuda_->getCudaContext();
             const auto bytes=x.size()*sizeof(Node);
-            if(ctx->memcpyHtoD(reinterpret_cast<CUdeviceptr>(actor_->getPositionInvMassBufferD()),x.data(),bytes)||
-               ctx->memcpyHtoD(reinterpret_cast<CUdeviceptr>(actor_->getVelocityBufferD()),v.data(),bytes))
-                throw std::runtime_error("Surface edit upload failed");
+            CudaDiagnostics::check(ctx->memcpyHtoD(reinterpret_cast<CUdeviceptr>(actor_->getPositionInvMassBufferD()),x.data(),bytes).value,"cuMemcpyHtoD Surface edit upload failed");
+            CudaDiagnostics::check(ctx->memcpyHtoD(reinterpret_cast<CUdeviceptr>(actor_->getVelocityBufferD()),v.data(),bytes).value,"cuMemcpyHtoD Surface edit upload failed");
         }
         pose_=pose;queued_=skip_=false;endDrag();
         actor_->markDirty(physx::PxDeformableSurfaceDataFlag::ePOSITION_INVMASS);
@@ -436,20 +434,19 @@ public:
             auto* ctx=cuda_->getCudaContext();
             // Persistent samples plus five float3 and three int arrays for recoverCloth.
             std::vector<float> zero(24+(cloth_?26*n:sheet_?3*n:0));
-            if(ctx->moduleLoadDataEx(&gpu_.module,surfacePtx,0,nullptr,nullptr)||
-               ctx->moduleGetFunction(&gpu_.kernel,gpu_.module,"advanceSurface")||
-               (cloth_&&ctx->moduleGetFunction(&gpu_.separate,gpu_.module,"separateSheets"))||
-               (cloth_&&ctx->moduleGetFunction(&gpu_.recover,gpu_.module,"recoverCloth"))||
-               (nativeCloth_&&ctx->moduleGetFunction(&gpu_.settle,gpu_.module,"settleCloth"))||
-               ctx->eventCreate(&gpu_.finished,2u)||
-               ctx->memAlloc(&gpu_.ring,csr.size()*sizeof(U))||
-               ctx->memAlloc(&gpu_.metrics,zero.size()*sizeof(float))||
-               ctx->memcpyHtoD(gpu_.ring,csr.data(),csr.size()*sizeof(U))||
-               ctx->memcpyHtoD(gpu_.metrics,zero.data(),zero.size()*sizeof(float))||
-               ctx->memcpyHtoD(reinterpret_cast<CUdeviceptr>(actor_->getPositionInvMassBufferD()),x.data(),n*sizeof(PxVec4))||
-               ctx->memcpyHtoD(reinterpret_cast<CUdeviceptr>(actor_->getRestPositionBufferD()),x.data(),n*sizeof(PxVec4))||
-               ctx->memcpyHtoD(reinterpret_cast<CUdeviceptr>(actor_->getVelocityBufferD()),v.data(),n*sizeof(PxVec4)))
-                throw std::runtime_error("Surface CUDA initialization failed");
+            CudaDiagnostics::check(ctx->moduleLoadDataEx(&gpu_.module,surfacePtx,0,nullptr,nullptr).value,"moduleLoadDataEx");
+            CudaDiagnostics::check(ctx->moduleGetFunction(&gpu_.kernel,gpu_.module,"advanceSurface").value,"moduleGetFunction advanceSurface");
+            if(cloth_)CudaDiagnostics::check(ctx->moduleGetFunction(&gpu_.separate,gpu_.module,"separateSheets").value,"moduleGetFunction separateSheets");
+            if(cloth_)CudaDiagnostics::check(ctx->moduleGetFunction(&gpu_.recover,gpu_.module,"recoverCloth").value,"moduleGetFunction recoverCloth");
+            if(nativeCloth_)CudaDiagnostics::check(ctx->moduleGetFunction(&gpu_.settle,gpu_.module,"settleCloth").value,"moduleGetFunction settleCloth");
+            CudaDiagnostics::check(ctx->eventCreate(&gpu_.finished,2u).value,"eventCreate");
+            CudaDiagnostics::check(ctx->memAlloc(&gpu_.ring,csr.size()*sizeof(U)).value,"memAlloc");
+            CudaDiagnostics::check(ctx->memAlloc(&gpu_.metrics,zero.size()*sizeof(float)).value,"memAlloc");
+            CudaDiagnostics::check(ctx->memcpyHtoD(gpu_.ring,csr.data(),csr.size()*sizeof(U)).value,"memcpyHtoD");
+            CudaDiagnostics::check(ctx->memcpyHtoD(gpu_.metrics,zero.data(),zero.size()*sizeof(float)).value,"memcpyHtoD");
+            CudaDiagnostics::check(ctx->memcpyHtoD(reinterpret_cast<CUdeviceptr>(actor_->getPositionInvMassBufferD()),x.data(),n*sizeof(PxVec4)).value,"memcpyHtoD");
+            CudaDiagnostics::check(ctx->memcpyHtoD(reinterpret_cast<CUdeviceptr>(actor_->getRestPositionBufferD()),x.data(),n*sizeof(PxVec4)).value,"memcpyHtoD");
+            CudaDiagnostics::check(ctx->memcpyHtoD(reinterpret_cast<CUdeviceptr>(actor_->getVelocityBufferD()),v.data(),n*sizeof(PxVec4)).value,"memcpyHtoD");
         }
         actor_->markDirty(PxDeformableSurfaceDataFlag::eALL);
     }
@@ -469,9 +466,8 @@ public:
             physx::PxScopedCudaLock lock(*cuda_);
             auto* ctx=cuda_->getCudaContext();
             const auto bytes=x.size()*sizeof(Node);
-            if(ctx->memcpyHtoD(reinterpret_cast<CUdeviceptr>(actor_->getVelocityBufferD()),v.data(),bytes)||
-               ctx->memcpyHtoD(reinterpret_cast<CUdeviceptr>(actor_->getPositionInvMassBufferD()),x.data(),bytes))
-                throw std::runtime_error("Surface pin update failed");
+            CudaDiagnostics::check(ctx->memcpyHtoD(reinterpret_cast<CUdeviceptr>(actor_->getVelocityBufferD()),v.data(),bytes).value,"cuMemcpyHtoD Surface pin update failed");
+            CudaDiagnostics::check(ctx->memcpyHtoD(reinterpret_cast<CUdeviceptr>(actor_->getPositionInvMassBufferD()),x.data(),bytes).value,"cuMemcpyHtoD Surface pin update failed");
         }
         actor_->markDirty(physx::PxDeformableSurfaceDataFlag::ePOSITION_INVMASS);
         actor_->markDirty(physx::PxDeformableSurfaceDataFlag::eVELOCITY);
@@ -551,8 +547,8 @@ public:
             &drag_.anchor,&drag_.target.x,&drag_.target.y,&drag_.target.z,&drag_.radius,&drag_.strength,&drag_.damping,&maxDelta_,&rest,&goal.x,&goal.y,&goal.z,&fabric_.airDrag,&fabric_.airLift,&aeroSide,
             &fabric_.flutter,&fabric_.cupping,&fabric_.lateral};
         physx::PxScopedCudaLock lock(*cuda_);auto* ctx=cuda_->getCudaContext();
-        if(ctx->launchKernel(gpu_.kernel,1,1,1,512,1,1,0,nullptr,args,nullptr,__FILE__,__LINE__)||
-           ctx->eventRecord(gpu_.finished,nullptr))throw std::runtime_error("Surface CUDA launch failed");
+        CudaDiagnostics::launch(ctx,CudaDiagnostics::Advance,gpu_.kernel,args,n);
+        CudaDiagnostics::check(ctx->eventRecord(gpu_.finished,nullptr).value,"cuEventRecord advanceSurface");
         ++launches_;launch_=0;if(squeeze_)--squeeze_;
     }
     bool ready(){
@@ -560,7 +556,7 @@ public:
         physx::PxScopedCudaLock lock(*cuda_);
         const auto error=cuda_->getCudaContext()->eventQuery(gpu_.finished).value;
         if(error==600u){++deferred_;return false;} // CUDA_ERROR_NOT_READY
-        if(error)throw std::runtime_error("Surface CUDA task failed");
+        CudaDiagnostics::check(error,"cuEventQuery advanceSurface");
         return true;
     }
     void finishClothStep(){
@@ -577,8 +573,7 @@ public:
             if(fade<=0.f&&!sleeping)return;
             void* args[]={&x,&v,&gpu_.metrics,&side,&fade,&sleeping};
             physx::PxScopedCudaLock lock(*cuda_);
-            if(cuda_->getCudaContext()->launchKernel(gpu_.settle,1,1,1,512,1,1,0,nullptr,args,nullptr,__FILE__,__LINE__))
-                throw std::runtime_error("Cloth settling failed");
+            CudaDiagnostics::launch(cuda_->getCudaContext(),CudaDiagnostics::Settle,gpu_.settle,args,side*side);
             actor_->markDirty(physx::PxDeformableSurfaceDataFlag::ePOSITION_INVMASS);
             actor_->markDirty(physx::PxDeformableSurfaceDataFlag::eVELOCITY);
             return;
@@ -586,8 +581,7 @@ public:
         auto* rest=actor_->getRestPositionBufferD();
         void* args[]={&x,&v,&gpu_.metrics,&side,&fade,&sleeping,&drag_.anchor,&rest};
         physx::PxScopedCudaLock lock(*cuda_);
-        if(cuda_->getCudaContext()->launchKernel(gpu_.recover,1,1,1,512,1,1,0,nullptr,args,nullptr,__FILE__,__LINE__))
-            throw std::runtime_error("Cloth contact recovery failed");
+        CudaDiagnostics::launch(cuda_->getCudaContext(),CudaDiagnostics::Recover,gpu_.recover,args,side*side);
         actor_->markDirty(physx::PxDeformableSurfaceDataFlag::ePOSITION_INVMASS);
         actor_->markDirty(physx::PxDeformableSurfaceDataFlag::eVELOCITY);
     }
@@ -730,8 +724,7 @@ public:
     Json clothDiagnostics()const{
         float sample[24]{};
         physx::PxScopedCudaLock lock(*cuda_);
-        if(cuda_->getCudaContext()->memcpyDtoH(sample,gpu_.metrics,sizeof(sample)))
-            throw std::runtime_error("Cloth diagnostics unavailable");
+        CudaDiagnostics::check(cuda_->getCudaContext()->memcpyDtoH(sample,gpu_.metrics,sizeof(sample)).value,"cuMemcpyDtoH Cloth diagnostics unavailable");
         physx::PxU32 iterations=0,velocityIterations=0;
         actor_->getSolverIterationCounts(iterations,velocityIterations);
         return {{"segments",clothSegments},{"density",fabric_.density},{"air_drag",fabric_.airDrag},{"air_lift",fabric_.airLift},
@@ -744,8 +737,7 @@ public:
         // Only the live probe requests this aggregate, after sampling.
         std::array<float,22> s{};
         physx::PxScopedCudaLock lock(*cuda_);
-        if(cuda_->getCudaContext()->memcpyDtoH(s.data(),gpu_.metrics,sizeof(s)))
-            throw std::runtime_error("Surface diagnostics unavailable");
+        CudaDiagnostics::check(cuda_->getCudaContext()->memcpyDtoH(s.data(),gpu_.metrics,sizeof(s)).value,"cuMemcpyDtoH Surface diagnostics unavailable");
         ++diagnosticReads_;
         return {{"gas_density",last_.back()},{"neutral_density",neutralDensity()},{"peak_after_contact",s[20]},{"peak_up_speed",s[21]},{"film_kpa",material_->getYoungsModulus()*.001f},{"pick_reads",pickReads_},{"dragging",dragging()},{"pivot",{center_.x,center_.y,center_.z}},{"ticks",ticks_},{"seconds",ticks_/60.f},{"vertices",points_.size()},{"triangles",ids_.size()/3},
             {"area",s[10]},{"pressure_pa",s[11]},{"projected",s[12]},{"vy",s[9]},

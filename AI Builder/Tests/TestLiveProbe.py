@@ -21,6 +21,19 @@ class LiveTests(unittest.TestCase):
         self.root=Path(self.temp.name)
         self.profile=json.loads((root/'AI Builder/Profiles/ssr-room.json').read_text(encoding='utf-8'))
 
+    def test_cuda_diagnostic_modes(self):
+        self.profile.update(scene='Default',pause_simulation=False,variants=[dict(name='check',settings={})],
+                            temporary_prefabs=[dict(name='Sphere',position=[0,2,0])])
+        self.profile.pop('comparison',None)
+        for mode in ('sync','sync_no_pairs','async','async_no_pairs'):
+            live.validate_profile(dict(self.profile,cuda_diagnostics=mode))
+        with self.assertRaises(ValueError):live.validate_profile(self.profile)
+        self.profile.update(cuda_diagnostics='sync')
+        for change in (dict(cuda_diagnostics='invalid'),dict(pause_simulation=True),
+                       dict(temporary_prefabs=self.profile['temporary_prefabs']*33),
+                       dict(variants=self.profile['variants']*2),dict(scene='Other')):
+            with self.assertRaises(ValueError):live.validate_profile({**self.profile,**change})
+
     def test_cloth_tuning_only_applies_to_stack(self):
         self.profile.update(scene='ClothMaterials',pause_simulation=False,cloth_tuning='8x2',
                             variants=[dict(name='stack',settings={})])

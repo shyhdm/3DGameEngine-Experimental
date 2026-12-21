@@ -119,7 +119,7 @@ def validate_objects(objects):
 
 def validate_profile(profile):
     if not isinstance(profile,dict):raise ValueError('Profile must be object')
-    fields={'scene','camera','settings','settings_base','objects','sample_frames','warmup_frames','warmup_seconds','timeout_seconds','variants','comparison','fixed_time','pause_simulation','require_stable_image','sample_luma','preview_prefab','temporary_prefabs','temporary_generator','surface_test','cloth_drag','cloth_throw','cloth_fold','cloth_stack','cloth_tuning','cloth_drop','placement_test','physics_mode'}
+    fields={'scene','camera','settings','settings_base','objects','sample_frames','warmup_frames','warmup_seconds','timeout_seconds','variants','comparison','fixed_time','pause_simulation','require_stable_image','sample_luma','preview_prefab','temporary_prefabs','temporary_generator','surface_test','cloth_drag','cloth_throw','cloth_fold','cloth_stack','cloth_tuning','cloth_drop','placement_test','physics_mode','cuda_diagnostics'}
     if 'physics_mode' in profile:
         mode=profile['physics_mode']
         if (mode not in ('CPU_PGS','CPU_TGS','GPU_PGS','GPU_TGS')
@@ -177,10 +177,17 @@ def validate_profile(profile):
         for field in ('position','size'):
             validate_camera(dict(position=g[field],yaw=0,pitch=0,fov=60))
         if any(not 0<x<=1000 for x in g['size']):raise ValueError('Invalid generator size')
+    cuda_test='cuda_diagnostics' in profile
+    if cuda_test and (profile['cuda_diagnostics'] not in ('sync','sync_no_pairs','async','async_no_pairs')
+                      or profile.get('pause_simulation',True) or profile.get('scene')!='Default'
+                      or len(profile.get('variants',[]))!=1 or set(profile)&{'physics_mode','temporary_generator','preview_prefab'}):
+        raise ValueError('Invalid CUDA diagnostics')
     if 'temporary_prefabs' in profile:
         items=profile['temporary_prefabs']
-        if 'preview_prefab' in profile or not profile.get('pause_simulation',True) or not isinstance(items,list) or not 1<=len(items)<=1024:
+        if 'preview_prefab' in profile or not (cuda_test or profile.get('pause_simulation',True)) or not isinstance(items,list) or not 1<=len(items)<=1024:
             raise ValueError('Expected 1..1024 temporary prefabs with paused simulation')
+        if cuda_test and (len(items)>32 or any(not isinstance(x,dict) or set(x)!={'name','position'} for x in items)):
+            raise ValueError('Expected simple CUDA test prefabs')
         for item in items:
             if not isinstance(item,dict) or set(item)-{'pbr','collision_roundtrip'}!={'name','position'} or not isinstance(item['name'],str) or not 0<len(item['name'].encode())<128:
                 raise ValueError('Invalid temporary prefab')
