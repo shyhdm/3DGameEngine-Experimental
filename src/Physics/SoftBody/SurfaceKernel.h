@@ -560,3 +560,109 @@ extern "C" __global__ void __launch_bounds__(512) recoverCloth(float4* x,float4*
         prior[0]=last.x;prior[1]=last.y;prior[2]=last.z;
     }
 }
+
+// Scratch aliases recoverCloth only after its launch completes on the same stream.
+struct SheetPatch {
+    float4 *x,*v;
+    float* stats;
+    int side,moving;
+    V *p,*lo,*hi,*push,*dv;
+    const V* old;
+    int* hits;
+    __device__ void bind(){
+        const int count=side*side;
+        p=reinterpret_cast<V*>(stats+24+6*count);
+        lo=p+count;hi=lo+count;push=hi+count;dv=push+count;
+        hits=reinterpret_cast<int*>(dv+count);
+        old=moving?reinterpret_cast<const V*>(stats+24+3*count):p;
+    }
+    __device__ void prepare(){
+        const int n=side-1;
+        for(int i=threadIdx.x;i<side*side;i+=blockDim.x){
+            p[i]=xyz(x[i]);hits[i]=0;push[i]=dv[i]={};
+        }
+        __syncthreads();
+        for(int i=threadIdx.x;i<n*n;i+=blockDim.x){
+            int a=i+i/n,b=a+side;
+            lo[i]=smaller(smaller(p[a],p[a+1]),smaller(p[b],p[b+1]));
+            hi[i]=larger(larger(p[a],p[a+1]),larger(p[b],p[b+1]));
+        }
+    }
+    __device__ void apply(){
+        if(!moving)return;
+        for(int i=threadIdx.x;i<side*side;i+=blockDim.x)if(hits[i]&&x[i].w>0.f){
+            const float w=1.f/hits[i];
+            V q=p[i]+push[i]*w,u=xyz(v[i])+dv[i]*w;
+            x[i]=make_float4(q.x,q.y,q.z,x[i].w);
+            v[i]=make_float4(u.x,u.y,u.z,v[i].w);
+        }
+    }
+};
+__device__ bool sheetCut(const V* p,int3 a,const V* q,int3 b){
+    V o=q[b.x],e=q[b.y]-o,f=q[b.z]-o;
+    return cutsFace(p[a.x],p[a.y],o,e,f)||cutsFace(p[a.y],p[a.z],o,e,f)||cutsFace(p[a.z],p[a.x],o,e,f);
+}
+__device__ void sheetAxis(FoldAxis& best,const SheetPatch& a,int3 u,const SheetPatch& b,int3 v,V axis){
+    float l=dot3(axis,axis);
+    if(l<1.e-16f)return;
+    axis=axis*rsqrtf(l);
+    for(int j=0;j<2;++j){
+        V opposite=axis*(-1.f);
+        const float depth=-supportMin(a.p,u,axis)-supportMin(b.p,v,opposite);
+        // Preserve the last separated ordering. Never infer a side from body centres.
+        if(depth>=0.f&&depth<best.depth&&supportMin(a.old,u,axis)+supportMin(b.old,v,opposite)>=-1.e-6f)
+            best={axis,depth};
+        axis=opposite;
+    }
+}
+__device__ bool sheetContact(SheetPatch& a,int3 u,SheetPatch& b,int3 v){
+    if(!sheetCut(a.p,u,b.p,v)&&!sheetCut(b.p,v,a.p,u))return false;
+    FoldAxis best={{},1.e10f};
+    sheetAxis(best,a,u,b,v,cross3(faceEdge(a.old,u,0),faceEdge(a.old,u,1)));
+    sheetAxis(best,a,u,b,v,cross3(faceEdge(b.old,v,0),faceEdge(b.old,v,1)));
+    for(int i=0;i<3;i++)for(int j=0;j<3;j++)
+        sheetAxis(best,a,u,b,v,cross3(faceEdge(a.old,u,i),faceEdge(b.old,v,j)));
+    if(best.depth>1.e9f)return false;
+    const float wa=a.moving?(a.x[u.x].w+a.x[u.y].w+a.x[u.z].w):0.f;
+    const float wb=b.moving?(b.x[v.x].w+b.x[v.y].w+b.x[v.z].w):0.f;
+    if(wa+wb<=0.f)return false;
+    const float t=wa/(wa+wb);
+    const V relative=faceVelocity(a.v,u)-faceVelocity(b.v,v);
+    const V dv=best.normal*fmaxf(0.f,-dot3(relative,best.normal));
+    const V push=best.normal*fminf(.004f,best.depth+.00005f);
+    if(wa>0.f)addPush(a.push,a.dv,a.hits,u,push*t,dv*t);
+    if(wb>0.f)addPush(b.push,b.dv,b.hits,v,push*(t-1.f),dv*(t-1.f));
+    return true;
+}
+extern "C" __global__ void __launch_bounds__(512) separateSheets(
+    float4* xa,float4* va,float* sa,int na,int ma,float4* xb,float4* vb,float* sb,int nb,int mb){
+    SheetPatch a={xa,va,sa,na,ma},b={xb,vb,sb,nb,mb};
+    a.bind();b.bind();
+    const int lane=threadIdx.x,n=na-1,m=nb-1;
+    __shared__ V lows[200],highs[200];
+    for(int pass=0;pass<3;pass++){
+        a.prepare();b.prepare();__syncthreads();
+        if(lane*8<m*m){
+            int j=lane*8;
+            V l=b.lo[j],h=b.hi[j];
+            for(int k=j+1;k<min(j+8,m*m);k++){l=smaller(l,b.lo[k]);h=larger(h,b.hi[k]);}
+            lows[lane]=l;highs[lane]=h;
+        }
+        __syncthreads();
+        int changed=0;
+        for(int i=lane;i<n*n;i+=blockDim.x){
+            V l=a.lo[i],h=a.hi[i];
+            for(int g=0;g*8<m*m;g++){
+                V gl=lows[g],gh=highs[g];
+                if(l.x>gh.x||l.y>gh.y||l.z>gh.z||h.x<gl.x||h.y<gl.y||h.z<gl.z)continue;
+                for(int j=g*8;j<min(m*m,g*8+8);j++){
+                    if(l.x>b.hi[j].x||l.y>b.hi[j].y||l.z>b.hi[j].z||h.x<b.lo[j].x||h.y<b.lo[j].y||h.z<b.lo[j].z)continue;
+                    for(int r=0;r<2;r++)for(int s=0;s<2;s++)
+                        changed|=sheetContact(a,faceAt(i,n,r),b,faceAt(j,m,s));
+                }
+            }
+        }
+        if(!__syncthreads_or(changed))break;
+        a.apply();b.apply();__syncthreads();
+    }
+}

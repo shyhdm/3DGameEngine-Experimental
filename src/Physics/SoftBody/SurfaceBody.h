@@ -73,7 +73,7 @@ class SurfaceBody final {
     struct Gpu {
         physx::PxCudaContextManager* cuda=nullptr;
         CUmodule module=nullptr;
-        CUfunction kernel=nullptr,recover=nullptr,settle=nullptr;
+        CUfunction kernel=nullptr,recover=nullptr,settle=nullptr,separate=nullptr;
         CUevent finished=nullptr;
         CUdeviceptr ring=0,metrics=0;
         ~Gpu(){
@@ -160,6 +160,7 @@ class SurfaceBody final {
 public:
     struct Hit {int anchor=-1;V offset{};float depth=0;};
     V center()const{return center_;}
+    std::pair<V,V> placementBounds()const{return {lo_,hi_};}
     unsigned steps()const{return ticks_;}
     bool dragging()const{return drag_.anchor>=0;}
     // Only read back a candidate on an explicit pick. GPU vertices are world-space.
@@ -437,6 +438,7 @@ public:
             std::vector<float> zero(24+(cloth_?26*n:sheet_?3*n:0));
             if(ctx->moduleLoadDataEx(&gpu_.module,surfacePtx,0,nullptr,nullptr)||
                ctx->moduleGetFunction(&gpu_.kernel,gpu_.module,"advanceSurface")||
+               (cloth_&&ctx->moduleGetFunction(&gpu_.separate,gpu_.module,"separateSheets"))||
                (cloth_&&ctx->moduleGetFunction(&gpu_.recover,gpu_.module,"recoverCloth"))||
                (nativeCloth_&&ctx->moduleGetFunction(&gpu_.settle,gpu_.module,"settleCloth"))||
                ctx->eventCreate(&gpu_.finished,2u)||

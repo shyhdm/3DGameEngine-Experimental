@@ -194,7 +194,7 @@ class RuntimeProbe final {
  Json stackChecks_;
  unsigned stackLast_=0;
  bool dropTrace_=false;
- Json dropSamples_;
+ Json dropSamples_,placementSamples_;
  void restore(SceneManager& scenes){
   if(pressed_&&!released_&&(profile_.contains("cloth_drag")||profile_.contains("cloth_stack"))&&scenes.current()&&scenes.activationRevision()==activation_)
     scenes.current()->surfacePointer({}, {}, {},false,false);
@@ -533,6 +533,23 @@ public:
   Json config=variant.value("camera",profile_.at("camera"));
   if(variant.contains("camera_path")){const double t=ready_?std::min(1.,double(samples_.size())/std::max(1,profile_.at("sample_frames").get<int>()-1)):0.;config=probe::pathCamera(variant.at("camera_path"),t);}
   c->position={config["position"][0].get<float>(),config["position"][1].get<float>(),config["position"][2].get<float>()};c->yaw=config["yaw"].get<float>();c->pitch=config["pitch"].get<float>();c->fieldOfView=config["fov"].get<float>();c->reset();
+  if(profile_.contains("placement_test")&&previewIds_.empty()){
+   const auto& mode=profile_.at("placement_test");
+   placementSamples_=Json::array();
+   auto* previous=scene.selectedObject();
+   try{
+    for(const char* name:{mode=="bubble"?"泡泡":mode=="volume"?"橡胶":"皮革","丝绸"}){
+     probe::require(scene.previewPrefab(name,720,450,1440,900)&&scene.dropPrefab(name,720,450,1440,900),"Prefab drop failed");
+     auto* body=scene.selectedObject();
+     probe::require(body!=nullptr,"Dropped object missing");
+     previewIds_.push_back(body->id());
+     probe::require(body->surfaceBody||body->softBody,"Expected soft placement");
+     auto [lo,hi]=body->surfaceBody?body->surfaceBody->placementBounds():body->softBody->GetBounds();
+     placementSamples_.push_back({{"name",name},{"low",lo.y},{"high",hi.y},{"x",(lo.x+hi.x)*.5f},{"z",(lo.z+hi.z)*.5f}});
+    }
+   }catch(...){scene.cancelPrefabPreview();scene.selectObject(previous);throw;}
+   scene.selectObject(previous);
+  }
   if(profile_.contains("cloth_stack")){
    auto* o=scene.findObject(previewIds_.back());
    auto& body=*o->surfaceBody;
@@ -736,6 +753,13 @@ public:
   }
   results_.push_back({{"surfaces",surfaces},{"raster_cpu",rasterTiming},{"raster_counters",rasterCounters},{"draw_calls",calls.frame().events.size()},{"pass_draws",passStats},{"transparent_batch",{{"batches",batches},{"instances",batchedInstances}}},{"decals",{{"draws",decalDraws},{"instances",decalInstances}}},{"terrain_batch_draws",terrainDraws},{"terrain_patch_instances",terrainInstances},{"scene_triangles",scenes.current()->triangleCount()},{"shadow_triangles",scenes.current()->shadowTriangleCount()},{"name",profile_["variants"][variant_]["name"]},{"settings",profile_["variants"][variant_].value("settings",Json::object())},{"observed_passes",passes},{"ray_status",scenes.current()->rayTracingDebugText()},{"hardware_ray_tracing",scenes.current()->rayTracingHardwareActive()},{"width",width_},{"height",height_},{"warmup_frames",warmFrames_},{"stable_frames",stableFrames_},{"samples",samples_.size()},{"camera_end",camera(*scenes.current()->camera())},{"timings",timing},{"anisotropic_filtering",{{"requested",TextureFiltering::requested()},{"effective",TextureFiltering::effective()},{"terrain_actual",TerrainSurfaceGpu::acquire()->appliedFiltering()}}},{"terrain_gpu_uploads",TerrainSurfaceGpu::acquire()->uploads()},{"image",std::to_string(variant_)+".ppm"},{"csv",std::to_string(variant_)+".csv"}});
   const auto readbacks=SoftBody::readbackStats();
+  if(profile_.contains("placement_test")){
+   results_.back()["placement"]=placementSamples_;
+   auto* a=scenes.current()->findObject(previewIds_.front());
+   auto* b=scenes.current()->findObject(previewIds_.back());
+   if(a&&b&&a->surfaceBody&&a->surfaceBody->cloth()&&b->surfaceBody)
+    results_.back()["placement_crossings"]=a->surfaceBody->pairCrossings(*b->surfaceBody);
+  }
   if(dropTrace_)results_.back()["cloth_drop"]=dropSamples_;
   if(physicsConfigured_)results_.back()["physics"]=physicsResult(*scenes.current());
   results_.back()["fog_status"]=scenes.current()->volumetricFogStatus();

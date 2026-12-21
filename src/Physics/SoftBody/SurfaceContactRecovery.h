@@ -16,7 +16,32 @@ class SurfaceContactRecovery final {
         V approach{0};
     };
     std::map<std::pair<Body*,Body*>,Pair> pairs_;
-    std::vector<Body*> sweep_;
+    std::vector<Body*> sweep_,sheets_;
+    void sheets(const std::vector<Body*>& bodies){
+        sheets_.clear();
+        for(auto* b:bodies)if(b->cloth_)sheets_.push_back(b);
+        std::sort(sheets_.begin(),sheets_.end(),[](auto* a,auto* b){return a->lo_.x<b->lo_.x;});
+        for(size_t i=0;i<sheets_.size();++i)for(size_t j=i+1;j<sheets_.size();++j){
+            Body *a=sheets_[i],*b=sheets_[j];
+            if(b->lo_.x>=a->hi_.x)break;
+            int ma=!a->fixed_&&!a->skip_,mb=!b->fixed_&&!b->skip_;
+            if(!ma&&!mb)continue;
+            if(a->hi_.y<b->lo_.y||a->lo_.y>b->hi_.y||a->hi_.z<b->lo_.z||a->lo_.z>b->hi_.z)continue;
+            auto *xa=a->actor_->getPositionInvMassBufferD(),*xb=b->actor_->getPositionInvMassBufferD();
+            auto *va=a->actor_->getVelocityBufferD(),*vb=b->actor_->getVelocityBufferD();
+            int na=a->clothSegments+1,nb=b->clothSegments+1;
+            void* args[]={&xa,&va,&a->gpu_.metrics,&na,&ma,&xb,&vb,&b->gpu_.metrics,&nb,&mb};
+            {
+                physx::PxScopedCudaLock lock(*a->cuda_);
+                if(a->cuda_->getCudaContext()->launchKernel(a->gpu_.separate,1,1,1,512,1,1,0,nullptr,args,nullptr,__FILE__,__LINE__))
+                    throw std::runtime_error("Cloth pair recovery failed");
+            }
+            for(auto* body:{a,b})if(!body->fixed_&&!body->skip_){
+                body->actor_->markDirty(physx::PxDeformableSurfaceDataFlag::ePOSITION_INVMASS);
+                body->actor_->markDirty(physx::PxDeformableSurfaceDataFlag::eVELOCITY);
+            }
+        }
+    }
     unsigned step_=0;
 
     struct Patch {
@@ -107,9 +132,10 @@ class SurfaceContactRecovery final {
         return true;
     }
 public:
-    void clear(){pairs_.clear();sweep_.clear();}
+    void clear(){pairs_.clear();sweep_.clear();sheets_.clear();}
     void update(const std::vector<Body*>& bodies){
         if(bodies.size()<2){clear();return;}
+        sheets(bodies);
         ++step_;
         sweep_.clear();
         for(auto* b:bodies)if(!b->sheet_)sweep_.push_back(b);

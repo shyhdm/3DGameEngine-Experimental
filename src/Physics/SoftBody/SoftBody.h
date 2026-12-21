@@ -456,9 +456,14 @@ public:
 
     bool IsDragging() const { return dragAttachment && dragJoint; }
 
-    bool Raycast(glm::vec3 origin, glm::vec3 direction, float& distance) const
+    bool Raycast(glm::vec3 origin, glm::vec3 direction, float& distance,glm::vec3* hitNormal=nullptr) const
     {
-        if(mesh_){glm::vec3 normal;return mesh_->raycast(glm::mat4(1),origin,direction,distance,normal);}
+        if(mesh_){
+            glm::vec3 normal;
+            if(!mesh_->raycast(glm::mat4(1),origin,direction,distance,normal))return false;
+            if(hitNormal)*hitNormal=normal;
+            return true;
+        }
         const_cast<SoftBody*>(this)->RefreshCpuGeometry();
         bool found = false;
         for (std::size_t i = 0; i < indices_.size(); i += 3)
@@ -473,7 +478,7 @@ public:
             auto q = glm::cross(t, e1); float v = glm::dot(direction, q) * inverse;
             if (v < 0 || u + v>1) continue;
             float d = glm::dot(e2, q) * inverse;
-            if (d >= 0 && d < distance) { distance = d; found = true; }
+            if (d >= 0 && d < distance) { distance = d; found = true; if(hitNormal)*hitNormal=glm::normalize(glm::cross(e1,e2)); }
         }
         return found;
     }

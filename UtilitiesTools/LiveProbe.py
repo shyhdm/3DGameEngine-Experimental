@@ -119,7 +119,7 @@ def validate_objects(objects):
 
 def validate_profile(profile):
     if not isinstance(profile,dict):raise ValueError('Profile must be object')
-    fields={'scene','camera','settings','settings_base','objects','sample_frames','warmup_frames','warmup_seconds','timeout_seconds','variants','comparison','fixed_time','pause_simulation','require_stable_image','sample_luma','preview_prefab','temporary_prefabs','temporary_generator','surface_test','cloth_drag','cloth_throw','cloth_fold','cloth_stack','cloth_tuning','cloth_drop','physics_mode'}
+    fields={'scene','camera','settings','settings_base','objects','sample_frames','warmup_frames','warmup_seconds','timeout_seconds','variants','comparison','fixed_time','pause_simulation','require_stable_image','sample_luma','preview_prefab','temporary_prefabs','temporary_generator','surface_test','cloth_drag','cloth_throw','cloth_fold','cloth_stack','cloth_tuning','cloth_drop','placement_test','physics_mode'}
     if 'physics_mode' in profile:
         mode=profile['physics_mode']
         if (mode not in ('CPU_PGS','CPU_TGS','GPU_PGS','GPU_TGS')
@@ -127,6 +127,10 @@ def validate_profile(profile):
                 or profile.get('pause_simulation',True) or len(profile.get('variants',[]))!=1
                 or set(profile)&{'temporary_prefabs','temporary_generator','preview_prefab','surface_test','objects'}):
             raise ValueError('Invalid physics benchmark')
+    if 'placement_test' in profile:
+        if (profile.get('scene')!='Default' or profile['placement_test'] not in ('cloth','bubble','volume')
+                or len(profile.get('variants',[]))!=1 or set(profile)&{'surface_test','temporary_prefabs','preview_prefab','temporary_generator','physics_mode'}):
+            raise ValueError('Invalid placement test')
     if 'cloth_drop' in profile:
         if (profile.get('scene')!='ClothMaterials' or profile['cloth_drop'] not in ('reference','flight','controls','reference_time','flight_time')
                 or profile.get('pause_simulation',True) or len(profile.get('variants',[]))!=1

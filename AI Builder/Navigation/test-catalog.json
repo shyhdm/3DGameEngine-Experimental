@@ -142,6 +142,7 @@
     "AI Builder/Tests/TestShortcutInput.py",
     "AI Builder/Tests/TestSkyEnvironment.py",
     "AI Builder/Tests/TestSoftMaterialsLive.py",
+    "AI Builder/Tests/TestSoftPlacementLive.py",
     "AI Builder/Tests/TestSoftSampleGeometry.py",
     "AI Builder/Tests/TestSoftTerrainCollision.py",
     "AI Builder/Tests/TestSpecialSurfacePreviewLive.py",
