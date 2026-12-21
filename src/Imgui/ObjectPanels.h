@@ -1,4 +1,5 @@
 #pragma once
+#include "Imgui/ClothParameterEditor.h"
 #include "Imgui/ContextMenuLayout.h"
 #include "Core/EditorPresentation.h"
 #include "Imgui/EditWidgets.h"
@@ -578,6 +579,9 @@ private:
                                 config["cloth"]=option.id;
                                 config["filmStiffness"]=option.young;
                                 config["linearDamping"]=option.linear;
+                                config["damping"]=option.damping;
+                                config["collisionLoss"]=option.loss;
+                                for(const auto& f:clothFields)config[f.key]=option.properties.*f.member;
                                 object.surfaceError.clear();
                             }
                             ImGui::EndCombo();
@@ -589,6 +593,25 @@ private:
                     if(object.surfaceBody&&ImGui::IsItemHovered())
                         ImGui::SetTooltip("当前尺寸的悬浮密度约为 %.3f kg/m³，低于此值上升，高于此值下落。",object.surfaceBody->neutralDensity());
                     field("气压系数","pressure",0,6);field("体积约束","volume",0,1);
+                }
+                if(sheet)if(const auto* preset=clothPreset(config.value("cloth",std::string{}))){
+                    // Commit once per edit, not once per drag frame.
+                    ImGui::PushID(&object);
+                    auto* storage=ImGui::GetStateStorage();
+                    const auto values=preset->parameters(config);
+                    drawClothParameters([&](const ClothField& f){
+                        const auto key=ImGui::GetID(f.label);
+                        const float current=(values.*f.member)*f.scale;
+                        float value=ImGui::GetActiveID()==key?storage->GetFloat(key,current):current;
+                        const bool changed=ImGui::DragFloat(f.label,&value,f.speed,f.lo*f.scale,f.hi*f.scale,"%.3f",ImGuiSliderFlags_AlwaysClamp);
+                        if(ImGui::IsItemActive())storage->SetFloat(key,value);
+                        else if((changed||ImGui::IsItemDeactivatedAfterEdit())&&value!=current){
+                            EditorHistory::touch(&object);
+                            config[f.key]=value/f.scale;
+                            object.surfaceError.clear();
+                        }
+                    });
+                    ImGui::PopID();
                 }
                 field("形变阻尼","damping",0,8,1.4f);
                 field("线性阻尼","linearDamping",0,8,sheet?.45f:1.2f);

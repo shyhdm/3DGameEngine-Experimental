@@ -1508,8 +1508,20 @@ vec3 ScatterLight(Surface s,vec3 V,vec3 L)
     vec3 F=Fresnel(s,max(dot(s.N,V),0.0));
     return (1.0-F)*(1.0-s.metal)*multiscatterColor*front/M_PI+ScatterBackLight(s,V,L);
 }
+#if defined(SURFACE_SILK)
+#include "Materials/Silk.glsl"
+#elif defined(SURFACE_COTTON)
+#include "Materials/Cotton.glsl"
+#elif defined(SURFACE_DENIM)
+#include "Materials/Denim.glsl"
+#elif defined(SURFACE_LEATHER)
+#include "Materials/Leather.glsl"
+#endif
 vec3 EvaluatePunctual(Surface s,vec3 V,vec3 L)
 {
+#if defined(SURFACE_FABRIC)
+    return fabricDirect(s,V,L);
+#else
     float nl=max(dot(s.N,L),0.0),nv=max(dot(s.N,V),0.0);vec3 H=SafeNormalize(V+L);
     vec3 F=Fresnel(s,max(dot(V,H),0.0));vec3 specular=GgxSpecular(s,V,L,H)*F;
     if(s.retro>0.0){vec3 retroV=2.0*s.N*dot(s.N,V)-V;vec3 retroH=SafeNormalize(retroV+L);vec3 retroF=Fresnel(s,max(dot(retroV,retroH),0.0));specular=mix(specular,GgxSpecular(s,retroV,L,retroH)*retroF,s.retro);F=mix(F,retroF,s.retro);}
@@ -1529,6 +1541,7 @@ vec3 EvaluatePunctual(Surface s,vec3 V,vec3 L)
     if(sheenMax>0.0){float energy=max(texture(environmentCharlieLut,vec2(nv,s.sheenR)).b,texture(environmentCharlieLut,vec2(nl,s.sheenR)).r);result*=max(1.0-sheenMax*energy,0.0);result+=s.sheen*CharlieDistribution(max(dot(s.N,H),0.0),s.sheenR)*SheenVisibility(nl,nv,s.sheenR)*nl;}
     if(s.coat>0.0){float cnv=max(dot(s.C,V),0.0),cnl=max(dot(s.C,L),0.0),cnh=max(dot(s.C,H),0.0);float a2=pow(s.coatR,4.0),denom=cnh*cnh*(a2-1.0)+1.0;float Fc=F_Schlick(0.04,cnv);float spec=a2/max(M_PI*denom*denom,0.000000000001)*GeometryGGX(cnv,a2)*GeometryGGX(cnl,a2)/max(4.0*cnv*cnl,0.000001);result=result*(1.0-s.coat*Fc)+vec3(s.coat*Fc*spec*cnl);}
     return result;
+#endif
 }
 void CausticReceiver(Surface s,vec3 V,vec3 L){
     if(!hasCaustics||s.trans>.001){causticResponse=vec3(0);return;}
@@ -1607,7 +1620,11 @@ vec3 EnvironmentSurface(Surface s,vec3 V,float ao)
     vec2 brdf=hasEnvironmentMap?texture(environmentBrdf,vec2(nv,s.r)).rg:vec2(1.0-0.5*s.r,0.0);
     vec3 specular=ReflectionRadiance(reflected,max(environmentStrength,0.0))*(f0*brdf.x+vec3(s.specWeight)*brdf.y);
     vec3 tracedDiffuse=diffuse;if(RaySurfaceValid()){vec3 irradiance=hasEnvironmentMap?texture(environmentIrradiance,s.N).rgb:EnvironmentColor(s.N.y);tracedDiffuse=diffuse/max(irradiance,vec3(.00001))*RayLighting().rgb;}else tracedDiffuse*=max(environmentStrength,0.0);
+#if defined(SURFACE_FABRIC)
+    vec3 result=fabricEnvironment(s,V,tracedDiffuse,specular)*ao;
+#else
     vec3 result=(tracedDiffuse+specular)*ao;
+#endif
     result+=LocalIndirect(s.N,V,s.base,s.f0,s.metal,s.r,s.trans)*ao*(1.0-s.dt)*(1.0-s.scatterWeight);
     float sheenMax=max(max(s.sheen.r,s.sheen.g),s.sheen.b);
     if(sheenMax>0.0){float energy=texture(environmentCharlieLut,vec2(nv,s.sheenR)).b;vec3 sheenRadiance=hasEnvironmentMap?textureLod(environmentCharlie,reflect(-V,s.N),s.sheenR*charlieMaxLod).rgb:EnvironmentColor(s.N.y);result=result*max(1.0-sheenMax*energy,0.0)+sheenRadiance*s.sheen*energy*max(environmentStrength,0.0)*ao;}
@@ -1824,6 +1841,9 @@ void main()
 #include "Materials/Volume.glsl"
 #else
     s.scatterWeight=0.0;s.scatterOpticalDepth=0.0;float chord=0.0;float backVisibility=1.0-shadow;
+#endif
+#if defined(SURFACE_FABRIC)
+    prepareFabric(s,geometric,baseSample.rgb);
 #endif
     CausticReceiver(s,V,L);vec3 color=EnvironmentSurface(s,V,ao)+(1.0-shadow)*EvaluatePunctual(s,V,L)*max(lightColor,vec3(0));
     color+=PunctualLighting(s,V);

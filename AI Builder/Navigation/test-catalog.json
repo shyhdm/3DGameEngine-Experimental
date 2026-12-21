@@ -84,6 +84,7 @@
     "AI Builder/Tests/TestCartoonRoadModel.py",
     "AI Builder/Tests/TestCausticDecalsLive.py",
     "AI Builder/Tests/TestCenteredDialog.py",
+    "AI Builder/Tests/TestClothDropLive.py",
     "AI Builder/Tests/TestClothMaterialsLive.py",
     "AI Builder/Tests/TestCollisionRoundTripLive.py",
     "AI Builder/Tests/TestConvexTransmissionLive.py",

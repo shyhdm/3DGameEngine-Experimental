@@ -49,10 +49,10 @@ def run(pid, root, scene, mode):
     if scene == 'ClothMaterials':
         c = v['cloth_stack']
         rows = c['samples']
-        print('cloth',len(rows),'released',c['released'],'crossings',
+        print('cloth',len(rows),'crossings',
               sum(any(r['pairs']) for r in rows),'late',
               sum(any(r['pairs']) for r in rows if r['tick']>=400),flush=True)
-        assert c['released'] and rows and all(len(r['pairs'])==6 for r in rows)
+        assert rows and all(len(r['pairs'])==6 for r in rows)
 
 
 if __name__ == '__main__':

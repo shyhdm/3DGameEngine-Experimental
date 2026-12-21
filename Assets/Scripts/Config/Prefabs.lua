@@ -149,8 +149,7 @@ return {
             {
                 name="丝绸", templateId="prefab.surface.silk", cloth="Silk",
                 model="Cube", collision="Box", physicsType="Surface", scale={2.4,0.012,2.4},
-                surfaceDamping=0.22, collisionLoss=0.25,
-                material={id="material.cloth.Silk", name="丝绸", shader="Anisotropy"},
+                material={id="material.cloth.Silk", name="丝绸", shader="Silk"},
                 color={0.48,0.014,0.048}, roughness=0.25, doubleSided=true, anisotropy=.82,
                 texture="Textures/Cloth/Silk.png", normalTexture="Textures/Cloth/SilkNormal.png",
                 normalScale=0.22, tilingX=6, tilingY=6,
@@ -158,8 +157,7 @@ return {
             {
                 name="棉布", templateId="prefab.surface.cotton", cloth="Cotton",
                 model="Cube", collision="Box", physicsType="Surface", scale={2.4,0.012,2.4},
-                surfaceDamping=0.22, collisionLoss=0.25,
-                material={id="material.cloth.Cotton", name="棉布", shader="Sheen"},
+                material={id="material.cloth.Cotton", name="棉布", shader="Cotton"},
                 color={0.91,0.79,0.61}, roughness=0.84, doubleSided=true, sheenColor={.42,.36,.27}, sheenRoughness=.72,
                 texture="Textures/Cloth/Cotton.png", normalTexture="Textures/Cloth/CottonNormal.png",
                 normalScale=0.58, tilingX=5, tilingY=5,
@@ -167,8 +165,7 @@ return {
             {
                 name="牛仔布", templateId="prefab.surface.denim", cloth="Denim",
                 model="Cube", collision="Box", physicsType="Surface", scale={2.4,0.012,2.4},
-                surfaceDamping=0.22, collisionLoss=0.25,
-                material={id="material.cloth.Denim", name="牛仔布", shader="Sheen"},
+                material={id="material.cloth.Denim", name="牛仔布", shader="Denim"},
                 color={0.068,0.145,0.29}, roughness=0.74, doubleSided=true, sheenColor={.12,.2,.36}, sheenRoughness=.58,
                 texture="Textures/Cloth/Denim.png", normalTexture="Textures/Cloth/DenimNormal.png",
                 normalScale=0.83, tilingX=4, tilingY=4,
@@ -176,8 +173,7 @@ return {
             {
                 name="皮革", templateId="prefab.surface.leather", cloth="Leather",
                 model="Cube", collision="Box", physicsType="Surface", scale={2.4,0.012,2.4},
-                surfaceDamping=0.22, collisionLoss=0.25,
-                material={id="material.cloth.Leather", name="皮革", shader="StandardLighting"},
+                material={id="material.cloth.Leather", name="皮革", shader="Leather"},
                 color={0.29,0.089,0.033}, roughness=0.41, doubleSided=true, metallic=0,
                 texture="Textures/Cloth/Leather.png", normalTexture="Textures/Cloth/LeatherNormal.png",
                 normalScale=0.68, tilingX=4, tilingY=4,

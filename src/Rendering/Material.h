@@ -46,6 +46,17 @@ struct MaterialSettings : SurfaceInputs {
         // Only LOD patches retain the historical terrain UV domain.
         return groundRepeatMeters>0?tiling*(200.f/groundRepeatMeters):tiling;
     }
+    // Only legacy local fabric definitions used generic lighting programs.
+    void migrateFabricShader(){
+        if(id=="material.cloth.Silk"&&(declaredEffects==Brushed||!declaredEffects))declaredEffects=Silk;
+        else if(id=="material.cloth.Cotton"&&(declaredEffects==Velvet||!declaredEffects))declaredEffects=Cotton;
+        else if(id=="material.cloth.Denim"&&(declaredEffects==Velvet||!declaredEffects))declaredEffects=Denim;
+        else if(id=="material.cloth.Leather"&&!declaredEffects)declaredEffects=Leather;
+    }
+    const char* localShaderName()const{
+        for(auto module:SurfaceProgram::modules)if(module.bit==declaredEffects)return module.name;
+        return "StandardLighting";
+    }
     void migrateGroundTiling(){
         if(groundRepeatMeters!=0)return;
         if(id=="material.checkerboard")groundRepeatMeters=2;
@@ -70,6 +81,7 @@ struct MaterialSettings : SurfaceInputs {
     using Effect=SurfaceProgram::Effect;
     using enum SurfaceProgram::Effect;
     unsigned effects()const {
+        if(declaredEffects&SurfaceProgram::fabricMask)return declaredEffects;
         unsigned mask=declaredEffects&SurfaceProgram::layerMask;
         if(clearcoat>0)mask|=Coat;
         if(glm::any(glm::greaterThan(sheenColor,glm::vec3(0))))mask|=Velvet;

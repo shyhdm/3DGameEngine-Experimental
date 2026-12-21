@@ -22,6 +22,7 @@ struct MaterialShading {
         if(m.useBubble())return {Model::Bubble,0};
         if(m.useJelly())return {Model::Jelly,0};
         unsigned active=m.effects();
+        if(active&SurfaceProgram::fabricMask)return {Model::Pbr,active};
         if(source&&source->id==m.id)active|=source->effects();
         return {Model::Pbr,active};
     }
@@ -45,6 +46,8 @@ struct MaterialShading {
         case Model::Diamond:return "Diamond";
         case Model::Pbr:break;
         }
+        if(effects&SurfaceProgram::fabricMask)
+            for(auto module:SurfaceProgram::modules)if(effects==module.bit)return module.name;
         if(effects&M::Scatter)return "Volume";
         if(effects&M::Glass)return "Glass";
         if(effects&M::Coat)return "Clearcoat";

@@ -95,6 +95,7 @@ public:
         else if(model==SurfaceProgram::Jelly)entry.settings.jelly=true;
         else if(model==SurfaceProgram::Unlit)entry.settings.unlit=true;
         else entry.settings.declaredEffects=model;
+        entry.settings.migrateFabricShader();
         readSettings(L,assets,entry.settings);
         vector(L,"color",&entry.color.x,3,0,1);
         entry.settings.groundRepeatMeters=number(L,"groundRepeatMeters",0,.001f,10000);

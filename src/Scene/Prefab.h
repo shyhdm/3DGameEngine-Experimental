@@ -35,6 +35,7 @@ struct Prefab {
     float pressure=1.f,volumeConstraint=.85f,surfaceDamping=1.4f;
     float tension=.03f,gasDensity=1.204f,linearDamping=1.2f,collisionLoss=.8f,filmStiffness=1.2f;
     const ClothPreset* cloth=nullptr;
+    ClothProperties fabric{};
     bool isSheet()const{return deformableSurface&&model==ModelType::Box;}
     const SoftMaterialPreset* softMaterial=nullptr;
     std::vector<PrefabPhysics> nodePhysics;
@@ -71,6 +72,7 @@ struct Prefab {
             if(cloth){
                 auto& config=object.specialData["surfaceBody"];
                 config["cloth"]=cloth->id;
+                for(const auto& f:clothFields)config[f.key]=fabric.*f.member;
                 config["sourcePrefab"]=templateId;
             }
             object.prepareSurface(*world);
@@ -330,7 +332,10 @@ private:
             out<<"  { templateId="<<quote(p.templateId)<<", name="<<quote(p.name)<<", model="<<quote(p.modelName)<<", collision="<<quote(shapes[shape])
                <<(p.softMaterial?", softMaterial="+quote(p.softMaterial->name):"")
                <<", physicsType="<<quote(p.deformableSurface?"Surface":p.physics.soft?"Soft":"Rigid");
-            if(p.cloth)out<<", cloth="<<quote(p.cloth->id);
+            if(p.cloth){
+                out<<", cloth="<<quote(p.cloth->id);
+                for(const auto& f:clothFields)out<<", "<<f.key<<"="<<p.fabric.*f.member;
+            }
             if(p.deformableSurface)out<<", pressure="<<p.pressure<<", volumeConstraint="<<p.volumeConstraint
                 <<", tension="<<p.tension<<", gasDensity="<<p.gasDensity
                 <<", surfaceDamping="<<p.surfaceDamping<<", linearDamping="<<p.linearDamping
@@ -339,7 +344,7 @@ private:
                <<", disableMultiSelection="<<((p.groundSlab||p.disableMultiSelection)?"true":"false")<<", scale={"<<p.initialScale.x<<","<<p.initialScale.y<<","<<p.initialScale.z<<"}"
                <<", material="<<(p.material.id.starts_with("material.cloth.")?
                     "{id="+quote(p.material.id)+",name="+quote(p.material.name)+",shader="+quote(
-                        p.material.declaredEffects==SurfaceProgram::Brushed?"Anisotropy":p.material.declaredEffects==SurfaceProgram::Velvet?"Sheen":"StandardLighting")+"}":
+                        p.material.localShaderName())+"}":
                     (p.material.diamond||p.material.useBubble())?
                     "{id="+quote(p.material.id)+",name="+quote(p.material.name)+",shader="+quote(p.material.useBubble()?"Bubble":"Diamond")+"}":
                     quote(p.material.id))
@@ -508,6 +513,10 @@ private:
                         lua_pop(L,1);
                         entry.filmStiffness=number(L,"filmStiffness",entry.cloth->young,.05f,500);
                         entry.linearDamping=number(L,"linearDamping",entry.cloth->linear,0,8);
+                        entry.surfaceDamping=number(L,"surfaceDamping",entry.cloth->damping,0,8);
+                        entry.collisionLoss=number(L,"collisionLoss",entry.cloth->loss,0,1);
+                        for(const auto& f:clothFields)
+                            entry.fabric.*f.member=number(L,f.key,entry.cloth->properties.*f.member,f.lo,f.hi);
                     }else lua_pop(L,1);
                     if(entry.isSheet()&&!entry.cloth)entry.initialScale.z=.012f;
                 }

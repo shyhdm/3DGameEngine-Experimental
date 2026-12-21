@@ -119,7 +119,7 @@ def validate_objects(objects):
 
 def validate_profile(profile):
     if not isinstance(profile,dict):raise ValueError('Profile must be object')
-    fields={'scene','camera','settings','settings_base','objects','sample_frames','warmup_frames','warmup_seconds','timeout_seconds','variants','comparison','fixed_time','pause_simulation','require_stable_image','sample_luma','preview_prefab','temporary_prefabs','temporary_generator','surface_test','cloth_drag','cloth_throw','cloth_fold','cloth_stack','cloth_tuning','physics_mode'}
+    fields={'scene','camera','settings','settings_base','objects','sample_frames','warmup_frames','warmup_seconds','timeout_seconds','variants','comparison','fixed_time','pause_simulation','require_stable_image','sample_luma','preview_prefab','temporary_prefabs','temporary_generator','surface_test','cloth_drag','cloth_throw','cloth_fold','cloth_stack','cloth_tuning','cloth_drop','physics_mode'}
     if 'physics_mode' in profile:
         mode=profile['physics_mode']
         if (mode not in ('CPU_PGS','CPU_TGS','GPU_PGS','GPU_TGS')
@@ -127,6 +127,11 @@ def validate_profile(profile):
                 or profile.get('pause_simulation',True) or len(profile.get('variants',[]))!=1
                 or set(profile)&{'temporary_prefabs','temporary_generator','preview_prefab','surface_test','objects'}):
             raise ValueError('Invalid physics benchmark')
+    if 'cloth_drop' in profile:
+        if (profile.get('scene')!='ClothMaterials' or profile['cloth_drop'] not in ('reference','flight','controls','reference_time','flight_time')
+                or profile.get('pause_simulation',True) or len(profile.get('variants',[]))!=1
+                or set(profile)&{'temporary_prefabs','temporary_generator','preview_prefab','surface_test','cloth_drag','cloth_stack','physics_mode'}):
+            raise ValueError('Invalid cloth drop')
     if 'cloth_tuning' in profile:
         if 'cloth_stack' not in profile or profile['cloth_tuning'] not in ('12x2','8x2','8x1','6x1','8x1-native'):
             raise ValueError('Invalid cloth tuning')

@@ -148,6 +148,7 @@ private:
                     Fields<T>::visit(value,[&](const char* name,auto& member){if((std::string_view(name)=="jelly"||std::string_view(name)=="diamond"||std::string_view(name)=="declaredEffects"||std::string_view(name)=="groundRepeatMeters")&&!j.at("value").contains(name))return;transfer(member,j.at("value").at(name),true);});decodedMaterials_.emplace(id,value);
                 }else{const auto found=decodedMaterials_.find(id);if(found==decodedMaterials_.end())throw std::runtime_error("Missing scene material reference.");value=found->second;}
             }else Fields<T>::visit(value,[&](const char* name,auto& member){if((std::string_view(name)=="jelly"||std::string_view(name)=="diamond"||std::string_view(name)=="declaredEffects"||std::string_view(name)=="groundRepeatMeters")&&!j.contains(name))return;transfer(member,j.at(name),true);}); // Legacy inline materials.
+            if(read)value.migrateFabricShader();
         }
         else if constexpr(Optional<T>::value){if(read){if(j.is_null())value.reset();else{value.emplace();transfer(*value,j,true);}}else if(value)transfer(*value,j,false);else j=nullptr;}
         else if constexpr(Shared<T>::value){

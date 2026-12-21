@@ -208,6 +208,7 @@ void visitLayers(unsigned mask,Inputs& inputs,Visitor visit){
         using Layer=std::conditional_t<std::is_const_v<Inputs>,const T,T>;
         visit(static_cast<Layer&>(inputs));
     };
+    mask=P::layers(mask);
     layer(std::type_identity<MetallicRoughnessParameters>{});
     if(mask&(P::Coat))layer(std::type_identity<ClearcoatParameters>{});
     if(mask&(P::Velvet))layer(std::type_identity<SheenParameters>{});
@@ -233,7 +234,7 @@ using Packet=std::variant<Base,Classic,Unlit,Jelly,Bubble,Diamond,Glass,Volume,C
     Lit<IorParameters>,Lit<ClearcoatParameters>,Lit<SheenParameters>,Lit<SpecularParameters>,Lit<AnisotropyParameters>,
     Lit<IridescenceParameters>,Lit<DiffuseTransmissionParameters>,Lit<RetroreflectionParameters>>;
 inline Packet packet(unsigned key,const SurfaceInputs& s){
-    switch(key){
+    switch(P::layers(key)){
     case 0:return Base{s};
     case P::Unlit:return Unlit{};
     case P::Bubble:return Bubble{static_cast<const IridescenceParameters&>(s),s.roughness};

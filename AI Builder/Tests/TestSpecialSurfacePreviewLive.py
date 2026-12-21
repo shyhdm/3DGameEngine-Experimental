@@ -11,6 +11,7 @@ def main():
     parser.add_argument('--pid',required=True,type=int)
     parser.add_argument('--output',required=True,type=Path)
     parser.add_argument('--baseline',type=Path,help='Previous capture directory for exact PNG comparisons')
+    parser.add_argument('--cloth',action='store_true',help='Inspect the four local fabrics in ClothMaterials without spawning actors')
     parser.add_argument('--materials',action='store_true',help='Include material variants and collect longer frame samples')
     parser.add_argument('--library',action='store_true',help='Capture each public material on the same temporary cube')
     parser.add_argument('--frames',type=int,default=0)
@@ -21,8 +22,9 @@ def main():
     if out.is_relative_to(ROOT):
         parser.error('Use a new external report directory')
     endpoint=live.select_endpoint(args.pid)
-    if endpoint['scene']!='Default' or endpoint['busy']:
-        parser.error('A free Default window is required')
+    scene='ClothMaterials' if args.cloth else 'Default'
+    if endpoint['scene']!=scene or endpoint['busy']:
+        parser.error(f'A free {scene} window is required')
     out.mkdir(parents=True,exist_ok=False)
     cases=[('large','大钻石',1.536,.598),('small','小钻石',.778,.325),('jelly','果冻',.88,.52),
                                     ('large_again','大钻石',1.536,.598)]
@@ -39,17 +41,22 @@ def main():
               'rubber':'COAT_SPECULAR_IOR','sponge':'SHEEN_DIFFUSE','memory':'SHEEN_DIFFUSE',
               'glass':'GLASS','film':'FILM','sheen':'SHEEN','anisotropy':'COAT_ANISOTROPY',
               'volume':'GLASS_DIFFUSE_VOLUME'}
+    if args.cloth:
+        cases=[('silk','丝绸',1.7,0.),('cotton','棉布',1.7,0.),('denim','牛仔布',1.7,0.),('leather','皮革',1.7,0.)]
+        expected={tag:tag.upper() for tag,*_ in cases}
     for tag,name,radius,bottom in cases:
         # Match the panel orbit and keep the test object clear of the default cube.
         distance=radius*3.3
         center=[3.5,bottom,0.]
         eye=[center[0]+math.cos(.3)*math.sin(.6)*distance,
              bottom+math.sin(.3)*distance,math.cos(.3)*math.cos(.6)*distance]
-        profile=dict(scene='Default',settings_base='defaults',pause_simulation=True,
-            preview_prefab=dict(name=name,position=center,panel=True),
+        profile=dict(scene=scene,settings_base='defaults',pause_simulation=True,
+            preview_prefab=dict(name=name,position=center,panel=True,panel_only=args.cloth),
             camera=dict(position=eye,yaw=-90-math.degrees(.6),pitch=-math.degrees(.3),fov=60),
             require_stable_image=False,warmup_frames=25,warmup_seconds=.65,sample_frames=args.frames or (360 if args.materials else 32),
             timeout_seconds=180,variants=[dict(name=tag.replace(".","_"),settings=dict(ray_tracing=False))])
+        if args.cloth:
+            profile.update(camera=dict(position=[0,5.1,5.15],yaw=-90,pitch=-42.62,fov=35),warmup_seconds=1.5)
         if tag.startswith('material.'):
             profile['preview_prefab']['material']=tag
         path=out/(tag+'.json')
@@ -74,7 +81,7 @@ def main():
             if geometry['mesh_uploads'] or not geometry['mesh_reuses']:
                 raise RuntimeError(f'{tag} failed to reuse preview mesh: {geometry}')
         print('GEOMETRY',tag,geometry,flush=True)
-        if args.materials:
+        if args.materials or args.cloth:
             programs={k:v for k,v in variant['lighting_programs'].items() if k.startswith('PASS_SURFACE_')}
             cache=variant.get('surface_cache',{})
             if args.require_binaries and (not cache or not cache['async'] or cache['compiled'] or
@@ -85,7 +92,7 @@ def main():
                 print('CACHE',tag,cache,flush=True)
                 if cache['failed']:raise RuntimeError(f'Compiler failure: {cache}')
             pending=cache and cache['fallback_draws'] and cache['requested']>cache['ready']
-            if tag in expected and not programs.get('PASS_SURFACE_'+expected[tag]) and not pending:
+            if tag in expected and not programs.get('PASS_SURFACE_'+expected[tag]) and (args.cloth or not pending):
                 raise RuntimeError(f'Missing program for {tag}: {programs}')
             if len(set(programs.values()))!=len(programs) or not linked.items()<=programs.items():
                 raise RuntimeError(f'Program collision or cache invalidation at {tag}: {programs}')
@@ -98,6 +105,9 @@ def main():
             if args.baseline and (args.baseline/tag/image).read_bytes()!=(out/tag/image).read_bytes():
                 raise RuntimeError(f'Image changed: {tag}/{image}')
         print(tag,'both images captured; compare shape, refraction and caustics visually',flush=True)
+    if args.cloth:
+        print('PASS four cloth programs and preview captures')
+        return
     if (out/'large/0-panel.png').read_bytes() != (out/'large_again/0-panel.png').read_bytes():
         raise RuntimeError('Diamond panel changed after switching to jelly and back')
     print('PASS repeat diamond preview after material changes')

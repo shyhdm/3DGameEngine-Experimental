@@ -193,6 +193,8 @@ class RuntimeProbe final {
  Json throwSample_,beforeRelease_,afterRelease_;
  Json stackChecks_;
  unsigned stackLast_=0;
+ bool dropTrace_=false;
+ Json dropSamples_;
  void restore(SceneManager& scenes){
   if(pressed_&&!released_&&(profile_.contains("cloth_drag")||profile_.contains("cloth_stack"))&&scenes.current()&&scenes.activationRevision()==activation_)
     scenes.current()->surfacePointer({}, {}, {},false,false);
@@ -428,6 +430,29 @@ public:
     }
    };
    if(profile_.contains("preview_prefab")&&!profile_.at("preview_prefab").value("panel_only",false))spawn(profile_.at("preview_prefab"));
+   dropTrace_=false;
+   if(profile_.contains("cloth_drop")){
+    const auto mode=profile_.at("cloth_drop").get<std::string>();
+    dropTrace_=!mode.ends_with("_time");
+    dropSamples_=Json::object();stackLast_=0;
+    int j=0;
+    for(const auto& preset:clothPresets){
+     auto* o=scene.spawnPrefab(preset.label,{-6.f+4.f*j++,6.f,8.f},.87f,true);
+     probe::require(o!=nullptr,"Missing drop prefab");
+     previewIds_.push_back(o->id());
+     probe::require(o->surfaceBody&&o->surfaceBody->cloth(),"Missing drop cloth");
+     if(mode=="controls"){
+      // Exercise the inspector configuration path on temporary actors only.
+      auto& cfg=o->specialData["surfaceBody"];
+      cfg["clothThickness"]=.0011f;cfg["bendDamping"]=.035f;
+      cfg["airFlutter"]=.35f;cfg["airCupping"]=1.4f;cfg["airLateral"]=.2f;
+      o->prepareSurface(*scene.editorPhysicsWorld());
+      probe::require(o->surfaceBody&&o->surfaceError.empty(),"Cloth controls failed");
+     }
+     o->surfaceBody->referenceAirForProbe(mode.starts_with("reference"));
+     if(dropTrace_)dropSamples_[preset.id].push_back(o->surfaceBody->flightSample());
+    }
+   }
    if(profile_.contains("cloth_stack")){
     stackChecks_=Json::array();stackLast_=0;pressed_=released_=false;
     int j=0;
@@ -623,6 +648,20 @@ public:
   const auto streaming=scenes.current()->terrainStreamingStatistics();probe::require(streaming.error.empty(),"Terrain streaming failed");if(streaming.pending){stableFrames_=0;return;}
   if(profile_.contains("preview_prefab")&&profile_.at("preview_prefab").value("prefetch",false)&&textureReady_==Clock::time_point{})
    panelReady(profile_.at("preview_prefab"));
+  if(dropTrace_){
+   auto* first=scenes.current()->findObject(previewIds_.front());
+   probe::require(first&&first->surfaceBody,"Lost drop cloth");
+   const unsigned tick=first->surfaceBody->steps();
+   if(tick!=stackLast_&&tick<=300&&tick%2==0){
+    stackLast_=tick;
+    for(auto id:previewIds_){
+     auto* o=scenes.current()->findObject(id);
+     probe::require(o&&o->surfaceBody,"Lost drop cloth");
+     const auto& cloth=*o->surfaceBody;
+     dropSamples_[cloth.cloth()->id].push_back(cloth.flightSample());
+    }
+   }
+  }
   if(!ready_){
    const auto image=pixels(width,height);std::vector<unsigned char> thumb;thumb.reserve(32*24*3);for(int y=0;y<24;++y)for(int x=0;x<32;++x){const auto offset=(std::size_t(y*height/24)*width+x*width/32)*3;thumb.insert(thumb.end(),image.begin()+offset,image.begin()+offset+3);}
    double change=0;if(thumb.size()==thumbnail_.size()){for(std::size_t i=0;i<thumb.size();++i)change+=std::abs(int(thumb[i])-int(thumbnail_[i]));change/=thumb.size();}else change=255;thumbnail_=std::move(thumb);++warmFrames_;stableFrames_=change<=.1?stableFrames_+1:0;
@@ -697,6 +736,7 @@ public:
   }
   results_.push_back({{"surfaces",surfaces},{"raster_cpu",rasterTiming},{"raster_counters",rasterCounters},{"draw_calls",calls.frame().events.size()},{"pass_draws",passStats},{"transparent_batch",{{"batches",batches},{"instances",batchedInstances}}},{"decals",{{"draws",decalDraws},{"instances",decalInstances}}},{"terrain_batch_draws",terrainDraws},{"terrain_patch_instances",terrainInstances},{"scene_triangles",scenes.current()->triangleCount()},{"shadow_triangles",scenes.current()->shadowTriangleCount()},{"name",profile_["variants"][variant_]["name"]},{"settings",profile_["variants"][variant_].value("settings",Json::object())},{"observed_passes",passes},{"ray_status",scenes.current()->rayTracingDebugText()},{"hardware_ray_tracing",scenes.current()->rayTracingHardwareActive()},{"width",width_},{"height",height_},{"warmup_frames",warmFrames_},{"stable_frames",stableFrames_},{"samples",samples_.size()},{"camera_end",camera(*scenes.current()->camera())},{"timings",timing},{"anisotropic_filtering",{{"requested",TextureFiltering::requested()},{"effective",TextureFiltering::effective()},{"terrain_actual",TerrainSurfaceGpu::acquire()->appliedFiltering()}}},{"terrain_gpu_uploads",TerrainSurfaceGpu::acquire()->uploads()},{"image",std::to_string(variant_)+".ppm"},{"csv",std::to_string(variant_)+".csv"}});
   const auto readbacks=SoftBody::readbackStats();
+  if(dropTrace_)results_.back()["cloth_drop"]=dropSamples_;
   if(physicsConfigured_)results_.back()["physics"]=physicsResult(*scenes.current());
   results_.back()["fog_status"]=scenes.current()->volumetricFogStatus();
   if(profile_.contains("cloth_stack")){

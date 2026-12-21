@@ -11,8 +11,15 @@ struct SurfaceProgram {
     enum Effect : unsigned {
         Coat=1, Velvet=2, Specular=4, Brushed=8, Film=16, Glass=32,
         Translucent=64, Retro=128, Scatter=256, Refraction=512,
-        Diamond=1024,Jelly=2048,Unlit=4096,Bubble=8192
+        Diamond=1024,Jelly=2048,Unlit=4096,Bubble=8192,
+        Silk=16384,Cotton=32768,Denim=65536,Leather=131072
     };
+    static constexpr unsigned fabricMask=Silk|Cotton|Denim|Leather;
+    static constexpr unsigned layers(unsigned program){
+        if(program==Silk)return Brushed;
+        if(program==Cotton||program==Denim)return Velvet;
+        return program==Leather?0u:program;
+    }
     static constexpr unsigned layerMask=Coat|Velvet|Specular|Brushed|Film|Glass|Translucent|Retro|Scatter|Refraction;
     struct Module { Effect bit; const char* name; const char* define; };
     inline static constexpr Module modules[]={
@@ -20,11 +27,12 @@ struct SurfaceProgram {
         {Brushed,"Anisotropy","ANISOTROPY"},{Film,"Iridescence","FILM"},
         {Glass,"Glass","GLASS"},{Translucent,"DiffuseTransmission","DIFFUSE"},
         {Retro,"Retroreflection","RETRO"},{Scatter,"Volume","VOLUME"},{Refraction,"IOR","IOR"},
-        {Diamond,"Diamond","DIAMOND"},{Jelly,"Jelly","JELLY"},{Bubble,"Bubble","BUBBLE"},{Unlit,"Unlit","UNLIT"}
+        {Diamond,"Diamond","DIAMOND"},{Jelly,"Jelly","JELLY"},{Bubble,"Bubble","BUBBLE"},{Unlit,"Unlit","UNLIT"},
+        {Silk,"Silk","SILK"},{Cotton,"Cotton","COTTON"},{Denim,"Denim","DENIM"},{Leather,"Leather","LEATHER"}
     };
     // Prewarm only observed built-ins. Other glTF combinations jump the queue on demand.
     inline static constexpr unsigned common[]={
-        Diamond,Jelly,Bubble,Coat|Specular|Refraction,Velvet|Translucent,Glass,Coat,Velvet,
+        Diamond,Jelly,Bubble,Silk,Cotton,Denim,Leather,Coat|Specular|Refraction,Velvet|Translucent,Glass,Coat,Velvet,
         Film,Film|Glass,Film|Refraction,Brushed,Coat|Brushed,Glass|Translucent|Scatter,
         Translucent,Retro,Scatter,Specular,Unlit
     };
@@ -40,6 +48,10 @@ struct SurfaceProgram {
     }
     static std::string defines(unsigned mask){
         std::string result="#define ENGINE_SURFACE\n";
+        if(mask&fabricMask){
+            result+="#define SURFACE_FABRIC\n";
+            mask|=layers(mask);
+        }
         for(auto module:modules)if(mask&module.bit)
             result+="#define SURFACE_"+std::string(module.define)+"\n";
         return result;

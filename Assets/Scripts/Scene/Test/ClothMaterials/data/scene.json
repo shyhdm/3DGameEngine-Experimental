@@ -24414,11 +24414,11 @@
       "specialData": {
         "surfaceBody": {
           "cloth": "Silk",
-          "collisionLoss": 0.25,
-          "damping": 0.2199999988079071,
-          "filmStiffness": 155.0,
+          "collisionLoss": 0.12,
+          "damping": 0.1,
+          "filmStiffness": 190.0,
           "gasDensity": 1.2039999961853027,
-          "linearDamping": 0.75,
+          "linearDamping": 0.32,
           "pressure": 1.0,
           "sheet": true,
           "sourcePrefab": "prefab.surface.silk",
@@ -24547,11 +24547,11 @@
       "specialData": {
         "surfaceBody": {
           "cloth": "Cotton",
-          "collisionLoss": 0.25,
-          "damping": 0.2199999988079071,
-          "filmStiffness": 220.0,
+          "collisionLoss": 0.24,
+          "damping": 0.23,
+          "filmStiffness": 235.0,
           "gasDensity": 1.2039999961853027,
-          "linearDamping": 1.100000023841858,
+          "linearDamping": 0.72,
           "pressure": 1.0,
           "sheet": true,
           "sourcePrefab": "prefab.surface.cotton",
@@ -24680,11 +24680,11 @@
       "specialData": {
         "surfaceBody": {
           "cloth": "Denim",
-          "collisionLoss": 0.25,
-          "damping": 0.2199999988079071,
-          "filmStiffness": 390.0,
+          "collisionLoss": 0.32,
+          "damping": 0.36,
+          "filmStiffness": 425.0,
           "gasDensity": 1.2039999961853027,
-          "linearDamping": 1.5,
+          "linearDamping": 1.05,
           "pressure": 1.0,
           "sheet": true,
           "sourcePrefab": "prefab.surface.denim",
@@ -24813,11 +24813,11 @@
       "specialData": {
         "surfaceBody": {
           "cloth": "Leather",
-          "collisionLoss": 0.25,
-          "damping": 0.2199999988079071,
+          "collisionLoss": 0.4,
+          "damping": 0.48,
           "filmStiffness": 490.0,
           "gasDensity": 1.2039999961853027,
-          "linearDamping": 1.899999976158142,
+          "linearDamping": 1.35,
           "pressure": 1.0,
           "sheet": true,
           "sourcePrefab": "prefab.surface.leather",

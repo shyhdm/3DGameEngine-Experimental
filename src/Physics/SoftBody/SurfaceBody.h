@@ -9,18 +9,51 @@
 #include <nlohmann/json.hpp>
 
 namespace engine {
-// SI units except for the inspector's Young modulus (kPa).
+// SI internally. Scales convert to editor units without rounding thin cloth to zero.
+struct ClothProperties {
+    float density,poisson,friction,thickness,bend,bendDamping,airDrag,airLift;
+    float flutter=1.f,cupping=1.f,lateral=1.f;
+    bool operator==(const ClothProperties&)const=default;
+};
+struct ClothField {
+    const char *key,*label;
+    float ClothProperties::*member;
+    float lo,hi,scale,speed;
+    bool showInInspector=false,air=false;
+};
+inline constexpr ClothField clothFields[]={
+    {"dynamicFriction","动摩擦系数",&ClothProperties::friction,0,1000,1,.01f,true},
+    {"areaDensity","面密度 (g/m²)",&ClothProperties::density,.02f,2.f,1000,1,true},
+    {"clothThickness","厚度 (mm)",&ClothProperties::thickness,.0001f,.006f,1000,.01f,true},
+    {"poissonRatio","泊松比",&ClothProperties::poisson,0,.49f,1,.005f},
+    {"bendRigidity","弯曲刚度 (µN·m)",&ClothProperties::bend,0,.1f,1.e6f,1,true},
+    {"bendDamping","弯曲阻尼",&ClothProperties::bendDamping,0,1,1,.001f,true},
+    {"airDrag","空气阻力系数",&ClothProperties::airDrag,0,2,1,.01f,true,true},
+    {"airLift","升力系数",&ClothProperties::airLift,0,2,1,.01f,true,true},
+    {"airFlutter","气流颤振强度",&ClothProperties::flutter,0,2,1,.01f,true,true},
+    {"airCupping","兜风强度",&ClothProperties::cupping,0,2,1,.01f,true,true},
+    {"airLateral","横向气动力强度",&ClothProperties::lateral,0,2,1,.01f,true,true}
+};
 struct ClothPreset {
     const char* id;
     const char* label;
-    float density, young, poisson, friction, thickness, bend, bendDamping, linear;
+    unsigned segments;
+    float young,linear,damping,loss;
+    ClothProperties properties;
+    ClothProperties parameters(const nlohmann::json& config)const{
+        auto result=properties;
+        for(const auto& f:clothFields)
+            result.*f.member=std::clamp(config.value(f.key,properties.*f.member),f.lo,f.hi);
+        return result;
+    }
 };
 inline constexpr ClothPreset clothPresets[]={
-    {"Silk","丝绸",.075f,155.f,.30f,.32f,.00035f,.000003f,.008f,.75f},
-    {"Cotton","棉布",.16f,220.f,.31f,.49f,.0008f,.00006f,.025f,1.1f},
-    {"Denim","牛仔布",.36f,390.f,.28f,.58f,.0014f,.002f,.012f,1.5f},
-    {"Leather","皮革",.64f,490.f,.36f,.65f,.0026f,.021f,.018f,1.9f}
+    {"Silk","丝绸",28,190.f,.32f,.10f,.12f,{.075f,.30f,.32f,.00035f,.000003f,.004f,.86f,.55f}},
+    {"Cotton","棉布",24,235.f,.72f,.23f,.24f,{.16f,.31f,.49f,.0008f,.00010f,.014f,.68f,.32f}},
+    {"Denim","牛仔布",22,425.f,1.05f,.36f,.32f,{.36f,.28f,.58f,.0014f,.0035f,.026f,.79f,.17f}},
+    {"Leather","皮革",20,490.f,1.35f,.48f,.40f,{.64f,.36f,.65f,.0026f,.026f,.042f,.98f,.09f}}
 };
+static_assert([]{for(auto& p:clothPresets)if(!p.segments||p.segments>40)return false;return true;}());
 inline const ClothPreset* clothPreset(const std::string& id){
     for(auto& p:clothPresets)if(id==p.id)return &p;
     return nullptr;
@@ -65,9 +98,10 @@ class SurfaceBody final {
     std::unique_ptr<SoftGpuBuffer> graphics_;
     glm::mat4 pose_;
     bool sheet_,fixed_=false;
-    static constexpr U clothSegments=20;
+    U clothSegments=0;
+    ClothProperties fabric_{};
     const ClothPreset* cloth_=nullptr;
-    bool nativeCloth_=false,probeNoLoss_=false;
+    bool nativeCloth_=false,probeNoLoss_=false,referenceAir_=false;
     static constexpr unsigned clothIterations=8,clothSubsteps=1;
     static constexpr float movingSleepThreshold=.18f,settledSleepThreshold=.55f;
     float initial_=0;
@@ -175,7 +209,7 @@ public:
                     const float w=std::max(0.f,1.f-glm::dot(d,d)/(r*r));
                     mass+=w*w/invMass_[i];
                 }
-                if(mass<cloth_->density*restArea_*fraction)low=r;else high=r;
+                if(mass<fabric_.density*restArea_*fraction)low=r;else high=r;
             }
             drag_.radius=high;
             drag_.strength/=fraction;
@@ -191,19 +225,38 @@ public:
     // Explicit editor changes only. Reuse the actor for rigid edits; a new
     // cooked rest mesh is needed for scale. Carry the deformed pose across.
     void transferFrom(SurfaceBody& old,const glm::mat4& pose){
+        // A material-only rebuild must not move the draped mesh back to its authored origin.
+        const bool preserveWorld=this!=&old&&cloth_&&old.cloth_&&old.pose_==pose;
         const glm::mat3 linear=glm::mat3(pose)*glm::inverse(glm::mat3(old.pose_));
         const V target=V(pose[3]);
         auto x=old.read(old.actor_->getPositionInvMassBufferD());
         auto v=old.read(old.actor_->getVelocityBufferD());
+        // Changing fabric may change topology. Transfer both fields in material UV space.
+        if(cloth_&&old.cloth_&&clothSegments!=old.clothSegments){
+            auto resample=[&](std::vector<Node>& data){
+                std::vector<Node> out(points_.size());
+                const U n=old.clothSegments;
+                for(U i=0;i<out.size();++i){
+                    const auto uv=vertices_[i].texCoord*float(n);
+                    const U col=std::min(n-1,U(uv.x)),row=std::min(n-1,U(uv.y));
+                    const U k=row*(n+1)+col;
+                    auto line=[&](U j){return glm::mix(xyz(data[j]),xyz(data[j+1]),uv.x-col);};
+                    const V point=glm::mix(line(k),line(k+n+1),uv.y-row);
+                    out[i]=Node(point.x,point.y,point.z,0.f);
+                }
+                data.swap(out);
+            };
+            resample(x);resample(v);
+        }
         V low(std::numeric_limits<float>::max()),high=-low;
         for(size_t i=0;i<x.size();++i){
-            V p=linear*(xyz(x[i])-old.center_);
+            V p=preserveWorld?xyz(x[i]):linear*(xyz(x[i])-old.center_);
             low=glm::min(low,p);high=glm::max(high,p);
-            const V speed=fixed_?V(0):linear*xyz(v[i]);
+            const V speed=fixed_?V(0):(preserveWorld?xyz(v[i]):linear*xyz(v[i]));
             x[i]=Node(p.x,p.y,p.z,fixed_?0.f:invMass_[i]);
             v[i]=Node(speed.x,speed.y,speed.z,fixed_?0.f:invMass_[i]);
         }
-        const V delta=target-(low+high)*.5f;
+        const V delta=preserveWorld?V(0):target-(low+high)*.5f;
         for(auto& p:x){p.x+=delta.x;p.y+=delta.y;p.z+=delta.z;}
         {
             physx::PxScopedCudaLock lock(*cuda_);
@@ -226,6 +279,8 @@ public:
         return glm::determinant(glm::mat3(pose))*glm::determinant(glm::mat3(pose_))>0;
     }
     const ClothPreset* cloth()const{return cloth_;}
+    const ClothProperties& fabric()const{return fabric_;}
+    float dynamicFriction()const{return material_->getDynamicFriction();}
     bool sheet()const{return sheet_;}
 private:
     V centerOffset_{0};
@@ -283,10 +338,14 @@ private:
         }
     }
 public:
-    SurfaceBody(PhysicsWorld& world,const glm::mat4& pose,bool sheet,const ClothPreset* cloth=nullptr)
+    SurfaceBody(PhysicsWorld& world,const glm::mat4& pose,bool sheet,const ClothPreset* cloth=nullptr,const ClothProperties* properties=nullptr)
         :state_(world.state_),cuda_(state_->context->gpuContext()),pose_(pose),sheet_(sheet),cloth_(sheet?cloth:nullptr){
         using namespace physx;
         if(!world.UsesGpu())throw std::runtime_error("表面软体需要 GPU 物理");
+        if(cloth_){
+            clothSegments=cloth_->segments;
+            fabric_=properties?*properties:cloth_->properties;
+        }
         geometry();restGeometry();
         V low=points_.front(),high=low;
         for(auto p:points_){low=glm::min(low,p);high=glm::max(high,p);}
@@ -314,14 +373,14 @@ public:
         material_={context->acquireSurface(young_*1000.f),[context](PxDeformableSurfaceMaterial* m){context->freeSurfaces.push_back(m);}};
         // Material slots are pooled. Always reset the sheet-specific values on reuse.
         material_->setElasticityDamping(0.f); // Pooled materials can return from a TGS cloth.
-        material_->setPoissons(cloth_?cloth_->poisson:.32f);
-        material_->setDynamicFriction(cloth_?cloth_->friction:.3f);
-        material_->setThickness(cloth_?cloth_->thickness:.006f);
+        material_->setPoissons(cloth_?fabric_.poisson:.32f);
+        material_->setDynamicFriction(cloth_?fabric_.friction:.3f);
+        material_->setThickness(cloth_?fabric_.thickness:.006f);
         // PxgFEMClothUtil multiplies the supplied coefficient by thickness cubed.
         // Presets specify flexural rigidity (N m), independent of the chosen thickness.
         const float t=material_->getThickness();
-        material_->setBendingStiffness(cloth_?cloth_->bend/(t*t*t):.00002f);
-        material_->setBendingDamping(cloth_?cloth_->bendDamping:0.f);
+        material_->setBendingStiffness(cloth_?fabric_.bend/(t*t*t):.00002f);
+        material_->setBendingDamping(cloth_?fabric_.bendDamping:0.f);
         PxDeformableSurfaceMaterial* materials[]={material_.get()};
         physics_detail::Owner<PxShape> shape(physics_detail::Require(physics.createShape(PxTriangleMeshGeometry(cooked_.get()),materials,PxU16(1),true,
             PxShapeFlag::eSIMULATION_SHAPE|PxShapeFlag::eSCENE_QUERY_SHAPE|PxShapeFlag::eVISUALIZATION)));
@@ -346,7 +405,7 @@ public:
         world.GetScene().addActor(*actor_);
         if(!actor_->getScene())throw std::runtime_error("PhysX rejected the surface actor");
         const U n=U(points_.size());
-        if(n>512)throw std::runtime_error("Unsupported surface topology");
+        if(!cloth_&&n>512)throw std::runtime_error("Unsupported surface topology");
         std::vector<PxVec4> x(n),v(n);
         std::vector<std::vector<U>> neighbors(n);
         std::vector<float> weights(n);
@@ -364,7 +423,7 @@ public:
         for(U i=0;i<n;++i){
             csr[i]=U(csr.size());csr.insert(csr.end(),neighbors[i].begin(),neighbors[i].end());
             auto p=points_[i];
-            const float mass=cloth_?cloth_->density*restArea_:.35f;
+            const float mass=cloth_?fabric_.density*restArea_:.35f;
             float w=sheet_&&!cloth_&&(i==0||i==12)?0.f:total/(mass*weights[i]);
             invMass_.push_back(w);
             x[i]=PxVec4(p.x,p.y,p.z,w);v[i]=PxVec4(0,0,0,w);
@@ -374,7 +433,8 @@ public:
         {
             PxScopedCudaLock lock(*cuda_);
             auto* ctx=cuda_->getCudaContext();
-            std::vector<float> zero(24+(cloth_?6*n:sheet_?3*n:0));
+            // Persistent samples plus five float3 and three int arrays for recoverCloth.
+            std::vector<float> zero(24+(cloth_?26*n:sheet_?3*n:0));
             if(ctx->moduleLoadDataEx(&gpu_.module,surfacePtx,0,nullptr,nullptr)||
                ctx->moduleGetFunction(&gpu_.kernel,gpu_.module,"advanceSurface")||
                (cloth_&&ctx->moduleGetFunction(&gpu_.recover,gpu_.module,"recoverCloth"))||
@@ -456,7 +516,11 @@ public:
             if(changed||dragging())quietSteps_=0;
             // PhysX checks the unfiltered contact displacement. Once residual
             // motion has faded, allow small support impulses without keeping
-            // the whole island awake. Never force sleep or extend the timer.
+            // the whole island awake. A small timer floor prevents sleeping
+            // partway through the release fade. Never shorten the native timer.
+            if(!dragging() && quietSteps_<settleDelay+settleDuration &&
+               actor_->getWakeCounter()<2.f/60.f)
+                actor_->setWakeCounter(2.f/60.f);
             const float threshold=quietSteps_>=settleDelay+settleDuration?
                 settledSleepThreshold:movingSleepThreshold;
             if(actor_->getSleepThreshold()!=threshold)actor_->setSleepThreshold(threshold);
@@ -479,9 +543,11 @@ public:
         float dt=1.f/60.f;
         auto* rest=actor_->getRestPositionBufferD();
         V goal=drag_.target+centerOffset_;
+        int aeroSide=cloth_&&!referenceAir_?int(clothSegments+1):0;
         void* args[]={&positions,&velocities,&gpu_.ring,&gpu_.metrics,&n,&tick,&sheet,&squeeze,
             &dt,&initial_,&restArea_,&g.x,&g.y,&g.z,&damping,&pressure,&stiffness,&sigma,&gasDensity,&linear,&loss,&launch_,
-            &drag_.anchor,&drag_.target.x,&drag_.target.y,&drag_.target.z,&drag_.radius,&drag_.strength,&drag_.damping,&maxDelta_,&rest,&goal.x,&goal.y,&goal.z};
+            &drag_.anchor,&drag_.target.x,&drag_.target.y,&drag_.target.z,&drag_.radius,&drag_.strength,&drag_.damping,&maxDelta_,&rest,&goal.x,&goal.y,&goal.z,&fabric_.airDrag,&fabric_.airLift,&aeroSide,
+            &fabric_.flutter,&fabric_.cupping,&fabric_.lateral};
         physx::PxScopedCudaLock lock(*cuda_);auto* ctx=cuda_->getCudaContext();
         if(ctx->launchKernel(gpu_.kernel,1,1,1,512,1,1,0,nullptr,args,nullptr,__FILE__,__LINE__)||
            ctx->eventRecord(gpu_.finished,nullptr))throw std::runtime_error("Surface CUDA launch failed");
@@ -499,7 +565,6 @@ public:
         if(!cloth_||fixed_||skip_)return;
         auto* x=actor_->getPositionInvMassBufferD();
         auto* v=actor_->getVelocityBufferD();
-        static_assert((clothSegments+1)*(clothSegments+1)<=512);
         int side=clothSegments+1;
         int sleeping=actor_->isSleeping();
         if(sleeping)lastSleepTick_=ticks_;
@@ -516,7 +581,8 @@ public:
             actor_->markDirty(physx::PxDeformableSurfaceDataFlag::eVELOCITY);
             return;
         }
-        void* args[]={&x,&v,&gpu_.metrics,&side,&fade,&sleeping,&drag_.anchor};
+        auto* rest=actor_->getRestPositionBufferD();
+        void* args[]={&x,&v,&gpu_.metrics,&side,&fade,&sleeping,&drag_.anchor,&rest};
         physx::PxScopedCudaLock lock(*cuda_);
         if(cuda_->getCudaContext()->launchKernel(gpu_.recover,1,1,1,512,1,1,0,nullptr,args,nullptr,__FILE__,__LINE__))
             throw std::runtime_error("Cloth contact recovery failed");
@@ -545,7 +611,7 @@ public:
     void ensureMesh(){
         if(graphics_)return;
         if(cloth_&&GpuCompute::supported()){
-            constexpr U n=clothSegments*3;
+            const U n=std::max(60u,clothSegments*2);
             std::vector<Vertex> display((n+1)*(n+1));
             std::vector<U> indices;
             indices.reserve(n*n*6);
@@ -579,18 +645,22 @@ public:
         auto x=read(actor_->getPositionInvMassBufferD());
         auto y=other.read(other.actor_->getPositionInvMassBufferD());
         x.insert(x.end(),y.begin(),y.end());
-        return clothCrossings(x,true);
+        return clothCrossings(x,&other);
     }
-    int clothCrossings(const std::vector<Node>& positions,bool pair=false)const{
+    int clothCrossings(const std::vector<Node>& positions,const SurfaceBody* pair=nullptr)const{
         std::vector<V> x;
         for(const auto& p:positions)x.push_back(xyz(p));
         struct Tri{U i,j,k;V lo,hi;};
         std::vector<Tri> tris;
         const U count=U(points_.size());
-        for(U off=0;off<x.size();off+=count)for(size_t t=0;t<ids_.size();t+=3){
-            const U i=off+ids_[t],j=off+ids_[t+1],k=off+ids_[t+2];
-            tris.push_back({i,j,k,glm::min(x[i],glm::min(x[j],x[k])),glm::max(x[i],glm::max(x[j],x[k]))});
-        }
+        auto append=[&](const std::vector<U>& indices,U off){
+            for(size_t t=0;t<indices.size();t+=3){
+                const U i=off+indices[t],j=off+indices[t+1],k=off+indices[t+2];
+                tris.push_back({i,j,k,glm::min(x[i],glm::min(x[j],x[k])),glm::max(x[i],glm::max(x[j],x[k]))});
+            }
+        };
+        append(ids_,0);
+        if(pair)append(pair->ids_,count);
         std::sort(tris.begin(),tris.end(),[](const Tri& a,const Tri& b){return a.lo.x<b.lo.x;});
         auto hits=[&](const Tri& a,const Tri& b){
             const V e=x[b.j]-x[b.i],f=x[b.k]-x[b.i];
@@ -610,13 +680,38 @@ public:
                 const auto& b=tris[j];
                 if(b.lo.x>a.hi.x)break;
                 if(a.hi.y<b.lo.y||a.hi.z<b.lo.z||b.hi.y<a.lo.y||b.hi.z<a.lo.z)continue;
-                if(pair&&a.i/count==b.i/count)continue;
+                if(pair&&((a.i<count)==(b.i<count)))continue;
                 bool common=false;
                 for(U k:{a.i,a.j,a.k})if(k==b.i||k==b.j||k==b.k)common=true;
                 if(!common&&(hits(a,b)||hits(b,a)))n++;
             }
         }
         return n;
+    }
+    void referenceAirForProbe(bool reference){
+        if(!cloth_||ticks_)throw std::runtime_error("Expected fresh cloth");
+        referenceAir_=reference;
+    }
+    // Explicit trajectory probe only. No vertex reads in the timing pass.
+    Json flightSample()const{
+        auto x=read(actor_->getPositionInvMassBufferD());
+        V mean(0),sum(0);
+        float low=xyz(x.front()).y,high=low,total=0,inverted=0;
+        for(const auto& p:x){
+            const V v=xyz(p);
+            if(!std::isfinite(v.x+v.y+v.z))throw std::runtime_error("Invalid cloth vertex");
+            mean+=v;low=std::min(low,v.y);high=std::max(high,v.y);
+        }
+        mean/=float(x.size());
+        for(size_t k=0;k<ids_.size();k+=3){
+            const V a=xyz(x[ids_[k]]);
+            const V normal=glm::cross(xyz(x[ids_[k+1]])-a,xyz(x[ids_[k+2]])-a);
+            sum+=normal;total+=glm::length(normal);
+            if(normal.y<0)inverted+=glm::length(normal);
+        }
+        total=std::max(total,1.e-8f);
+        return {{"tick",ticks_},{"x",mean.x},{"y",mean.y},{"z",mean.z},{"low",low},{"high",high},
+                {"normal_spread",1.f-glm::length(sum)/total},{"flipped",inverted/total}};
     }
     Json verifyGeometry(V pivot)const{
         auto x=read(actor_->getPositionInvMassBufferD());
@@ -626,7 +721,7 @@ public:
         const auto size=high-low;
         return {{"pivot_error",glm::length(pivot-(low+high)*.5f)},{"mean_offset",glm::length(pivot-mean)},
             {"extent",{size.x,size.y,size.z}},{"low_y",low.y},{"high_y",high.y},{"mean_y",mean.y},{"mean_x",mean.x},
-            {"bending",material_->getBendingStiffness()},{"mass",cloth_?cloth_->density*restArea_:.35f},
+            {"bending",material_->getBendingStiffness()},{"mass",cloth_?fabric_.density*restArea_:.35f},
             {"young_kpa",material_->getYoungsModulus()*.001f},{"ticks",ticks_},
             {"crossings",cloth_?clothCrossings(x):0},{"sleep",actor_->isSleeping()},{"pin_error",sheet_&&!cloth_?std::max(glm::length(xyz(x[0])-points_[0]),glm::length(xyz(x[12])-points_[12])):0.f}};
     }
@@ -637,7 +732,10 @@ public:
             throw std::runtime_error("Cloth diagnostics unavailable");
         physx::PxU32 iterations=0,velocityIterations=0;
         actor_->getSolverIterationCounts(iterations,velocityIterations);
-        return {{"iterations",iterations},{"substeps",actor_->getNbCollisionSubsteps()},{"native",nativeCloth_},{"last_active_mm",sample[15]},{"drag_steps",sample[10]},{"frozen_steps",sample[11]},{"grip_peak_mm",sample[12]},
+        return {{"segments",clothSegments},{"density",fabric_.density},{"air_drag",fabric_.airDrag},{"air_lift",fabric_.airLift},
+            {"thickness",material_->getThickness()},{"bend_damping",material_->getBendingDamping()},
+            {"air_flutter",fabric_.flutter},{"air_cupping",fabric_.cupping},{"air_lateral",fabric_.lateral},
+            {"dynamic_friction",dynamicFriction()},{"iterations",iterations},{"substeps",actor_->getNbCollisionSubsteps()},{"native",nativeCloth_},{"last_active_mm",sample[15]},{"drag_steps",sample[10]},{"frozen_steps",sample[11]},{"grip_peak_mm",sample[12]},
             {"grip_corrections",sample[13]},{"unresolved_steps",sample[14]},{"pair_updates",actor_->getNbCollisionPairUpdatesPerTimestep()},{"tgs",state_->scene->getSolverType()==physx::PxSolverType::eTGS},{"recoveries",sample[22]},{"sleep_steps",asleep_},{"sleep_tick",lastSleepTick_},{"sleep_peak_mm",sample[23]}};
     }
     Json stats()const{

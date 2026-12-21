@@ -26,26 +26,160 @@ template<int op=0> __device__ float reduce(float x){
 extern "C" __global__ void advanceSurface(float4* x,float4* velocity,const unsigned* ring,
     float* stats,int n,int step,int sheet,int squeeze,float dt,float volume0,float area0,
     float gx,float gy,float gz,float damping,float pressure,float stiffness,float sigma,float gasDensity,float linear,float loss,float launch,
-    int anchor,float tx,float ty,float tz,float radius,float strength,float damper,float maxDelta,const float4* rest,float cx,float cy,float cz){
+    int anchor,float tx,float ty,float tz,float radius,float strength,float damper,float maxDelta,const float4* rest,float cx,float cy,float cz,
+    float dragCoeff,float liftCoeff,int aeroSide,float flutterGain,float cupGain,float lateralGain){
+    // One block loops over the cloth. The velocity update reads only neighbours' positions.
+    if(sheet>=2){
+        const int lane=threadIdx.x;
+        float peak=0.f,mass=0.f;
+        V momentum={},drift={};
+        for(int j=lane;j<n;j+=blockDim.x){
+            if(sheet==3){
+                const float* prev=stats+24+3*n+3*j;
+                const V d=xyz(x[j])-V{prev[0],prev[1],prev[2]};
+                peak=fmaxf(peak,dot3(d,d));
+            }else if(x[j].w>0.f){
+                const float m=1.f/x[j].w;
+                mass+=m;momentum=momentum+xyz(velocity[j])*m;
+            }
+        }
+        if(sheet==3){
+            peak=reduce<2>(peak);
+            if(!lane&&step)stats[15]=1000.f*sqrtf(peak);
+        }else{
+            const float inv=1.f/fmaxf(1.e-8f,reduce(mass));
+            drift=V{reduce(momentum.x),reduce(momentum.y),reduce(momentum.z)}*inv;
+        }
+        for(int j=lane;j<n;j+=blockDim.x){
+            const V p=xyz(x[j]),v=xyz(velocity[j]);
+            float* saved=stats+24+3*n+3*j;
+            saved[0]=p.x;saved[1]=p.y;saved[2]=p.z;
+            if(x[j].w<=0.f)continue;
+            float* prior=stats+24+3*j;
+            const V prev={prior[0],prior[1],prior[2]},change=v-prev;
+            const float norm=dot3(change,change);
+            V u=v;
+            if(step&&norm>1.e-6f&&dot3(prev,change)<0.f)
+                u=u-change*(loss*fmaxf(0.f,dot3(v,change))/norm);
+            if(sheet==2)u=drift*expf(-linear*dt)+(u-drift)*expf(-(linear+damping)*dt);
+            // Each material point carries a convected wake mode. Its frequency
+            // follows normal travel, not wall time. The recovery kernel owns
+            // the first 24 floats per vertex, reserved separately below.
+            float* wake=stats+24+24*n+2*j;
+            // The mouse spring never resets circulation. Let it decay at rest.
+            if(aeroSide && dot3(u,u)<=.04f){
+                wake[0]*=.85f; wake[1]*=.85f;
+            }
+            // Two-sided projected area in still air. Implicit drag and a bounded
+            // lift rotation cannot add kinetic energy, even for very light silk.
+            const float speed2=dot3(u,u);
+            if(speed2>1.e-4f&&(dragCoeff>0.f||liftCoeff>0.f)){
+                V area={},laplace={};
+                for(unsigned k=ring[j];k<ring[j+1];k+=2){
+                    const V e=xyz(x[ring[k]])-p,f=xyz(x[ring[k+1]])-p;
+                    area=area+cross3(e,f);
+                    laplace=laplace+e+f;
+                }
+                const float area2=dot3(area,area);
+                if(area2>1.e-18f){
+                    const float speed=sqrtf(speed2);
+                    const V dir=u*(1.f/speed),normal=area*rsqrtf(area2);
+                    const float c=dot3(dir,normal);
+                    const float q=.5f*1.204f*dt*x[j].w*sqrtf(area2)*speed/6.f;
+                    V turn=(dir*c-normal)*(liftCoeff*q*c);
+                    float drag=dragCoeff*q*fabsf(c);
+                    if(aeroSide && speed2>.04f){
+                        // Reduced-order flutter in still air. Sample the
+                        // deformed chord. Opposite edges see different pressure
+                        // as circulation develops and sheds across the span.
+                        const int col=j%aeroSide,row=j/aeroSide;
+                        const float du=2.f/(aeroSide-1);
+                        const float a=du*col-1.f,b=du*row-1.f;
+                        const V edge=xyz(x[j+(col+1<aeroSide)])-xyz(x[j-(col>0)]);
+                        const V tangent=edge*rsqrtf(fmaxf(1.e-16f,dot3(edge,edge)));
+                        const float span=fmaxf(.35f,sqrtf(area0));
+                        // Signed sag on two mid-range chords. A bowl facing
+                        // the motion traps air; a ridge can vent along its axis.
+                        // Use positions only: neighbouring velocities update in-place.
+                        const int reach=max(1,aeroSide/6);
+                        const int h=min(reach,min(col,aeroSide-1-col));
+                        const int vStep=min(reach,min(row,aeroSide-1-row));
+                        const int k=vStep*aeroSide;
+                        const float scale=.5f*(aeroSide-1)/(span*reach);
+                        const float sx=dot3(xyz(x[j-h])+xyz(x[j+h])-p*2.f,normal)*scale;
+                        const float sy=dot3(xyz(x[j-k])+xyz(x[j+k])-p*2.f,normal)*scale;
+                        const float bowl=fminf(1.f,fmaxf(0.f,2.5f*min(c*sx,c*sy)));
+                        const float vent=fminf(1.f,fmaxf(0.f,1.f-fabsf(sx-sy)));
+                        // Ramp down retention near open hems, where air escapes.
+                        const float edgeWeight=fmaxf(a*a,b*b);
+                        const float rim=edgeWeight*edgeWeight;
+                        const float cup=fminf(1.f,bowl*vent*(1.f-edgeWeight)*cupGain);
+                        const float travel=dt*speed*fabsf(c)/span;
+                        // Bounded quadrature oscillator, integrated in distance.
+                        // Spanwise decorrelation seeds symmetry breaking without
+                        // a prescribed wind, acceleration or animation curve.
+                        float r=wake[0],i=wake[1];
+                        if(r*r+i*i<1.e-6f){r=.08f+.035f*b;i=.02f*a;}
+                        // Bend and oblique flow detune the wake. Trapped air
+                        // slows shedding, while diagonal folds change its direction.
+                        const V across=cross3(normal,tangent);
+                        const float slip=dot3(dir,across);
+                        const float skew=fminf(1.f,fmaxf(-1.f,c*(sx-sy)));
+                        const float w=fminf(.45f,travel*(5.2f+.74f*b+.32f*a
+                            +1.25f*skew+.85f*slip-1.35f*cup));
+                        const float inv=rsqrtf(1.f+w*w);
+                        const float incidence=dot3(dir,tangent);
+                        const float gain=inv*(1.f+fminf(.20f,travel*9.f)*(1.f-r*r-i*i));
+                        const float cr=(r-w*i)*gain+w*(.19f*slip-.12f*skew);
+                        const float ci=(i+w*r)*gain+w*(.22f*incidence+.24f*skew);
+                        wake[0]=cr;wake[1]=ci;
+                        // Edge unloading and alternating pressure curl the
+                        // sheet through its own FEM bending response. Keep
+                        // damping near rest and at contacts unchanged.
+                        const float flight=fminf(1.f,fmaxf(0.f,(speed-.35f)*1.45f));
+                        // Normal component of the one-ring Laplacian rejects
+                        // rigid tilt. Dampen small-scale flutter on sharp folds.
+                        const float curve=fabsf(dot3(laplace,normal))*rsqrtf(area2);
+                        const float flex=1.f/(1.f+.65f*curve*curve);
+                        // A free edge sheds pressure faster than the interior.
+                        // Let the two rims unload at different stages of the
+                        // local cycle; heavier sheets respond less through q.
+                        // Scale oscillating pressure only. Preserve steady hem unloading at zero.
+                        const float pr=cr*flutterGain,pi=ci*flutterGain;
+                        const float pressure=.66f*a*pr+.36f*b*pi-rim*(.86f+.44f*(a*pi-b*pr)+.18f*skew);
+                        drag*=1.f+flight*fminf(1.f,2.f*liftCoeff)*(flex*fmaxf(-.94f,pressure)+.25f*(1.f-flex));
+                        // Bounded extra normal pressure from dynamic pressure.
+                        // Resolve its dissipative and steering parts separately.
+                        const float pocket=dragCoeff*q*flight*cup*.60f;
+                        drag+=pocket*fabsf(c)*c*c;
+                        turn=turn+(dir*c-normal)*(pocket*c);
+                        const V side=tangent*cr+across*(.48f*ci+.22f*skew);
+                        const V lateral=side-dir*dot3(side,dir);
+                        turn=turn+lateral*(1.56f*flight*flex*liftCoeff*q*c*c*lateralGain);
+                    }
+                    // Rotate before implicit drag; lift cannot increase speed.
+                    u=(dir+turn)*(speed*rsqrtf(1.f+dot3(turn,turn))/(1.f+drag));
+                }
+            }
+            if(anchor>=0){
+                const V d=xyz(rest[j])-xyz(rest[anchor]);
+                const float w=fmaxf(0.f,1.f-dot3(d,d)/(radius*radius));
+                const V error=V{tx,ty,tz}-xyz(x[anchor]);
+                const V dv=(error*strength-v*damper)*(dt/(1.f+dt*damper+dt*dt*strength));
+                u=u+dv*(w*w*fminf(1.f,maxDelta/fmaxf(1.e-6f,len(dv))));
+            }
+            prior[0]=u.x;prior[1]=u.y;prior[2]=u.z;
+            velocity[j]=make_float4(u.x,u.y,u.z,velocity[j].w);
+        }
+        return;
+    }
     const unsigned i=threadIdx.x;
     const bool active=i<n;
     const float4 xi=active?x[i]:make_float4(0,0,0,0);
     const float4 vi=active?velocity[i]:make_float4(0,0,0,0);
     const V p=xyz(xi),v=xyz(vi),g={gx,gy,gz};
-    if(sheet==3){
-        // TGS handles linear and elastic damping. Keep a motion sample for
-        // diagnostics without the closed surface's volume and centre reductions.
-        float distance=0.f;
-        if(active){
-            const float* prev=stats+24+3*n+3*i;
-            const V d=p-V{prev[0],prev[1],prev[2]};
-            distance=dot3(d,d);
-        }
-        const float peak=reduce<2>(distance);
-        if(!i&&step)stats[15]=1000.f*sqrtf(peak);
-    }
-    const V center=sheet==3?V{}:V{reduce(p.x)/n,reduce(p.y)/n,reduce(p.z)/n};
-    if(sheet!=3){
+    const V center={reduce(p.x)/n,reduce(p.y)/n,reduce(p.z)/n};
+    {
         const float dx=reduce<2>(active?p.x:-1.e20f)-reduce<1>(active?p.x:1.e20f);
         const float low=reduce<1>(active?p.y:1.e20f);
         const float dy=reduce<2>(active?p.y:-1.e20f)-low;
@@ -74,17 +208,7 @@ extern "C" __global__ void advanceSurface(float4* x,float4* velocity,const unsig
         const V dv=(error*strength-v*damper)*(dt/(1.f+dt*damper+dt*dt*strength));
         pull=dv*(w*w*fminf(1.f,maxDelta/fmaxf(1.e-6f,len(dv))));
     }
-    if(sheet>=2&&active){
-        float* saved=stats+24+3*n+3*i;
-        saved[0]=p.x;saved[1]=p.y;saved[2]=p.z;
-    }
     if(sheet){
-        V drift={};
-        if(sheet==2){
-            const float m=active&&xi.w>0.f?1.f/xi.w:0.f;
-            const float inv=1.f/fmaxf(1.e-8f,reduce(m));
-            drift=V{reduce(v.x*m),reduce(v.y*m),reduce(v.z*m)}*inv;
-        }
         if(active&&xi.w>0){
             // For pinned sheets use local reversals, since supports also exert impulses.
             float* prior=stats+24+3*i;
@@ -94,10 +218,7 @@ extern "C" __global__ void advanceSurface(float4* x,float4* velocity,const unsig
             V u=v;
             if(step&&norm>1.e-6f&&dot3(prev,change)<0.f)
                 u=u-change*(loss*fmaxf(0.f,dot3(v,change))/norm);
-            if(sheet==3)u=u+pull;
-            else if(sheet==2){
-                u=drift*expf(-linear*dt)+(u-drift)*expf(-(linear+damping)*dt)+pull;
-            }else u=u*expf(-(damping+linear)*dt)+g*dt+pull;
+            u=u*expf(-(damping+linear)*dt)+g*dt+pull;
             prior[0]=u.x;prior[1]=u.y;prior[2]=u.z;
             velocity[i]=make_float4(u.x,u.y,u.z,vi.w);
         }
@@ -173,9 +294,9 @@ extern "C" __global__ void advanceSurface(float4* x,float4* velocity,const unsig
 // Native sleep can be prevented by small persistent impulses on curved
 // supports. Only fade local residual motion once the bounds have stabilised.
 extern "C" __global__ void settleCloth(float4* x,float4* velocity,float* stats,int side,float fade,int sleeping){
-    const int i=threadIdx.x,n=side*side;
+    const int n=side*side;
     float distance=0.f;
-    if(i<n){
+    for(int i=threadIdx.x;i<n;i+=blockDim.x){
         const float* saved=stats+24+3*n+3*i;
         const V prev={saved[0],saved[1],saved[2]};
         const V delta=xyz(x[i])-prev;
@@ -185,11 +306,11 @@ extern "C" __global__ void settleCloth(float4* x,float4* velocity,float* stats,i
         const V v=xyz(velocity[i])*factor;
         x[i]=make_float4(p.x,p.y,p.z,x[i].w);
         velocity[i]=make_float4(v.x,v.y,v.z,velocity[i].w);
-        distance=len(p-prev);
+        distance=fmaxf(distance,len(p-prev));
     }
     if(sleeping){
         const float peak=reduce<2>(distance);
-        if(!i)stats[23]=1000.f*peak;
+        if(!threadIdx.x)stats[23]=1000.f*peak;
     }
 }
 // Cloth only. Test non-adjacent triangles in the simulation grid, after PhysX
@@ -262,12 +383,52 @@ __device__ void addPush(V* sums,V* impulses,int* hits,int3 t,V push,V impulse){
 __device__ V faceVelocity(const float4* v,int3 t){
     return (xyz(v[t.x])+xyz(v[t.y])+xyz(v[t.z]))*(1.f/3.f);
 }
-extern "C" __global__ void recoverCloth(float4* x,float4* velocities,float* stats,int side,float fade,int sleeping,int anchor){
-    __shared__ V p[512],lo[512],hi[512];
-    __shared__ int hit[512];
-    const int i=threadIdx.x,count=side*side,n=side-1;
-    const float* saved=stats+24+3*count+3*i;
-    if(i<count){
+// Only held cloth: project excessive stretch along the grid edges. A colour
+// visits disjoint pairs, so no two lanes write the same position or velocity.
+__device__ void limitGripStretch(V* p,const float4* rest,float4* v,int* corrected,int side){
+    const int n=side-1;
+    for(int sweep=0;sweep<4;++sweep){
+        int active=0;
+        for(int color=0;color<4;++color){
+            __syncthreads();
+            const int width=(n+1)/2;
+            for(int k=threadIdx.x;k<side*width;k+=blockDim.x){
+                const int a=2*(k%width)+(color&1),b=k/width;
+                if(a>=n)continue;
+                const int i=color<2?b*side+a:a*side+b,j=i+(color<2?1:side);
+                const V d=p[j]-p[i],r=xyz(rest[j])-xyz(rest[i]);
+                const float d2=dot3(d,d),limit2=1.35f*1.35f*dot3(r,r);
+                if(d2<=limit2||limit2<1.e-14f)continue;
+                const float wi=rest[i].w,wj=rest[j].w;
+                if(wi+wj<=0.f)continue;
+                const float f=wi/(wi+wj);
+                const V gap=d*(1.f-sqrtf(limit2/d2));
+                p[i]=p[i]+gap*f;p[j]=p[j]-gap*(1.f-f);
+                // Remove only separating velocity. No impulse on release.
+                const V vi=xyz(v[i]),vj=xyz(v[j]);
+                const V dv=d*(fmaxf(0.f,dot3(vj-vi,d))/d2);
+                const V u=vi+dv*f,w=vj-dv*(1.f-f);
+                v[i]=make_float4(u.x,u.y,u.z,v[i].w);
+                v[j]=make_float4(w.x,w.y,w.z,v[j].w);
+                corrected[i]=corrected[j]=1;
+                active=1;
+            }
+        }
+        if(!__syncthreads_or(active))break;
+    }
+}
+extern "C" __global__ void __launch_bounds__(512) recoverCloth(float4* x,float4* velocities,float* stats,int side,float fade,int sleeping,int anchor,const float4* rest){
+    const int lane=threadIdx.x,count=side*side,n=side-1;
+    // Scratch after the persistent samples, sized by the actor. No per-step allocation.
+    V* p=reinterpret_cast<V*>(stats+24+6*count);
+    V* lo=p+count;V* hi=lo+count;V* sums=hi+count;V* impulses=sums+count;
+    int* hit=reinterpret_cast<int*>(impulses+count);
+    int* changed=hit+count;
+    int* corrected=changed+count;
+    const V* old=reinterpret_cast<const V*>(stats+24+3*count);
+    for(int i=lane;i<count;i+=blockDim.x){
+        corrected[i]=0;
+        const float* saved=stats+24+3*count+3*i;
         p[i]=xyz(x[i]);
         // Fade the solved displacement and velocity together. Leave large
         // impulses alone and check the resulting geometry for intersections.
@@ -286,31 +447,26 @@ extern "C" __global__ void recoverCloth(float4* x,float4* velocities,float* stat
             velocities[i]=make_float4(u.x,u.y,u.z,velocities[i].w);
         }
     }
-    bool corrected=false;
-    __shared__ V old[512],sums[512],impulses[512];
-    if(i<count)old[i]={saved[0],saved[1],saved[2]};
-    // Group 8 adjacent quads for broad phase. After a correction only
-    // pairs touching a changed quad need to be checked again.
-    __shared__ V groupLo[64],groupHi[64];
-    __shared__ int changed[512];
-    bool dirty=true;
+    if(anchor>=0)limitGripStretch(p,rest,velocities,corrected,side);
+    // Up to 40x40 quads in groups of eight.
+    __shared__ V groupLo[200],groupHi[200];
+    bool hadCrossing=false;
     constexpr int maxPasses=16;
     for(int pass=0;pass<=maxPasses;++pass){
         __syncthreads();
-        if(i<n*n){
+        for(int i=lane;i<n*n;i+=blockDim.x){
             const int a=i+i/n,b=a+side;
-            dirty=!pass||hit[a]||hit[a+1]||hit[b]||hit[b+1];
-            changed[i]=dirty;
+            changed[i]=!pass||hit[a]||hit[a+1]||hit[b]||hit[b+1];
         }
         __syncthreads();
-        hit[i]=0;sums[i]=impulses[i]={};
-        if(i<n*n){
+        for(int i=lane;i<count;i+=blockDim.x){hit[i]=0;sums[i]=impulses[i]={};}
+        for(int i=lane;i<n*n;i+=blockDim.x){
             int a=i+i/n,b=a+side;
             lo[i]=smaller(smaller(p[a],p[b]),smaller(p[a+1],p[b+1]));
             hi[i]=larger(larger(p[a],p[b]),larger(p[a+1],p[b+1]));
         }
         __syncthreads();
-        if(i*8<n*n){
+        for(int i=lane;i*8<n*n;i+=blockDim.x){
             V l=lo[i*8],h=hi[i*8];
             for(int j=i*8+1;j<min(i*8+8,n*n);++j){
                 l=smaller(l,lo[j]);h=larger(h,hi[j]);
@@ -318,7 +474,7 @@ extern "C" __global__ void recoverCloth(float4* x,float4* velocities,float* stat
             groupLo[i]=l;groupHi[i]=h;
         }
         __syncthreads();
-        if(i<n*n&&dirty){
+        for(int i=lane;i<n*n;i+=blockDim.x)if(changed[i]){
             const V l=lo[i],h=hi[i];
             for(int g=pass?0:i/8;g*8<n*n;++g){
               const V gl=groupLo[g],gh=groupHi[g];
@@ -345,45 +501,59 @@ extern "C" __global__ void recoverCloth(float4* x,float4* velocities,float* stat
             }
         }
         __syncthreads();
-        if(!__syncthreads_or(hit[i]))break;
-        if(!i&&pass==0)stats[22]+=1.f;
+        int any=0;
+        for(int i=lane;i<count;i+=blockDim.x)any|=hit[i];
+        if(!__syncthreads_or(any))break;
+        hadCrossing=true;
+        if(!lane&&pass==0)stats[22]+=1.f;
         if(pass==maxPasses){
-            if(!i)stats[14]+=1.f;
+            if(!lane)stats[14]+=1.f;
             break;
         }
-        if(hit[i]){
+        for(int i=lane;i<count;i+=blockDim.x)if(hit[i]){
             const float inv=1.f/float(hit[i]);
-            // For stubborn crossings keep the affected vertices in the grip's moving
-            // frame and recheck their neighbours. Unrelated vertices keep moving.
+            // A trapped fold follows its local patch, not the displacement of
+            // a remote mouse anchor. x still holds the immutable PhysX result.
             if(pass>=6){
-                const V shift=anchor>=0?xyz(x[anchor])-old[anchor]:V{};
+                V shift={};
+                if(anchor>=0){
+                    const int col=i%side,row=i/side;
+                    int neighbours=0;
+                    for(int j=0;j<4;++j){
+                        const int k=j==0?(col?i-1:i):j==1?(col<n?i+1:i):
+                                    j==2?(row?i-side:i):(row<n?i+side:i);
+                        if(k==i)continue;
+                        shift=shift+(xyz(x[k])-old[k]);++neighbours;
+                    }
+                    shift=shift*(1.f/neighbours);
+                }
                 p[i]=old[i]+shift;
             }else p[i]=p[i]+sums[i]*inv;
             const V slide=xyz(velocities[i])+impulses[i]*inv;
             velocities[i]=make_float4(slide.x,slide.y,slide.z,velocities[i].w);
-            corrected=true;
+            corrected[i]=1;
         }
     }
-    // Cloth-only probe counters occupy slots unused by open sheets. No CPU synchronization.
-    if(anchor>=0){
-        const V d=i<count?p[i]-V{saved[0],saved[1],saved[2]}:V{};
-        const int moved=__syncthreads_or(dot3(d,d)>1.e-12f);
-        if(i==anchor){
-            const float shift=len(p[i]-xyz(x[i]))*1000.f;
+    __syncthreads();
+    if(anchor>=0&&hadCrossing)limitGripStretch(p,rest,velocities,corrected,side);
+    if(anchor>=0||sleeping){
+        float peak=0.f;
+        for(int i=lane;i<count;i+=blockDim.x){
+            const V d=p[i]-old[i];
+            peak=fmaxf(peak,dot3(d,d));
+        }
+        peak=reduce<2>(peak);
+        if(!lane&&sleeping)stats[23]=1000.f*sqrtf(peak);
+        if(!lane&&anchor>=0){
+            const float shift=len(p[anchor]-xyz(x[anchor]))*1000.f;
             stats[10]+=1.f;
-            if(!moved)stats[11]+=1.f;
+            if(peak<=1.e-12f)stats[11]+=1.f;
             stats[12]=fmaxf(stats[12],shift);
             if(shift>.1f)stats[13]+=1.f;
         }
+        __syncthreads();
     }
-    // Only record this diagnostic once per sleep transition, on device.
-    if(sleeping){
-        float distance=0.f;
-        if(i<count)distance=len(p[i]-V{saved[0],saved[1],saved[2]});
-        const float peak=reduce<2>(distance);
-        if(!i)stats[23]=1000.f*peak;
-    }
-    if(corrected){
+    for(int i=lane;i<count;i+=blockDim.x)if(corrected[i]){
         x[i]=make_float4(p[i].x,p[i].y,p[i].z,x[i].w);
         float* prior=stats+24+3*i;
         const V last=xyz(velocities[i]);

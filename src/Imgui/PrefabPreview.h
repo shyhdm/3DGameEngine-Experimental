@@ -1,4 +1,5 @@
 #pragma once
+#include "Imgui/ClothParameterEditor.h"
 #include "Core/EditorPresentation.h"
 #include "Rendering/Preview/PrefabPreviewRenderer.h"
 #include "Editor/EditorHistory.h"
@@ -152,6 +153,9 @@ public:
                                     draft_.cloth=&option;
                                     draft_.filmStiffness=option.young;
                                     draft_.linearDamping=option.linear;
+                                    draft_.surfaceDamping=option.damping;
+                                    draft_.collisionLoss=option.loss;
+                                    draft_.fabric=option.properties;
                                 }
                                 ImGui::EndCombo();
                             }
@@ -161,6 +165,11 @@ public:
                                 field("气压系数",draft_.pressure,0,6);
                                 field("体积约束",draft_.volumeConstraint,0,1);
                             }
+                            if(draft_.cloth)drawClothParameters([&](const ClothField& f){
+                                float value=(draft_.fabric.*f.member)*f.scale;
+                                if(EditWidgets::DragFloat(f.label,&value,f.speed,f.lo*f.scale,f.hi*f.scale,"%.3f",ImGuiSliderFlags_AlwaysClamp))
+                                    draft_.fabric.*f.member=value/f.scale;
+                            });
                             field("形变阻尼",draft_.surfaceDamping,0,8);
                             field("线性阻尼",draft_.linearDamping,0,8);
                             field("碰撞耗散",draft_.collisionLoss,0,1);

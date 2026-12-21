@@ -174,7 +174,9 @@ public:
         if(!world.UsesGpu()){surfaceError="表面软体需要 GPU 物理";return;}
         const bool sheet=specialData.at("surfaceBody").value("sheet",false);
         const auto* cloth=sheet?clothPreset(specialData.at("surfaceBody").value("cloth",std::string{})):nullptr;
-        const bool compatible=surfaceBody&&surfaceBody->cloth()==cloth;
+        const auto fabric=cloth?cloth->parameters(specialData.at("surfaceBody")):ClothProperties{};
+        // PhysX caches vertex friction when registering the surface on the GPU.
+        const bool compatible=surfaceBody&&surfaceBody->cloth()==cloth&&(!cloth||surfaceBody->fabric()==fabric);
         // Runtime motion must never invalidate the authored rest pose.
         const auto pose=parent_?parent_->matrix()*transform_.matrix():transform_.matrix();
         const bool fixed=specialData.at("surfaceBody").value("static",false);
@@ -188,7 +190,7 @@ public:
             if(compatible&&surfaceBody->sheet()==sheet&&surfaceBody->sameSize(pose)){
                 surfaceBody->transferFrom(*surfaceBody,pose);
             }else{
-                auto next=std::make_shared<SurfaceBody>(world,pose,sheet,cloth);
+                auto next=std::make_shared<SurfaceBody>(world,pose,sheet,cloth,&fabric);
                 if(surfaceBody&&surfaceBody->sheet()==sheet&&bool(surfaceBody->cloth())==bool(cloth))next->transferFrom(*surfaceBody,pose);
                 surfaceBody=std::move(next);
             }
