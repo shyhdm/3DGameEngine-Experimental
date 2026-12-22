@@ -164,6 +164,7 @@ public:
         if(!paused()){script_.update(dt);updateSpecialObjects(dt);}
         for(const auto& object:objects_)if(object->assembly)object->assembly->sync();
         for(const auto& object:objects_)object->forEachCollisionBody([](RigidBody& body){body.pollCollision();});
+        syncFixedJoints();
         if(paused()!=physicsPaused_) {
             interaction_.releasePhysicsDrag();
             for(const auto& object:objects_)object->forEachSoftBody([&](SoftBody& body){body.StopDrag();});
@@ -189,7 +190,7 @@ public:
             for(auto* surface:surfaces)if(!surface->ready())return false;
             return true;
         });
-        if(physics_->SimulationRevision()!=revision)particles_.afterStep(*this);
+        if(physics_->SimulationRevision()!=revision){followFixedJoints();particles_.afterStep(*this);}
         if(!surfaces.empty()&&physics_->SimulationRevision()!=revision){
             SurfaceBody::finish(surfaces,surfaceRecovery_);
             prepareSurfaces();

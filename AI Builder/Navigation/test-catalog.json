@@ -16,6 +16,7 @@
     "AI Builder/Tests/EditorCodeReloadTest.h",
     "AI Builder/Tests/EditorCodeVariant.h",
     "AI Builder/Tests/ErrorTextTest.h",
+    "AI Builder/Tests/FixedTankTest.h",
     "AI Builder/Tests/FogVolumeInputsTest.h",
     "AI Builder/Tests/HdrTransmissionGeometryTest.h",
     "AI Builder/Tests/HostInputTest.h",

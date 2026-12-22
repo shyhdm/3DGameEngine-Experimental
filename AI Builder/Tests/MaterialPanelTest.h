@@ -39,7 +39,8 @@ static void programPackets(){
         check(!sink.names.empty(),m.name);
         if(m.bit!=P::Coat&&m.bit!=P::Jelly)check(!sink.names.contains("clearcoat"),m.name);
         if(m.bit!=P::Glass&&m.bit!=P::Diamond)check(!sink.names.contains("dispersion"),m.name);
-        if(m.bit!=P::Velvet)check(!sink.names.contains("sheenColor"),m.name);
+        const bool sheen=m.bit==P::Velvet||m.bit==P::Cotton||m.bit==P::Denim;
+        check(sink.names.contains("sheenColor")==sheen,std::string(m.name)+" sheen layer");
     }
     FieldsSeen sponge;
     std::visit([&](const auto& packet){packet.bind(sponge);},surface::packet(P::Velvet|P::Translucent,inputs));

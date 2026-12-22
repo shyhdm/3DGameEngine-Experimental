@@ -7,7 +7,7 @@
 namespace engine {
 class SceneObjectGizmos final {
 public:
-    static bool hasIcon(const Object& object){return !object.meshRenderer;}
+    static bool hasIcon(const Object& object){return !object.meshRenderer&&!object.isGroup();}
     static Object* pick(Scene& scene,glm::vec2 mouse,glm::vec2 size,float dpi) {
         if(!scene.showIcons()||!scene.toolsVisible()||!scene.camera()||size.x<=0||size.y<=0)return nullptr;
         const auto vp=scene.camera()->projection(size.x/size.y)*scene.camera()->view();
@@ -52,7 +52,7 @@ private:
         const auto color=selected?IM_COL32(255,245,185,255):object.boxDebugGizmo()?IM_COL32(80,230,120,255):object.camera?IM_COL32(195,215,235,255):IM_COL32(245,200,85,255);
         draw.AddCircleFilled(center,12*dpi,IM_COL32(25,28,32,145),20);
         if(selected)draw.AddCircle(center,12*dpi,IM_COL32(255,235,145,230),24,1.3f*dpi);
-        if(!object.specialType.empty())if(const auto* type=scene.specialObjectType(object.specialType);type&&type->drawIcon){type->drawIcon(draw,{center.x,center.y},dpi,selected);return;}
+        if(object.hasTypeDefinition())if(const auto* type=scene.typeDefinition(object);type&&type->drawIcon){type->drawIcon(draw,{center.x,center.y},dpi,selected);return;}
         const auto line=[&](float x,float y,float a,float b){draw.AddLine(point(x,y),point(a,b),color,1.7f*dpi);};
         if(object.boxDebugGizmo()) {
             for(int y=-1;y<=1;y+=2)for(int x=-1;x<=1;x+=2)draw.AddRect(point(x*5-3,y*5-3),point(x*5+3,y*5+3),color,0,0,1.5f*dpi);
@@ -83,8 +83,8 @@ private:
         return std::isfinite(start.x)&&std::isfinite(start.y)&&std::isfinite(end.x)&&std::isfinite(end.y);
     }
     static void debugGenerator(ImDrawList& draw,const glm::mat4& vp,glm::vec2 size,ImVec2 offset,const Object& object,float dpi) {
-        const ImU32 tint=object.specialType=="particles.fluid"?IM_COL32(48,195,255,230):
-            object.specialType=="particles.solid"?IM_COL32(255,180,63,230):IM_COL32(65,225,105,230);
+        const ImU32 tint=object.particleGenerator=="particles.fluid"?IM_COL32(48,195,255,230):
+            object.particleGenerator=="particles.solid"?IM_COL32(255,180,63,230):IM_COL32(65,225,105,230);
         const auto matrix=object.matrix();std::array<glm::vec3,8> corners;
         for(int i=0;i<8;++i)corners[i]=glm::vec3(matrix*glm::vec4((i&1)?.5f:-.5f,(i&2)?.5f:-.5f,(i&4)?.5f:-.5f,1));
         for(int i=0;i<8;++i)for(int axis=0;axis<3;++axis)if(!(i&(1<<axis))){glm::vec2 a,b;if(segment(vp,corners[i],corners[i|(1<<axis)],size,a,b))draw.AddLine({offset.x+a.x,offset.y+a.y},{offset.x+b.x,offset.y+b.y},tint,1.5f*dpi);}

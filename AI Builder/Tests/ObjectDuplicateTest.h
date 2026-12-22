@@ -1,4 +1,6 @@
+#include "Core/Window.h"
 #include "Editor/ObjectDuplicator.h"
+#include "Editor/SceneObjectGizmos.h"
 #include "Imgui/PrefabPanel.h"
 #include "Imgui/ObjectPanels.h"
 #include "Editor/EditorHistory.h"
@@ -7,7 +9,8 @@ using namespace engine;
 static void require(bool v,const char* m){if(!v)throw std::runtime_error(m);}
 class DuplicateScene final:public Scene{
 public:
- PhysicsWorld physics{false};
+ explicit DuplicateScene(bool gpu=false):physics(gpu){}
+ PhysicsWorld physics;
  Object* spawnPrefab(std::string_view name,glm::vec3 position,float size,bool collision)override{
     if(name!="Ground"||!collision)return nullptr;
     Prefab ground;ground.name="Ground";ground.model=ModelType::Plane;ground.groundSlab=true;ground.isStatic=true;ground.initializeParameters();
@@ -26,6 +29,10 @@ struct Ui{
  void key(DuplicateScene& scene,ImGuiKey key,bool down){ImGui::GetIO().AddKeyEvent(key,down);frame(scene);}
 };
 int main(int argc,char** argv)try{
+ // CUDA interop buffers must be released before their owning GL context.
+ const bool testSoft=argc>2&&std::string_view(argv[2])=="--gpu-inspector";
+ std::unique_ptr<Window> context;
+ if(testSoft){WindowConfig config;config.visible=false;context=std::make_unique<Window>(config);}
  DuplicateScene scene;auto camera=std::make_unique<Object>("Camera");camera->camera=std::make_unique<SceneCamera>();camera->camera->position={0,5,10};camera->camera->yaw=-90;camera->camera->pitch=-30;scene.addObject(std::move(camera));
  Prefab p;p.name=p.modelName="Cube";p.isStatic=true;p.physics.isStatic=true;p.initializeParameters();
  auto& source=scene.addObject(std::make_unique<Object>(p.instantiate(scene.physics,{20,2,0},{2,3,4})));source.meshRenderer->color={.2f,.3f,.4f};source.meshRenderer->material.roughness=.87f;auto original=source.transform();original.rotationDegrees={0,27,0};source.setTransform(original);scene.selectObject(&source);
@@ -47,11 +54,193 @@ int main(int argc,char** argv)try{
  // Occupied preferred side: choose another free position, preserving every existing actor.
  RigidBodyDesc obstacle;obstacle.isStatic=true;obstacle.position={before.position.x+2.05f,before.position.y,before.position.z};obstacle.size={2,2,2};auto& blocker=scene.addObject(std::make_unique<Object>(scene.physics,obstacle,ModelType::Box,glm::vec3(1),"Blocker"));const auto blockPosition=blocker.transform().position;
  scene.selectObject(&moving);require(scene.duplicateSelection(),"Crowded dynamic duplication failed");auto* crowded=scene.selectedObject();for(const auto& other:scene.objects())if(other.get()!=crowded&&other->body)require(!crowded->body->PlacementSeparation(*other->body,correction),"Copy overlaps an existing obstacle");require(blocker.transform().position==blockPosition,"Obstacle moved during copy");
- if(argc==2){Prefab road;road.modelName="Models/SpongeBobRoad/SpongeBobRoad.glb";road.model=ModelType::Imported;road.isStatic=true;road.imported=std::make_shared<ModelData>(GlbImporter::Load(argv[1]));road.initializeParameters();auto& originalRoad=scene.addObject(std::make_unique<Object>(road.instantiate(scene.physics,{30,0,0},{2,1,3})));auto copy=ObjectDuplicator::copy(scene,originalRoad);auto transform=copy->transform();transform.scale={3,1,5};copy->setTransform(transform);require(copy->meshRenderer->roadScale==transform.scale&&originalRoad.meshRenderer->roadScale==glm::vec3(2,1,3),"Road scaling behavior not isolated after duplication");}
+ if(argc>=2){Prefab road;road.modelName="Models/SpongeBobRoad/SpongeBobRoad.glb";road.model=ModelType::Imported;road.isStatic=true;road.imported=std::make_shared<ModelData>(GlbImporter::Load(argv[1]));road.initializeParameters();auto& originalRoad=scene.addObject(std::make_unique<Object>(road.instantiate(scene.physics,{30,0,0},{2,1,3})));auto copy=ObjectDuplicator::copy(scene,originalRoad);auto transform=copy->transform();transform.scale={3,1,5};copy->setTransform(transform);require(copy->meshRenderer->roadScale==transform.scale&&originalRoad.meshRenderer->roadScale==glm::vec3(2,1,3),"Road scaling behavior not isolated after duplication");}
  auto& child=scene.createPointLight("ChildLight",{0,1,0});const auto childId=child.id();auto childState=EditorState::object(child,0,false);childState.parentId=source.id();EditorState::restoreObject(scene,childId,childState);
  scene.selectObject(&source);const auto beforeChildren=scene.objectCount();require(scene.duplicateSelection(),"Hierarchy copy did not create immediately");auto* hierarchyCopy=scene.selectedObject();auto children=scene.descendants(hierarchyCopy->id());require(scene.objectCount()==beforeChildren+2&&children.size()==1,"Hierarchy children not copied");require(children[0]->id()!=childId&&children[0]->pointLight.get()!=scene.findObject(childId)->pointLight.get(),"Child identity/light is shared with source");
+ // Empty hierarchy parents share group controls with prefab assemblies.
+ {
+  DuplicateScene groups(testSoft);
+  auto& parent=groups.createObject("Group");
+  const auto parentId=parent.id();
+  for(int i=0;i<6;++i){
+   RigidBodyDesc desc;desc.isStatic=true;desc.position={float(i),1,0};
+   auto& piece=groups.addObject(std::make_unique<Object>(groups.physics,desc,ModelType::Box,glm::vec3(1),"Piece"));
+   auto state=EditorState::object(piece,i+1,false);state.parentId=parentId;
+   EditorState::restoreObject(groups,piece.id(),state);
+  }
+  groups.selectObject(&parent);
+  require(parent.groupKind()==Object::GroupKind::Hierarchy&&parent.hasChildren()&&!parent.multiSelectionDisabled(),"Parent selection locked");
+  require(!SceneObjectGizmos::hasIcon(parent),"Group presented as an empty object");
+  const auto pieces=groups.descendants(parentId);
+  require(pieces.size()==6&&SelectionMaterials::targets(groups).empty(),"Single selection must not expand into manual multi-selection");
+  auto settings=groups.renderSettings();settings.lightingModel=LightingModel::CookTorranceGGX;groups.setRenderSettings(settings);
+  for(auto* piece:pieces){auto& m=piece->meshRenderer->material;m.transmission=1.f;m.thickness=.5f;}
+  auto pose=parent.transform();pose.position={3,0,0};
+  groups.setEditorTransform(parent,pose);
+  require(pieces.front()->transform().position==glm::vec3(3,1,0),"Group did not move actor");
+  groups.setPhysicsStatic(parent,false);require(groups.physicsStaticState(parent)==0,"Group dynamic switch failed");
+  groups.setPhysicsStatic(parent,true);require(groups.physicsStaticState(parent)==1,"Group static switch failed");
+  EditorHistory edits;
+  const auto checkPanel=[&](const char* log,std::initializer_list<const char*> required,bool groupFields=true){
+   std::filesystem::remove(log);
+   ImGui::NewFrame();edits.beginFrame(&groups);ImGui::LogToFile(4,log);
+   ImGui::SetNextWindowSize({720,1800});ImGui::Begin("Group properties");
+   ObjectPanels::drawProperties(&groups);
+   const auto& vertices=ImGui::GetWindowDrawList()->VtxBuffer;
+   std::ofstream(std::string(log)+".vertices",std::ios::binary).write(reinterpret_cast<const char*>(vertices.Data),sizeof(ImDrawVert)*vertices.Size);
+   ImGui::End();ImGui::LogFinish();edits.endFrame();ImGui::Render();
+   std::ifstream input(log);std::string text((std::istreambuf_iterator<char>(input)),{});
+   if(groupFields)for(auto label:{"物理类型","静态","禁止多选","位置","缩放"})
+    require(text.find(label)!=std::string::npos,label);
+   for(auto label:required)require(text.find(label)!=std::string::npos,label);
+   return text;
+  };
+  pieces.front()->meshRenderer->material.roughness=.37f;
+  const auto parentPanel=checkPanel("hierarchy-ui.log",{"对象组"});
+  for(auto label:{"物理参数","材质参数","静摩擦","Shader","子对象 "})
+   require(parentPanel.find(label)==std::string::npos,"Unowned controls exposed on parent");
+  pieces.front()->meshRenderer->material.roughness=pieces.back()->meshRenderer->material.roughness;
+  checkPanel("shared-parent-ui.log",{"材质参数","材质","Shader","折射率","透射强度","吸收颜色","色散"});
+  auto shared=SelectionMaterials::sharedChildren(groups,parent);
+  require(shared.size()==6,"Homogeneous child slots missing");
+  pieces.front()->meshRenderer->material.id="different";
+  require(SelectionMaterials::sharedChildren(groups,parent).empty(),"Different presets merged");
+  pieces.front()->meshRenderer->material.id=pieces.back()->meshRenderer->material.id;
+  pieces.front()->meshRenderer->color.x=.5f;
+  require(SelectionMaterials::sharedChildren(groups,parent).empty(),"Different tints merged");
+  pieces.front()->meshRenderer->color=pieces.back()->meshRenderer->color;
+  groups.selectObject(pieces.front());
+  checkPanel("glass-child-ui.log",{"材质参数","折射率","透射强度","吸收距离","色散"});
+  if(argc>=2){
+   const auto path=std::filesystem::path(argv[1]).parent_path().parent_path()/"Pineapple_House_20K.glb";
+   Prefab house;house.name=house.modelName="Pineapple_House";house.model=ModelType::Imported;house.isStatic=true;
+   house.imported=std::make_shared<ModelData>(GlbImporter::Load(path.string()));house.initializeParameters();
+   auto& prefab=groups.addObject(std::make_unique<Object>(house.instantiate(groups.physics,{20,0,0},glm::vec3(1))));
+   require(prefab.groupKind()==Object::GroupKind::Assembly&&prefab.isGroup()&&prefab.hasChildren()&&!SceneObjectGizmos::hasIcon(prefab),"Prefab group icon or hierarchy mismatch");groups.selectObject(&prefab);
+   const auto panel=checkPanel("assembly-ui.log",{"预置件组","模型","整体颜色"});
+   require(panel.find("Shader")==std::string::npos&&panel.find("静摩擦")==std::string::npos,"Assembly exposed child parameters");
+   const auto savedSlots=prefab.meshRenderer->materialSlots;
+   require(savedSlots.size()>1&&SelectionMaterials::sharedChildren(groups,prefab).empty(),"Mixed assembly must stay limited");
+   for(auto& slot:prefab.meshRenderer->materialSlots)slot={*shared.front().material,*shared.front().color,*shared.front().surface};
+   checkPanel("shared-assembly-ui.log",{"整体颜色","材质参数","Shader","折射率","透射强度","吸收颜色","色散"});
+   auto imported=SelectionMaterials::sharedChildren(groups,prefab);
+   require(imported.size()==savedSlots.size(),"Not all imported slots resolved");
+   SelectionMaterials::editShared(imported,[](MaterialSlot& d){d.material.dispersion=1.3f;});
+   for(auto& slot:prefab.meshRenderer->materialSlots)require(slot.material.dispersion==1.3f,"Imported material patch missed slot");
+   prefab.meshRenderer->materialSlots=savedSlots;
+   groups.selectNode(&prefab,0);
+   checkPanel("assembly-part-ui.log",{"所属对象","脱离父对象","材质参数"},false);
+   if(testSoft){
+    groups.setPhysicsType(prefab,true,0);
+    groups.selectNode(&prefab,0);
+    checkPanel("soft-part-ui.log",{"所属对象","物理材质","材质参数"},false);
+    groups.setPhysicsType(prefab,false,0);
+   }
+  }
+  const auto inspect=[&](Object& item,const char* log){
+   groups.selectObject(&item);return checkPanel(log,{"名称","ID"},false);
+  };
+  inspect(groups.createObject("Empty"),"empty-ui.log");
+  inspect(*groups.spawnPrefab("Ground",{0,0,0},20,true),"ground-ui.log");
+  auto& actor=groups.addObject(std::make_unique<Object>(dynamic.instantiate(groups.physics,{1,7,0},glm::vec3(1))));
+  const auto actorId=actor.id();
+  inspect(actor,"dynamic-ui.log");
+  if(testSoft){
+   require(groups.physics.UsesGpu(),"GPU inspector test requires GPU PhysicsWorld");
+   groups.setPhysicsType(actor,true);
+   auto* soft=groups.findObject(actorId);
+   require(soft&&soft->softBody,"Soft conversion failed");
+   groups.selectObject(soft);
+   checkPanel("soft-ui.log",{"物理材质","材质参数"},false);
+   groups.setPhysicsType(*soft,false);
+   require(groups.findObject(actorId)->body!=nullptr,"Rigid conversion failed");
+   std::cout<<"PASS GPU volume inspector and rigid roundtrip\n";
+  }
+  auto& cam=groups.createObject("Camera");cam.camera=std::make_unique<SceneCamera>();inspect(cam,"camera-ui.log");
+  auto& sun=groups.createObject("Light");sun.light=std::make_unique<DirectionalLight>();inspect(sun,"sun-ui.log");
+  inspect(groups.createPointLight(),"point-ui.log");inspect(groups.createSpotLight(),"spot-ui.log");
+  inspect(groups.createPlayer(),"player-ui.log");
+  inspect(groups.createBatchGenerator(),"batch-ui.log");
+  auto& mesh=groups.createObject("Mesh");mesh.meshRenderer=std::make_unique<MeshRenderer>();inspect(mesh,"mesh-ui.log");
+  for(bool sheet:{true,false}){
+   auto& surface=groups.createObject(sheet?"Cloth":"Bubble");surface.meshRenderer=std::make_unique<MeshRenderer>();
+   surface.specialData["surfaceBody"]={{"sheet",sheet},{"static",false}};
+   if(sheet)surface.specialData["surfaceBody"]["cloth"]="Silk";
+   inspect(surface,sheet?"cloth-ui.log":"bubble-ui.log");
+  }
+  SpecialObjectType type;type.name="Extension";type.id="test.extension";type.scaleLabel="Custom size";
+  type.create=[](Scene&,glm::vec3){return std::make_unique<Object>("Extension");};
+  type.drawParameters=[](Scene&,Object&){ImGui::TextUnformatted("Custom parameter");};
+  groups.registerSpecialObjectType(std::move(type));
+  const auto extension=inspect(groups.createSpecialObject("test.extension"),"extension-ui.log");
+  require(extension.find("Custom parameter")!=std::string::npos&&extension.find("Custom size")!=std::string::npos,"Extension controls missing");
+  groups.selectHierarchyObjects({pieces[0]->id(),pieces[1]->id()});
+  checkPanel("multi-ui.log",{"材质参数"},false);
+  groups.selectObject(&parent);
+  const auto before=*shared.front().material;
+  ImGui::NewFrame();edits.beginFrame(&groups);
+  SelectionMaterials::editShared(shared,[](MaterialSlot& d){
+   d.material.ior=1.72f;d.material.dispersion=2;d.material.id="material.glass.dispersive";
+   d.material.tiling={.3f,.4f};d.color={.8f,.9f,1.f};
+  });
+  edits.endFrame();ImGui::Render();
+  const auto verify=[&](bool changed){
+   auto* root=groups.findObject(parentId);
+   require(root&&!root->meshRenderer,"Parent acquired a synthetic material");
+   auto current=SelectionMaterials::sharedChildren(groups,*root);
+   require(current.size()==6,"Edit split shared slots");
+   for(const auto& t:current){
+    if(changed)require(t.material->ior==1.72f&&t.material->dispersion==2&&t.material->tiling.x==.3f&&t.color->x==.8f,"Incomplete group update");
+    else require(*t.material==before&&*t.color==glm::vec3(1),"Undo missed a child");
+   }
+  };
+  verify(true);require(edits.undo(),"Group material undo missing");verify(false);
+  require(edits.redo(),"Group material redo missing");verify(true);
+  auto& branch=groups.createObject("Nested");
+  auto reparent=[&](Object& object,Object::Id owner){
+   const auto id=object.id();auto data=EditorState::object(object,0,false);data.parentId=owner;
+   EditorState::restoreObject(groups,id,data);return groups.findObject(id);
+  };
+  auto* movingPiece=groups.descendants(parentId).front();
+  auto* nested=reparent(branch,parentId);
+  auto* leaf=reparent(*movingPiece,nested->id());
+  auto* group=groups.findObject(parentId);
+  require(SelectionMaterials::sharedChildren(groups,*group).size()==6,"Nested material omitted");
+  leaf->meshRenderer->material.roughness=.123f;
+  require(SelectionMaterials::sharedChildren(groups,*group).empty(),"Nested mismatch ignored");
+  groups.detachObject(*leaf);
+  require(SelectionMaterials::sharedChildren(groups,*group).size()==5,"Detached child kept in group");
+  std::cout<<"PASS homogeneous and mixed child materials, nested groups, preset, undo/redo\n";
+  std::cout<<"PASS hierarchy parent UI, selection, poses, static and material ownership\n";
+ }
+ // The icon and its hit target must disappear together, including after undo/restore.
+ {
+  DuplicateScene world;
+  auto& eye=world.createObject("Camera");eye.camera=std::make_unique<SceneCamera>();
+  eye.camera->position={0,0,10};eye.camera->lookAt({0,0,0});
+  auto& root=world.createObject("Root");
+  const auto hit=[&]{return SceneObjectGizmos::pick(world,{400,300},{800,600},1);};
+  const auto vertices=[&]{
+   ImGui::NewFrame();auto* draw=ImGui::GetBackgroundDrawList();const int before=draw->VtxBuffer.Size;
+   SceneObjectGizmos::draw(world);const int n=draw->VtxBuffer.Size-before;ImGui::Render();return n;
+  };
+  const int empty=vertices();
+  require(!root.isGroup()&&empty>0&&hit()==&root,"Empty icon or picking missing");
+  auto& leaf=world.createObject("Leaf");leaf.meshRenderer=std::make_unique<MeshRenderer>();
+  const auto leafId=leaf.id();auto state=EditorState::object(leaf,2,false);state.parentId=root.id();
+  EditorState::restoreObject(world,leafId,state);
+  require(root.isGroup()&&world.selectionRoot(world.findObject(leafId))==&root,"Group selection mismatch");
+  require(vertices()==0&&hit()==nullptr,"Invisible group icon still drawn or picked");
+  world.detachObject(*world.findObject(leafId));
+  require(!root.hasChildren()&&vertices()==empty&&hit()==&root,"Detach left stale group");
+  EditorState::restoreObject(world,leafId,state);
+  require(root.isGroup()&&world.destroyObject(leafId)&&!root.isGroup()&&hit()==&root,"Delete left stale group");
+  auto& generator=world.createBatchGenerator("Generator",{1,0,0});
+  require(SceneObjectGizmos::hasIcon(generator)&&SceneObjectGizmos::hasIcon(eye),"Component icons suppressed");
+  std::cout<<"PASS group and empty object icon drawing, picking, detach, restore and delete\n";
+ }
  // Flat OBJ imports use the same base material as primitive meshes when edited together.
- if(argc==2){DuplicateScene materials;const auto path=std::filesystem::path(argv[1]).parent_path().parent_path()/"Suzanne.obj";auto model=std::make_shared<ModelData>(ModelImporter::LoadObj(path));require(!model->vertices.empty()&&model->parts.empty(),"Suzanne fixture is not a flat OBJ mesh");
+ if(argc>=2){DuplicateScene materials;const auto path=std::filesystem::path(argv[1]).parent_path().parent_path()/"Suzanne.obj";auto model=std::make_shared<ModelData>(ModelImporter::LoadObj(path));require(!model->vertices.empty()&&model->parts.empty(),"Suzanne fixture is not a flat OBJ mesh");
  auto& monkey=materials.createObject("Suzanne");monkey.meshRenderer=std::make_unique<MeshRenderer>();monkey.meshRenderer->importedModel=model;monkey.meshRenderer->model=ModelType::Imported;monkey.meshRenderer->modelLabel="Models/Suzanne.obj";
  auto& cube=materials.createObject("Cube");cube.meshRenderer=std::make_unique<MeshRenderer>();auto& torus=materials.createObject("Torus");torus.meshRenderer=std::make_unique<MeshRenderer>();torus.meshRenderer->model=ModelType::Torus;const std::vector<Object::Id> ids={cube.id(),torus.id(),monkey.id()};materials.selectHierarchyObjects(ids);
  cube.meshRenderer->material.metallic=.2f;torus.meshRenderer->material.metallic=.7f;monkey.meshRenderer->material.metallic=.4f;cube.meshRenderer->material.normalTexture="cube-normal.png";monkey.meshRenderer->color={.3f,.5f,.8f};
@@ -60,7 +249,7 @@ int main(int argc,char** argv)try{
  // The parent's mixed-state dot is treated as static for duplication only.
  auto& dynamicChild=scene.addObject(std::make_unique<Object>(dynamic.instantiate(scene.physics,{20,8,0},glm::vec3(1))));auto dynamicChildState=EditorState::object(dynamicChild,0,false);dynamicChildState.parentId=source.id();const auto mixedChildId=dynamicChild.id();EditorState::restoreObject(scene,mixedChildId,dynamicChildState);
  require(scene.physicsStaticState(source)==-1,"Mixed hierarchy fixture is not mixed");scene.selectObject(&source);require(scene.duplicateSelection(),"Mixed parent copy failed");auto* mixedCopy=scene.selectedObject();require(mixedCopy->transform().position==source.transform().position,"Mixed parent copy moved away from source");require(scene.physicsStaticState(*mixedCopy)==-1,"Mixed copy changed child static/dynamic settings");require(mixedCopy->name==source.name&&mixedCopy->id()!=source.id(),"Mixed copy name/identity is incorrect");
- if(argc==2){const auto model=std::filesystem::path(argv[1]).parent_path().parent_path()/"Pineapple_House_20K.glb";if(std::filesystem::exists(model)){
+ if(argc>=2){const auto model=std::filesystem::path(argv[1]).parent_path().parent_path()/"Pineapple_House_20K.glb";if(std::filesystem::exists(model)){
   Prefab house;house.name="House";house.modelName="Models/Pineapple_House_20K.glb";house.model=ModelType::Imported;house.isStatic=true;house.imported=std::make_shared<ModelData>(GlbImporter::Load(model));house.initializeParameters();auto& originalHouse=scene.addObject(std::make_unique<Object>(house.instantiate(scene.physics,{80,0,0},glm::vec3(1))));auto houseCopy=ObjectDuplicator::copy(scene,originalHouse);
   require(originalHouse.assembly&&houseCopy->assembly&&houseCopy->assembly->parts().size()==originalHouse.assembly->parts().size(),"Assembly not copied");
   for(std::size_t i=0;i<houseCopy->assembly->parts().size();++i){const auto& a=originalHouse.assembly->parts()[i];const auto& b=houseCopy->assembly->parts()[i];require(a.body->GetActor()!=b.body->GetActor()&&a.body->collisionFamily()!=b.body->collisionFamily(),"Assembly actor/family shared");require(bool(a.joint)==bool(b.joint),"Hinge missing from copied assembly");}

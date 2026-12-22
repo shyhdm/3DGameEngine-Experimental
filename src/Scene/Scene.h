@@ -115,12 +115,93 @@ public:
     void resolveParents() {
         ++objectRevision_;
         objectIndex_.clear();objectIndex_.reserve(objects_.size());for(const auto& object:objects_)objectIndex_.emplace(object->id(),object.get());
-        for(const auto& object:objects_)object->parent_=object->parentId_?findObject(object->parentId_):nullptr;
+        for(const auto& object:objects_)object->childCount_=0;
+        for(const auto& object:objects_){
+            object->parent_=object->parentId_?findObject(object->parentId_):nullptr;
+            if(object->parent_)++object->parent_->childCount_;
+        }
     }
     std::vector<Object*> descendants(Object::Id id) const {
         std::vector<Object*> result;
         for(const auto& object:objects_)if(object->parentId()==id||(object->id()!=id&&object->meshRenderer&&object->meshRenderer->terrainOwner==id)){result.push_back(object.get());auto nested=descendants(object->id());result.insert(result.end(),nested.begin(),nested.end());}
         return result;
+    }
+    // Keep selection on the hierarchy, but attach the mouse spring to its physical base.
+    Object* physicsDragTarget(Object* selected,Object* hit) noexcept {
+        if(selected->groupKind()!=Object::GroupKind::Hierarchy)return selected;
+        for(auto* o=hit;o;o=o->parent_){
+            if(o->fixedBaseId){
+                auto* base=findObject(o->fixedBaseId);
+                if(base&&base->parent_==o&&base->body&&!base->assembly&&!base->softBody)return base;
+            }
+            if(o==selected)break;
+        }
+        return selected;
+    }
+    void syncFixedJoints() {
+        auto* world=editorPhysicsWorld();
+        if(!world)return;
+        std::vector<RigidBody*> members;
+        for(auto& owner:objects_){
+            auto& group=owner->fixedGroup_;
+            if(!owner->fixedBaseId){group.reset();continue;}
+            auto* base=findObject(owner->fixedBaseId);
+            const auto eligible=[&](const Object* o){
+                return o&&o->parent_==owner.get()&&o->body&&!o->assembly&&!o->softBody&&o->body->GetActor()->getScene();
+            };
+            if(!eligible(base)){group.reset();continue;}
+            members.clear();members.push_back(base->body.get());
+            for(auto& o:objects_)if(o.get()!=base&&eligible(o.get()))members.push_back(o->body.get());
+            if(members.size()<2||std::none_of(members.begin(),members.end(),[](const RigidBody* body){
+                return body->GetActor()->is<physx::PxRigidDynamic>()!=nullptr;
+            })){group.reset();continue;}
+            if(group&&group->matches(members))continue;
+            group.reset();
+            std::uint64_t maxFamily=0;
+            for(auto& o:objects_)o->forEachCollisionBody([&](const RigidBody& body){maxFamily=std::max(maxFamily,body.collisionFamily());});
+            group=FixedJointGroup::bind(*world,members,owner->matrix(),PrefabAssembly::newCollisionFamily(maxFamily));
+        }
+    }
+    void followFixedJoints() {
+        for(auto& owner:objects_)if(owner->fixedJointCount()){
+            owner->fixedGroup_->project();
+            if(owner->groupKind()==Object::GroupKind::Hierarchy)
+                owner->setTransform(Object::fromMatrix(owner->fixedGroup_->matrix()));
+        }
+    }
+    // Ordinary children inherit the matrix, but physics actors store a world pose.
+    // Apply the editor delta once, never during archive restore or physics updates.
+    void setEditorTransform(Object& root,const Transform& next) {
+        if(root.groupKind()!=Object::GroupKind::Hierarchy){
+            root.setTransform(next);return;
+        }
+        const auto before=root.transform();
+        if(glm::any(glm::lessThanEqual(before.scale,glm::vec3(0)))||
+           glm::any(glm::lessThanEqual(next.scale,glm::vec3(0))))throw std::invalid_argument("Group scale must be positive.");
+        const auto delta=next.matrix()*glm::inverse(before.matrix());
+        const bool rotate=next.rotationDegrees!=before.rotationDegrees;
+        const bool resize=next.scale!=before.scale;
+        struct Edit {Object* child;Transform oldPose,newPose;};
+        std::vector<Edit> edits;
+        for(auto* child:descendants(root.id())){
+            if(!child->body&&!child->softBody)continue;
+            if(child->meshRenderer&&(child->meshRenderer->groundSlab||child->meshRenderer->terrainEnabled))continue;
+            const auto pose=child->transform();
+            auto target=pose;
+            if(rotate||resize){
+                target=Object::fromMatrix(delta*pose.matrix());
+                if(!resize)target.scale=pose.scale;
+            }else target.position+=next.position-before.position;
+            edits.push_back({child,pose,target});
+        }
+        std::size_t applied=0;
+        try {
+            for(auto& edit:edits){++applied;edit.child->setTransform(edit.newPose);}
+            root.setTransform(next);
+        }catch(...){
+            while(applied){auto& edit=edits[--applied];edit.child->setTransform(edit.oldPose);}
+            throw;
+        }
     }
     // Prepare every actor before removing any rigid body. A failure leaves the
     // source assembly intact; temporary actors/resources are destroyed normally.
@@ -226,8 +307,37 @@ public:
     void makeSoft(Object& object);
 
     Object& createObject(std::string name) { return addObject(std::make_unique<Object>(std::move(name))); }
+    const auto& particleGeneratorTypes()const noexcept{return particleGeneratorTypes_;}
+    const ParticleGeneratorType* particleGeneratorType(std::string_view id)const noexcept{
+        for(const auto& type:particleGeneratorTypes_)if(type.id==id)return &type;
+        return nullptr;
+    }
+    void registerParticleGenerator(ParticleGeneratorType type){
+        if(type.id.empty()||type.id.size()>128||type.name.empty()||!type.create||
+           particleGeneratorType(type.id)||specialObjectType(type.id))
+            throw std::invalid_argument("Invalid or duplicate particle generator");
+        particleGeneratorTypes_.push_back(std::move(type));
+    }
+    Object& createParticleGenerator(std::string_view id,glm::vec3 position){
+        const auto* type=particleGeneratorType(id);
+        if(!type)throw std::invalid_argument("Unknown particle generator");
+        const auto typeId=type->id;const auto create=type->create;
+        auto object=create(*this,position);
+        if(!object)throw std::runtime_error("Particle generator factory returned no object");
+        object->particleGenerator=typeId;
+        return addObject(std::move(object));
+    }
+    const ObjectTypeDefinition* typeDefinition(const Object& object)const noexcept{
+        if(!object.particleGenerator.empty())return particleGeneratorType(object.particleGenerator);
+        return specialObjectType(object.specialType);
+    }
+    nlohmann::json particleGeneratorAction(Object& object,const std::string& action){
+        const auto* type=particleGeneratorType(object.particleGenerator);
+        if(!type||!type->actions.contains(action))throw std::invalid_argument("Particle action unavailable");
+        const auto invoke=type->actions.at(action);return invoke(*this,object,nlohmann::json::object());
+    }
     void registerSpecialObjectType(SpecialObjectType type) {
-        if(type.id.empty()||type.id.size()>128||type.name.empty()||specialObjectType(type.id)||!type.create)throw std::invalid_argument("Invalid or duplicate scene special type");
+        if(type.id.empty()||type.id.size()>128||type.name.empty()||specialObjectType(type.id)||particleGeneratorType(type.id)||!type.create)throw std::invalid_argument("Invalid or duplicate scene special type");
         specialObjectTypes_.push_back(std::move(type));
     }
     const SpecialObjectType* specialObjectType(std::string_view id)const noexcept {for(const auto& type:specialObjectTypes_)if(type.id==id)return &type;return nullptr;}
@@ -238,14 +348,14 @@ public:
         const auto typeId=type->id;const auto create=type->create;auto object=create(*this,position);if(!object)throw std::runtime_error("Special object factory returned no object");
         object->specialType=typeId;if(!name.empty())object->name=std::move(name);return addObject(std::move(object));
     }
-    void restoreSpecialObject(Object& object) {if(const auto* type=specialObjectType(object.specialType);type&&type->restore){const auto restore=type->restore;restore(*this,object);}}
+    void restoreSpecialObject(Object& object) {if(const auto* type=typeDefinition(object);type&&type->restore){const auto restore=type->restore;restore(*this,object);}}
     nlohmann::json specialObjectAction(Object& object,const std::string& action,const nlohmann::json& args=nlohmann::json::object()) {
         const auto* type=specialObjectType(object.specialType);if(!type||!type->actions.contains(action))throw std::invalid_argument("Scene special action is unavailable");
         const auto invoke=type->actions.at(action);return invoke(*this,object,args);
     }
     void updateSpecialObjects(float dt) {
-        std::vector<Object::Id> ids;for(const auto& object:objects_)if(!object->specialType.empty())ids.push_back(object->id());
-        for(auto id:ids)if(auto* object=findObject(id)){const auto* type=specialObjectType(object->specialType);if(type&&type->update){const auto update=type->update;update(*this,*object,dt);}}
+        std::vector<Object::Id> ids;for(const auto& object:objects_)if(object->hasTypeDefinition())ids.push_back(object->id());
+        for(auto id:ids)if(auto* object=findObject(id)){const auto* type=typeDefinition(*object);if(type&&type->update){const auto update=type->update;update(*this,*object,dt);}}
     }
     Object& createBatchGenerator(std::string name="批量生成器",glm::vec3 position={0,2,0}) {
         auto object=std::make_unique<Object>(std::move(name));object->batchGenerator.emplace();
@@ -389,6 +499,7 @@ public:
     void detachObject(Object& object) {
         if(manipulatingObject())throw std::logic_error("Finish the active tool operation before detaching.");
         if(findObject(object.id())!=&object||!object.parentId())return;
+        if(object.body)object.body->disconnectJoints();
         const auto world=object.transform();object.parentId_=0;object.parent_=nullptr;object.setTransform(world);resolveParents();
     }
     Object& detachNode(Object& parent,std::size_t index) {
@@ -447,6 +558,7 @@ public:
     virtual bool dropPrefab(std::string_view,float,float,int,int) { return false; }
     void replaceReloadedObject(Object& old,std::unique_ptr<Object> replacement) {
         const auto id=old.id();replacement->id_=id;replacement->name=old.name;replacement->persistentId=old.persistentId;replacement->parentId_=old.parentId_;replacement->parent_=old.parent_;replacement->disableMultiSelection_=old.disableMultiSelection_;
+        replacement->childCount_=old.childCount_;
         replacement->pendingChildren_.clear();
         auto* next=replacement.get();
         for(auto& child:objects_)if(child->parentId_==id)child->parent_=next;
@@ -462,6 +574,7 @@ public:
         std::erase_if(selectionItems_,[&](auto item){return item.id==id;});std::erase(selectedIds_,id);if(selectedId_==id){selectedId_=selectionItems_.empty()?0:selectionItems_.back().id;selectedNode_=selectionItems_.empty()?noNode:selectionItems_.back().node;}++selectionRevision_;
         if(activeCameraId_==id)activeCameraId_=0;
         if(activeLightId_==id)activeLightId_=0;
+        if(auto* parent=findObject((*it)->parentId());parent&&parent->childCount_)--parent->childCount_;
         objectIndex_.erase(id);objects_.erase(it);++objectRevision_;return true;
     }
     virtual void relocateScript(const std::filesystem::path&) {}
@@ -509,6 +622,7 @@ private:
     bool toolsVisible_=true,showIcons_=true;
     nlohmann::json renderOverrides_=nlohmann::json::object();
     RenderSettings renderSettings_;
+    std::vector<ParticleGeneratorType> particleGeneratorTypes_;
     std::vector<SpecialObjectType> specialObjectTypes_;
     bool wireframe_=false,paused_=false,editing_=false;
 };

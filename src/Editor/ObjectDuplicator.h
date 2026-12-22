@@ -31,6 +31,7 @@ public:
             bool soft=bool(state.softBody||state.softSource);if(state.assembly){soft|=bool(state.assembly->anchor);for(const auto& part:state.assembly->parts)soft|=bool(part.softCache);}
             if(soft){SceneArchiveCodec writer(world),reader(world);writer.setAssets(Prefab::all());state=reader.decode<EditorState::ObjectData>(writer.encode(state));}
             state.id=ids.at(object->id());state.persistentId=stable.at(object->id());
+            state.fixedBaseId=ids.contains(state.fixedBaseId)?ids.at(state.fixedBaseId):0;
             state.parentId=object==&source?0:ids.at(object->parentId());
             if(object==&source)state.transform=object->transform();
             state.key=nullptr;

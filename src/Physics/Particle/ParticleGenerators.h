@@ -7,8 +7,8 @@
 
 namespace engine::particles {
 using Json=nlohmann::json;
-inline bool isEmitter(const Object& o){return o.specialType=="particles.fluid"||o.specialType=="particles.solid";}
-struct Population final:SpecialObjectRuntime {
+inline bool isEmitter(const Object& o){return o.particleGenerator=="particles.fluid"||o.particleGenerator=="particles.solid";}
+struct Population final:ObjectRuntime {
     std::shared_ptr<ParticleWorld> world;
     std::unique_ptr<LiquidGpu> gpu;
     bool spraying=false;
@@ -19,7 +19,7 @@ inline Population& runtime(Object& o){
     if(!o.specialRuntime)o.specialRuntime=std::make_shared<Population>();
     return static_cast<Population&>(*o.specialRuntime);
 }
-inline bool sand(const Object& o){return o.specialType=="particles.solid";}
+inline bool sand(const Object& o){return o.particleGenerator=="particles.solid";}
 inline float radius(const Object& o){
     return std::clamp(o.specialData.value("waterRadius",SharedParticleSimulation::DefaultWaterRadius),.01f,.15f)/(sand(o)?.6f:1.f);
 }
@@ -239,7 +239,7 @@ public:
     }
     void install(Scene& scene){
         for(bool solid:{false,true}){
-            SpecialObjectType t;
+            ParticleGeneratorType t;
             t.id=solid?"particles.solid":"particles.fluid";t.name=solid?"固体生成器":"流体生成器";t.scaleLabel="生成尺寸";
             t.create=[solid](Scene& s,glm::vec3 p){
                 auto a=std::make_unique<Object>(solid?"固体生成器":"流体生成器");
@@ -285,7 +285,7 @@ public:
                 if(solid)for(auto q:{glm::vec2(0,-4),glm::vec2(-4,3),glm::vec2(4,3)})draw.AddCircleFilled({p.x+q.x*d,p.y+q.y*d},3*d,color);
                 else{draw.AddTriangleFilled({p.x,p.y-8*d},{p.x-5*d,p.y+1*d},{p.x+5*d,p.y+1*d},color);draw.AddCircleFilled({p.x,p.y+d},5*d,color);}
             };
-            scene.registerSpecialObjectType(std::move(t));
+            scene.registerParticleGenerator(std::move(t));
         }
     }
     void aim(Scene& scene,const PhysicsSettings& settings,bool firing){
@@ -296,14 +296,14 @@ public:
         const bool solid=settings.projectileKind==2;
         const auto type=solid?"particles.solid":"particles.fluid";
         auto* target=scene.selectedObject();
-        if(!target||target->specialType!=type){
+        if(!target||target->particleGenerator!=type){
             target=nullptr;
-            for(auto& a:scene.objects())if(a->specialType==type){target=a.get();break;}
+            for(auto& a:scene.objects())if(a->particleGenerator==type){target=a.get();break;}
         }
         if(!target){
             const auto before=scene.objectCount();
             auto selection=EditorState::selection(scene);
-            target=&scene.createSpecialObject(type,{},camera->position);
+            target=&scene.createParticleGenerator(type,camera->position);
             target->specialBox=false;target->specialData["hideBox"]=true;
             EditorHistory::finishCreation(scene,std::move(selection),before);
         }

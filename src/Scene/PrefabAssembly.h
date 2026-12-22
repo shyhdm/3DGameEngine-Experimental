@@ -241,7 +241,7 @@ public:
         next->parts_.reserve(group.size());
         std::vector<Part> remaining;remaining.reserve(parts_.size()-group.size());
         std::unique_ptr<FixedJoint> rootJoint;
-        if(!properties.isStatic)rootJoint=std::make_unique<FixedJoint>(world_,*nextRoot,*parts_[index].body);
+        if(!properties.isStatic)rootJoint=FixedJoint::connect(world_,*nextRoot,*parts_[index].body);
         std::vector<RigidBody*> attached,retained;
         attached.reserve(group.size());retained.reserve(parts_.size()-group.size());
         for(std::size_t i=0;i<parts_.size();++i) {
@@ -327,13 +327,12 @@ private:
             part.joint.reset();part.fixed.reset();
             if(!part.fixedParent.empty()) {
                 auto& parent=*parts_[parentIndex(part)].body;
-                if(!parent.GetProperties().isStatic||!part.body->GetProperties().isStatic)
-                    part.fixed=std::make_unique<FixedJoint>(world_,parent,*part.body);
+                part.fixed=FixedJoint::connect(world_,parent,*part.body);
                 continue;
             }
             if(root_.GetProperties().isStatic&&part.body->GetProperties().isStatic)continue;
             if(part.hinge)part.joint=std::make_unique<HingeJoint>(world_,&root_,*part.body,*part.hinge);
-            else if(!root_.GetProperties().isStatic)part.fixed=std::make_unique<FixedJoint>(world_,root_,*part.body);
+            else if(!root_.GetProperties().isStatic)part.fixed=FixedJoint::connect(world_,root_,*part.body);
         }
     }
     // Match anchor inertia to attached bodies so the solver avoids extreme mass ratios.
@@ -396,13 +395,12 @@ private:
             const auto& part=parts_[i];const auto& desc=descriptions[i];
             if(!part.fixedParent.empty()) {
                 auto& parent=*bodies[parentIndex(part)];
-                if(!parent.GetProperties().isStatic||!bodies[i]->GetProperties().isStatic)
-                    fixed[i]=std::make_unique<FixedJoint>(world_,parent,*bodies[i]);
+                fixed[i]=FixedJoint::connect(world_,parent,*bodies[i]);
                 continue;
             }
             if(rootNext->GetProperties().isStatic&&bodies[i]->GetProperties().isStatic)continue;
             if(desc)hinges[i]=std::make_unique<HingeJoint>(world_,rootNext.get(),*bodies[i],*desc);
-            else if(!rootNext->GetProperties().isStatic)fixed[i]=std::make_unique<FixedJoint>(world_,*rootNext,*bodies[i]);
+            else if(!rootNext->GetProperties().isStatic)fixed[i]=FixedJoint::connect(world_,*rootNext,*bodies[i]);
         }
         std::vector<RigidBody*> pointers;for(auto& b:bodies)pointers.push_back(b.get());balanceAnchor(*rootNext,pointers);
         for(auto& part:parts_){part.joint.reset();part.fixed.reset();}

@@ -11,12 +11,12 @@ public:
     const Object* object() const noexcept { return prefabPreview_.get(); }
     void update(PhysicsWorld& physics) {
         if(!prefabPreview_)return;
-        const auto name=prefabPreview_->specialBox?prefabPreview_->specialType:prefabPreview_->name;
+        const auto name=!prefabPreview_->particleGenerator.empty()?prefabPreview_->particleGenerator:prefabPreview_->name;
         preview(physics,name,previewMouse_.x,previewMouse_.y,previewSize_.x,previewSize_.y);
     }
     bool preview(PhysicsWorld& physics,std::string_view name,float x,float y,int width,int height) {
         const auto* prefab=Prefab::find(name);
-        const auto* generator=name.starts_with("particles.")?scene_.specialObjectType(name):nullptr;
+        const auto* generator=scene_.particleGeneratorType(name);
         glm::vec3 ray;
         if(!scene_.camera() || (!prefab&&!generator) || !MousePicker::MakeRay((*scene_.camera()),x,y,width,height,ray)) { cancel(); return false; }
         const auto origin=(*scene_.camera()).position;
@@ -46,9 +46,9 @@ public:
             normal={0,1,0};
         }
         if(generator){
-            if(!prefabPreview_||prefabPreview_->specialType!=name){
+            if(!prefabPreview_||prefabPreview_->particleGenerator!=name){
                 prefabPreview_=generator->create(scene_,origin);
-                prefabPreview_->specialType=generator->id;
+                prefabPreview_->particleGenerator=generator->id;
             }
             previewMouse_={x,y};previewSize_={width,height};
             auto tr=prefabPreview_->transform();

@@ -56,6 +56,10 @@ public:
     };
     static EditorState::ObjectData captureObject(Scene& scene,const Object& object,std::size_t index){
         auto data=EditorState::object(object,index,false);
+        if(data.fixedBaseId){
+            auto* base=scene.findObject(data.fixedBaseId);
+            if(!base||base->parentId()!=object.id())data.fixedBaseId=0;
+        }
         if(data.camera&&object.camera.get()==scene.camera())if(const auto* source=scene.playerViewSourceCamera()){
             const auto pose=*data.camera;data.camera=*source;data.camera->position=pose.position;data.camera->yaw=pose.yaw;data.camera->pitch=pose.pitch;data.camera->roll=pose.roll;
         }
@@ -67,7 +71,7 @@ public:
             const auto& o=*object;PreparedCapture::Item item;item.id=o.persistentId;item.key=objectFingerprint(o)+":"+std::to_string(index);
             const Object* root=nullptr;if(o.meshRenderer&&o.meshRenderer->terrainOwner&&o.meshRenderer->terrainOwner!=o.id())root=scene.findObject(o.meshRenderer->terrainOwner);
             if(root&&root->meshRenderer)item.key+=":"+std::to_string(reinterpret_cast<std::uintptr_t>(root->meshRenderer->terrainDefinition.get()));
-            if(!o.softBody&&!o.softSource&&!o.assembly)if(const auto found=cache.objects.find(item.id);found!=cache.objects.end()&&found->second.key==item.key)item.unchanged=found->second.value;
+            if(!o.fixedBaseId&&!o.softBody&&!o.softSource&&!o.assembly)if(const auto found=cache.objects.find(item.id);found!=cache.objects.end()&&found->second.key==item.key)item.unchanged=found->second.value;
             if(!item.unchanged){
                 item.data=captureObject(scene,o,index);
                 if(root&&root->meshRenderer&&root->meshRenderer->terrainDefinition&&o.meshRenderer->terrain&&o.meshRenderer->terrain->isGenerated()){
@@ -130,7 +134,11 @@ public:
             if(!ids.emplace(data.id,id).second)throw std::runtime_error("Duplicate scene object reference.");objects.push_back(std::move(data));
         }
         const auto remap=[&](Object::Id id){if(!id)return Object::Id(0);auto it=ids.find(id);if(it==ids.end())throw std::runtime_error("Unresolved scene instance reference.");return it->second;};
-        for(auto& data:objects){data.id=remap(data.id);data.parentId=remap(data.parentId);if(data.mesh)data.mesh->terrainOwner=remap(data.mesh->terrainOwner);}
+        for(auto& data:objects){data.id=remap(data.id);data.parentId=remap(data.parentId);data.fixedBaseId=remap(data.fixedBaseId);if(data.mesh)data.mesh->terrainOwner=remap(data.mesh->terrainOwner);}
+        for(const auto& group:objects)if(group.fixedBaseId){
+            const auto base=std::find_if(objects.begin(),objects.end(),[&](const auto& o){return o.id==group.fixedBaseId;});
+            if(base==objects.end()||base->parentId!=group.id)throw std::runtime_error("Fixed base must be a direct child.");
+        }
         for(const auto& data:objects){std::set<Object::Id> ancestors;auto parent=data.parentId;while(parent){if(parent==data.id||!ancestors.insert(parent).second)throw std::runtime_error("Cyclic scene instance hierarchy.");auto found=std::find_if(objects.begin(),objects.end(),[&](const auto& entry){return entry.id==parent;});if(found==objects.end())throw std::runtime_error("Missing scene parent.");parent=found->parentId;}}
         // Validate references before replacing any object. Original Lua IDs remain valid for surviving instances.
         const auto camera=remap(document.at("activeCamera")),light=remap(document.at("activeLight"));const auto defaults=std::pair{remap(document.at("defaults").at(0)),remap(document.at("defaults").at(1))};
@@ -152,7 +160,7 @@ public:
         document_detail::Signature key;
         const auto soft=[&](const SoftBody& b){key.add(b.GetMass());key.add(b.IsStatic());key.add(b.GetBaseStiffness());key.add(b.GetPhysicalMaterial().getPoissons());key.add(b.GetActor().getLinearDamping());key.add(b.GetPhysicalMaterial().getDynamicFriction());key.add(b.GetPhysicalMaterial().getElasticityDamping());};
         auto transform=o.transform();
-        key.add(o.persistentId);key.add(o.name);key.add(o.parentId());key.add(o.multiSelectionDisabled());
+        key.add(o.persistentId);key.add(o.name);key.add(o.parentId());key.add(o.fixedBaseId);key.add(o.multiSelectionDisabled());
         key.add(bool(o.camera));
         if(dirtyCheck&&o.camera){
             // Object::transform also mirrors the live camera pose. Ignore both copies during navigation.
@@ -164,7 +172,7 @@ public:
         }else if(o.camera)key.add(*o.camera);
         key.add(transform);
             key.add(bool(o.light));if(o.light)key.add(*o.light);key.add(bool(o.pointLight));if(o.pointLight)key.add(*o.pointLight);key.add(bool(o.spotLight));if(o.spotLight)key.add(*o.spotLight);
-            key.add(o.specialType);key.add(o.specialData.dump());key.add(o.specialBox);key.add(bool(o.batchGenerator));if(o.batchGenerator)key.add(*o.batchGenerator);
+            key.add(o.specialType);key.add(o.particleGenerator);key.add(o.specialData.dump());key.add(o.specialBox);key.add(bool(o.batchGenerator));if(o.batchGenerator)key.add(*o.batchGenerator);
             key.add(bool(o.player));if(o.player){key.add(o.player->settings());key.add(PlayerViewState{o.player->yaw,o.player->pitch,o.player->thirdPerson()});}
             key.add(bool(o.body));if(o.body){key.add(o.body->GetProperties());key.add(o.body->collisionSettings());}
             key.add(bool(o.meshRenderer));if(o.meshRenderer){const auto& m=*o.meshRenderer;key.add(m.model);key.add(m.modelLabel);key.add(m.color);key.add(m.surface);key.add(m.material);key.add(m.materialSlots);key.add(m.importedModel);key.add(m.animator);key.add(m.groundSlab);key.add(m.terrainEnabled);key.add(m.terrainLodEnabled);key.add(m.terrainLodStrength);key.add(m.terrainOwner);key.add(m.terrainDimensions);key.add(m.terrainDefinition);key.add(m.terrain&&!m.terrain->isGenerated()?reinterpret_cast<std::uintptr_t>(m.terrain.get()):std::uintptr_t(0));}

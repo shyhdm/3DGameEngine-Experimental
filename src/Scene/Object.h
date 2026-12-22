@@ -38,16 +38,28 @@ public:
         result.rotationDegrees=glm::degrees(glm::eulerAngles(glm::normalize(glm::quat_cast(basis))));return result;
     }
     [[nodiscard]] Id parentId() const noexcept {return parentId_;}
-    bool isPrefabGroup()const noexcept{return bool(assembly);}
-    Object* physicsDragTarget() noexcept{return this;}
+    // A component owner can have children (e.g. a mesh with lights) without
+    // becoming a transform-only group. Both group representations share editor rules.
+    enum class GroupKind { None, Hierarchy, Assembly };
+    [[nodiscard]] bool hasChildren()const noexcept{return childCount_!=0||bool(assembly);}
+    [[nodiscard]] GroupKind groupKind()const noexcept{
+        if(assembly)return GroupKind::Assembly;
+        if(!childCount_||meshRenderer||body||softBody||player||camera||light||pointLight||
+           spotLight||batchGenerator||specialBox||hasTypeDefinition())return GroupKind::None;
+        return GroupKind::Hierarchy;
+    }
+    [[nodiscard]] bool isGroup()const noexcept{return groupKind()!=GroupKind::None;}
     physx::PxRigidDynamic* physicsDragActor(std::size_t node=std::size_t(-1))const noexcept {
         if(player)return player->freeRigid()?player->actor():nullptr;
         const RigidBody* target=body.get();
         if(assembly&&node<assembly->parts().size()){const auto& part=assembly->parts()[node];target=part.soft?nullptr:part.body.get();}
         return target?const_cast<physx::PxRigidActor*>(target->GetActor())->is<physx::PxRigidDynamic>():nullptr;
     }
-    bool multiSelectionLocked()const noexcept{return parentId_||camera||light||pointLight||spotLight||!meshRenderer||meshRenderer->groundSlab;}
-    bool multiSelectionDisabled()const noexcept{return camera||light||pointLight||spotLight||!meshRenderer||meshRenderer->groundSlab||disableMultiSelection_;}
+    bool allowsMultiSelection()const noexcept{
+        return isGroup()||(meshRenderer&&!meshRenderer->groundSlab&&!camera&&!light&&!pointLight&&!spotLight);
+    }
+    bool multiSelectionLocked()const noexcept{return parentId_||!allowsMultiSelection();}
+    bool multiSelectionDisabled()const noexcept{return !allowsMultiSelection()||disableMultiSelection_;}
     void setMultiSelectionDisabled(bool value)noexcept{if(!multiSelectionLocked())disableMultiSelection_=value;}
     [[nodiscard]] Transform transform() const {
         if(parent_&&!softBody&&!body&&!player)return fromMatrix(matrix());
@@ -149,12 +161,16 @@ private:
     inline static Id nextId_=0;
     Id id_=++nextId_;
     Transform transform_;
+    std::size_t childCount_=0;
     bool disableMultiSelection_=false;
+    std::shared_ptr<FixedJointGroup> fixedGroup_;
     Id parentId_=0;
     Object* parent_=nullptr;
     std::vector<std::unique_ptr<Object>> pendingChildren_;
 public:
     std::string name;
+    Id fixedBaseId=0; // Optional direct child to which the other rigid children are fixed.
+    std::size_t fixedJointCount()const{return fixedGroup_?fixedGroup_->count():0;}
     std::string persistentId; // Stable scene-instance identity; independent of the runtime actor ID.
     std::unique_ptr<MeshRenderer> meshRenderer;
     std::unique_ptr<RigidBody> body;
@@ -168,7 +184,7 @@ public:
 
     std::shared_ptr<SurfaceBody> surfaceBody;
     std::string surfaceError;
-    bool hasSurface()const{return specialType.empty()&&specialData.contains("surfaceBody")&&meshRenderer&&!body&&!softBody;}
+    bool hasSurface()const{return !hasTypeDefinition()&&specialData.contains("surfaceBody")&&meshRenderer&&!body&&!softBody;}
     void prepareSurface(PhysicsWorld& world){
         if(!hasSurface())return;
         if(!world.UsesGpu()){surfaceError="表面软体需要 GPU 物理";return;}
@@ -198,7 +214,9 @@ public:
         }
         catch(const std::exception& e){surfaceError=e.what();}
     }
+    std::string particleGenerator;
     std::string specialType;
+    bool hasTypeDefinition()const noexcept{return !particleGenerator.empty()||!specialType.empty();}
     nlohmann::json specialData=nlohmann::json::object();
     bool specialBox=false;
     std::shared_ptr<SpecialObjectRuntime> specialRuntime;

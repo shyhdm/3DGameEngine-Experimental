@@ -207,7 +207,7 @@ class RuntimeProbe final {
   if(profile_.contains("particle_test")&&scenes.current()&&scenes.activationRevision()==activation_){
    auto& scene=*scenes.current();
    for(auto& [id,data]:particleBackup_)if(auto* o=scene.findObject(id)){
-    scene.specialObjectAction(*o,"clear");o->specialData=data;
+    scene.particleGeneratorAction(*o,"clear");o->specialData=data;
    }
   }
   particleBackup_.clear();
@@ -323,7 +323,7 @@ class RuntimeProbe final {
   Json value={{"raster_debug",scenes.current()?scenes.current()->rasterDebugText():std::string{}},{"scene",scenes.currentName()},{"activation",scenes.activationRevision()},{"objects",Json::array()},{"settings",{{"skybox",settings.skybox},{"sky_environment",settings.skyEnvironment==SkyEnvironment::Museum?"museum":settings.skyEnvironment==SkyEnvironment::SpongeBob?"spongebob":"sky"},{"ao",settings.ambientOcclusion.enabled},{"ssr",settings.screenSpaceReflections.enabled},{"ssgi",settings.screenSpaceGI.enabled},{"ray_tracing",settings.rayTracing},{"gi_mode",settings.rayParameters.radianceCascades?"radiance_cascades":"per_pixel"},{"fog",settings.volumetricFog.enabled},{"fog_density",settings.volumetricFog.density},{"fog_sun",settings.volumetricFog.sunScatter},{"fog_local",settings.volumetricFog.localScatter},{"fog_ambient",settings.volumetricFog.ambientScatter},{"fog_sky",settings.volumetricFog.skyInfluence},{"shadow_distance",settings.directionalShadows.distance},{"terrain_pom_shadows",settings.terrainPomShadows}}},{"scene_default_pom_shadows",scenes.current()?scenes.current()->terrainPomShadowsDefault():false}};
   if(auto* scene=scenes.current()){if(scene->camera())value["camera"]=camera(*scene->camera());value["script_error"]=scene->scriptError();const auto physics=scene->physicsSettings();value["physics"]={{"gpu",physics.useGpu},{"launch_status",scene->physicsLaunchStatus()},{"terrain_editing",scene->terrainEditor().editing},{"middle_launch",physics.middleLaunch},{"projectile_type",physics.projectileType},{"projectile_model",physics.projectile},{"launch_size",physics.launchSize},{"launch_speed",physics.launchSpeed},{"soft_resolution",physics.softResolution},{"error",physics.error},{"paused",scene->paused()}};value["ray_status"]=scene->rayTracingDebugText();
    value["special_types"]=Json::array();for(const auto& type:scene->specialObjectTypes())value["special_types"].push_back({{"id",type.id},{"name",type.name}});
-   for(const auto& o:scene->objects()){if(value["objects"].size()>=4096){value["objects_truncated"]=true;break;}const auto t=o->transform();Json item={{"id",o->id()},{"name",o->name},{"position",{t.position.x,t.position.y,t.position.z}},{"rigid_body",bool(o->body)},{"soft_body",bool(o->softBody)}};if(!o->specialType.empty()){item["special_type"]=o->specialType;item["special_data"]=o->specialData;}if(o->meshRenderer){const auto& m=*o->meshRenderer;if(m.terrainEnabled&&m.terrain)item["terrain"]={{"surface_mask",m.terrain->surfaceMask},{"resolution",m.terrain->resolution},{"surface_revision",m.terrain->surfaces.revision()},{"geometry",terrainGeometry(*o)}};item["material"]={{"roughness",m.material.roughness},{"metallic",m.material.metallic},{"color",{m.color.x,m.color.y,m.color.z}},{"slots",m.materialSlots.size()}};}value["objects"].push_back(item);}
+   for(const auto& o:scene->objects()){if(value["objects"].size()>=4096){value["objects_truncated"]=true;break;}const auto t=o->transform();Json item={{"id",o->id()},{"name",o->name},{"position",{t.position.x,t.position.y,t.position.z}},{"rigid_body",bool(o->body)},{"soft_body",bool(o->softBody)}};if(!o->particleGenerator.empty()){item["particle_generator"]=o->particleGenerator;item["generator_data"]=o->specialData;}if(!o->specialType.empty()){item["special_type"]=o->specialType;item["special_data"]=o->specialData;}if(o->meshRenderer){const auto& m=*o->meshRenderer;if(m.terrainEnabled&&m.terrain)item["terrain"]={{"surface_mask",m.terrain->surfaceMask},{"resolution",m.terrain->resolution},{"surface_revision",m.terrain->surfaces.revision()},{"geometry",terrainGeometry(*o)}};item["material"]={{"roughness",m.material.roughness},{"metallic",m.material.metallic},{"color",{m.color.x,m.color.y,m.color.z}},{"slots",m.materialSlots.size()}};}value["objects"].push_back(item);}
   }value["terrain_textures"]=Json::array();for(const auto& s:TerrainSurfaceLibrary::instance().surfaces)value["terrain_textures"].push_back({{"id",s.id},{"name",s.name},{"pom",s.pomEnabled()},{"has_height_map",s.hasHeightMap},{"has_normal_map",s.hasNormalMap},{"has_roughness_map",s.hasRoughnessMap},{"has_ao_map",s.hasAOMap},{"height_meters",s.heightMeters},{ "tile_meters",s.tileMeters},{"roughness_scale",s.roughnessScale},{"roughness_offset",s.roughnessOffset},{"normal_strength",s.normalStrength},{"effective_normal_strength",s.effectiveNormalStrength()},{"load_starts",s.loadStarts},{"decode_loads",s.decodeLoads},{"disk_loads",s.diskLoads},{"last_load_ms",s.pixels?s.pixels->loadMilliseconds:0.0}});value["anisotropic_filtering"]={{"requested",TextureFiltering::requested()},{"effective",TextureFiltering::effective()},{"maximum",TextureFiltering::maximum()},{"terrain_actual",TerrainSurfaceGpu::acquire()->appliedFiltering()}};value["terrain_gpu_uploads"]=TerrainSurfaceGpu::acquire()->uploads();value["terrain_texture_resolution"]=TerrainSurfaceLibrary::instance().resolution;const auto streaming=scenes.current()?scenes.current()->terrainStreamingStatistics():TerrainStreamingStatistics{};value["terrain_streaming"]={{"tiles",streaming.tiles},{"detailed",streaming.detailed},{"pending",streaming.pending},{"error",streaming.error}};const auto bounds=TerrainSurfaceGpu::acquire()->auditHeightBounds();value["terrain_height_bounds"]={{"layers",bounds.layers},{"levels",bounds.levels},{"mismatched_levels",bounds.mismatchedLevels}};return value;
  }
  void saveImage(const fs& path,int width,int height){writeImage(path,width,height,pixels(width,height));}
@@ -454,30 +454,26 @@ public:
        auto* obj=scene.selectedObject();
        probe::require(obj!=nullptr,"Missing generator");
        previewIds_.push_back(obj->id());
-       probe::require(obj->specialType==name&&obj->specialBox&&!obj->specialRuntime,"Invalid generator preview");
+       probe::require(obj->particleGenerator==name&&obj->specialBox&&!obj->specialRuntime,"Invalid generator preview");
        auto pose=obj->transform();
-       pose.position={0,obj->specialType=="particles.solid"?2.5f:1.f,0};
+       pose.position={0,obj->particleGenerator=="particles.solid"?2.5f:1.f,0};
        pose.rotationDegrees={12,31,4};pose.scale={2.3f,.95f,1.55f};obj->setTransform(pose);
        particleBackup_[obj->id()]=obj->specialData;
-       scene.specialObjectAction(*obj,"generate");
+       scene.particleGeneratorAction(*obj,"generate");
       }
      }catch(...){scene.cancelPrefabPreview();scene.selectObject(previous);throw;}
      scene.selectObject(previous);
-    }else for(auto& obj:scene.objects())if(obj->specialType.starts_with("particles.")){
-     const bool solid=obj->specialType=="particles.solid";
+    }else for(auto& obj:scene.objects())if(!obj->particleGenerator.empty()){
+     const bool solid=obj->particleGenerator=="particles.solid";
      if((solid&&mode=="water")||(!solid&&mode=="sand"))continue;
      probe::require(!obj->specialRuntime,"Particle generator already in use");
      particleBackup_[obj->id()]=obj->specialData;
      if(mode=="shot"){
-      probe::require(scene.specialObjectAction(*obj,"testShot")==83,"Expected 83 particles for the first 5000/s frame");
-      continue;
-     }
-     if(mode=="native"||mode=="baseline"){
-      scene.specialObjectAction(*obj,"generate",Json{{"baseline",mode=="baseline"}});
+      probe::require(scene.particleGeneratorAction(*obj,"testShot")==83,"Expected 83 particles for the first 5000/s frame");
       continue;
      }
      obj->specialData["points"]=mode=="points";obj->specialData["spray"]=mode=="spray"||(!solid&&mode=="beach");obj->specialData["beachJet"]=mode=="beach";obj->specialData["beach"]=solid&&mode=="beach";
-     scene.specialObjectAction(*obj,"generate");
+     scene.particleGeneratorAction(*obj,"generate");
     }
    }
    auto spawn=[&](const Json& preview){
@@ -838,7 +834,7 @@ public:
    auto& scene=*scenes.current();
    probe::require(!particleBackup_.empty(),"No generators in particle test");
    for(auto& [id,data]:particleBackup_)if(auto* o=scene.findObject(id))
-    results_.back()["particles"][o->specialType]=scene.specialObjectAction(*o,"stats");
+    results_.back()["particles"][o->particleGenerator]=scene.particleGeneratorAction(*o,"stats");
   }
   const auto readbacks=SoftBody::readbackStats();
   if(profile_.contains("placement_test")){

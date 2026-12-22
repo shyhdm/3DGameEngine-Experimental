@@ -98,13 +98,18 @@ private:
 public:
     // Assembly attachments must release native references before actor replacement.
     std::function<void(int)> actorChange; // 0: before removal, 1: available, 2: destruction
-    ~RigidBody(){if(actorChange)actorChange(2);}
+    // Scene constraints must be released before either actor leaves the world.
+    struct JointBinding { virtual void disconnect()=0; };
+    std::weak_ptr<JointBinding> jointBinding;
+    void disconnectJoints(){if(auto group=jointBinding.lock())group->disconnect();}
+    ~RigidBody(){disconnectJoints();if(actorChange)actorChange(2);}
     RigidBody(const RigidBody&)=delete;
     RigidBody& operator=(const RigidBody&)=delete;
     RigidBody(RigidBody&&)=default;
     // Keep the old world's lifetime until its actor has been released.
     RigidBody& operator=(RigidBody&& other) {
         if(this!=&other) {
+            disconnectJoints();other.disconnectJoints();
             if(actorChange)actorChange(0);
             actor_.reset();
             state_=std::move(other.state_); size_=other.size_;
@@ -245,9 +250,14 @@ public:
     void ClearCollisionFamily() {SetCollisionFamily(0);}
     void SetCollisionFamily(std::uint64_t family) {
         sourceDesc_.collisionFamily=family;sourceDesc_.excludeFamilyContacts=family!=0;
+        applyFamilyFilter(family,family!=0);
+    }
+    // Runtime-only filtering for a fixed group must not leak into archives or clones.
+    void restoreFamilyFilter(){applyFamilyFilter(sourceDesc_.collisionFamily,sourceDesc_.excludeFamilyContacts);}
+    void applyFamilyFilter(std::uint64_t family,bool exclude) {
         for(physx::PxU32 i=0;i<actor_->getNbShapes();++i) {
             physx::PxShape* shape=nullptr;actor_->getShapes(&shape,1,i);
-            shape->setSimulationFilterData(physx::PxFilterData(static_cast<physx::PxU32>(family),static_cast<physx::PxU32>(family>>32),family?1u:0u,sourceDesc_.terrain?HeightFieldCollision::filterTag:0));
+            shape->setSimulationFilterData(physx::PxFilterData(static_cast<physx::PxU32>(family),static_cast<physx::PxU32>(family>>32),exclude?1u:0u,sourceDesc_.terrain?HeightFieldCollision::filterTag:0));
         }
         if(actor_->getScene())actor_->getScene()->resetFiltering(*actor_);
     }
@@ -404,6 +414,7 @@ public:
         return overlaps;
     }
     void SetSceneEnabled(bool enabled) {
+        if(!enabled)disconnectJoints();
         if(!enabled&&actorChange)actorChange(0);
         if(enabled) {
             if(!actor_->getScene() && !state_->scene->addActor(*actor_))
@@ -478,6 +489,7 @@ private:
         replaceGeometry(std::move(desc));
     }
     void replaceGeometry(RigidBodyDesc desc,std::unique_ptr<RigidBody> prepared={}) {
+        disconnectJoints();
         using namespace physx;
         auto* scene=actor_->is<PxRigidStatic>()?actor_->getScene():nullptr;
         const auto previousBounds=scene&&actor_->getNbShapes()?actor_->getWorldBounds(1.f):PxBounds3::empty();

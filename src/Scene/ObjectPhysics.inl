@@ -16,6 +16,7 @@ inline void Scene::setPhysicsStatic(Object& source,bool value,std::size_t node) 
     for(auto* object:targets){if(object->meshRenderer&&(object->meshRenderer->groundSlab||object->meshRenderer->terrainEnabled))continue;
         if(object->assembly)object->assembly->setStatic(value);else if(object->softBody)object->softBody->SetStatic(value);else if(object->body)object->body->SetStatic(value);
     }
+    syncFixedJoints();
 }
 inline int Scene::physicalType(const Object& source,std::size_t node) const {
     if(source.assembly&&node<source.assembly->parts().size())return source.assembly->parts()[node].soft?1:0;

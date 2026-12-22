@@ -120,5 +120,28 @@ int main()try{
                 "Empty registry still displays the special submenu");
         ImGui::ClosePopupToLevel(0,true);
     }
+    {
+        Fixture registry;
+        for(const char* key:{"particles.fluid","particles.solid"}){
+            ParticleGeneratorType type;type.id=key;type.name=key;
+            type.create=[](Scene&,glm::vec3){return std::make_unique<Object>("Emitter");};
+            registry.registerParticleGenerator(std::move(type));
+            require(!registry.specialObjectType(key)&&registry.specialObjectTypes().empty(),"Particle leaked into scene types");
+            bool rejected=false;
+            try{registry.createSpecialObject(key);}catch(const std::invalid_argument&){rejected=true;}
+            require(rejected,"Special factory accepted particle");
+            auto& emitter=registry.createParticleGenerator(key,{0,0,0});
+            emitter.specialData["sample"]=42;
+            const auto current=codec.encode(EditorState::object(emitter,0,false));
+            require(current.at("particleGenerator")==key&&!current.contains("specialType"),"Generator saved as scene object");
+            auto previous=current;previous.erase("particleGenerator");previous["specialType"]=key;
+            for(const auto& stored:{current,previous}){
+                auto decoded=codec.decode<EditorState::ObjectData>(stored);
+                require(decoded.particleGenerator==key&&decoded.specialType.empty()&&decoded.specialData.at("sample")==42,"Generator migration lost data");
+            }
+        }
+        registry.registerSpecialObjectType(counterType());
+        require(registry.specialObjectTypes().size()==1&&registry.particleGeneratorTypes().size()==2,"Scene type registration mixed with generator catalog");
+    }
     ImGui::DestroyContext();std::cout<<"PASS "<<checks<<" special-object checks: scene isolation, arbitrary type/update/action, single-size spawning, randomized material parameters, inspector, copy, undo/redo, incremental save and legacy loading; no engine window.\n";
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

@@ -59,7 +59,7 @@ int main()try {
         auto* parent=ImGui::GetCurrentContext()->OpenPopupStack[0].Window;require(parent,"Hierarchy popup missing");const ImVec2 hover{parent->Pos.x+parent->WindowPadding.x+4,parent->Pos.y+parent->WindowPadding.y+ImGui::GetFontSize()*.5f};
         for(int i=0;i<40;++i)menuFrame(hover,false,false);
         require(ImGui::GetCurrentContext()->OpenPopupStack.Size>=2,"Hierarchy create submenu did not open");auto* submenu=ImGui::GetCurrentContext()->OpenPopupStack[1].Window;require(submenu,"Create submenu missing");
-        const ImVec2 item{submenu->Pos.x+submenu->WindowPadding.x+12,submenu->Pos.y+submenu->WindowPadding.y+3*(ImGui::GetFontSize()+ImGui::GetStyle().ItemSpacing.y)+ImGui::GetFontSize()*.5f};
+        const ImVec2 item{submenu->Pos.x+submenu->WindowPadding.x+12,submenu->DC.CursorMaxPos.y-ImGui::GetFontSize()*.5f};
         menuFrame(item,false,false);menuFrame(item,false,true);menuFrame(item,false,false);require(menuScene.objectCount()==1&&menuScene.selectedObject()&&menuScene.selectedObject()->batchGenerator,"Create menu did not create selected batch generator");require(menuHistory.undo()&&menuScene.objectCount()==0,"Cannot undo generator created from menu");require(menuHistory.redo()&&menuScene.objectCount()==1&&menuScene.objectAt(0)->batchGenerator,"Cannot redo generator created from menu");
     }
     ImGui::DestroyContext();std::cout<<"PASS "<<checks<<" batch-generator checks: packing, rotated placement, repeated generation, undo/redo, copy, incremental serialization and legacy loading; CPU PhysX/ImGui, no engine window.\n";

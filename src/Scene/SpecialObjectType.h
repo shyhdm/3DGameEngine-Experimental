@@ -8,10 +8,11 @@
 struct ImDrawList;
 namespace engine {
 class Scene;class Object;
-struct SpecialObjectRuntime {virtual ~SpecialObjectRuntime()=default;};
-// Scene-owned extensions provide their own factory, inspector and behavior.
+struct ObjectRuntime {virtual ~ObjectRuntime()=default;};
+using SpecialObjectRuntime=ObjectRuntime;
+// Shared callback contract. Scene extensions and engine particle prefabs have separate registries.
 // Only the object's type ID and JSON state are persisted, never code pointers.
-struct SpecialObjectType {
+struct ObjectTypeDefinition {
     using Action=std::function<nlohmann::json(Scene&,Object&,const nlohmann::json&)>;
     std::string id,name,scaleLabel="缩放";
     std::function<std::unique_ptr<Object>(Scene&,glm::vec3)> create;
@@ -20,4 +21,6 @@ struct SpecialObjectType {
     std::function<void(ImDrawList&,glm::vec2,float,bool)> drawIcon;
     std::map<std::string,Action> actions;
 };
+struct SpecialObjectType : ObjectTypeDefinition {};
+struct ParticleGeneratorType : ObjectTypeDefinition {};
 }

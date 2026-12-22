@@ -3,7 +3,8 @@
 #include "Imgui/Properties/PropertyWidgets.h"
 #include "Imgui/MaterialEditor.h"
 #include "Imgui/CheckboxFlow.h"
-#include "Scene/Scene.h"
+#include "Imgui/Properties/InspectorTarget.h"
+#include "Editor/SelectionMaterials.h"
 
 namespace engine {
 class MeshProperties final : private PropertyWidgets {
@@ -36,32 +37,72 @@ public:
         auto transform=object.transform();bool changed=editVector("位置",transform.position);changed|=editVector("旋转（度）",transform.rotationDegrees,.5f);changed|=editVector("缩放",transform.scale);
         if(changed){if(scene&&object.assembly)for(auto* child:scene->descendants(object.id()))EditorHistory::touch(child);object.setTransform(transform);}
     }
-    static void draw(Object& object,bool pbr,Scene* scene=nullptr) {
+    static void sharedMaterial(const std::vector<SelectionMaterials::Target>& slots,bool pbr){
+        const auto& first=slots.front();
+        const auto* original=first.original;
+        const auto* local=original?nullptr:Prefab::localMaterial(*first.object);
+        bool soft=false;
+        for(const auto& slot:slots){
+            soft|=bool(slot.object->softBody);
+            if(local){
+                const auto* other=slot.original?nullptr:Prefab::localMaterial(*slot.object);
+                if(!other||other->material!=local->material||other->color!=local->color||other->surface!=local->surface)local=nullptr;
+            }
+            // Never offer a source-specific preset or variant from just one child.
+            if(original){
+                const auto* other=slot.original;
+                if(!other||other->material!=original->material||other->color!=original->color||
+                   !std::equal(original->variants.begin(),original->variants.end(),other->variants.begin(),other->variants.end(),
+                    [](const auto& a,const auto& b){return a.name==b.name&&a.material==b.material&&a.color==b.color;}))original=nullptr;
+            }
+        }
+        ImGui::PushID("SharedChildMaterial");
+        SelectionMaterials::editShared(slots,[&](MaterialSlot& draft){
+            MaterialEditor::draw(draft.material,draft.color,draft.surface,pbr,original,true,soft,nullptr,local);
+        });
+        ImGui::PopID();
+    }
+    static void draw(const InspectorTarget& target) {
+        auto& object=target.owner;
+        const bool pbr=target.pbr();
+        auto* scene=&target.scene;
+        if(target.part){
+            if(ImGui::CollapsingHeader(EditorPresentation::label("presentation/ObjectPanels/text/材质参数","材质参数").c_str(),ImGuiTreeNodeFlags_DefaultOpen))
+                materialSlots(object,pbr,target.part->node);
+            return;
+        }
+        const auto shared=SelectionMaterials::sharedChildren(*scene,object);
         if(object.meshRenderer) {
             ImGui::PushID("MeshRenderer");
             auto& mesh=*object.meshRenderer;
-            if(!object.hasSurface()&&!object.body&&!object.softBody&&!object.camera&&!object.player) {
-                auto transform=object.transform();
-                bool changed=editVector("位置",transform.position);
-                changed|=editVector("旋转（度）",transform.rotationDegrees,0.5f);
-                changed|=editVector("缩放",transform.scale);
-                if(changed){if(scene&&object.assembly)for(auto* child:scene->descendants(object.id()))EditorHistory::touch(child);object.setTransform(transform);}
-            }
+            if(target.plainTransform())transformControls(object,scene);
             if(ImGui::CollapsingHeader(EditorPresentation::label("presentation/MeshProperties/text/材质参数","材质参数").c_str(),ImGuiTreeNodeFlags_DefaultOpen)){
                 if(mesh.importedModel&&!mesh.importedModel->parts.empty()) {
                     EditWidgets::ColorEdit3(EditorPresentation::label("presentation/MeshProperties/text/整体颜色","整体颜色").c_str(),&mesh.color.x,ImGuiColorEditFlags_Float);
                     if(!object.assembly)materialSlots(object,pbr);
+                    else if(!shared.empty())sharedMaterial(shared,pbr);
                 } else MaterialEditor::draw(mesh.material,mesh.color,mesh.surface,pbr,nullptr,true,bool(object.softBody),nullptr,Prefab::localMaterial(object));
             }
             ImGui::PopID();
-        } else if(!object.body&&!object.softBody&&!object.camera&&!object.light&&!object.pointLight&&!object.spotLight) {
+        } else if(target.plainTransform()) {
             auto transform=object.transform();
             bool changed=editVector("位置",transform.position);
             changed|=editVector("旋转（度）",transform.rotationDegrees,0.5f);
             changed|=editVector("缩放",transform.scale);
-            if(changed){if(scene&&object.assembly)for(auto* child:scene->descendants(object.id()))EditorHistory::touch(child);object.setTransform(transform);}
+            if(changed&&scene){
+                transform.scale=glm::clamp(transform.scale,glm::vec3(.001f),glm::vec3(1000000));
+                EditorHistory::touch(&object);
+                for(auto* child:scene->descendants(object.id()))EditorHistory::touch(child);
+                scene->setEditorTransform(object,transform);
+            }else if(changed)object.setTransform(transform);
         }
 
+        if(!object.assembly&&!shared.empty()){
+            // A mesh parent still owns its own editor; keep it separate from the descendants.
+            const auto title=object.meshRenderer?std::string("子对象材质参数"):
+                EditorPresentation::label("presentation/MeshProperties/text/材质参数","材质参数");
+            if(ImGui::CollapsingHeader(title.c_str(),ImGuiTreeNodeFlags_DefaultOpen))sharedMaterial(shared,pbr);
+        }
         animationControls(object);
     }
 

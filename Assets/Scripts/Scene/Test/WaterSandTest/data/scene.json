@@ -1047,809 +1047,16 @@
       "assembly": null,
       "camera": null,
       "disableMultiSelection": false,
-      "id": 60,
+      "fixedBaseId": 60,
+      "id": 68,
       "index": 3,
       "light": null,
-      "mesh": {
-        "animator": {
-          "clip": 0,
-          "loop": true,
-          "playing": true,
-          "seek": 0.0,
-          "seekSerial": 0,
-          "speed": 1.0
-        },
-        "color": [
-          1.0,
-          1.0,
-          1.0
-        ],
-        "groundSlab": false,
-        "importedModel": null,
-        "material": {
-          "alphaCutoff": 0.5,
-          "alphaMode": 0,
-          "ambient": 0.20000000298023224,
-          "anisotropy": 0.0,
-          "anisotropyRotation": 0.0,
-          "aoStrength": 1.0,
-          "aoTexture": "",
-          "attenuationColor": [
-            1.0,
-            1.0,
-            1.0
-          ],
-          "attenuationDistance": 0.0,
-          "clearcoat": 0.0,
-          "clearcoatNormalScale": 1.0,
-          "clearcoatRoughness": 0.10000000149011612,
-          "diffuse": 0.800000011920929,
-          "diffuseTransmission": 0.0,
-          "diffuseTransmissionColor": [
-            1.0,
-            1.0,
-            1.0
-          ],
-          "dispersion": 0.0,
-          "doubleSided": false,
-          "emissiveColor": [
-            1.0,
-            1.0,
-            1.0
-          ],
-          "emissiveStrength": 0.0,
-          "emissiveTexture": "",
-          "extraTextures": [
-            "",
-            "",
-            "",
-            "",
-            "",
-            "",
-            "",
-            "",
-            "",
-            "",
-            "",
-            "",
-            "",
-            "",
-            ""
-          ],
-          "id": "material.glass.clear",
-          "images": [
-            null,
-            null,
-            null,
-            null,
-            null,
-            null,
-            null,
-            null,
-            null,
-            null,
-            null,
-            null,
-            null,
-            null,
-            null,
-            null,
-            null,
-            null,
-            null,
-            null,
-            null
-          ],
-          "ior": 1.5,
-          "iridescence": 0.0,
-          "iridescenceIor": 1.2999999523162842,
-          "iridescenceThicknessMax": 400.0,
-          "iridescenceThicknessMin": 100.0,
-          "mappings": [
-            {
-              "animation": null,
-              "magFilter": 9729,
-              "minFilter": 9987,
-              "offset": [
-                0.0,
-                0.0
-              ],
-              "rotation": 0.0,
-              "scale": [
-                1.0,
-                1.0
-              ],
-              "uv": 0,
-              "wrapS": 10497,
-              "wrapT": 10497
-            },
-            {
-              "animation": null,
-              "magFilter": 9729,
-              "minFilter": 9987,
-              "offset": [
-                0.0,
-                0.0
-              ],
-              "rotation": 0.0,
-              "scale": [
-                1.0,
-                1.0
-              ],
-              "uv": 0,
-              "wrapS": 10497,
-              "wrapT": 10497
-            },
-            {
-              "animation": null,
-              "magFilter": 9729,
-              "minFilter": 9987,
-              "offset": [
-                0.0,
-                0.0
-              ],
-              "rotation": 0.0,
-              "scale": [
-                1.0,
-                1.0
-              ],
-              "uv": 0,
-              "wrapS": 10497,
-              "wrapT": 10497
-            },
-            {
-              "animation": null,
-              "magFilter": 9729,
-              "minFilter": 9987,
-              "offset": [
-                0.0,
-                0.0
-              ],
-              "rotation": 0.0,
-              "scale": [
-                1.0,
-                1.0
-              ],
-              "uv": 0,
-              "wrapS": 10497,
-              "wrapT": 10497
-            },
-            {
-              "animation": null,
-              "magFilter": 9729,
-              "minFilter": 9987,
-              "offset": [
-                0.0,
-                0.0
-              ],
-              "rotation": 0.0,
-              "scale": [
-                1.0,
-                1.0
-              ],
-              "uv": 0,
-              "wrapS": 10497,
-              "wrapT": 10497
-            },
-            {
-              "animation": null,
-              "magFilter": 9729,
-              "minFilter": 9987,
-              "offset": [
-                0.0,
-                0.0
-              ],
-              "rotation": 0.0,
-              "scale": [
-                1.0,
-                1.0
-              ],
-              "uv": 0,
-              "wrapS": 10497,
-              "wrapT": 10497
-            },
-            {
-              "animation": null,
-              "magFilter": 9729,
-              "minFilter": 9987,
-              "offset": [
-                0.0,
-                0.0
-              ],
-              "rotation": 0.0,
-              "scale": [
-                1.0,
-                1.0
-              ],
-              "uv": 0,
-              "wrapS": 10497,
-              "wrapT": 10497
-            },
-            {
-              "animation": null,
-              "magFilter": 9729,
-              "minFilter": 9987,
-              "offset": [
-                0.0,
-                0.0
-              ],
-              "rotation": 0.0,
-              "scale": [
-                1.0,
-                1.0
-              ],
-              "uv": 0,
-              "wrapS": 10497,
-              "wrapT": 10497
-            },
-            {
-              "animation": null,
-              "magFilter": 9729,
-              "minFilter": 9987,
-              "offset": [
-                0.0,
-                0.0
-              ],
-              "rotation": 0.0,
-              "scale": [
-                1.0,
-                1.0
-              ],
-              "uv": 0,
-              "wrapS": 10497,
-              "wrapT": 10497
-            },
-            {
-              "animation": null,
-              "magFilter": 9729,
-              "minFilter": 9987,
-              "offset": [
-                0.0,
-                0.0
-              ],
-              "rotation": 0.0,
-              "scale": [
-                1.0,
-                1.0
-              ],
-              "uv": 0,
-              "wrapS": 10497,
-              "wrapT": 10497
-            },
-            {
-              "animation": null,
-              "magFilter": 9729,
-              "minFilter": 9987,
-              "offset": [
-                0.0,
-                0.0
-              ],
-              "rotation": 0.0,
-              "scale": [
-                1.0,
-                1.0
-              ],
-              "uv": 0,
-              "wrapS": 10497,
-              "wrapT": 10497
-            },
-            {
-              "animation": null,
-              "magFilter": 9729,
-              "minFilter": 9987,
-              "offset": [
-                0.0,
-                0.0
-              ],
-              "rotation": 0.0,
-              "scale": [
-                1.0,
-                1.0
-              ],
-              "uv": 0,
-              "wrapS": 10497,
-              "wrapT": 10497
-            },
-            {
-              "animation": null,
-              "magFilter": 9729,
-              "minFilter": 9987,
-              "offset": [
-                0.0,
-                0.0
-              ],
-              "rotation": 0.0,
-              "scale": [
-                1.0,
-                1.0
-              ],
-              "uv": 0,
-              "wrapS": 10497,
-              "wrapT": 10497
-            },
-            {
-              "animation": null,
-              "magFilter": 9729,
-              "minFilter": 9987,
-              "offset": [
-                0.0,
-                0.0
-              ],
-              "rotation": 0.0,
-              "scale": [
-                1.0,
-                1.0
-              ],
-              "uv": 0,
-              "wrapS": 10497,
-              "wrapT": 10497
-            },
-            {
-              "animation": null,
-              "magFilter": 9729,
-              "minFilter": 9987,
-              "offset": [
-                0.0,
-                0.0
-              ],
-              "rotation": 0.0,
-              "scale": [
-                1.0,
-                1.0
-              ],
-              "uv": 0,
-              "wrapS": 10497,
-              "wrapT": 10497
-            },
-            {
-              "animation": null,
-              "magFilter": 9729,
-              "minFilter": 9987,
-              "offset": [
-                0.0,
-                0.0
-              ],
-              "rotation": 0.0,
-              "scale": [
-                1.0,
-                1.0
-              ],
-              "uv": 0,
-              "wrapS": 10497,
-              "wrapT": 10497
-            },
-            {
-              "animation": null,
-              "magFilter": 9729,
-              "minFilter": 9987,
-              "offset": [
-                0.0,
-                0.0
-              ],
-              "rotation": 0.0,
-              "scale": [
-                1.0,
-                1.0
-              ],
-              "uv": 0,
-              "wrapS": 10497,
-              "wrapT": 10497
-            },
-            {
-              "animation": null,
-              "magFilter": 9729,
-              "minFilter": 9987,
-              "offset": [
-                0.0,
-                0.0
-              ],
-              "rotation": 0.0,
-              "scale": [
-                1.0,
-                1.0
-              ],
-              "uv": 0,
-              "wrapS": 10497,
-              "wrapT": 10497
-            },
-            {
-              "animation": null,
-              "magFilter": 9729,
-              "minFilter": 9987,
-              "offset": [
-                0.0,
-                0.0
-              ],
-              "rotation": 0.0,
-              "scale": [
-                1.0,
-                1.0
-              ],
-              "uv": 0,
-              "wrapS": 10497,
-              "wrapT": 10497
-            },
-            {
-              "animation": null,
-              "magFilter": 9729,
-              "minFilter": 9987,
-              "offset": [
-                0.0,
-                0.0
-              ],
-              "rotation": 0.0,
-              "scale": [
-                1.0,
-                1.0
-              ],
-              "uv": 0,
-              "wrapS": 10497,
-              "wrapT": 10497
-            },
-            {
-              "animation": null,
-              "magFilter": 9729,
-              "minFilter": 9987,
-              "offset": [
-                0.0,
-                0.0
-              ],
-              "rotation": 0.0,
-              "scale": [
-                1.0,
-                1.0
-              ],
-              "uv": 0,
-              "wrapS": 10497,
-              "wrapT": 10497
-            }
-          ],
-          "metallic": 0.0,
-          "metallicChannel": 0,
-          "metallicTexture": "",
-          "multiscatterColor": [
-            0.0,
-            0.0,
-            0.0
-          ],
-          "name": "透明玻璃",
-          "normalScale": 1.0,
-          "normalTexture": "",
-          "opacity": 1.0,
-          "retroreflection": 0.0,
-          "roughness": 0.04,
-          "roughnessChannel": 0,
-          "roughnessTexture": "",
-          "scatterAnisotropy": 0.0,
-          "sheenColor": [
-            0.0,
-            0.0,
-            0.0
-          ],
-          "sheenRoughness": 0.5,
-          "specularColor": [
-            1.0,
-            1.0,
-            1.0
-          ],
-          "specularFactor": 1.0,
-          "texture": "",
-          "thickness": 0.5,
-          "tiling": [
-            1.0,
-            1.0
-          ],
-          "transmission": 1.0,
-          "unlit": false,
-          "volumeScatter": 0.0
-        },
-        "materialSlots": [],
-        "model": 0,
-        "modelLabel": "Cube",
-        "surface": [
-          0.25,
-          32.0
-        ],
-        "terrain": null,
-        "terrainDefinition": null,
-        "terrainDimensions": [
-          0.0,
-          0.0
-        ],
-        "terrainEnabled": false,
-        "terrainLodEnabled": true,
-        "terrainLodStrength": 1.0,
-        "terrainOwner": 0,
-        "terrainSourceFile": ""
-      },
-      "name": "玻璃箱 · 底板",
+      "mesh": null,
+      "name": "玻璃箱",
       "parentId": 0,
-      "persistentId": "water-sand:3",
+      "persistentId": "water-sand:tank",
       "pointLight": null,
-      "rigidBody": {
-        "desc": {
-          "authoredHulls": null,
-          "collisionFamily": 0,
-          "collisionGPUData": true,
-          "collisionIndices": [
-            0,
-            1,
-            2,
-            0,
-            2,
-            3,
-            4,
-            5,
-            6,
-            4,
-            6,
-            7,
-            8,
-            9,
-            10,
-            8,
-            10,
-            11,
-            12,
-            13,
-            14,
-            12,
-            14,
-            15,
-            16,
-            17,
-            18,
-            16,
-            18,
-            19,
-            20,
-            21,
-            22,
-            20,
-            22,
-            23
-          ],
-          "collisionMaxVertices": 64,
-          "collisionOffset": [
-            0.0,
-            0.0,
-            0.0
-          ],
-          "collisionVertices": [
-            [
-              0.5,
-              -0.5,
-              0.5
-            ],
-            [
-              0.5,
-              -0.5,
-              -0.5
-            ],
-            [
-              0.5,
-              0.5,
-              -0.5
-            ],
-            [
-              0.5,
-              0.5,
-              0.5
-            ],
-            [
-              -0.5,
-              -0.5,
-              -0.5
-            ],
-            [
-              -0.5,
-              -0.5,
-              0.5
-            ],
-            [
-              -0.5,
-              0.5,
-              0.5
-            ],
-            [
-              -0.5,
-              0.5,
-              -0.5
-            ],
-            [
-              -0.5,
-              0.5,
-              0.5
-            ],
-            [
-              0.5,
-              0.5,
-              0.5
-            ],
-            [
-              0.5,
-              0.5,
-              -0.5
-            ],
-            [
-              -0.5,
-              0.5,
-              -0.5
-            ],
-            [
-              -0.5,
-              -0.5,
-              -0.5
-            ],
-            [
-              0.5,
-              -0.5,
-              -0.5
-            ],
-            [
-              0.5,
-              -0.5,
-              0.5
-            ],
-            [
-              -0.5,
-              -0.5,
-              0.5
-            ],
-            [
-              -0.5,
-              -0.5,
-              0.5
-            ],
-            [
-              0.5,
-              -0.5,
-              0.5
-            ],
-            [
-              0.5,
-              0.5,
-              0.5
-            ],
-            [
-              -0.5,
-              0.5,
-              0.5
-            ],
-            [
-              0.5,
-              -0.5,
-              -0.5
-            ],
-            [
-              -0.5,
-              -0.5,
-              -0.5
-            ],
-            [
-              -0.5,
-              0.5,
-              -0.5
-            ],
-            [
-              0.5,
-              0.5,
-              -0.5
-            ]
-          ],
-          "createCollisionShape": true,
-          "density": 10.0,
-          "dynamicFriction": 0.5,
-          "excludeFamilyContacts": false,
-          "generatedHulls": null,
-          "generation": {
-            "maxHulls": 32,
-            "maxVertices": 64,
-            "mode": 3,
-            "quality": 1
-          },
-          "isStatic": true,
-          "position": [
-            0,
-            0.12,
-            0
-          ],
-          "primitiveCollision": true,
-          "restitution": 0.15000000596046448,
-          "rotation": [
-            0.0,
-            0.0,
-            0.0,
-            1.0
-          ],
-          "shape": 0,
-          "size": [
-            6.24,
-            0.2,
-            4.24
-          ],
-          "staticFriction": 0.6000000238418579,
-          "terrain": null,
-          "triangleCollision": false
-        },
-        "dynamicMemory": {
-          "angularDamping": 0.20000000298023224,
-          "angularVelocity": [
-            0.0,
-            0.0,
-            0.0
-          ],
-          "dynamicFriction": 0.5,
-          "isStatic": true,
-          "linearDamping": 0.0,
-          "mass": 0.0,
-          "position": [
-            0.0,
-            0.0,
-            0.0
-          ],
-          "restitution": 0.15000000596046448,
-          "rotationDegrees": [
-            0.0,
-            -0.0,
-            0.0
-          ],
-          "scale": [
-            200.0,
-            1.0,
-            200.0
-          ],
-          "sleeping": false,
-          "staticFriction": 0.6000000238418579,
-          "velocity": [
-            0.0,
-            0.0,
-            0.0
-          ]
-        },
-        "enabled": true,
-        "requested": {
-          "maxHulls": 32,
-          "maxVertices": 64,
-          "mode": 1,
-          "quality": 1
-        },
-        "values": {
-          "angularDamping": 0.20000000298023224,
-          "angularVelocity": [
-            0.0,
-            0.0,
-            0.0
-          ],
-          "dynamicFriction": 0.5,
-          "isStatic": true,
-          "linearDamping": 0.0,
-          "mass": 0.0,
-          "position": [
-            0,
-            0.12,
-            0
-          ],
-          "restitution": 0.15000000596046448,
-          "rotationDegrees": [
-            0.0,
-            -0.0,
-            0.0
-          ],
-          "scale": [
-            6.24,
-            0.2,
-            4.24
-          ],
-          "sleeping": false,
-          "staticFriction": 0.6000000238418579,
-          "velocity": [
-            0.0,
-            0.0,
-            0.0
-          ]
-        }
-      },
+      "rigidBody": null,
       "rigidParameters": null,
       "rigidSourceTransform": {
         "position": [
@@ -1894,9 +1101,9 @@
       "spotLight": null,
       "transform": {
         "position": [
-          0,
-          0.12,
-          0
+          0.0,
+          1.94,
+          0.0
         ],
         "rotationDegrees": [
           0.0,
@@ -1904,9 +1111,9 @@
           0.0
         ],
         "scale": [
-          6.24,
-          0.2,
-          4.24
+          1.0,
+          1.0,
+          1.0
         ]
       }
     },
@@ -1914,7 +1121,7 @@
       "assembly": null,
       "camera": null,
       "disableMultiSelection": false,
-      "id": 61,
+      "id": 60,
       "index": 4,
       "light": null,
       "mesh": {
@@ -2429,9 +1636,9 @@
         "terrainOwner": 0,
         "terrainSourceFile": ""
       },
-      "name": "玻璃箱 · 后壁",
-      "parentId": 0,
-      "persistentId": "water-sand:4",
+      "name": "玻璃箱 · 底板",
+      "parentId": 68,
+      "persistentId": "water-sand:3",
       "pointLight": null,
       "rigidBody": {
         "desc": {
@@ -2618,8 +1825,8 @@
           "isStatic": true,
           "position": [
             0,
-            1.94,
-            -2.06
+            0.12,
+            0
           ],
           "primitiveCollision": true,
           "restitution": 0.15000000596046448,
@@ -2632,8 +1839,8 @@
           "shape": 0,
           "size": [
             6.24,
-            3.44,
-            0.12
+            0.2,
+            4.24
           ],
           "staticFriction": 0.6000000238418579,
           "terrain": null,
@@ -2694,8 +1901,8 @@
           "mass": 0.0,
           "position": [
             0,
-            1.94,
-            -2.06
+            0.12,
+            0
           ],
           "restitution": 0.15000000596046448,
           "rotationDegrees": [
@@ -2705,8 +1912,8 @@
           ],
           "scale": [
             6.24,
-            3.44,
-            0.12
+            0.2,
+            4.24
           ],
           "sleeping": false,
           "staticFriction": 0.6000000238418579,
@@ -2762,8 +1969,8 @@
       "transform": {
         "position": [
           0,
-          1.94,
-          -2.06
+          0.12,
+          0
         ],
         "rotationDegrees": [
           0.0,
@@ -2772,8 +1979,8 @@
         ],
         "scale": [
           6.24,
-          3.44,
-          0.12
+          0.2,
+          4.24
         ]
       }
     },
@@ -2781,7 +1988,7 @@
       "assembly": null,
       "camera": null,
       "disableMultiSelection": false,
-      "id": 62,
+      "id": 61,
       "index": 5,
       "light": null,
       "mesh": {
@@ -3296,9 +2503,9 @@
         "terrainOwner": 0,
         "terrainSourceFile": ""
       },
-      "name": "玻璃箱 · 前壁",
-      "parentId": 0,
-      "persistentId": "water-sand:5",
+      "name": "玻璃箱 · 后壁",
+      "parentId": 68,
+      "persistentId": "water-sand:4",
       "pointLight": null,
       "rigidBody": {
         "desc": {
@@ -3486,7 +2693,7 @@
           "position": [
             0,
             1.94,
-            2.06
+            -2.06
           ],
           "primitiveCollision": true,
           "restitution": 0.15000000596046448,
@@ -3562,7 +2769,7 @@
           "position": [
             0,
             1.94,
-            2.06
+            -2.06
           ],
           "restitution": 0.15000000596046448,
           "rotationDegrees": [
@@ -3630,7 +2837,7 @@
         "position": [
           0,
           1.94,
-          2.06
+          -2.06
         ],
         "rotationDegrees": [
           0.0,
@@ -3648,7 +2855,7 @@
       "assembly": null,
       "camera": null,
       "disableMultiSelection": false,
-      "id": 63,
+      "id": 62,
       "index": 6,
       "light": null,
       "mesh": {
@@ -4163,9 +3370,9 @@
         "terrainOwner": 0,
         "terrainSourceFile": ""
       },
-      "name": "玻璃箱 · 左壁",
-      "parentId": 0,
-      "persistentId": "water-sand:6",
+      "name": "玻璃箱 · 前壁",
+      "parentId": 68,
+      "persistentId": "water-sand:5",
       "pointLight": null,
       "rigidBody": {
         "desc": {
@@ -4351,9 +3558,9 @@
           },
           "isStatic": true,
           "position": [
-            -3.06,
+            0,
             1.94,
-            0
+            2.06
           ],
           "primitiveCollision": true,
           "restitution": 0.15000000596046448,
@@ -4365,9 +3572,9 @@
           ],
           "shape": 0,
           "size": [
-            0.12,
+            6.24,
             3.44,
-            4
+            0.12
           ],
           "staticFriction": 0.6000000238418579,
           "terrain": null,
@@ -4427,9 +3634,9 @@
           "linearDamping": 0.0,
           "mass": 0.0,
           "position": [
-            -3.06,
+            0,
             1.94,
-            0
+            2.06
           ],
           "restitution": 0.15000000596046448,
           "rotationDegrees": [
@@ -4438,9 +3645,9 @@
             0.0
           ],
           "scale": [
-            0.12,
+            6.24,
             3.44,
-            4
+            0.12
           ],
           "sleeping": false,
           "staticFriction": 0.6000000238418579,
@@ -4495,9 +3702,9 @@
       "spotLight": null,
       "transform": {
         "position": [
-          -3.06,
+          0,
           1.94,
-          0
+          2.06
         ],
         "rotationDegrees": [
           0.0,
@@ -4505,9 +3712,9 @@
           0.0
         ],
         "scale": [
-          0.12,
+          6.24,
           3.44,
-          4
+          0.12
         ]
       }
     },
@@ -4515,7 +3722,7 @@
       "assembly": null,
       "camera": null,
       "disableMultiSelection": false,
-      "id": 64,
+      "id": 63,
       "index": 7,
       "light": null,
       "mesh": {
@@ -5030,8 +4237,875 @@
         "terrainOwner": 0,
         "terrainSourceFile": ""
       },
+      "name": "玻璃箱 · 左壁",
+      "parentId": 68,
+      "persistentId": "water-sand:6",
+      "pointLight": null,
+      "rigidBody": {
+        "desc": {
+          "authoredHulls": null,
+          "collisionFamily": 0,
+          "collisionGPUData": true,
+          "collisionIndices": [
+            0,
+            1,
+            2,
+            0,
+            2,
+            3,
+            4,
+            5,
+            6,
+            4,
+            6,
+            7,
+            8,
+            9,
+            10,
+            8,
+            10,
+            11,
+            12,
+            13,
+            14,
+            12,
+            14,
+            15,
+            16,
+            17,
+            18,
+            16,
+            18,
+            19,
+            20,
+            21,
+            22,
+            20,
+            22,
+            23
+          ],
+          "collisionMaxVertices": 64,
+          "collisionOffset": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "collisionVertices": [
+            [
+              0.5,
+              -0.5,
+              0.5
+            ],
+            [
+              0.5,
+              -0.5,
+              -0.5
+            ],
+            [
+              0.5,
+              0.5,
+              -0.5
+            ],
+            [
+              0.5,
+              0.5,
+              0.5
+            ],
+            [
+              -0.5,
+              -0.5,
+              -0.5
+            ],
+            [
+              -0.5,
+              -0.5,
+              0.5
+            ],
+            [
+              -0.5,
+              0.5,
+              0.5
+            ],
+            [
+              -0.5,
+              0.5,
+              -0.5
+            ],
+            [
+              -0.5,
+              0.5,
+              0.5
+            ],
+            [
+              0.5,
+              0.5,
+              0.5
+            ],
+            [
+              0.5,
+              0.5,
+              -0.5
+            ],
+            [
+              -0.5,
+              0.5,
+              -0.5
+            ],
+            [
+              -0.5,
+              -0.5,
+              -0.5
+            ],
+            [
+              0.5,
+              -0.5,
+              -0.5
+            ],
+            [
+              0.5,
+              -0.5,
+              0.5
+            ],
+            [
+              -0.5,
+              -0.5,
+              0.5
+            ],
+            [
+              -0.5,
+              -0.5,
+              0.5
+            ],
+            [
+              0.5,
+              -0.5,
+              0.5
+            ],
+            [
+              0.5,
+              0.5,
+              0.5
+            ],
+            [
+              -0.5,
+              0.5,
+              0.5
+            ],
+            [
+              0.5,
+              -0.5,
+              -0.5
+            ],
+            [
+              -0.5,
+              -0.5,
+              -0.5
+            ],
+            [
+              -0.5,
+              0.5,
+              -0.5
+            ],
+            [
+              0.5,
+              0.5,
+              -0.5
+            ]
+          ],
+          "createCollisionShape": true,
+          "density": 10.0,
+          "dynamicFriction": 0.5,
+          "excludeFamilyContacts": false,
+          "generatedHulls": null,
+          "generation": {
+            "maxHulls": 32,
+            "maxVertices": 64,
+            "mode": 3,
+            "quality": 1
+          },
+          "isStatic": true,
+          "position": [
+            -3.06,
+            1.94,
+            0
+          ],
+          "primitiveCollision": true,
+          "restitution": 0.15000000596046448,
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "shape": 0,
+          "size": [
+            0.12,
+            3.44,
+            4
+          ],
+          "staticFriction": 0.6000000238418579,
+          "terrain": null,
+          "triangleCollision": false
+        },
+        "dynamicMemory": {
+          "angularDamping": 0.20000000298023224,
+          "angularVelocity": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "dynamicFriction": 0.5,
+          "isStatic": true,
+          "linearDamping": 0.0,
+          "mass": 0.0,
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "restitution": 0.15000000596046448,
+          "rotationDegrees": [
+            0.0,
+            -0.0,
+            0.0
+          ],
+          "scale": [
+            200.0,
+            1.0,
+            200.0
+          ],
+          "sleeping": false,
+          "staticFriction": 0.6000000238418579,
+          "velocity": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "enabled": true,
+        "requested": {
+          "maxHulls": 32,
+          "maxVertices": 64,
+          "mode": 1,
+          "quality": 1
+        },
+        "values": {
+          "angularDamping": 0.20000000298023224,
+          "angularVelocity": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "dynamicFriction": 0.5,
+          "isStatic": true,
+          "linearDamping": 0.0,
+          "mass": 0.0,
+          "position": [
+            -3.06,
+            1.94,
+            0
+          ],
+          "restitution": 0.15000000596046448,
+          "rotationDegrees": [
+            0.0,
+            -0.0,
+            0.0
+          ],
+          "scale": [
+            0.12,
+            3.44,
+            4
+          ],
+          "sleeping": false,
+          "staticFriction": 0.6000000238418579,
+          "velocity": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "rigidParameters": null,
+      "rigidSourceTransform": {
+        "position": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rotationDegrees": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "softBody": null,
+      "softRestState": null,
+      "softSource": null,
+      "softSourceRenderer": null,
+      "softSourceState": null,
+      "softSourceTransform": {
+        "position": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rotationDegrees": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "softState": null,
+      "spotLight": null,
+      "transform": {
+        "position": [
+          -3.06,
+          1.94,
+          0
+        ],
+        "rotationDegrees": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          0.12,
+          3.44,
+          4
+        ]
+      }
+    },
+    {
+      "assembly": null,
+      "camera": null,
+      "disableMultiSelection": false,
+      "id": 64,
+      "index": 8,
+      "light": null,
+      "mesh": {
+        "animator": {
+          "clip": 0,
+          "loop": true,
+          "playing": true,
+          "seek": 0.0,
+          "seekSerial": 0,
+          "speed": 1.0
+        },
+        "color": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "groundSlab": false,
+        "importedModel": null,
+        "material": {
+          "alphaCutoff": 0.5,
+          "alphaMode": 0,
+          "ambient": 0.20000000298023224,
+          "anisotropy": 0.0,
+          "anisotropyRotation": 0.0,
+          "aoStrength": 1.0,
+          "aoTexture": "",
+          "attenuationColor": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "attenuationDistance": 0.0,
+          "clearcoat": 0.0,
+          "clearcoatNormalScale": 1.0,
+          "clearcoatRoughness": 0.10000000149011612,
+          "diffuse": 0.800000011920929,
+          "diffuseTransmission": 0.0,
+          "diffuseTransmissionColor": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "dispersion": 0.0,
+          "doubleSided": false,
+          "emissiveColor": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveStrength": 0.0,
+          "emissiveTexture": "",
+          "extraTextures": [
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            ""
+          ],
+          "id": "material.glass.clear",
+          "images": [
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null
+          ],
+          "ior": 1.5,
+          "iridescence": 0.0,
+          "iridescenceIor": 1.2999999523162842,
+          "iridescenceThicknessMax": 400.0,
+          "iridescenceThicknessMin": 100.0,
+          "mappings": [
+            {
+              "animation": null,
+              "magFilter": 9729,
+              "minFilter": 9987,
+              "offset": [
+                0.0,
+                0.0
+              ],
+              "rotation": 0.0,
+              "scale": [
+                1.0,
+                1.0
+              ],
+              "uv": 0,
+              "wrapS": 10497,
+              "wrapT": 10497
+            },
+            {
+              "animation": null,
+              "magFilter": 9729,
+              "minFilter": 9987,
+              "offset": [
+                0.0,
+                0.0
+              ],
+              "rotation": 0.0,
+              "scale": [
+                1.0,
+                1.0
+              ],
+              "uv": 0,
+              "wrapS": 10497,
+              "wrapT": 10497
+            },
+            {
+              "animation": null,
+              "magFilter": 9729,
+              "minFilter": 9987,
+              "offset": [
+                0.0,
+                0.0
+              ],
+              "rotation": 0.0,
+              "scale": [
+                1.0,
+                1.0
+              ],
+              "uv": 0,
+              "wrapS": 10497,
+              "wrapT": 10497
+            },
+            {
+              "animation": null,
+              "magFilter": 9729,
+              "minFilter": 9987,
+              "offset": [
+                0.0,
+                0.0
+              ],
+              "rotation": 0.0,
+              "scale": [
+                1.0,
+                1.0
+              ],
+              "uv": 0,
+              "wrapS": 10497,
+              "wrapT": 10497
+            },
+            {
+              "animation": null,
+              "magFilter": 9729,
+              "minFilter": 9987,
+              "offset": [
+                0.0,
+                0.0
+              ],
+              "rotation": 0.0,
+              "scale": [
+                1.0,
+                1.0
+              ],
+              "uv": 0,
+              "wrapS": 10497,
+              "wrapT": 10497
+            },
+            {
+              "animation": null,
+              "magFilter": 9729,
+              "minFilter": 9987,
+              "offset": [
+                0.0,
+                0.0
+              ],
+              "rotation": 0.0,
+              "scale": [
+                1.0,
+                1.0
+              ],
+              "uv": 0,
+              "wrapS": 10497,
+              "wrapT": 10497
+            },
+            {
+              "animation": null,
+              "magFilter": 9729,
+              "minFilter": 9987,
+              "offset": [
+                0.0,
+                0.0
+              ],
+              "rotation": 0.0,
+              "scale": [
+                1.0,
+                1.0
+              ],
+              "uv": 0,
+              "wrapS": 10497,
+              "wrapT": 10497
+            },
+            {
+              "animation": null,
+              "magFilter": 9729,
+              "minFilter": 9987,
+              "offset": [
+                0.0,
+                0.0
+              ],
+              "rotation": 0.0,
+              "scale": [
+                1.0,
+                1.0
+              ],
+              "uv": 0,
+              "wrapS": 10497,
+              "wrapT": 10497
+            },
+            {
+              "animation": null,
+              "magFilter": 9729,
+              "minFilter": 9987,
+              "offset": [
+                0.0,
+                0.0
+              ],
+              "rotation": 0.0,
+              "scale": [
+                1.0,
+                1.0
+              ],
+              "uv": 0,
+              "wrapS": 10497,
+              "wrapT": 10497
+            },
+            {
+              "animation": null,
+              "magFilter": 9729,
+              "minFilter": 9987,
+              "offset": [
+                0.0,
+                0.0
+              ],
+              "rotation": 0.0,
+              "scale": [
+                1.0,
+                1.0
+              ],
+              "uv": 0,
+              "wrapS": 10497,
+              "wrapT": 10497
+            },
+            {
+              "animation": null,
+              "magFilter": 9729,
+              "minFilter": 9987,
+              "offset": [
+                0.0,
+                0.0
+              ],
+              "rotation": 0.0,
+              "scale": [
+                1.0,
+                1.0
+              ],
+              "uv": 0,
+              "wrapS": 10497,
+              "wrapT": 10497
+            },
+            {
+              "animation": null,
+              "magFilter": 9729,
+              "minFilter": 9987,
+              "offset": [
+                0.0,
+                0.0
+              ],
+              "rotation": 0.0,
+              "scale": [
+                1.0,
+                1.0
+              ],
+              "uv": 0,
+              "wrapS": 10497,
+              "wrapT": 10497
+            },
+            {
+              "animation": null,
+              "magFilter": 9729,
+              "minFilter": 9987,
+              "offset": [
+                0.0,
+                0.0
+              ],
+              "rotation": 0.0,
+              "scale": [
+                1.0,
+                1.0
+              ],
+              "uv": 0,
+              "wrapS": 10497,
+              "wrapT": 10497
+            },
+            {
+              "animation": null,
+              "magFilter": 9729,
+              "minFilter": 9987,
+              "offset": [
+                0.0,
+                0.0
+              ],
+              "rotation": 0.0,
+              "scale": [
+                1.0,
+                1.0
+              ],
+              "uv": 0,
+              "wrapS": 10497,
+              "wrapT": 10497
+            },
+            {
+              "animation": null,
+              "magFilter": 9729,
+              "minFilter": 9987,
+              "offset": [
+                0.0,
+                0.0
+              ],
+              "rotation": 0.0,
+              "scale": [
+                1.0,
+                1.0
+              ],
+              "uv": 0,
+              "wrapS": 10497,
+              "wrapT": 10497
+            },
+            {
+              "animation": null,
+              "magFilter": 9729,
+              "minFilter": 9987,
+              "offset": [
+                0.0,
+                0.0
+              ],
+              "rotation": 0.0,
+              "scale": [
+                1.0,
+                1.0
+              ],
+              "uv": 0,
+              "wrapS": 10497,
+              "wrapT": 10497
+            },
+            {
+              "animation": null,
+              "magFilter": 9729,
+              "minFilter": 9987,
+              "offset": [
+                0.0,
+                0.0
+              ],
+              "rotation": 0.0,
+              "scale": [
+                1.0,
+                1.0
+              ],
+              "uv": 0,
+              "wrapS": 10497,
+              "wrapT": 10497
+            },
+            {
+              "animation": null,
+              "magFilter": 9729,
+              "minFilter": 9987,
+              "offset": [
+                0.0,
+                0.0
+              ],
+              "rotation": 0.0,
+              "scale": [
+                1.0,
+                1.0
+              ],
+              "uv": 0,
+              "wrapS": 10497,
+              "wrapT": 10497
+            },
+            {
+              "animation": null,
+              "magFilter": 9729,
+              "minFilter": 9987,
+              "offset": [
+                0.0,
+                0.0
+              ],
+              "rotation": 0.0,
+              "scale": [
+                1.0,
+                1.0
+              ],
+              "uv": 0,
+              "wrapS": 10497,
+              "wrapT": 10497
+            },
+            {
+              "animation": null,
+              "magFilter": 9729,
+              "minFilter": 9987,
+              "offset": [
+                0.0,
+                0.0
+              ],
+              "rotation": 0.0,
+              "scale": [
+                1.0,
+                1.0
+              ],
+              "uv": 0,
+              "wrapS": 10497,
+              "wrapT": 10497
+            },
+            {
+              "animation": null,
+              "magFilter": 9729,
+              "minFilter": 9987,
+              "offset": [
+                0.0,
+                0.0
+              ],
+              "rotation": 0.0,
+              "scale": [
+                1.0,
+                1.0
+              ],
+              "uv": 0,
+              "wrapS": 10497,
+              "wrapT": 10497
+            }
+          ],
+          "metallic": 0.0,
+          "metallicChannel": 0,
+          "metallicTexture": "",
+          "multiscatterColor": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "name": "透明玻璃",
+          "normalScale": 1.0,
+          "normalTexture": "",
+          "opacity": 1.0,
+          "retroreflection": 0.0,
+          "roughness": 0.04,
+          "roughnessChannel": 0,
+          "roughnessTexture": "",
+          "scatterAnisotropy": 0.0,
+          "sheenColor": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "sheenRoughness": 0.5,
+          "specularColor": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "specularFactor": 1.0,
+          "texture": "",
+          "thickness": 0.5,
+          "tiling": [
+            1.0,
+            1.0
+          ],
+          "transmission": 1.0,
+          "unlit": false,
+          "volumeScatter": 0.0
+        },
+        "materialSlots": [],
+        "model": 0,
+        "modelLabel": "Cube",
+        "surface": [
+          0.25,
+          32.0
+        ],
+        "terrain": null,
+        "terrainDefinition": null,
+        "terrainDimensions": [
+          0.0,
+          0.0
+        ],
+        "terrainEnabled": false,
+        "terrainLodEnabled": true,
+        "terrainLodStrength": 1.0,
+        "terrainOwner": 0,
+        "terrainSourceFile": ""
+      },
       "name": "玻璃箱 · 右壁",
-      "parentId": 0,
+      "parentId": 68,
       "persistentId": "water-sand:7",
       "pointLight": null,
       "rigidBody": {
@@ -5383,7 +5457,7 @@
       "camera": null,
       "disableMultiSelection": false,
       "id": 65,
-      "index": 8,
+      "index": 9,
       "light": null,
       "mesh": null,
       "name": "流体生成器",
@@ -5450,7 +5524,7 @@
           3.6
         ]
       },
-      "specialType": "particles.fluid",
+      "particleGenerator": "particles.fluid",
       "specialBox": true,
       "specialData": {
         "material": "water",
@@ -5463,7 +5537,7 @@
       "camera": null,
       "disableMultiSelection": false,
       "id": 66,
-      "index": 9,
+      "index": 10,
       "light": null,
       "mesh": null,
       "name": "固体生成器",
@@ -5530,7 +5604,7 @@
           2.7
         ]
       },
-      "specialType": "particles.solid",
+      "particleGenerator": "particles.solid",
       "specialBox": true,
       "specialData": {
         "material": "sand",
@@ -5542,7 +5616,7 @@
       "camera": null,
       "disableMultiSelection": false,
       "id": 67,
-      "index": 10,
+      "index": 11,
       "light": null,
       "mesh": {
         "animator": {
@@ -6057,7 +6131,7 @@
         "terrainSourceFile": ""
       },
       "name": "玻璃箱 · 顶盖",
-      "parentId": 0,
+      "parentId": 68,
       "persistentId": "water-sand:10",
       "pointLight": null,
       "rigidBody": {

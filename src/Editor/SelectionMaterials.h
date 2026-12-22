@@ -35,6 +35,48 @@ public:
         }
         return result;
     }
+    // A group has no separate material. Resolve the current instance slots again
+    // after every edit, undo, detach or change of the selected hierarchy.
+    static std::vector<Target> sharedChildren(Scene& scene,Object& parent) {
+        std::vector<Target> slots;
+        if(!parent.hasChildren())return slots;
+        const auto append=[&](Target t){
+            if(!slots.empty()){
+                const auto& first=slots.front();
+                if(*first.material!=*t.material||*first.color!=*t.color||*first.surface!=*t.surface)return false;
+            }
+            slots.push_back(t);
+            return true;
+        };
+        const auto collect=[&](Object& o){
+            if(!o.meshRenderer)return true;
+            auto& mesh=*o.meshRenderer;
+            if(mesh.importedModel&&!mesh.importedModel->parts.empty()){
+                const auto& parts=mesh.importedModel->parts;
+                if(mesh.materialSlots.size()!=parts.size())return false;
+                for(std::size_t i=0;i<parts.size();++i){
+                    auto& slot=mesh.materialSlots[i];
+                    if(!append({&o,&slot.material,&slot.color,&slot.surface,&parts[i]}))return false;
+                }
+                return true;
+            }
+            return append({&o,&mesh.material,&mesh.color,&mesh.surface});
+        };
+        // Assembly parts live on the owner. Its overall tint is independent.
+        if(parent.assembly&&!collect(parent))return {};
+        for(auto* child:scene.descendants(parent.id()))if(!collect(*child))return {};
+        return slots;
+    }
+    template<class Draw> static void editShared(const std::vector<Target>& slots,Draw draw){
+        if(slots.empty())return;
+        const auto& first=slots.front();
+        const MaterialSlot before{*first.material,*first.color,*first.surface};
+        auto draft=before;
+        draw(draft);
+        // Exact equality was checked above, so the full slot can be copied,
+        // including texture mappings and fields introduced by future shaders.
+        if(draft!=before)apply(slots,before,draft,true);
+    }
     static void apply(const std::vector<Target>& targets,const MaterialSlot& before,const MaterialSlot& after,bool preset=false) {
         for(const auto& target:targets) {
             EditorHistory::touch(target.object);
