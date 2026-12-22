@@ -186,23 +186,39 @@ class RuntimeProbe final {
     restoreSelection();collisionChecks_.push_back(std::move(result));
  }
  std::vector<Object::Id> previewIds_;
+ std::map<Object::Id,glm::vec3> staticPositions_;
+ void resetStaticPositions(Scene& scene){
+  for(const auto& [id,pos]:staticPositions_)if(auto* o=scene.findObject(id)){
+   auto pose=o->transform();pose.position=pos;o->setTransform(pose);
+  }
+ }
  bool pressed_=false,released_=false,editedSurface_=false,movedSurface_=false;
  glm::vec3 probeOrigin_{},probeAim_{};
  float maxTravel_=0,heldTravel_=0,peakPivotError_=0;
  Json heldSurface_;
  unsigned clothStart_=0,releaseTick_=0;
  Json throwSample_,beforeRelease_,afterRelease_;
+ std::map<Object::Id,Json> particleBackup_;
  Json stackChecks_;
  unsigned stackLast_=0;
  bool dropTrace_=false;
  Json dropSamples_,placementSamples_;
  void restore(SceneManager& scenes){
+  if(profile_.contains("particle_test")&&scenes.current()&&scenes.activationRevision()==activation_){
+   auto& scene=*scenes.current();
+   for(auto& [id,data]:particleBackup_)if(auto* o=scene.findObject(id)){
+    scene.specialObjectAction(*o,"clear");o->specialData=data;
+   }
+  }
+  particleBackup_.clear();
   CudaDiagnostics::reset();
   if(pressed_&&!released_&&(profile_.contains("cloth_drag")||profile_.contains("cloth_stack"))&&scenes.current()&&scenes.activationRevision()==activation_)
     scenes.current()->surfacePointer({}, {}, {},false,false);
   if(scenes.current()&&scenes.activationRevision()==activation_)
    for(auto id:previewIds_)scenes.current()->destroyObject(id);
   previewIds_.clear();
+  if(scenes.current()&&scenes.activationRevision()==activation_)resetStaticPositions(*scenes.current());
+  staticPositions_.clear();
   if(scenes.currentName()==profile_.value("scene",std::string{})&&scenes.current())restoreTerrain(*scenes.current());
   if(scenes.currentName()==profile_.value("scene",std::string{})&&scenes.current())for(const auto& saved:materials_)for(const auto& o:scenes.current()->objects())if(o->id()==saved.id&&o->meshRenderer){o->meshRenderer->material=saved.material;o->meshRenderer->color=saved.color;o->meshRenderer->materialSlots=saved.slots;}
   materials_.clear();
@@ -273,6 +289,14 @@ class RuntimeProbe final {
  void patchObjects(Scene& scene,const Json& edits){
   for(const auto& edit:edits){Object* object=nullptr;for(const auto& o:scene.objects())if(o->name==edit.at("name").get<std::string>()){probe::require(object==nullptr,"Object selector is ambiguous");object=o.get();}probe::require(object&&object->meshRenderer,"Material target not found");
    if(std::none_of(materials_.begin(),materials_.end(),[&](const auto& b){return b.id==object->id();}))materials_.push_back({object->id(),object->meshRenderer->material,object->meshRenderer->color,object->meshRenderer->materialSlots});
+   if(edit.contains("static_position")){
+    probe::require(profile_.value("pause_simulation",true)&&object->body&&object->body->GetProperties().isStatic
+        &&!object->assembly&&!object->softBody&&!object->surfaceBody,"Position override requires a paused static rigid object");
+    auto pose=object->transform();staticPositions_.try_emplace(object->id(),pose.position);
+    const auto& xyz=edit.at("static_position");
+    pose.position={xyz[0].get<float>(),xyz[1].get<float>(),xyz[2].get<float>()};
+    object->setTransform(pose);
+   }
    if(edit.contains("terrain")){
     probe::require(object->meshRenderer->terrainEnabled,"Terrain target is not enabled");const auto& t=edit.at("terrain");const int layer=t.at("layer");auto& surface=TerrainSurfaceLibrary::instance().surfaces[layer];pomBackups_.try_emplace(layer,SurfaceBackup{surface.pom,surface.heightMeters,surface.tileMeters,surface.roughnessScale,surface.roughnessOffset,surface.normalStrength});surface.pom=t.value("pom",surface.pom)&&surface.hasHeightMap;if(t.contains("height_meters"))surface.heightMeters=t.at("height_meters").get<float>();if(t.contains("tile_meters"))surface.tileMeters=t.at("tile_meters").get<float>();if(t.contains("roughness_scale"))surface.roughnessScale=t.at("roughness_scale").get<float>();if(t.contains("roughness_offset"))surface.roughnessOffset=t.at("roughness_offset").get<float>();if(t.contains("normal_strength"))surface.normalStrength=t.at("normal_strength").get<float>();
     TerrainBrush brush;brush.tool=TerrainTool::Texture;brush.texture=layer;brush.radius=t.at("radius");brush.strength=8;
@@ -419,10 +443,54 @@ public:
     CudaDiagnostics::reset(mode.starts_with("sync"),mode.ends_with("_no_pairs"));
    }
    if(profile_.contains("physics_mode"))beginPhysics(scene,defaults);
+   if(profile_.contains("particle_test")){
+    probe::require(scene.editorPhysicsWorld()&&scene.editorPhysicsWorld()->UsesGpu(),"Particle tests require GPU mode");
+    const auto mode=profile_.at("particle_test");
+    if(mode=="placement"){
+     auto* previous=scene.selectedObject();
+     try{
+      for(const char* name:{"particles.fluid","particles.solid"}){
+       probe::require(scene.previewPrefab(name,720,450,1440,900)&&scene.dropPrefab(name,720,450,1440,900),"Generator placement failed");
+       auto* obj=scene.selectedObject();
+       probe::require(obj!=nullptr,"Missing generator");
+       previewIds_.push_back(obj->id());
+       probe::require(obj->specialType==name&&obj->specialBox&&!obj->specialRuntime,"Invalid generator preview");
+       auto pose=obj->transform();
+       pose.position={0,obj->specialType=="particles.solid"?2.5f:1.f,0};
+       pose.rotationDegrees={12,31,4};pose.scale={2.3f,.95f,1.55f};obj->setTransform(pose);
+       particleBackup_[obj->id()]=obj->specialData;
+       scene.specialObjectAction(*obj,"generate");
+      }
+     }catch(...){scene.cancelPrefabPreview();scene.selectObject(previous);throw;}
+     scene.selectObject(previous);
+    }else for(auto& obj:scene.objects())if(obj->specialType.starts_with("particles.")){
+     const bool solid=obj->specialType=="particles.solid";
+     if((solid&&mode=="water")||(!solid&&mode=="sand"))continue;
+     probe::require(!obj->specialRuntime,"Particle generator already in use");
+     particleBackup_[obj->id()]=obj->specialData;
+     if(mode=="shot"){
+      probe::require(scene.specialObjectAction(*obj,"testShot")==83,"Expected 83 particles for the first 5000/s frame");
+      continue;
+     }
+     if(mode=="native"||mode=="baseline"){
+      scene.specialObjectAction(*obj,"generate",Json{{"baseline",mode=="baseline"}});
+      continue;
+     }
+     obj->specialData["points"]=mode=="points";obj->specialData["spray"]=mode=="spray"||(!solid&&mode=="beach");obj->specialData["beachJet"]=mode=="beach";obj->specialData["beach"]=solid&&mode=="beach";
+     scene.specialObjectAction(*obj,"generate");
+    }
+   }
    auto spawn=[&](const Json& preview){
     const auto& p=preview.at("position");
     auto* object=scene.spawnPrefab(preview.at("name").get<std::string>(),{p[0].get<float>(),p[1].get<float>(),p[2].get<float>()},preview.value("ground_size",1.f),profile_.contains("cuda_diagnostics")||preview.contains("collision_roundtrip"));
     probe::require(object!=nullptr,"Preview prefab unavailable");previewIds_.push_back(object->id());
+    if(preview.contains("scale")||preview.contains("rotation")){
+     auto pose=object->transform();
+     const auto vector=[](const Json& a){return glm::vec3(a[0].get<float>(),a[1].get<float>(),a[2].get<float>());};
+     if(preview.contains("scale"))pose.scale=vector(preview.at("scale"));
+     if(preview.contains("rotation"))pose.rotationDegrees=vector(preview.at("rotation"));
+     object->setTransform(pose);
+    }
     if(preview.contains("collision_roundtrip"))roundTrip(scene,*object,preview.at("collision_roundtrip").get<std::string>());
     if(object->meshRenderer)previewMaterial(*object->meshRenderer,preview);
     if(preview.contains("pbr")){
@@ -532,6 +600,7 @@ public:
    rayDiagnostics_=variant.value("settings",Json::object()).value("ray_diagnostics",
        profile_.value("settings",Json::object()).value("ray_diagnostics",false));
    settings_=baseSettings_;if(profile_.at("scene").get<std::string>()!=originalScene_)settings_.terrainPomShadows=scene.terrainPomShadowsDefault();patchSettings(settings_,profile_.value("settings",Json::object()));patchSettings(settings_,variant.value("settings",Json::object()));
+   resetStaticPositions(scene);
    for(const auto& saved:materials_)for(const auto& o:scene.objects())if(o->id()==saved.id&&o->meshRenderer){o->meshRenderer->material=saved.material;o->meshRenderer->color=saved.color;o->meshRenderer->materialSlots=saved.slots;}
    patchObjects(scene,profile_.value("objects",Json::array()));patchObjects(scene,variant.value("objects",Json::array()));appliedVariant_=variant_;
   }
@@ -764,6 +833,12 @@ public:
    info={{"sync",t.sync},{"skip_pairs",t.skipPairs},{"pairs_skipped",t.skipped},{"maps",t.maps}};
    for(unsigned k=0;k<CudaDiagnostics::Count;++k)
     info["kernels"][CudaDiagnostics::names[k]]={{"submitted",t.launches[k]},{"sync_verified",t.completed[k]}};
+  }
+  if(profile_.contains("particle_test")){
+   auto& scene=*scenes.current();
+   probe::require(!particleBackup_.empty(),"No generators in particle test");
+   for(auto& [id,data]:particleBackup_)if(auto* o=scene.findObject(id))
+    results_.back()["particles"][o->specialType]=scene.specialObjectAction(*o,"stats");
   }
   const auto readbacks=SoftBody::readbackStats();
   if(profile_.contains("placement_test")){

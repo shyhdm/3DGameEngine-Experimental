@@ -249,8 +249,9 @@ public:
             const auto soft=scenes_.current()?scenes_.current()->softStatistics():Scene::SoftStatistics{};
             Debuger::Sample sample;
             sample.ms={frameMs,milliseconds(presentBegin-frameBegin),scenes_.updateMilliseconds(),scenes_.drawMilliseconds(),
-                milliseconds(frameEnd-presentBegin),physics.milliseconds,physics.submit,physics.fetch,0,
+                milliseconds(frameEnd-presentBegin),physics.milliseconds,physics.submit,physics.fetch,physics.particleFetch,
                 softTiming.uploadMs,softTiming.syncMs,0,0};
+            if(auto* active=scenes_.current())sample.particles=active->particleStats();
             sample.steps=physics.steps;sample.rayCpuMs=rayCpuMs;
             sample.softBodies=soft.bodies;sample.softTetrahedra=soft.tetrahedra;
             debuger_.Record(scenes_.currentName(),physics.rigid,width,height,sample,scenes_.currentIndex(),scenes_.renderGpuMilliseconds(),

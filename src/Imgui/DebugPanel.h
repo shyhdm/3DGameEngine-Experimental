@@ -21,6 +21,14 @@ class DebugPanel final {
 public:
     void syncSceneRenderDefaults(const Scene& scene) {
         if(renderSceneIdentity_==scene.editorIdentity()&&renderLayers_.overrides==scene.renderOverrides())return;
+        if(renderSceneIdentity_!=scene.editorIdentity()){
+            if(overrideSolver_)physicsSettings_.solver=previousSceneSolver_;
+            overrideSolver_=scene.hasSolverOverride();
+            if(overrideSolver_){
+                previousSceneSolver_=physicsSettings_.solver;
+                physicsSettings_.solver=scene.physicsSettings().solver;
+            }
+        }
         renderSceneIdentity_=scene.editorIdentity();
         renderLayers_.activate(scene.renderOverrides());
     }
@@ -181,6 +189,8 @@ private:
     bool showIcons_=true;
     bool dockInitialized_=false;
     PhysicsSettings physicsSettings_;
+    bool overrideSolver_=false;
+    PhysicsSolver previousSceneSolver_=defaultPhysicsSolver;
     SystemResourceMonitor resources_;
     std::uint64_t renderSceneIdentity_=0;
     RenderSettingsLayers renderLayers_;

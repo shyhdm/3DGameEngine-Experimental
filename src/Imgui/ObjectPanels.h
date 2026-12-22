@@ -531,7 +531,7 @@ private:
         EditWidgets::InputText(EditorPresentation::label("presentation/ObjectPanels/text/名称","名称").c_str(),&object.name);
         readOnlyText("ID",id.c_str());
         if(!object.specialType.empty()){
-            readOnlyText("类型","特有类型");if(object.parentId())detachControl(*scene);
+            readOnlyText("类型",object.specialType.starts_with("particles.")?"粒子生成器":"特有类型");if(object.parentId())detachControl(*scene);
             auto transform=object.transform();bool changed=editVector("位置",transform.position);changed|=editVector("旋转（度）",transform.rotationDegrees);
             const auto* type=scene->specialObjectType(object.specialType);changed|=editVector(type?type->scaleLabel.c_str():"缩放",transform.scale,.1f);
             if(changed){transform.scale=glm::clamp(transform.scale,glm::vec3(.001f),glm::vec3(1000000));object.setTransform(transform);}

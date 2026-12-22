@@ -90,10 +90,11 @@ def validate_objects(objects):
     if not isinstance(objects,list) or len(objects)>128:raise ValueError('Invalid object edits')
     names=set()
     for obj in objects:
-        if obj.keys()-{'name','material','terrain'}:raise ValueError('Unsupported object edit')
+        if obj.keys()-{'name','material','terrain','static_position'}:raise ValueError('Unsupported object edit')
         name=obj['name']
         if not isinstance(name,str) or not 0<len(name)<256 or name in names:raise ValueError('Invalid object selector')
         names.add(name)
+        if 'static_position' in obj:validate_camera(dict(position=obj['static_position'],yaw=0,pitch=0,fov=60))
         if 'terrain' in obj:
             t=obj['terrain']
             if not isinstance(t,dict) or t.keys()-{'layer','position','radius','pom','height_meters','tile_meters','roughness_scale','roughness_offset','normal_strength'}:raise ValueError('Invalid terrain edit')
@@ -119,7 +120,7 @@ def validate_objects(objects):
 
 def validate_profile(profile):
     if not isinstance(profile,dict):raise ValueError('Profile must be object')
-    fields={'scene','camera','settings','settings_base','objects','sample_frames','warmup_frames','warmup_seconds','timeout_seconds','variants','comparison','fixed_time','pause_simulation','require_stable_image','sample_luma','preview_prefab','temporary_prefabs','temporary_generator','surface_test','cloth_drag','cloth_throw','cloth_fold','cloth_stack','cloth_tuning','cloth_drop','placement_test','physics_mode','cuda_diagnostics'}
+    fields={'scene','camera','settings','settings_base','objects','sample_frames','warmup_frames','warmup_seconds','timeout_seconds','variants','comparison','fixed_time','pause_simulation','require_stable_image','sample_luma','preview_prefab','temporary_prefabs','temporary_generator','surface_test','cloth_drag','cloth_throw','cloth_fold','cloth_stack','cloth_tuning','cloth_drop','placement_test','physics_mode','cuda_diagnostics','particle_test'}
     if 'physics_mode' in profile:
         mode=profile['physics_mode']
         if (mode not in ('CPU_PGS','CPU_TGS','GPU_PGS','GPU_TGS')
@@ -177,6 +178,11 @@ def validate_profile(profile):
         for field in ('position','size'):
             validate_camera(dict(position=g[field],yaw=0,pitch=0,fov=60))
         if any(not 0<x<=1000 for x in g['size']):raise ValueError('Invalid generator size')
+    native = (profile.get("scene") in ("ParticleWater","ParticleSand","ParticleBeach","ParticleEnclosed")
+              and profile.get("particle_test") in ("native","baseline") and len(profile["variants"])==1)
+    if 'particle_test' in profile and not native and (profile.get('scene')!='WaterSandTest' or profile.get('pause_simulation',True)
+            or profile['particle_test'] not in ('water','sand','mixed','points','spray','beach','placement','shot') or len(profile['variants'])!=1):
+        raise ValueError('Invalid particle test')
     cuda_test='cuda_diagnostics' in profile
     if cuda_test and (profile['cuda_diagnostics'] not in ('sync','sync_no_pairs','async','async_no_pairs')
                       or profile.get('pause_simulation',True) or profile.get('scene')!='Default'
@@ -200,11 +206,16 @@ def validate_profile(profile):
                 for x in item['pbr']:bounded(x,0,1)
     if 'preview_prefab' in profile:
         preview=profile['preview_prefab']
-        if not profile.get('pause_simulation',True) or not isinstance(preview,dict) or set(preview)-{'panel','panel_only','prefetch','material','ground_size'}!={'name','position'} or type(preview.get('panel',False)) is not bool:
+        if not profile.get('pause_simulation',True) or not isinstance(preview,dict) or set(preview)-{'panel','panel_only','prefetch','material','ground_size','scale','rotation'}!={'name','position'} or type(preview.get('panel',False)) is not bool:
             raise ValueError('Preview requires paused simulation, name and position')
         if not isinstance(preview['name'],str) or not 0<len(preview['name'].encode())<128:raise ValueError('Invalid preview prefab')
         if 'prefetch' in preview and (type(preview['prefetch']) is not bool or not preview.get('panel')):raise ValueError('prefetch requires panel')
         if 'panel_only' in preview and (type(preview['panel_only']) is not bool or not preview.get('panel')):raise ValueError('panel_only requires panel')
+        if 'scale' in preview or 'rotation' in preview:
+            if preview['name']!='Cube' or preview.get('panel'):raise ValueError('Transform requires a scene Cube preview')
+            for key in ('scale','rotation'):
+                if key in preview:validate_camera(dict(position=preview[key],yaw=0,pitch=0,fov=60))
+            for x in preview.get('scale',[]):bounded(x,.001,1000)
         if 'ground_size' in preview and (preview['name']!='Ground' or type(preview['ground_size']) not in (int,float) or not .1<=preview['ground_size']<=2000):raise ValueError('Invalid Ground size')
         if 'material' in preview and (not isinstance(preview['material'],str) or not 0<len(preview['material'].encode())<128):raise ValueError('Invalid preview material')
         validate_camera(dict(position=preview['position'],yaw=0,pitch=0,fov=60))

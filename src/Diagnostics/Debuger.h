@@ -1,5 +1,6 @@
-﻿#pragma once
+#pragma once
 #include <imgui.h>
+#include "Scene/Scene.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -15,7 +16,7 @@ namespace engine {
 class Debuger final {
 public:
     enum Metric { Frame, Cpu, Update, DrawCpu, Present, Physics, Submit, Fetch, ParticleFetch, Upload, SoftSync, Blast, RenderWait, MetricCount };
-    struct Sample { std::array<double,MetricCount> ms{}; unsigned steps=0; double rayCpuMs=-1; std::size_t softBodies=0,softTetrahedra=0; };
+    struct Sample { std::array<double,MetricCount> ms{}; unsigned steps=0; double rayCpuMs=-1; std::size_t softBodies=0,softTetrahedra=0; Scene::ParticleStats particles{}; };
     void Reset() { samples.clear(); graph_.clear(); elapsed=refresh=0; copyText.clear(); sceneName.clear(); fps_=0; }
     void Record(const std::string& scene,unsigned rigid,int width,int height,const Sample& sample,int sceneIndex=0,double renderGpuMs=-1,bool useGpu=false) {
         for(double value:sample.ms) if(!std::isfinite(value) || value<0) return;
@@ -108,8 +109,9 @@ private:
         std::snprintf(line, sizeof(line), "Scene %d | %s%s | %dx%d | Window %.2f s (%zu frames) | FPS %.1f\n",
             sceneIndex_ + 1, gpu_?"GPU":"CPU", "", width_, height_, elapsed / 1000, samples.size(), fps_);
         copyText = line;
+        const auto& ps=samples.back().particles;
         std::snprintf(line, sizeof(line), "Rigid %zu | Soft %zu (%zu tets) | Blast %u / Chunks %u / Bonds %u | Water %u / Sand %u / Particle %u\n",
-            static_cast<size_t>(rigid), softBodies, softTetrahedra, 0u, 0u, 0u, 0u, 0u, 0u);
+            static_cast<size_t>(rigid), softBodies, softTetrahedra, 0u, 0u, 0u, ps.water, ps.sand, ps.water+ps.sand);
         copyText += line;
         copyText += "CPU wall time: AVG / P95 / MAX (overlapping scopes; do not add)\n";
         AddStats("Frame", Frame);
@@ -121,7 +123,7 @@ private:
         const auto physicsStats = Summarize(Physics, 1, true);
         copyText += '\n';
         copyText += "Particle GPU draw (async/smoothed): ";
-        copyText += "Water N/A  Sand N/A  ";
+        std::snprintf(line,sizeof(line),"Water %.3f ms  Sand %.3f ms  ",ps.waterMs,ps.sandMs);copyText+=line;
         copyText += "| excludes CUDA/GL upload\n";
         if (physicsStats.count) std::snprintf(line, sizeof(line), "PhysX %.2f ms", physicsStats.average);
         else std::snprintf(line, sizeof(line), "PhysX N/A");
@@ -131,8 +133,16 @@ private:
         copyText += line;
         copyText += isolated ? "PhysX isolation ON (profiling changes overlap) | " : "PhysX isolation OFF | ";
         AddStats("Pre-PhysX GL wait/step", RenderWait, 1, true); copyText += '\n';
-        copyText += "Water GPU passes: N/A (no water render or awaiting queries)\n";
-        copyText += "Sand GPU: Depth N/A | Shade N/A\n";
+        if(ps.waterReady){
+            const char* names[]={"Background","Depth","Thickness","Pack","Smooth","Normals","Lighting","Composite","Whitewater"};
+            copyText+="Water GPU passes (ms)";
+            for(int i=0;i<9;++i){std::snprintf(line,sizeof(line)," | %s %.3f",names[i],ps.passes[i]);copyText+=line;}
+            copyText+="\n";
+        }
+        if(ps.sandReady){
+            std::snprintf(line,sizeof(line),"Sand GPU: Depth %.3f ms | Shade %.3f ms\n",ps.depth,ps.shade);
+            copyText+=line;
+        }
         std::snprintf(line, sizeof(line), "Steps/s %.1f / target 60 | Sim/wall %.2fx\n", totalSteps * 1000 / elapsed, totalSteps * 1000 / (60 * elapsed)); copyText += line;
         AddStats("Submit/step", Submit, 1, true); copyText += " | "; AddStats("Fetch/step", Fetch, 1, true); copyText += '\n';
         AddStats("Particle fetch/step", ParticleFetch, 1, true); copyText += " (CPU API durations, not GPU kernels)\n";

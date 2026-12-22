@@ -75,7 +75,7 @@ public:
     template<class Capture>
     void prepare(const SceneMeshDraw& draw,Material& material,MaterialTextures& textures,
                  TransparentState& restore,const glm::mat4& viewProjection,int width,int height,
-                 bool pbr,bool rayTracing,Capture&& captureThickness){
+                 bool pbr,bool rayTracing,Capture&& captureThickness,bool analyticBox=false){
         const auto& settings=*draw.settings;
         auto& shader=material.shader();
         const auto* planes=diamondPlanes(draw,pbr,rayTracing);
@@ -97,9 +97,9 @@ public:
         if(pbr&&settings.useJelly()){
             if(!JellyGpuFrame::available(*draw.mesh))material.set("jellyFromWorld",glm::inverse(jellyFrame(draw)));
         }
-        // Transparent draws bypass the opaque scattering pass. Capture the deformed shell
-        // only for participating volumes, using the same winding as the front pass.
-        if(pbr&&!settings.unlit&&settings.transmission>0&&(settings.volumeScatter>0||settings.useJelly())&&
+        // Non-box glass needs its own rear depth, including clear non-scattering shells.
+        const bool measureGlass=!analyticBox&&!settings.diamond&&!settings.useBubble();
+        if(pbr&&!settings.unlit&&settings.transmission>0&&(measureGlass||settings.volumeScatter>0||settings.useJelly())&&
            settings.thickness>0&&settings.metallic<1) {
             captureThickness();
         }

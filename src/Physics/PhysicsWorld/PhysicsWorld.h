@@ -38,6 +38,9 @@ struct PhysicsSettings {
     // Global settings shared by every scene; resolution applies to new soft bodies.
     unsigned softIterations=8,softResolution=4;
     bool softSelfCollision=false;
+    struct ParticleJet {float speed=20,rate=5000,radius=.5f;};
+    ParticleJet jets[2];
+    int projectileKind=0;
     int projectile=0,projectileType=0; // Object model and rigid/soft type.
     float launchSpeed=20.0f,launchSize=1.0f,launchMass=10.0f;
     std::string error;
@@ -236,7 +239,7 @@ public:
     }
     // Render-thread total across all worlds and substeps in the current frame.
     struct FrameTiming {
-        double milliseconds=0,submit=0,fetch=0;
+        double milliseconds=0,submit=0,fetch=0,particleFetch=0;
         unsigned steps=0,rigid=0;
         unsigned worlds=0,gpuWorlds=0;
     };
@@ -266,6 +269,10 @@ public:
             if(!state_->scene->fetchResults(true,&errorState) || errorState!=0)
                 throw std::runtime_error("PhysX simulation failed while fetching results.");
             const auto fetchEnd=std::chrono::steady_clock::now();
+            if(state_->scene->getNbPBDParticleSystems()){
+                state_->scene->fetchResultsParticleSystem();
+                timing().particleFetch+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-fetchEnd).count();
+            }
             timing().submit+=std::chrono::duration<double,std::milli>(fetchBegin-submitBegin).count();
             timing().fetch+=std::chrono::duration<double,std::milli>(fetchEnd-fetchBegin).count();
             ++state_->revision;++timing().steps;accumulator_-=step_;

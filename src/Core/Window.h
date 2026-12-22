@@ -102,7 +102,17 @@ public:
 #ifdef __APPLE__
         glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);
 #endif
-        handle_ = glfwCreateWindow(config.width, config.height, config.title.c_str(), nullptr, nullptr);
+#ifdef _WIN32
+        // Prefer compute shaders for particle reconstruction, occlusion and whitewater.
+        if(config.contextMajor==3 && config.contextMinor==3){
+            glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR,4);
+            glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR,3);
+            handle_=glfwCreateWindow(config.width,config.height,config.title.c_str(),nullptr,nullptr);
+            glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR,config.contextMajor);
+            glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR,config.contextMinor);
+        }
+#endif
+        if(!handle_)handle_ = glfwCreateWindow(config.width, config.height, config.title.c_str(), nullptr, nullptr);
         if (!handle_) {
             // lifetime_ also releases GLFW when construction throws.
             throw std::runtime_error("Requested Window/OpenGL context creation failed. Check graphics drivers.");

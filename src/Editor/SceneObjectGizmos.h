@@ -19,7 +19,7 @@ public:
         }
         return result;
     }
-    static void draw(Scene& scene) {
+    static void draw(Scene& scene,const Object* ghost=nullptr) {
         if(!scene.toolsVisible()||!scene.camera()||!ImGui::GetCurrentContext())return;
         const auto* viewport=ImGui::GetMainViewport();const glm::vec2 size{viewport->Size.x,viewport->Size.y};
         if(size.x<=0||size.y<=0)return;
@@ -37,6 +37,12 @@ public:
             if(screen.x<-16*dpi||screen.y<-16*dpi||screen.x>size.x+16*dpi||screen.y>size.y+16*dpi)continue;
             const ImVec2 center{viewport->Pos.x+screen.x,viewport->Pos.y+screen.y};
             icon(scene,*draw,*object,center,dpi,scene.isSelected(object->id()));
+        }
+        if(ghost&&ghost->specialBox){
+            debugGenerator(*draw,vp,size,viewport->Pos,*ghost,dpi);
+            glm::vec2 screen;
+            if(scene.showIcons()&&TranslationGizmo::project(vp,ghost->transform().position,size,screen))
+                icon(scene,*draw,*ghost,{viewport->Pos.x+screen.x,viewport->Pos.y+screen.y},dpi,true);
         }
         draw->PopClipRect();
     }
@@ -77,9 +83,11 @@ private:
         return std::isfinite(start.x)&&std::isfinite(start.y)&&std::isfinite(end.x)&&std::isfinite(end.y);
     }
     static void debugGenerator(ImDrawList& draw,const glm::mat4& vp,glm::vec2 size,ImVec2 offset,const Object& object,float dpi) {
+        const ImU32 tint=object.specialType=="particles.fluid"?IM_COL32(48,195,255,230):
+            object.specialType=="particles.solid"?IM_COL32(255,180,63,230):IM_COL32(65,225,105,230);
         const auto matrix=object.matrix();std::array<glm::vec3,8> corners;
         for(int i=0;i<8;++i)corners[i]=glm::vec3(matrix*glm::vec4((i&1)?.5f:-.5f,(i&2)?.5f:-.5f,(i&4)?.5f:-.5f,1));
-        for(int i=0;i<8;++i)for(int axis=0;axis<3;++axis)if(!(i&(1<<axis))){glm::vec2 a,b;if(segment(vp,corners[i],corners[i|(1<<axis)],size,a,b))draw.AddLine({offset.x+a.x,offset.y+a.y},{offset.x+b.x,offset.y+b.y},IM_COL32(65,225,105,230),1.5f*dpi);}
+        for(int i=0;i<8;++i)for(int axis=0;axis<3;++axis)if(!(i&(1<<axis))){glm::vec2 a,b;if(segment(vp,corners[i],corners[i|(1<<axis)],size,a,b))draw.AddLine({offset.x+a.x,offset.y+a.y},{offset.x+b.x,offset.y+b.y},tint,1.5f*dpi);}
     }
     static void debugLight(ImDrawList& draw,const glm::mat4& vp,glm::vec2 size,ImVec2 offset,const Object& object,float dpi) {
         const auto transform=object.transform();const auto origin=transform.position;

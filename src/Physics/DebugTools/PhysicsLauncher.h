@@ -18,6 +18,11 @@ public:
         }
         const bool down=input.mouseDown(GLFW_MOUSE_BUTTON_MIDDLE);
         if(!settings.middleLaunch){reset();return;}
+        if(settings.projectileKind!=0){
+            firing_=down&&(!middleWasDown_||firing_)&&!scene.paused()&&settings.useGpu;
+            middleWasDown_=down;
+            return;
+        }
         if(down){
             const double now=glfwGetTime();
             if(now>=nextShot_&&(input.mousePressed(GLFW_MOUSE_BUTTON_MIDDLE)||!middleWasDown_||firing_)){
@@ -26,6 +31,7 @@ public:
         } else firing_=false;
         middleWasDown_=down;
     }
+    bool firing()const noexcept{return firing_;}
     const std::string& error()const noexcept{return error_;}
     const std::string& status()const noexcept{return status_;}
     bool fire(Scene& scene,const PhysicsSettings& settings) {

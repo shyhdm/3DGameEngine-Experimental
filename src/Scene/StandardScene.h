@@ -1,5 +1,6 @@
 #pragma once
 #include "Scene/Scene.h"
+#include "Physics/Particle/ParticleGenerators.h"
 #include "Scene/SpecialObjectProviders.h"
 #include "Scene/TerrainStreaming.h"
 #include "Scene/Prefab.h"
@@ -32,6 +33,8 @@ public:
             const auto config=SceneDataFiles::home(scriptPath_)/"physics.json";
             if(std::filesystem::is_regular_file(config)){
                 const auto settings=nlohmann::json::parse(SceneDataFiles::read(config));
+                particles_.settings(settings);
+                if(settings.value("solver",std::string{})=="PGS"){settings_.solver=PhysicsSolver::PGS;solverOverride_=true;}
                 if(settings.contains("clothPairUpdates")){
                     const auto& updates=settings.at("clothPairUpdates");
                     if(!updates.is_number_unsigned()||updates.get<std::uint64_t>()>12)
@@ -40,7 +43,8 @@ public:
                 }
             }
         }
-        physics_=std::make_unique<PhysicsWorld>(useGpu,clothPairUpdates_);settings_.useGpu=useGpu;
+        physics_=std::make_unique<PhysicsWorld>(useGpu,clothPairUpdates_,settings_.solver);settings_.useGpu=useGpu;
+        particles_.install(*this);
         if(!scriptPath_.empty())SpecialObjectProviders::install(*this,SceneDataFiles::home(scriptPath_));
         ensureDefaults();watchPrefabAssets();
     }
@@ -63,6 +67,7 @@ public:
         for(const auto& object:objects_)object->forEachSoftBody([&](SoftBody& body){body.SetSimulationSettings(settings_.softIterations,settings_.softSelfCollision);});
     }
     std::string physicsLaunchStatus()const override{return launcher_.status();}
+    bool hasSolverOverride()const override{return solverOverride_;}
     PhysicsSettings physicsSettings()const override {auto result=settings_;result.error=launcher_.error();return result;}
     void configurePhysics(PhysicsSettings& settings) override {
         const auto requested=resolveSolver(settings.solver);
@@ -83,6 +88,7 @@ public:
         const auto valid=[](float value,float previous,float low,float high){
             return std::isfinite(value)?std::clamp(value,low,high):previous;
         };
+        settings.projectileKind=std::clamp(settings.projectileKind,0,2);
         settings.launchSpeed=valid(settings.launchSpeed,settings_.launchSpeed,0,100);
         settings.launchSize=valid(settings.launchSize,settings_.launchSize,.1f,10);
         settings.launchMass=valid(settings.launchMass,settings_.launchMass,.01f,10000);
@@ -149,6 +155,7 @@ public:
         const bool terrainMode=terrainInteraction_.handleInput(input,mouseBlocked||placing);
         script_.setInput(input,mouseBlocked||terrainMode,ImGui::GetCurrentContext()&&ImGui::GetIO().WantCaptureKeyboard);
         launcher_.handleInput(*this,settings_,input,mouseBlocked||placing||terrainInteraction_.active());
+        particles_.aim(*this,settings_,launcher_.firing());
         interaction_.handleInput(input,mouseBlocked||placing||terrainMode,*physics_);
     }
     void update(float dt) override {
@@ -174,6 +181,7 @@ public:
         if(!paused())prepareSurfaces();
         const auto revision=physics_->SimulationRevision();
         physics_->Update(paused()?0.f:dt,[this,&surfaces](float step){
+            particles_.step(*this,step);
             for(auto* surface:surfaces)surface->submit();
             for(const auto& object:objects_)if(object->player)object->player->simulate(step);
             for(const auto& object:objects_)object->forEachSoftBody([&](SoftBody& body){if(body.IsDragging())body.UpdateDrag(step);});
@@ -181,6 +189,7 @@ public:
             for(auto* surface:surfaces)if(!surface->ready())return false;
             return true;
         });
+        if(physics_->SimulationRevision()!=revision)particles_.afterStep(*this);
         if(!surfaces.empty()&&physics_->SimulationRevision()!=revision){
             SurfaceBody::finish(surfaces,surfaceRecovery_);
             prepareSurfaces();
@@ -208,9 +217,14 @@ public:
         for(const auto& object:objects_)if(object->player)object->player->updateRenderPose(physics_->RenderInterpolationAlpha());
         playerView_.refresh(*this);
     }
+    ParticleStats particleStats()const override{return particles_.stats;}
+    void drawParticles(const glm::mat4& view,const glm::mat4& projection,unsigned environment,int width,int height,glm::vec3 sun) override {
+        particles_.draw(*this,{view,projection,environment},width,height,sun);
+    }
     void render(float,int width,int height) override {
         for(auto& terrain:terrainStreaming_)terrain->synchronize();
-        renderer_.render(*physics_,width,height,placement_.object());if(!playerView()){SceneObjectGizmos::draw(*this);if(!terrainEditor().editing)interaction_.drawMoveGizmo();terrainInteraction_.draw();}
+        if(!particles_.reference(*this,width,height))renderer_.render(*physics_,width,height,placement_.object());
+        if(!playerView()){SceneObjectGizmos::draw(*this,placement_.object());if(!terrainEditor().editing)interaction_.drawMoveGizmo();terrainInteraction_.draw();}
     }
     void selectObject(Object* object) noexcept override {
         terrainInteraction_.clear();interaction_.clear();Scene::selectObject(object);
@@ -442,6 +456,8 @@ private:
     SceneRenderer renderer_;
     unsigned clothPairUpdates_=0;
     std::unique_ptr<PhysicsWorld> physics_;
+    particles::Generators particles_;
+    bool solverOverride_=false;
     SceneInteraction interaction_;
     TerrainInteraction terrainInteraction_;
     PrefabPlacement placement_;

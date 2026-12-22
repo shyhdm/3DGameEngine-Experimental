@@ -95,7 +95,9 @@
     "AI Builder/Tests/TestFogVolumeInputs.py",
     "AI Builder/Tests/TestGgxVisibility.py",
     "AI Builder/Tests/TestGlassMediumTransitions.py",
+    "AI Builder/Tests/TestGlassOffscreenLive.py",
     "AI Builder/Tests/TestGlassPopulationLive.py",
+    "AI Builder/Tests/TestGlassTankLive.py",
     "AI Builder/Tests/TestGlassVisibilityMask.py",
     "AI Builder/Tests/TestGroundMappingLive.py",
     "AI Builder/Tests/TestHdrTransmission.py",
@@ -109,6 +111,7 @@
     "AI Builder/Tests/TestNrdDiffuse.py",
     "AI Builder/Tests/TestObjectDuplicate.py",
     "AI Builder/Tests/TestPanelLayout.py",
+    "AI Builder/Tests/TestParticleReferenceLive.py",
     "AI Builder/Tests/TestPbrInstancesLive.py",
     "AI Builder/Tests/TestPhysicsLaunchInput.py",
     "AI Builder/Tests/TestPhysicsSolverLive.py",
@@ -163,6 +166,7 @@
     "AI Builder/Tests/TestTerrainTextures.py",
     "AI Builder/Tests/TestTextureFiltering.py",
     "AI Builder/Tests/TestTransparentInstancesLive.py",
+    "AI Builder/Tests/TestWaterSandLive.py",
     "AI Builder/Tests/TextureFilteringTests.h"
   ],
   "sources": [

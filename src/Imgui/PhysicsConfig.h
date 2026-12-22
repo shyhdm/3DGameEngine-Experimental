@@ -33,12 +33,19 @@ public:
         ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x*EditorPresentation::number("presentation/PhysicsConfig/PushItemWidth/layout/width/1",.60f));
         if(ImGui::TreeNode(EditorPresentation::label("presentation/PhysicsConfig/text/发射","发射").c_str())) {
             ImGui::Checkbox(EditorPresentation::label("presentation/PhysicsConfig/text/中键发射","中键发射").c_str(),&settings.middleLaunch);
-            int projectileKind=0;ImGui::Combo(EditorPresentation::label("presentation/PhysicsConfig/text/发射物","发射物").c_str(),&projectileKind,"物体\0");
+            ImGui::Combo(EditorPresentation::label("presentation/PhysicsConfig/text/发射物","发射物").c_str(),&settings.projectileKind,"物体\0水体\0沙子\0");
+            if(settings.projectileKind!=0){
+                auto& jet=settings.jets[settings.projectileKind-1];
+                ImGui::DragFloat("速度",&jet.speed,.25f,0,100,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+                ImGui::DragFloat("每秒粒子数",&jet.rate,50,1,1000000,"%.0f",ImGuiSliderFlags_AlwaysClamp);
+                ImGui::DragFloat("喷口半径",&jet.radius,.01f,.1f,5,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+            }else{
             if(ImGui::Combo(EditorPresentation::label("presentation/PhysicsConfig/text/类型","类型").c_str(),&settings.projectileType,"刚体\0体积软体\0")&&settings.projectileType==1)settings.useGpu=true;
             ImGui::Combo(EditorPresentation::label("presentation/PhysicsConfig/text/模型","模型").c_str(),&settings.projectile,"方块\0平面\0球体\0圆柱\0圆锥\0胶囊\0圆环\0三棱柱\0");
             ImGui::DragFloat(EditorPresentation::label("presentation/PhysicsConfig/text/速度","速度").c_str(),&settings.launchSpeed,EditorPresentation::number<float>("presentation/PhysicsConfig/DragFloat/速度/speed/1",.25f),EditorPresentation::number<float>("presentation/PhysicsConfig/DragFloat/速度/minimum/1",0),EditorPresentation::number<float>("presentation/PhysicsConfig/DragFloat/速度/maximum/1",100),"%.3f",ImGuiSliderFlags_AlwaysClamp);
             ImGui::DragFloat(EditorPresentation::label("presentation/PhysicsConfig/text/发射大小","发射大小").c_str(),&settings.launchSize,EditorPresentation::number<float>("presentation/PhysicsConfig/DragFloat/发射大小/speed/1",.05f),EditorPresentation::number<float>("presentation/PhysicsConfig/DragFloat/发射大小/minimum/1",.1f),EditorPresentation::number<float>("presentation/PhysicsConfig/DragFloat/发射大小/maximum/1",10),"%.3f",ImGuiSliderFlags_AlwaysClamp);
             ImGui::DragFloat(EditorPresentation::label("presentation/PhysicsConfig/text/质量 (kg)","质量 (kg)").c_str(),&settings.launchMass,EditorPresentation::number<float>("presentation/PhysicsConfig/DragFloat/质量 (kg)/speed/1",.05f),EditorPresentation::number<float>("presentation/PhysicsConfig/DragFloat/质量 (kg)/minimum/1",.01f),EditorPresentation::number<float>("presentation/PhysicsConfig/DragFloat/质量 (kg)/maximum/1",10000),"%.3f",ImGuiSliderFlags_AlwaysClamp);
+            }
             ImGui::TreePop();
         }
         ImGui::PopItemWidth();ImGui::PopID();

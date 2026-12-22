@@ -39,7 +39,7 @@ inline void settings(const Json& s){
 }
 inline void materials(const Json& objects){
  require(objects.is_array()&&objects.size()<=128,"Expected object edits array (max 128)");std::set<std::string> names;
- for(const auto& o:objects){for(auto i=o.begin();i!=o.end();++i)require(i.key()=="name"||i.key()=="material"||i.key()=="terrain","Unsupported object edit");const auto name=o.at("name").get<std::string>();require(!name.empty()&&name.size()<256&&names.insert(name).second,"Invalid or duplicate object selector");if(o.contains("terrain")){const auto& t=o.at("terrain");require(t.is_object(),"Terrain edit must be object");for(auto i=t.begin();i!=t.end();++i)require(i.key()=="layer"||i.key()=="position"||i.key()=="radius"||i.key()=="pom"||i.key()=="height_meters"||i.key()=="tile_meters"||i.key()=="roughness_scale"||i.key()=="roughness_offset"||i.key()=="normal_strength","Unsupported terrain edit");require(t.at("layer").is_number_integer(),"Terrain layer must be integer");number(t.at("layer"),0,15);vector3(t.at("position"));number(t.at("radius"),.1,64);if(t.contains("height_meters"))number(t.at("height_meters"),0,2);if(t.contains("tile_meters"))number(t.at("tile_meters"),0.1,1000);if(t.contains("roughness_scale"))number(t.at("roughness_scale"),0,2);if(t.contains("roughness_offset"))number(t.at("roughness_offset"),-1,1);if(t.contains("normal_strength"))number(t.at("normal_strength"),0,4);for(const auto* key:{"pom"})if(t.contains(key))require(t.at(key).is_boolean(),"Terrain flag must be boolean");}
+ for(const auto& o:objects){for(auto i=o.begin();i!=o.end();++i)require(i.key()=="name"||i.key()=="material"||i.key()=="terrain"||i.key()=="static_position","Unsupported object edit");if(o.contains("static_position"))vector3(o.at("static_position"));const auto name=o.at("name").get<std::string>();require(!name.empty()&&name.size()<256&&names.insert(name).second,"Invalid or duplicate object selector");if(o.contains("terrain")){const auto& t=o.at("terrain");require(t.is_object(),"Terrain edit must be object");for(auto i=t.begin();i!=t.end();++i)require(i.key()=="layer"||i.key()=="position"||i.key()=="radius"||i.key()=="pom"||i.key()=="height_meters"||i.key()=="tile_meters"||i.key()=="roughness_scale"||i.key()=="roughness_offset"||i.key()=="normal_strength","Unsupported terrain edit");require(t.at("layer").is_number_integer(),"Terrain layer must be integer");number(t.at("layer"),0,15);vector3(t.at("position"));number(t.at("radius"),.1,64);if(t.contains("height_meters"))number(t.at("height_meters"),0,2);if(t.contains("tile_meters"))number(t.at("tile_meters"),0.1,1000);if(t.contains("roughness_scale"))number(t.at("roughness_scale"),0,2);if(t.contains("roughness_offset"))number(t.at("roughness_offset"),-1,1);if(t.contains("normal_strength"))number(t.at("normal_strength"),0,4);for(const auto* key:{"pom"})if(t.contains(key))require(t.at(key).is_boolean(),"Terrain flag must be boolean");}
  const auto m=o.value("material",Json::object());require(m.is_object(),"Expected material edits");for(auto i=m.begin();i!=m.end();++i){if(i.key()=="color"){vector3(i.value());for(const auto& v:i.value())number(v,0,100);}else{require(i.key()=="roughness"||i.key()=="metallic"||i.key()=="opacity"||i.key()=="transmission"||i.key()=="volume_scatter"||i.key()=="clearcoat","Unsupported material field");number(i.value(),0,1);}}}
 }
 inline Json pathCamera(const Json& points,double time){
@@ -52,9 +52,16 @@ inline Json pathCamera(const Json& points,double time){
 inline void validate(const Json& r){
  require(r.is_object(),"Request must be object");require(validId(r.at("id").get<std::string>()),"Invalid request id");require(r.at("session").is_string(),"Missing session");
  const auto command=r.at("command").get<std::string>();require(command=="run"||command=="cancel"||command=="inspect","Unsupported command");if(command!="run")return;
- const auto& p=r.at("profile");const std::set<std::string> fields={"scene","camera","settings","settings_base","objects","sample_frames","warmup_frames","warmup_seconds","timeout_seconds","variants","comparison","fixed_time","pause_simulation","require_stable_image","sample_luma","preview_prefab","temporary_prefabs","temporary_generator","surface_test","cloth_drag","cloth_throw","cloth_fold","cloth_stack","cloth_tuning","cloth_drop","placement_test","physics_mode","cuda_diagnostics"};for(auto i=p.begin();i!=p.end();++i)require(fields.contains(i.key()),"Unsupported profile field");const auto scene=p.at("scene").get<std::string>();require(!scene.empty()&&scene.size()<128,"Invalid scene");camera(p.at("camera"));
+ const auto& p=r.at("profile");const std::set<std::string> fields={"scene","camera","settings","settings_base","objects","sample_frames","warmup_frames","warmup_seconds","timeout_seconds","variants","comparison","fixed_time","pause_simulation","require_stable_image","sample_luma","preview_prefab","temporary_prefabs","temporary_generator","surface_test","cloth_drag","cloth_throw","cloth_fold","cloth_stack","cloth_tuning","cloth_drop","placement_test","physics_mode","cuda_diagnostics","particle_test"};for(auto i=p.begin();i!=p.end();++i)require(fields.contains(i.key()),"Unsupported profile field");const auto scene=p.at("scene").get<std::string>();require(!scene.empty()&&scene.size()<128,"Invalid scene");camera(p.at("camera"));
  require(p.at("sample_frames").is_number_integer(),"sample_frames must be integer");number(p.at("sample_frames"),16,3000);require(p.at("warmup_frames").is_number_integer(),"warmup_frames must be integer");number(p.at("warmup_frames"),8,3000);number(p.at("warmup_seconds"),.1,10);number(p.at("timeout_seconds"),2,180);
  if(p.contains("settings"))settings(p.at("settings"));if(p.contains("objects"))materials(p.at("objects"));
+ if(p.contains("particle_test")){
+    const auto& test=p.at("particle_test");
+    const bool native=(scene=="ParticleWater"||scene=="ParticleSand"||scene=="ParticleBeach"||scene=="ParticleEnclosed")&&
+        (test=="native"||test=="baseline");
+    require(p.at("variants").size()==1&&(native||(scene=="WaterSandTest"&&!p.value("pause_simulation",true)&&
+        (test=="water"||test=="sand"||test=="mixed"||test=="points"||test=="spray"||test=="beach"||test=="placement"||test=="shot"))),"Invalid particle test");
+ }
  if(p.contains("physics_mode")){
     const auto mode=p.at("physics_mode").get<std::string>();
     const bool gpu=mode=="GPU_PGS"||mode=="GPU_TGS";
@@ -146,9 +153,14 @@ inline void validate(const Json& r){
  }
  if(p.contains("preview_prefab")){
     const auto& preview=p.at("preview_prefab");
-    require(p.value("pause_simulation",true)&&preview.is_object()&&preview.size()==2+preview.count("ground_size")+preview.count("panel")+preview.count("material")+preview.count("panel_only")+preview.count("prefetch")&&(!preview.contains("panel")||preview.at("panel").is_boolean())&&preview.contains("name")&&preview.contains("position"),"Preview requires paused simulation, name and position");
+    require(p.value("pause_simulation",true)&&preview.is_object()&&preview.size()==2+preview.count("scale")+preview.count("rotation")+preview.count("ground_size")+preview.count("panel")+preview.count("material")+preview.count("panel_only")+preview.count("prefetch")&&(!preview.contains("panel")||preview.at("panel").is_boolean())&&preview.contains("name")&&preview.contains("position"),"Preview requires paused simulation, name and position");
     if(preview.contains("prefetch"))require(preview.at("prefetch").is_boolean()&&preview.value("panel",false),"prefetch requires panel");
     if(preview.contains("panel_only"))require(preview.at("panel_only").is_boolean()&&preview.value("panel",false),"panel_only requires panel");
+    if(preview.contains("scale")||preview.contains("rotation")){
+        require(preview.at("name")=="Cube"&&!preview.value("panel",false),"Transform requires a scene Cube preview");
+        if(preview.contains("scale")){vector3(preview.at("scale"));for(const auto& v:preview.at("scale"))number(v,.001,1000);}
+        if(preview.contains("rotation"))vector3(preview.at("rotation"));
+    }
     if(preview.contains("ground_size")){require(preview.at("name")=="Ground","ground_size requires Ground");number(preview.at("ground_size"),.1,2000);}
     if(preview.contains("material"))require(preview.at("material").is_string()&&preview.at("material").get<std::string>().size()<128,"Invalid preview material");
     const auto name=preview.at("name").get<std::string>();

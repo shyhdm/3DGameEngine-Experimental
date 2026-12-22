@@ -11,13 +11,14 @@ public:
     const Object* object() const noexcept { return prefabPreview_.get(); }
     void update(PhysicsWorld& physics) {
         if(!prefabPreview_)return;
-        const auto name=prefabPreview_->name;
+        const auto name=prefabPreview_->specialBox?prefabPreview_->specialType:prefabPreview_->name;
         preview(physics,name,previewMouse_.x,previewMouse_.y,previewSize_.x,previewSize_.y);
     }
     bool preview(PhysicsWorld& physics,std::string_view name,float x,float y,int width,int height) {
         const auto* prefab=Prefab::find(name);
+        const auto* generator=name.starts_with("particles.")?scene_.specialObjectType(name):nullptr;
         glm::vec3 ray;
-        if(!scene_.camera() || !prefab || !MousePicker::MakeRay((*scene_.camera()),x,y,width,height,ray)) { cancel(); return false; }
+        if(!scene_.camera() || (!prefab&&!generator) || !MousePicker::MakeRay((*scene_.camera()),x,y,width,height,ray)) { cancel(); return false; }
         const auto origin=(*scene_.camera()).position;
         float distance=(*scene_.camera()).farPlane;
         glm::vec3 normal{0};
@@ -36,13 +37,24 @@ public:
         if(softHit){
             found=true;
             if(glm::dot(normal,ray)>0)normal=-normal;
-            if(prefab->cloth&&ray.y<-.001f)normal={0,1,0};
+            if(prefab&&prefab->cloth&&ray.y<-.001f)normal={0,1,0};
         }
         if(!found) {
             // Continue placing over empty space instead of rejecting the drop.
             const float groundDistance=std::abs(ray.y)>1e-6f?-origin.y/ray.y:-1;
             distance=(groundDistance>0 && groundDistance<(*scene_.camera()).farPlane)?groundDistance:std::min(10.0f,(*scene_.camera()).farPlane*.5f);
             normal={0,1,0};
+        }
+        if(generator){
+            if(!prefabPreview_||prefabPreview_->specialType!=name){
+                prefabPreview_=generator->create(scene_,origin);
+                prefabPreview_->specialType=generator->id;
+            }
+            previewMouse_={x,y};previewSize_={width,height};
+            auto tr=prefabPreview_->transform();
+            tr.position=origin+ray*distance+normal*(.5f*glm::dot(glm::abs(normal),tr.scale)+.01f);
+            prefabPreview_->setTransform(tr);
+            return true;
         }
         if(!prefabPreview_ || prefabPreview_->name!=name) {
             cancel();
@@ -62,6 +74,10 @@ public:
     }
     bool drop(PhysicsWorld& physics,std::string_view name,float x,float y,int width,int height) {
         if(!preview(physics,name,x,y,width,height)) return false;
+        if(prefabPreview_->specialBox){
+            auto& object=scene_.addObject(std::move(prefabPreview_));
+            scene_.selectObject(&object);return true;
+        }
         // Resolve against both sets again if a rigid obstruction shifts the ghost.
         for(int pass=0;pass<4;++pass){
             PlacementCollision::resolve(*prefabPreview_,scene_);

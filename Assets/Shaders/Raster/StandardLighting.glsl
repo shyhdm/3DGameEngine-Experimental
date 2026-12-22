@@ -1588,6 +1588,9 @@ vec3 InverseDisplay(vec3 color)
 // Screen-space exit estimate for closed, scattering volumes. The depth image
 // belongs to this draw only. Reject missing samples at silhouettes.
 #include "Materials/Glass.glsl"
+#if !defined(ENGINE_SURFACE) || defined(SURFACE_GLASS)
+#include "Materials/PolishedGlass.glsl"
+#endif
 #if defined(SURFACE_PENDING)
 uniform int pendingKind;
 #endif
@@ -1618,7 +1621,14 @@ vec3 EnvironmentSurface(Surface s,vec3 V,float ao)
     vec3 R=reflect(-V,reflectionNormal);if(s.retro>0.0)R=SafeNormalize(mix(R,V,s.retro));vec3 reflected=hasEnvironmentMap?textureLod(environmentSpecular,R,s.r*environmentMaxLod).rgb:mix(EnvironmentColor(R.y),EnvironmentColor(0.0),s.r*s.r);
     vec3 f0=s.f0;if(s.film>0.0){float power=clamp(pow(1.0-nv,5.0),0.0,0.9999);vec3 film0=clamp((evalIridescence(1.0,iridescenceIor,nv,s.filmThickness,s.f0)-power)/max(1.0-power,0.0001),0.0,1.0);f0=mix(f0,film0,s.film);}
     vec2 brdf=hasEnvironmentMap?texture(environmentBrdf,vec2(nv,s.r)).rg:vec2(1.0-0.5*s.r,0.0);
-    vec3 specular=ReflectionRadiance(reflected,max(environmentStrength,0.0))*(f0*brdf.x+vec3(s.specWeight)*brdf.y);
+    vec3 incidentReflection=ReflectionRadiance(reflected,max(environmentStrength,0.0));
+#if !defined(ENGINE_SURFACE) || defined(SURFACE_GLASS)
+    if(s.trans>0.0&&hasSceneColor){
+        if(s.r<0.45&&!RaySurfaceValid())incidentReflection=GlassReflection(R,s.r,incidentReflection);
+        glassReflected=incidentReflection;
+    }
+#endif
+    vec3 specular=incidentReflection*(f0*brdf.x+vec3(s.specWeight)*brdf.y);
     vec3 tracedDiffuse=diffuse;if(RaySurfaceValid()){vec3 irradiance=hasEnvironmentMap?texture(environmentIrradiance,s.N).rgb:EnvironmentColor(s.N.y);tracedDiffuse=diffuse/max(irradiance,vec3(.00001))*RayLighting().rgb;}else tracedDiffuse*=max(environmentStrength,0.0);
 #if defined(SURFACE_FABRIC)
     vec3 result=fabricEnvironment(s,V,tracedDiffuse,specular)*ao;

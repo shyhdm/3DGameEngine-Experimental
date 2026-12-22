@@ -514,7 +514,17 @@ public:
         }
         bloom_.emissionOutput(true);
         material_.set("hasSceneReflections",false);material_.set("hasSceneGi",false);material_.set("hasSceneAo",false);
+        if(!probeLodDebug){
+            // The native particle passes write only color 0. Keep blits out of the emission attachment.
+            bloom_.emissionOutput(false);
+            scene_.drawParticles(view,projection,skybox_.texture(direction),width,height,direction);
+            bloom_.emissionOutput(true);
+        }
+        const auto populations=scene_.particleStats();
+        // GPU particles are rasterized after the ray pass and are absent from its transmission image.
+        material_.set("particleBackground",!probeLodDebug&&(populations.water||populations.sand));
         drawTransparent(viewProjection,width,height);
+        material_.set("particleBackground",false);
         if(traced&&settings.rayParameters.showProbes)reflections_->drawProbes(viewProjection);
         material_.set("hasRayReflections",false);
         diagnosticMark(RasterDiagnostics::Transparent);
@@ -710,9 +720,97 @@ private:
         }
     }
     std::vector<TransparentDraw> transparentDraws_,scatterDraws_;
+    bool glassBox(const TransparentDraw& draw)const {
+        const auto& m=*draw.settings;
+        return draw.mesh==&cube_&&draw.rigid&&m.transmission>0&&!m.useJelly()&&!m.diamond&&
+               !m.unlit&&rayTransformInvertible(draw.matrix);
+    }
+    // A long pane can be nearer than another pane even when its centre is farther.
+    // Order small contiguous glass assemblies using separating faces. Unrelated draws
+    // keep their stable depth order. Intersecting/cyclic groups use the original order.
+    void orderGlassPanes(){
+        const auto eye=glm::vec4(scene_.camera()->position,1);
+        for(size_t first=0;first<transparentDraws_.size();){
+            if(!glassBox(transparentDraws_[first])){++first;continue;}
+            auto end=first+1;
+            while(end<transparentDraws_.size()&&glassBox(transparentDraws_[end]))++end;
+            const auto n=end-first;
+            if(n>=2&&n<=32){
+                std::array<glm::mat4,32> inv;
+                for(size_t k=0;k<n;k++)inv[k]=glm::inverse(transparentDraws_[first+k].matrix);
+                auto behind=[&](size_t a,size_t b){
+                    const auto relative=inv[b]*transparentDraws_[first+a].matrix;
+                    const auto half=.5f*(glm::abs(relative[0])+glm::abs(relative[1])+glm::abs(relative[2]));
+                    const auto camera=inv[b]*eye;
+                    for(int axis=0;axis<3;++axis){
+                        const float side=relative[3][axis]<0?-1.f:1.f;
+                        if(side*relative[3][axis]-half[axis]>=.4999f&&side*camera[axis]<-.5f)return true;
+                    }
+                    return false;
+                };
+                std::array<unsigned,32> prior{},order{};
+                for(size_t a=0;a<n;a++)for(size_t b=0;b<a;b++){
+                    bool ab=behind(a,b),ba=behind(b,a);
+                    if(ab!=ba)prior[ab?b:a]|=1u<<(ab?a:b);
+                }
+                unsigned done=0;
+                for(size_t k=0;k<n;k++){
+                    unsigned j=0;
+                    while(j<n&&((done&(1u<<j))||(prior[j]&~done)))++j;
+                    if(j==n)break;
+                    order[k]=j;done|=1u<<j;
+                    if(k+1==n){
+                        auto begin=transparentDraws_.begin()+first;
+                        std::vector<TransparentDraw> sorted;sorted.reserve(n);
+                        for(size_t t=0;t<n;t++)sorted.push_back(begin[order[t]]);
+                        std::copy(sorted.begin(),sorted.end(),begin);
+                    }
+                }
+            }
+            first=end;
+        }
+    }
+    // A finite, textured plane is an exact off-screen intersection for a
+    // flat Ground. Share the SSR sampler only after opaque SSR has finished.
+    void bindGlassReceiver(){
+        material_.set("glassGroundFromWorld",glm::mat4(0));
+        if(!usesPbr()||scene_.renderSettings().rayTracing||
+           std::none_of(transparentDraws_.begin(),transparentDraws_.end(),[this](const auto& d){return glassBox(d);}))return;
+        const SceneMeshDraw* best=nullptr;
+        float bestArea=0;
+        for(const auto& entry:preparedMainDraws_){
+            const auto& d=entry.draw;
+            const auto& r=*d.object->meshRenderer;
+            const auto& m=*d.settings;
+            if(!r.groundSlab||r.terrainEnabled||entry.transparent||m.alphaMode!=0||
+               (!m.images[0]&&m.texture.empty())||!rayTransformInvertible(d.matrix))continue;
+            const float area=glm::length(glm::cross(glm::vec3(d.matrix[0]),glm::vec3(d.matrix[2])));
+            if(area>bestArea){bestArea=area;best=&d;}
+        }
+        if(!best)return;
+        const auto& d=*best;
+        const auto& m=*d.settings;
+        const auto& mapping=m.mappings[0];
+        const auto uv=[&](glm::vec3 p){
+            const auto scaled=glm::vec3(terrainTextureScale(d.matrix)*glm::vec4(p,1));
+            const auto q=groundTextureCoordinate(scaled,m.groundRepeatMeters)*d.style.textureTiling*mapping.scale;
+            const float c=std::cos(mapping.rotation),s=std::sin(mapping.rotation);
+            return glm::vec2(c*q.x-s*q.y,s*q.x+c*q.y)+mapping.offset;
+        };
+        const auto offset=uv({0,0,0});
+        const auto x=(uv({100,0,0})-offset)*.01f,z=(uv({0,0,100})-offset)*.01f;
+        material_.set("glassGroundUv",glm::vec4(x,z));
+        material_.set("glassGroundOffset",offset);
+        material_.set("glassGroundTint",glm::vec4(d.color,m.unlit?-1.f:m.ambient));
+        material_.set("glassGroundFromWorld",glm::inverse(d.matrix));
+        material_.setTexture("sceneReflectionImage",m.images[0]?materialTextures_.get(m.images[0]):materialTextures_.get(m.texture),28);
+    }
     void drawTransparent(const glm::mat4& viewProjection,int width,int height) {
         if(transparentDraws_.empty()){transparentBuffers_.clear();return;}
-        std::stable_sort(transparentDraws_.begin(),transparentDraws_.end(),[](const auto& a,const auto& b){return a.depth>b.depth;});TransparentState restore;
+        std::stable_sort(transparentDraws_.begin(),transparentDraws_.end(),[](const auto& a,const auto& b){return a.depth>b.depth;});
+        orderGlassPanes();
+        bindGlassReceiver();
+        TransparentState restore;
         std::vector<SoftBody*> soft;for(const auto& draw:transparentDraws_)if(draw.object->softBody)soft.push_back(draw.object->softBody.get());
         std::sort(soft.begin(),soft.end());soft.erase(std::unique(soft.begin(),soft.end()),soft.end());SoftBody::SyncBatch(soft);
         surfaces_.beginTransparent();
@@ -724,12 +822,14 @@ private:
             const auto& draw=transparentDraws_[group.first];
             const auto& settings=*draw.settings;
             const SceneMeshDraw surface{draw.object,draw.mesh,draw.matrix,draw.settings,draw.color,draw.style,draw.meshName};
+            const bool box=glassBox(draw);
             surfaces_.prepare(surface,material_,materialTextures_,restore,viewProjection,width,height,
                               usesPbr(),scene_.renderSettings().rayTracing,[&]{
                 captureScatterThickness(*draw.mesh,draw.matrix,viewProjection,draw.style);
-            });
+            },box);
             DrawCalls::Scope scope(DrawCalls::Stage::Scene,settings.alphaMode==2?"Transparent":"Transmission",draw.object->name,
                 group.count>1?"TransparentBatch":draw.meshName,draw.object->id());
+            material_.set("glassFromWorld",box?glm::inverse(draw.matrix):glm::mat4(0));
             const auto cull=glIsEnabled(GL_CULL_FACE);
             if(settings.doubleSided)glDisable(GL_CULL_FACE);
             glFrontFace(glm::determinant(glm::mat3(draw.matrix))<0?GL_CW:GL_CCW);
@@ -754,6 +854,9 @@ private:
             }else graphics_.DrawMesh(*draw.mesh,material_,draw.matrix,viewProjection,"Lit",draw.style);
             if(cull)glEnable(GL_CULL_FACE);
         }glFrontFace(GL_CCW);
+        material_.clearTexture("sceneReflectionImage");
+        material_.set("glassGroundFromWorld",glm::mat4(0));
+        material_.set("glassFromWorld",glm::mat4(0));
         material_.set("diamondCount",0);
     }
     ShadowMap shadow_{8192,4096};PunctualShadowMap punctualShadows_;
