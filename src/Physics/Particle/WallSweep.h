@@ -136,6 +136,12 @@ public:
         check(ctx->streamSynchronize(nullptr),"before particle simulate");
         recorded=count;bufferId=b.getUniqueId();
     }
+    CUdeviceptr start(physx::PxParticleBuffer& b)const{
+        if(!recorded)return 0;
+        if(recorded!=b.getNbActiveParticles()||bufferId!=b.getUniqueId()||sizeof(Vec)*recorded>previous.bytes)
+            throw std::runtime_error("Stale particle snapshot");
+        return previous.ptr;
+    }
     void finish(physx::PxParticleBuffer& b,const ColliderSweeps& frame,float radius){
         using namespace physx;
         unsigned count=std::exchange(recorded,0u);

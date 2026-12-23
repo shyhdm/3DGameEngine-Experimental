@@ -464,13 +464,13 @@ public:
        if(obj->particleGenerator=="particles.solid"){
         auto* fluid=scene.findObject(previewIds_[previewIds_.size()-2]);
         probe::require(fluid&&fluid->particleGenerator=="particles.fluid","Missing placed fluid");
-        const auto originalRadius=fluid->specialData.at("waterRadius");
+        const auto originalRadius=obj->specialData.at("particleRadius");
+        const auto fluidBefore=scene.particleGeneratorAction(*fluid,"stats");
         for(const auto& radius:{Json(.05f),originalRadius}){
-         fluid->specialData["waterRadius"]=radius;
-         obj->specialData["waterRadius"]=radius;
+         obj->specialData["particleRadius"]=radius;
          scene.particleGeneratorAction(*obj,"generate");
          const auto stats=scene.particleGeneratorAction(*fluid,"stats");
-         probe::require(stats.at("count")>0&&std::abs(stats.at("radius").get<float>()-radius.get<float>())<1.e-5f,"Shared radius rebuild failed");
+         probe::require(stats.at("count")==fluidBefore.at("count")&&stats.at("radius")==fluidBefore.at("radius"),"Solid resize changed fluid");
         }
         auto& extra=scene.createParticleGenerator("particles.solid",{0,2,0});
         previewIds_.push_back(extra.id());

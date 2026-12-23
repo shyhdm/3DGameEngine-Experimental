@@ -118,8 +118,8 @@ static bool stress(const std::filesystem::path& path,int mode,int opening){
     check(populations.size()==2&&parts.size()==6,"Missing tank components");
     scene.setPhysicsStatic(tank,false);
     for(auto& s:populations){
-        auto sim=particles::runtime(*s.o).world->AcquireParticleSimulation();
-        check(sim->System()->getParticleFlags().isSet(PxParticleFlag::eENABLE_SPECULATIVE_CCD),"Particle CCD disabled");
+        auto sim=particles::runtime(*s.o).gpu->simulation();
+        check(sim->getParticleFlags().isSet(PxParticleFlag::eENABLE_SPECULATIVE_CCD),"Particle CCD disabled");
     }
     SceneInteraction hand(scene);
     const glm::vec3 eye{0,9,0},down{0,-1,0};
@@ -396,24 +396,139 @@ static void generationHistory(const std::filesystem::path& path){
     edit([&]{EditorHistory::touch(sand);sand->specialData["points"]=true;});
     check(!history.canRedo()&&history.undo()&&count(*sand)==2592,"Parameter undo lost particles");
     generate(*water);
-    edit([&]{for(auto* obj:{water,sand}){EditorHistory::touch(obj);obj->specialData["waterRadius"]=.05f;}});
+    const auto original=water->specialRuntime.get();
+    edit([&]{EditorHistory::touch(sand);sand->specialData["particleRadius"]=.05f;});
     generate(*sand);
     const auto nw=count(*water),ns=count(*sand);
-    check(nw&&ns&&nw!=33852&&ns!=2592,"Linked generation did not resize");
-    check(history.undo()&&!count(*water)&&!count(*sand),"Linked undo must delete both batches");
-    check(history.undo()&&!count(*water)&&!count(*sand),"Radius undo revived particles");
-    check(history.redo()&&history.redo()&&count(*water)==nw&&count(*sand)==ns,"Linked redo failed");
+    check(nw==33852&&ns&&ns!=2592&&original==water->specialRuntime.get(),"Solid resize changed fluid");
+    check(history.undo()&&count(*water)==nw&&!count(*sand),"Undo changed fluid");
+    check(history.undo()&&count(*water)==nw&&!count(*sand),"Radius undo revived solid");
+    check(history.redo()&&history.redo()&&count(*water)==nw&&count(*sand)==ns,"Independent redo failed");
     generate(*sand);
     check(history.undo()&&!count(*sand)&&count(*water)==nw,"Sand replacement undo");
     check(history.redo()&&count(*sand)==ns&&count(*water)==nw,"Sand replacement redo");
     ImGui::DestroyContext();
-    std::cout<<"PASS GPU generation undo deletes replacement, independent and linked redo"<<std::endl;
+    std::cout<<"PASS GPU generation undo deletes replacement, independent radius and redo"<<std::endl;
 }
+static void ratioCases(const std::filesystem::path& path){
+    using namespace physx;
+    using namespace particles;
+    const float cases[][2]={{.01f,.1f},{.02f,.1f},{.05f,.1f},{.05f,.05f},{.1f,.05f},{.1f,.02f},{.1f,.01f}};
+    Generators generators;
+    std::ifstream config(path.parent_path().parent_path()/"physics.json");
+    generators.settings(nlohmann::json::parse(config));
+    TankScene scene(true);
+    generators.install(scene);
+    std::ifstream file(path);
+    SceneArchive::restore(scene,nlohmann::json::parse(file),path.parent_path());
+    Object* emitter[2]={};
+    for(auto& o:scene.objects())if(isEmitter(*o))emitter[sand(*o)]=o.get();
+    check(emitter[0]&&emitter[1],"Both generators required");
+    for(auto& radii:cases){
+        std::cout<<"ratio fluid="<<radii[0]<<" solid="<<radii[1]<<std::endl;
+        LiquidGpu* g[2]={};
+        unsigned counts[2]={};
+        for(int k:{0,1}){
+            auto& o=*emitter[k];
+            o.specialData["particleRadius"]=radii[k];
+            auto tr=o.transform();
+            // Same glass, floor, gravity and solver. Keep the smallest
+            // spacing below the global particle limit for all seven runs.
+            tr.scale=k?glm::vec3(.81f,.41f,.81f):glm::vec3(1.21f,.61f,1.21f);
+            tr.position={0,k?1.32f:.55f,0};
+            scene.setEditorTransform(o,tr);
+            counts[k]=scene.particleGeneratorAction(o,"generate").get<unsigned>();
+            g[k]=runtime(o).gpu.get();
+            check(g[k]->ActiveParticleRadius()==radii[k],"Radius linked");
+        }
+        check(g[0]->simulation()!=g[1]->simulation()&&scene.world.GetScene().getNbPBDParticleSystems()==2,"Expected independent actors");
+        auto& world=*runtime(*emitter[0]).world;
+        auto& cuda=*world.GetCuda();
+        float worst=0,transfer[2]={},positionsMass[2]={};
+        // Isolate tangential exchange from gravity, walls and native PBD.
+        // Reverse the driver to detect a one-way or a mass-incorrect pass.
+        for(int driver:{0,1}){
+            WallSweep a(cuda),b(cuda);
+            std::vector<PhaseCoupling::Batch> batches;
+            PxVec4 inputs[2],outputs[2],positions[2];
+            for(int k:{0,1}){
+                std::vector<glm::vec3> one={{k?radii[0]+radii[1]:0.f,1,0}};
+                g[k]->Reset(&one);
+                auto* buf=g[k]->buffer();
+                inputs[k]=PxVec4(0,0,float(k==driver),0);
+                {
+                    PxScopedCudaLock lock(cuda);
+                    auto* ctx=cuda.getCudaContext();
+                    check(!ctx->memcpyHtoD(reinterpret_cast<CUdeviceptr>(buf->getVelocities()),inputs+k,16),"Drive upload");
+                    check(!ctx->memcpyDtoH(positions+k,reinterpret_cast<CUdeviceptr>(buf->getPositionInvMasses()),16),"Mass readback");
+                }
+                positionsMass[k]=positions[k].w;
+                auto& snapshot=k?b:a;
+                snapshot.begin(*buf);
+                batches.push_back({buf,snapshot.start(*buf),radii[k],bool(k)});
+            }
+            world.couple(batches,1.f/60);
+            PxScopedCudaLock lock(cuda);
+            for(int k:{0,1})check(!cuda.getCudaContext()->memcpyDtoH(outputs+k,reinterpret_cast<CUdeviceptr>(g[k]->buffer()->getVelocities()),16),"Impulse readback");
+            float loss=(1-outputs[driver].z)/positions[driver].w;
+            float gain=outputs[1-driver].z/positions[1-driver].w;
+            check(loss>0&&gain>0&&outputs[driver].z>0&&outputs[1-driver].z<1,"Missing reciprocal transfer");
+            transfer[driver]=gain;
+            worst=std::max(worst,std::abs(loss-gain)*positions[driver].w);
+        }
+        check(worst<2.e-6f,"Pair momentum imbalance");
+        for(int k:{0,1})scene.particleGeneratorAction(*emitter[k],"generate");
+        float peak=0;
+        double exchanged=0,imbalance=0;
+        int coupledFrames=0;
+        std::vector<PxVec4> velocities;
+        auto momentum=[&](int k){
+            PxScopedCudaLock lock(cuda);
+            velocities.resize(counts[k]);
+            auto* buf=g[k]->buffer();
+            check(buf->getNbActiveParticles()==counts[k],"Unexpected batch change");
+            check(!cuda.getCudaContext()->memcpyDtoH(velocities.data(),reinterpret_cast<CUdeviceptr>(buf->getVelocities()),counts[k]*16ull),"Velocity readback");
+            glm::dvec3 sum(0);
+            for(auto v:velocities)sum+=glm::dvec3(v.x,v.y,v.z);
+            return sum/double(positionsMass[k]);
+        };
+        for(int frame=0;frame<120;++frame){
+            scene.world.Update(1.f/60,[&](float dt){generators.step(scene,dt);});
+            // Measure only the actual cross-phase pass. Native PBD, gravity
+            // and wall impulses would obscure the momentum balance.
+            auto f0=momentum(0),s0=momentum(1);
+            generators.couplePhases(scene);
+            auto df=momentum(0)-f0,ds=momentum(1)-s0;
+            double signal=glm::length(df)+glm::length(ds);
+            if(signal>1.e-8)++coupledFrames;
+            exchanged+=signal;
+            imbalance+=glm::length(df+ds);
+            generators.afterStep(scene);
+            for(int k:{0,1}){
+                auto info=scene.particleGeneratorAction(*emitter[k],"stats");
+                check(info.at("count")==counts[k],"Particle loss");
+                auto lo=info.at("low"),hi=info.at("high");
+                check(lo[0]>=-3.002&&lo[1]>=.218&&lo[2]>=-2.002&&hi[0]<=3.002&&hi[1]<=3.662&&hi[2]<=2.002,"Closed panel leak");
+                peak=std::max(peak,info.at("speed").get<float>());
+                check(peak<50,"Unstable speed");
+            }
+        }
+        std::cout<<"mixedFrames="<<coupledFrames<<" summedImpulse="<<exchanged*.5<<" mixedError="<<imbalance/std::max(exchanged,1.e-30)<<std::endl;
+        check(coupledFrames>5&&exchanged>1.e-6&&imbalance<.001*exchanged,"Missing or unbalanced bulk coupling");
+        std::cout<<"PASS ratio counts="<<counts[0]<<","<<counts[1]<<" FtoS="<<transfer[0]<<" StoF="<<transfer[1]
+            <<" relativeError="<<worst<<" peakSpeed="<<peak<<std::endl;
+    }
+}
+
 int main(int argc,char** argv)try{
     if(argc==3&&std::string_view(argv[2])=="--particles"){
         WindowConfig config;config.visible=false;Window window(config);
         generationHistory(argv[1]);
         const char* test=std::getenv("ENGINE_TANK_CASE");
+        if(!test||std::string_view(test)=="ratios"){
+            ratioCases(argv[1]);
+            if(test)return 0;
+        }
         if(!test||std::string_view(test)=="99"){
             independentPanel(argv[1]);
             openWhileRunning(argv[1]);

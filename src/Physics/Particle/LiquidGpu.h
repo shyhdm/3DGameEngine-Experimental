@@ -111,7 +111,7 @@ public:
         // A live population changes size when regenerated; an empty owner can publish immediately.
         if (!count_) UpdateSharedOffsets();
     }
-    // Called only when regeneration commits new radii for both populations.
+    // Called only when regeneration commits new radii for this phase.
     void ClearForRadiusChange() {
         ClearParticles();
         revision_ = std::numeric_limits<unsigned long long>::max();
@@ -161,6 +161,7 @@ public:
     double UploadAgeMs() const { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - lastUpload_).count(); }
     bool HasCopyTiming() const { return count_ && copyTimer_.HasResult(); }
     double CopyGpuMs() const { return copyTimer_.Milliseconds(); }
+    physx::PxPBDParticleSystem* simulation()const{return system_;}
     physx::PxParticleBuffer* buffer()const{return particles_;}
     unsigned int Count() const { return count_; }
     // Reset replaces this owner's particles, so its current count is reusable.
@@ -517,20 +518,21 @@ private:
     }
     void UpdateSharedOffsets()
     {
+        if (!sharedSystem_ || !count_) return;
         const float activeSpacing = 2.f * ActiveParticleRadius();
         if (granular_) {
             const auto& p = sandSimulationParameters_;
-            world_.ConfigureParticleSimulation(this,true, activeSpacing, p.adhesion, p.particleAdhesionScale, p.adhesionRadiusScale, count_ != 0);
+            sharedSystem_->Configure({activeSpacing,p.adhesion,p.particleAdhesionScale,p.adhesionRadiusScale});
         }
-        else world_.ConfigureParticleSimulation(this,false, activeSpacing, parameters_.adhesion, 1.f, 2.f, count_ != 0);
+        else sharedSystem_->Configure({activeSpacing,parameters_.adhesion,1.f,2.f});
     }
     void EnsureSystem()
     {
         if (system_) return;
-        sharedSystem_ = world_.AcquireParticleSimulation();
+        sharedSystem_ = world_.AcquireParticleSimulation(granular_,particleRadius);
         system_ = sharedSystem_->System();
-        material_ = sharedSystem_->Material(granular_);
-        phase_ = sharedSystem_->Phase(granular_);
+        material_ = sharedSystem_->Material();
+        phase_ = sharedSystem_->Phase();
         SetParameters(parameters_);
         ApplySandSimulationParameters();
         UpdateSharedOffsets();
@@ -539,7 +541,6 @@ private:
     {
         if (system_ && particles_ && bufferAttached_) sharedSystem_->DetachBuffer(particles_);
         bufferAttached_ = false;
-        if (sharedSystem_) world_.Deactivate(this,granular_);
         system_ = nullptr; material_ = nullptr;
         sharedSystem_.reset();
     }

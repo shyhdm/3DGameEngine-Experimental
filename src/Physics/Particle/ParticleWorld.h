@@ -3,15 +3,14 @@
 #include "SharedParticleSimulation.h"
 #include "OpenGL.h"
 #include <map>
-#include <set>
+#include "PhaseCoupling.h"
 
 namespace engine::particles {
 class ParticleWorld {
     engine::PhysicsWorld& world_;
-    std::weak_ptr<SharedParticleSimulation> shared_;
-    SharedParticleSimulation::Configurations configs_=SharedParticleSimulation::Defaults();
+    std::weak_ptr<SharedParticleSimulation> shared_[2];
     std::map<const void*, unsigned> counts_;
-    std::set<const void*> active_[2];
+    std::unique_ptr<PhaseCoupling> coupling_;
     physx::PxMaterial* material_=nullptr;
 public:
     explicit ParticleWorld(engine::PhysicsWorld& world):world_(world){
@@ -30,20 +29,16 @@ public:
     }
     void ClearAccumulator(){world_.ClearAccumulator();}
     auto GetSimulationRevision()const{return world_.SimulationRevision();}
-    std::shared_ptr<SharedParticleSimulation> AcquireParticleSimulation(){
-        auto s=shared_.lock();
-        if(!s)shared_=s=std::make_shared<SharedParticleSimulation>(GetPhysics(),GetScene(),*GetCuda(),configs_);
+    std::shared_ptr<SharedParticleSimulation> AcquireParticleSimulation(bool solid,float radius){
+        auto& weak=shared_[solid];
+        auto s=weak.lock();
+        if(!s)weak=s=std::make_shared<SharedParticleSimulation>(GetPhysics(),GetScene(),*GetCuda(),solid,
+            SharedParticleSimulation::Configuration{2*radius,solid?0.f:.07f});
         return s;
     }
-    void Deactivate(const void* owner,bool sand){
-        if(active_[sand].erase(owner)&&active_[sand].empty())
-            if(auto s=shared_.lock())s->Deactivate(sand);
-    }
-    void ConfigureParticleSimulation(const void* owner,bool sand,float spacing,float adhesion,float scale,float radius,bool active){
-        configs_[sand]={spacing,adhesion,scale,radius};
-        if(!active){Deactivate(owner,sand);return;}
-        active_[sand].insert(owner);
-        if(auto s=shared_.lock())s->Configure(sand,spacing,adhesion,scale,radius,true);
+    void couple(const std::vector<PhaseCoupling::Batch>& batches,float dt){
+        if(!coupling_)coupling_=std::make_unique<PhaseCoupling>(*GetCuda());
+        coupling_->solve(batches,dt,GetScene().getGravity());
     }
     unsigned TotalParticleCount()const{
         unsigned total=0;

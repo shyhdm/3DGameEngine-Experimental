@@ -21,7 +21,10 @@ inline Population& runtime(Object& o){
 }
 inline bool sand(const Object& o){return o.particleGenerator=="particles.solid";}
 inline float radius(const Object& o){
-    return std::clamp(o.specialData.value("waterRadius",SharedParticleSimulation::DefaultWaterRadius),.01f,.15f)/(sand(o)?.6f:1.f);
+    // Old archives stored the fluid radius on both emitter types.
+    const float legacy=std::clamp(o.specialData.value("waterRadius",.1f),.01f,.15f);
+    return std::clamp(o.specialData.value("particleRadius",sand(o)?legacy/.6f:legacy),
+        LiquidGpu::MinParticleRadius,LiquidGpu::MaxParticleRadius);
 }
 enum class Section {ApplyAll,Physics,Material};
 inline void configure(Object& o,LiquidGpu* g,Section section=Section::ApplyAll){
@@ -109,6 +112,7 @@ inline void configure(Object& o,LiquidGpu* g,Section section=Section::ApplyAll){
 class Generators {
     std::weak_ptr<ParticleWorld> world_;
     ColliderSweeps colliders_;
+    float couplingStep_=0;
     std::unique_ptr<ReferenceView> backdrop_;
     std::shared_ptr<SkyEnvironment> sky_;
     Object::Id firingId_=0;
@@ -140,17 +144,20 @@ class Generators {
         // Shared PhysX offsets require a coordinated rebuild only when spacing changes.
         std::vector<Object*> active;
         bool resize=false;
-        for(auto& item:scene.objects())if(isEmitter(*item)&&item->specialRuntime){
+        for(auto& item:scene.objects())if(isEmitter(*item)&&sand(*item)==sand(o)&&item->specialRuntime){
             auto* gpu=runtime(*item).gpu.get();
             if(!gpu||!gpu->Count())continue;
-            if(std::abs(gpu->ActiveParticleRadius()*(sand(*item)?.6f:1.f)-radius(o)*(sand(o)?.6f:1.f))>1.e-5f)
+            if(gpu->ActiveParticleRadius()!=radius(o))
                 resize=true;
             if(item.get()!=&o)active.push_back(item.get());
         }
         if(resize){
             auto total=preview(o);
             if(!total||total>LiquidGpu::MaxParticles)throw std::runtime_error("生成数量无效");
+            for(auto& a:scene.objects())if(isEmitter(*a)&&sand(*a)!=sand(o)&&a->specialRuntime&&runtime(*a).gpu)total+=runtime(*a).gpu->Count();
+            if(total>LiquidGpu::MaxParticles)throw std::runtime_error("流体和固体颗粒合计超过 100 万");
             for(auto* item:active){
+                if(radius(*item)!=radius(o))throw std::runtime_error("同类生成器必须使用相同的粒子半径");
                 const auto n=preview(*item);
                 if(!n||n>LiquidGpu::MaxParticles-total)throw std::runtime_error("请检查各生成尺寸及水沙合计 100 万粒子的上限");
                 total+=n;
@@ -233,11 +240,13 @@ class Generators {
             catch(const std::exception& e){runtime(o).error=e.what();}
         }
         ImGui::Text("生成数量 %llu",static_cast<unsigned long long>(preview(o)));
-        float f=radius(o),ratio=sand(o)?.6f:1.f;
-        if(ImGui::DragFloat("粒子半径",&f,.001f,.01f/ratio,.15f/ratio,"%.4f",ImGuiSliderFlags_AlwaysClamp)){
-            for(auto& a:scene.objects())if(isEmitter(*a)){EditorHistory::touch(a.get());a->specialData["waterRadius"]=f*ratio;}
+        float f=radius(o);
+        if(ImGui::DragFloat("粒子半径",&f,.001f,LiquidGpu::MinParticleRadius,LiquidGpu::MaxParticleRadius,"%.4f",ImGuiSliderFlags_AlwaysClamp)){
+            for(auto& a:scene.objects())if(isEmitter(*a)&&sand(*a)==sand(o)){
+                EditorHistory::touch(a.get());a->specialData["particleRadius"]=f;
+            }
         }
-        if(ImGui::IsItemHovered())ImGui::SetTooltip("水半径 = 沙半径 × 0.6，修改半径后再次生成会重建已生成的水和沙");
+        if(ImGui::IsItemHovered())ImGui::SetTooltip("流体和固体颗粒半径独立。修改后再次生成会重建同类生成器。");
         if(o.specialRuntime&&!runtime(o).error.empty())ImGui::TextWrapped("%s",runtime(o).error.c_str());
     }
     static void physicsPanel(Scene&,Object& o){
@@ -260,7 +269,8 @@ public:
             t.create=[solid](Scene& s,glm::vec3 p){
                 auto a=std::make_unique<Object>(solid?"固体生成器":"流体生成器");
                 a->specialBox=true;a->specialData["material"]=solid?"sand":"water";
-                for(auto& o:s.objects())if(isEmitter(*o)){a->specialData["waterRadius"]=o->specialData.value("waterRadius",SharedParticleSimulation::DefaultWaterRadius);break;}
+                a->specialData["particleRadius"]=solid?SharedParticleSimulation::DefaultSandRadius:SharedParticleSimulation::DefaultWaterRadius;
+                for(auto& o:s.objects())if(isEmitter(*o)&&sand(*o)==solid){a->specialData["particleRadius"]=radius(*o);break;}
                 Transform tr;tr.position=p;tr.scale={2,1,2};a->setTransform(tr);return a;
             };
             t.restore=[](Scene&,Object& a){
@@ -335,12 +345,12 @@ public:
             try{
                 auto& g=ensure(scene,*target);
                 if(!g.Count()){
-                    float water=radius(*target)*(solid?.6f:1.f);
-                    for(auto& a:scene.objects())if(isEmitter(*a)&&a->specialRuntime){
+                    float active=radius(*target);
+                    for(auto& a:scene.objects())if(isEmitter(*a)&&sand(*a)==solid&&a->specialRuntime){
                         auto& other=runtime(*a);
-                        if(other.gpu&&other.gpu->Count())water=other.gpu->ActiveParticleRadius()*(sand(*a)?.6f:1.f);
+                        if(other.gpu&&other.gpu->Count())active=other.gpu->ActiveParticleRadius();
                     }
-                    g.SetParticleRadius(water/(solid?.6f:1.f));
+                    g.SetParticleRadius(active);
                     configure(*target,&g);
                     if(tankOwner(*target))g.EnableTank(lightCenter_,lightSize_);
                     if(room_!="beach"&&lightSize_.x>0)g.SetLightBounds(lightCenter_,lightSize_);
@@ -351,9 +361,26 @@ public:
         jet_=settings.jets[solid];
         origin_=camera->position;direction_=camera->forward();
     }
+    void couplePhases(Scene& scene){
+        auto world=world_.lock();
+        if(!world)return;
+        // Work on fetched buffers, before the rigid sweep and before compaction.
+        if(float dt=std::exchange(couplingStep_,0.f);dt>0){
+            std::vector<PhaseCoupling::Batch> batches;
+            for(auto& a:scene.objects())if(isEmitter(*a)&&a->specialRuntime){
+                auto& r=runtime(*a);
+                if(!r.sweep||!r.gpu||!r.gpu->Count())continue;
+                auto* b=r.gpu->buffer();
+                if(auto start=r.sweep->start(*b))
+                    batches.push_back({b,start,r.gpu->ActiveParticleRadius(),sand(*a),r.gpu->GetParameters().gravityScale});
+            }
+            if(batches.size()>1)world->couple(batches,dt);
+        }
+    }
     void afterStep(Scene& scene){
         if(world_.expired())return;
         colliders_.finish(*scene.editorPhysicsWorld());
+        couplePhases(scene);
         for(auto& a:scene.objects())if(isEmitter(*a)&&a->specialRuntime){
             auto& r=runtime(*a);
             if(r.sweep&&r.gpu&&r.gpu->Count())
@@ -363,6 +390,7 @@ public:
     }
     void step(Scene& scene,float dt){
         if(world_.expired())return;
+        couplingStep_=dt;
         colliders_.begin(*scene.editorPhysicsWorld());
         for(auto& a:scene.objects())if(isEmitter(*a)&&a->specialRuntime){
             auto& r=runtime(*a);if(!r.gpu)continue;
@@ -374,7 +402,7 @@ public:
                 if(requested)g.Emit(origin_+direction_*std::max(.6f,jet_.radius+.3f),direction_,
                                     jet_.speed,jet_.radius,requested,duration);
             }
-            if(colliders_.active()&&g.Count()){
+            if(g.Count()){
                 if(!r.sweep)r.sweep=std::make_unique<WallSweep>(*r.world->GetCuda());
                 r.sweep->begin(*g.buffer());
             }
