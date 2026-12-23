@@ -3,6 +3,7 @@
 #include "Physics/Particle/ParticleGenerators.h"
 #include "Editor/ObjectDuplicator.h"
 #include "Editor/SceneInteraction.h"
+#include <atomic>
 #include <fstream>
 #include <iostream>
 using namespace engine;
@@ -656,11 +657,72 @@ static void multiEmitter(const std::filesystem::path& path){
 }
 
 
+// Optional high-memory regression. Keep the archive untouched.
+static void largeTank(const std::filesystem::path& path,bool million){
+    using namespace particles;
+    Generators generators;
+    std::ifstream config(path.parent_path().parent_path()/"physics.json");
+    generators.settings(nlohmann::json::parse(config));
+    TankScene scene(true);
+    generators.install(scene);
+    std::ifstream file(path);
+    SceneArchive::restore(scene,nlohmann::json::parse(file),path.parent_path());
+    Object* emitter[2]={};
+    for(auto& o:scene.objects())if(isEmitter(*o))emitter[sand(*o)]=o.get();
+    check(emitter[0]&&emitter[1],"Both generators required");
+    struct Monitor final:physx::PxErrorCallback{
+        std::atomic<bool> failed{false};
+        Monitor(){PxGetFoundation().registerErrorCallback(*this);}
+        ~Monitor(){PxGetFoundation().deregisterErrorCallback(*this);}
+        void reportError(physx::PxErrorCode::Enum code,const char*,const char*,int)override{
+            if(code!=physx::PxErrorCode::eDEBUG_INFO&&code!=physx::PxErrorCode::eDEBUG_WARNING)
+                failed.store(true);
+        }
+    } monitor;
+    const unsigned counts[]={million?800000u:240000u,million?200000u:60000u};
+    for(int k:{0,1}){
+        auto& o=*emitter[k];
+        float r=million?(k?.015f:.0125f):(k?.02f:.016f);
+        glm::vec3 cells=million?(k?glm::vec3(100,20,100):glm::vec3(200,40,100))
+                               :(k?glm::vec3(100,10,60):glm::vec3(150,16,100));
+        o.specialData["particleRadius"]=r;
+        auto tr=o.transform();
+        tr.scale=(cells+glm::vec3(.1f))*(2*r);
+        tr.position={0,(k?(million?1.31f:.82f):.24f)+cells.y*r,0};
+        scene.setEditorTransform(o,tr);
+        auto n=scene.particleGeneratorAction(o,"generate").get<unsigned>();
+        std::cout<<"large emitter="<<k<<" radius="<<r<<" particles="<<n<<std::endl;
+        check(n==counts[k],"Unexpected stress population");
+    }
+    float peak=0;
+    for(int step=1;step<=240;++step){
+        scene.world.Update(1.f/60,[&](float dt){generators.step(scene,dt);});
+        generators.afterStep(scene);
+        check(!monitor.failed.load(),"PhysX error in stress run");
+        for(int k:{0,1}){
+            auto stats=scene.particleGeneratorAction(*emitter[k],"stats");
+            check(stats.at("count")==counts[k],"Stress particle loss");
+            const auto lo=stats.at("low"),hi=stats.at("high");
+            check(lo[0]>=-3.002&&lo[1]>=.218&&lo[2]>=-2.002&&hi[0]<=3.002&&hi[1]<=3.662&&hi[2]<=2.002,"Stress panel leak");
+            auto speed=stats.at("speed").get<float>();
+            check(std::isfinite(speed)&&speed<100,"Stress velocity unstable");
+            peak=std::max(peak,speed);
+        }
+        if(step%60==0)std::cout<<"step="<<step<<" peak="<<peak<<std::endl;
+    }
+    std::cout<<"PASS large tank n="<<counts[0]+counts[1]<<std::endl;
+}
+
 int main(int argc,char** argv)try{
     if(argc==3&&std::string_view(argv[2])=="--particles"){
         WindowConfig config;config.visible=false;Window window(config);
         generationHistory(argv[1]);
         const char* test=std::getenv("ENGINE_TANK_CASE");
+        if(test&&std::string_view(test)=="large"){
+            largeTank(argv[1],false);
+            largeTank(argv[1],true);
+            return 0;
+        }
         if(!test||std::string_view(test)=="multi"){
             multiEmitter(argv[1]);
             if(test)return 0;

@@ -6,13 +6,15 @@ struct Params {
     Sample* samples;
     Result* results;
     int* heads;
-    int* links;
+    int4* links;
     unsigned* status;
-    int count,coarse,buckets,solidCoarse;
+    unsigned* bounds;
+    int* cache;
+    int slots,count,coarse,buckets,solidCoarse;
     int base,query,queries,kind; // mixed=0, fluid pair=1, granular pair=2
     float fluid,grain,dt,gx,gy,gz,coefficient;
 };
-static_assert(sizeof(Params)==104 && sizeof(Sample)==48 && sizeof(Result)==48,"coupling ABI");
+static_assert(sizeof(Params)==120 && sizeof(Sample)==48 && sizeof(Result)==48,"coupling ABI");
 __device__ float3 xyz(float4 p){return make_float3(p.x,p.y,p.z);}
 __device__ float3 add(float3 a,float3 b,float t=1){return make_float3(a.x+t*b.x,a.y+t*b.y,a.z+t*b.z);}
 __device__ float3 mul(float3 a,float t){return make_float3(a.x*t,a.y*t,a.z*t);}
@@ -21,7 +23,6 @@ __device__ float sat(float x){return fminf(1.f,fmaxf(0.f,x));}
 __device__ void accumulate(float4* a,float3 b,float t){
     atomicAdd(&a->x,b.x*t);atomicAdd(&a->y,b.y*t);atomicAdd(&a->z,b.z*t);
 }
-__device__ float3 mid(const Sample& a){return mul(add(xyz(a.p),xyz(a.start)),.5f);}
 __device__ int3 cell(float3 x,float h){
     return make_int3(__float2int_rd(x.x/h),__float2int_rd(x.y/h),__float2int_rd(x.z/h));
 }
@@ -29,41 +30,58 @@ __device__ unsigned hashCell(int3 k,int buckets){
     return (unsigned(k.x)*73856093u ^ unsigned(k.y)*19349663u ^ unsigned(k.z)*83492791u)&(buckets-1);
 }
 __device__ float support(Params q){return q.fluid+q.grain+q.fluid*1.5f;}
-__device__ float width(Params q){return 3.5f*fmaxf(q.fluid,q.grain)+__uint_as_float(q.status[0]);}
-extern "C" __global__ void measure(Params q){
-    int i=blockIdx.x*blockDim.x+threadIdx.x;
-    if(i>=q.count)return;
-    Sample a=q.samples[i];
-    auto d=add(xyz(a.p),xyz(a.start),-1);
-    float travel=sqrtf(dot3(d,d));
-    if(!isfinite(travel)||!isfinite(dot3(xyz(a.v),xyz(a.v)))||!isfinite(a.p.w)||a.p.w<=0||
-       !(dot3(xyz(a.p),xyz(a.p))<1.e14f)||!(dot3(xyz(a.start),xyz(a.start))<1.e14f)){
-        atomicExch(q.status+1,1u);return;
-    }
-    atomicMax(q.status,__float_as_uint(travel));
+// Positive and negative coordinates in unsigned sortable order.
+__device__ unsigned ordered(float x){
+    unsigned u=__float_as_uint(x);
+    return (u>>31)?~u:(u^0x80000000u);
 }
+__device__ float upper(unsigned u){
+    return __uint_as_float((u>>31)?(u^0x80000000u):~u);
+}
+// Store midpoints of equal time intervals. Extremely long sweeps
+// enlarge the conservative bound instead of discarding any interval.
+__device__ float width(Params q){return 2.75f*fmaxf(q.fluid,q.grain);}
+__device__ float span(float3 d){return fmaxf(fabsf(d.x),fmaxf(fabsf(d.y),fabsf(d.z)));}
+__device__ int parts(float travel,float radius){return min(16,max(1,__float2int_ru(travel/(1.5f*radius))));}
 extern "C" __global__ void indexCoarse(Params q){
     int i=blockIdx.x*blockDim.x+threadIdx.x;
     if(i>=q.coarse||q.status[1])return;
     i+=q.base;
-    auto k=cell(mid(q.samples[i]),width(q));
-    q.links[i]=atomicExch(q.heads+hashCell(k,q.buckets),i);
+    const Sample& a=q.samples[i];
+    auto d=add(xyz(a.p),xyz(a.start),-1);
+    float travel=span(d);
+    int count=parts(travel,q.fluid);
+    atomicMax(q.bounds,__float_as_uint(travel/count));
+    for(int part=0;part<count;++part){
+        auto m=add(xyz(a.start),d,(part+.5f)/count);
+        auto k=cell(m,width(q));
+        // Up to 16,000,000 slots. The low 24 bits hold next+1,
+        // the high nibble above them stores interval count minus one.
+        int slot=16*i+part;
+        int prev=atomicExch(q.heads+hashCell(k,q.buckets),slot);
+        q.links[slot]=make_int4(k.x,k.y,k.z,(prev+1)|((count-1)<<24));
+    }
 }
 // Diagonal mass scaling keeps a grain touched by many fluid samples from
 // receiving a full collision impulse per neighbour. Each pair uses ONE
 // common factor in both directions, including for the pressure term.
-__device__ void pairStep(Params q,int f,int s,bool apply){
+__device__ bool pairStep(Params q,int f,int s,bool apply,int part=-1,int count=1){
     const Sample& a=q.samples[f];const Sample& b=q.samples[s];
     float3 x=add(xyz(a.p),xyz(b.p),-1);
     float3 x0=add(xyz(a.start),xyz(b.start),-1);
     float3 dx=add(x,x0,-1);
     float t=sat(-dot3(x0,dx)/fmaxf(1.e-18f,dot3(dx,dx)));
+    // Only the interval containing the exact closest time owns this
+    // interaction. Always evaluate the original full relative sweep.
+    if(part>=0){
+        if(min(int(t*count),count-1)!=part)return false;
+    }
     float3 closest=add(x0,dx,t);
     float h=support(q),r=q.fluid+q.grain;
     float d2=dot3(closest,closest);
-    if(d2>=h*h)return;
+    if(d2>=h*h)return false;
     float dist=sqrtf(d2);
-    if(q.kind==2&&dist>r)return;
+    if(q.kind==2&&dist>r)return false;
     float influence=sat((h-dist)/(h-r));
     float weight=influence*influence;
     float inv=a.p.w+b.p.w;
@@ -79,7 +97,7 @@ __device__ void pairStep(Params q,int f,int s,bool apply){
     if(!apply){
         atomicAdd(&rf.load,u*weight);atomicAdd(&rs.load,v*weight);
         if(!q.kind){atomicAdd(&rf.volume,ws);atomicAdd(&rs.volume,wf);}
-        return;
+        return true;
     }
     float scale=weight/fmaxf(1.f,fmaxf(rf.load,rs.load));
     float3 rel=add(xyz(a.v),xyz(b.v),-1);
@@ -118,19 +136,75 @@ __device__ void pairStep(Params q,int f,int s,bool apply){
     float buoyancy=(1-resolved)*fminf(displaced*wf/fmaxf(1.f,rs.volume),scale/inv);
     impulse=add(impulse,make_float3(q.gx,q.gy,q.gz),q.dt*buoyancy);
     accumulate(&rf.dv,impulse,1);accumulate(&rs.dv,impulse,-1);
+    return true;
 }
 extern "C" __global__ void exchangePairs(Params q,int apply){
-    int i=blockIdx.x*blockDim.x+threadIdx.x;
+    int thread=blockIdx.x*blockDim.x+threadIdx.x;
+    int lane=thread&7,i=thread>>3;
     if(i>=q.queries||q.status[1])return;
+    int row=i;
     i+=q.query;
+    // Overflow repeats the exact search without truncating contacts.
+    if(apply&&q.slots){
+        int count=q.cache[row];
+        if(count<q.slots){
+            for(int a=lane+1;a<=count;a+=8){
+                int j=q.cache[row+a*q.queries];
+                pairStep(q,q.solidCoarse?i:j,q.solidCoarse?j:i,true);
+            }
+            return;
+        }
+    }
+    if(!apply&&q.slots&&!lane)q.cache[row]=0;
+    // Every swept contact lies within support of the fine segment.
+    // A coarse midpoint can be at most half its travel farther away.
+    Sample a=q.samples[i];
+    float r=q.kind==2?q.fluid+q.grain:support(q);
+    __syncwarp(0xffu<<(threadIdx.x&24));
+    auto visit=[&](int j,int part,int count){
+        if(pairStep(q,q.solidCoarse?i:j,q.solidCoarse?j:i,apply!=0,part,count)&&!apply&&q.slots){
+            int found=1+atomicAdd(q.cache+row,1);
+            if(found<q.slots)q.cache[row+found*q.queries]=j;
+        }
+    };
+    const unsigned* bounds=q.bounds;
+    float reach=r+.5f*__uint_as_float(bounds[0]);
+    auto interval=[&](float x,float y,int axis,float& lo,float& hi){
+        float pad=reach+2.e-6f*fmaxf(1.f,fmaxf(reach,fmaxf(fabsf(x),fabsf(y))));
+        lo=fminf(x,y)-pad;hi=fmaxf(x,y)+pad;
+        return lo<=upper(bounds[axis])&&hi>=-upper(bounds[axis+1]);
+    };
+    float3 lo,hi;
+    if(!interval(a.p.x,a.start.x,1,lo.x,hi.x)||!interval(a.p.y,a.start.y,3,lo.y,hi.y)||
+       !interval(a.p.z,a.start.z,5,lo.z,hi.z))return;
     float h=width(q);
-    int3 key=cell(mid(q.samples[i]),h);
-    for(int z=-1;z<=1;z++)for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){
-        int3 k=make_int3(key.x+x,key.y+y,key.z+z);
-        for(int j=q.heads[hashCell(k,q.buckets)];j>=q.base&&j<q.base+q.coarse;j=q.links[j]){
-            int3 other=cell(mid(q.samples[j]),h);
-            if(other.x!=k.x||other.y!=k.y||other.z!=k.z)continue;
-            pairStep(q,q.solidCoarse?i:j,q.solidCoarse?j:i,apply!=0);
+    int3 l=cell(lo,h),u=cell(hi,h);
+    if((1.+u.x-l.x)*(1.+u.y-l.y)*(1.+u.z-l.z)>q.coarse){
+        for(int j=q.base+lane;j<q.base+q.coarse;j+=8)visit(j,-1,1);
+    }else{
+        int nx=u.x-l.x+1,ny=u.y-l.y+1,nz=u.z-l.z+1;
+        for(int id=lane;id<nx*ny*nz;id+=8){
+            int x=l.x+id%nx,y=l.y+(id/nx)%ny,z=l.z+id/(nx*ny);
+            // Reject cells outside the swept capsule using a sphere
+            // enclosing the cell. Short sweeps use the box alone.
+            if(nx*ny*nz>64){
+                float3 d=add(xyz(a.p),xyz(a.start),-1);
+                auto c=make_float3((x+.5f)*h,(y+.5f)*h,(z+.5f)*h);
+                auto delta=add(c,xyz(a.start),-1);
+                float t=sat(dot3(delta,d)/fmaxf(1.e-18f,dot3(d,d)));
+                auto diff=add(delta,d,-t);
+                float limit=r+.867f*(h+__uint_as_float(bounds[0]))+
+                            4.e-6f*fmaxf(1.f,fmaxf(span(c),span(d)));
+                if(dot3(diff,diff)>limit*limit)continue;
+            }
+            int3 k=make_int3(x,y,z);
+            for(int slot=q.heads[hashCell(k,q.buckets)];slot>=0;){
+                int4 link=q.links[slot];
+                if(link.x==x&&link.y==y&&link.z==z){
+                    visit(slot>>4,slot&15,1+(link.w>>24));
+                }
+                slot=(link.w&0xffffff)-1;
+            }
         }
     }
 }
@@ -144,7 +218,30 @@ extern "C" __global__ void scatterPhase(Params q,int offset,int count,float4* p,
     p[i]=make_float4(x.x,x.y,x.z,a.p.w);
     v[i]=make_float4(vel.x,vel.y,vel.z,a.v.w);
 }
+__device__ void warpMax(unsigned* dst,unsigned value){
+    for(int d=16;d;d>>=1)value=max(value,__shfl_down_sync(0xffffffffu,value,d));
+    if((threadIdx.x&31)==0)atomicMax(dst,value);
+}
 extern "C" __global__ void gatherPhase(Params q,int offset,int count,const float4* p,const float4* v,const float4* start){
     int i=blockIdx.x*blockDim.x+threadIdx.x;
-    if(i<count&&i+offset<q.count)q.samples[i+offset]={p[i],v[i],start[i]};
+    bool active=i<count&&i+offset<q.count;
+    Sample a{};
+    if(active){
+        a={p[i],v[i],start[i]};
+        q.samples[i+offset]=a;
+        q.results[i+offset]=Result{};
+    }
+    auto d=add(xyz(a.p),xyz(a.start),-1);
+    float travel=sqrtf(dot3(d,d));
+    // Reduce across complete warps (the padded tail contributes zero).
+    auto b=q.bounds;
+    warpMax(b+1,active?ordered(fmaxf(a.p.x,a.start.x)):0);
+    warpMax(b+2,active?ordered(-fminf(a.p.x,a.start.x)):0);
+    warpMax(b+3,active?ordered(fmaxf(a.p.y,a.start.y)):0);
+    warpMax(b+4,active?ordered(-fminf(a.p.y,a.start.y)):0);
+    warpMax(b+5,active?ordered(fmaxf(a.p.z,a.start.z)):0);
+    warpMax(b+6,active?ordered(-fminf(a.p.z,a.start.z)):0);
+    if(active&&(!isfinite(travel)||!isfinite(dot3(xyz(a.v),xyz(a.v)))||!isfinite(a.p.w)||a.p.w<=0||
+       !(dot3(xyz(a.p),xyz(a.p))<1.e14f)||!(dot3(xyz(a.start),xyz(a.start))<1.e14f)))
+        atomicExch(q.status+1,1u);
 }

@@ -180,6 +180,9 @@ struct WorldState {
         if(useGpu) {
             // Keep CUDA modules/context alive across scene replacements. Each
             // world owns its PxScene; the shared foundation owns the GPU context.
+            // A particle can produce multiple rigid contacts in one
+            // speculative CCD step. The SDK default overflows at 1M.
+            desc.gpuDynamicsConfig.maxParticleContacts=4u*1024u*1024u;
             desc.cudaContextManager=context->gpuContext();
             desc.flags|=physx::PxSceneFlag::eENABLE_GPU_DYNAMICS|physx::PxSceneFlag::eENABLE_PCM;
             desc.broadPhaseType=physx::PxBroadPhaseType::eGPU;

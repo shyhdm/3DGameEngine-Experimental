@@ -16,16 +16,16 @@ namespace engine::particles {
 class PhaseCoupling {
     physx::PxCudaContextManager& cuda_;
     CUmodule module_=nullptr;
-    CUfunction gather_{},measure_{},index_{},exchange_{},scatter_{};
+    CUfunction gather_{},index_{},exchange_{},scatter_{};
     CUdeviceptr storage_=0;
     size_t capacity_=0;
     struct Params {
-        CUdeviceptr samples,results,heads,links,status;
-        int count,coarse,buckets,solidCoarse;
+        CUdeviceptr samples,results,heads,links,status,bounds,cache;
+        int slots,count,coarse,buckets,solidCoarse;
         int base,query,queries,kind;
         float fluid,grain,dt,gx,gy,gz,coefficient;
     };
-    static_assert(sizeof(Params)==104);
+    static_assert(sizeof(Params)==120);
     static void check(physx::PxCUresult code,const char* op){
         CudaDiagnostics::check(code.value,op,0,"phase coupling");
     }
@@ -44,7 +44,7 @@ public:
         if(!std::isfinite(dt)||dt<=0||!gravity.isFinite())throw std::runtime_error("Invalid coupling step");
         struct Group {
             std::vector<const Batch*> members;
-            int begin=0,count=0,head=0,buckets=256;
+            int grid=0,begin=0,count=0,head=0,buckets=256;
             bool solid=false;
             float radius=0,gravityScale=1,coefficient=0;
         };
@@ -67,23 +67,31 @@ public:
             n+=int(p->getNbActiveParticles());
         }
         if(groups.size()<2)return;
-        int buckets=0,offset=0;
+        int buckets=0,offset=0,grid=0;
+        size_t queries=0;
         for(auto& [key,g]:groups){
+            g.grid=grid++;queries+=size_t(g.grid)*g.count;
             g.begin=offset;offset+=g.count;
-            while(g.buckets<2*g.count)g.buckets*=2;
+            if(offset<n)while(g.buckets<16*g.count)g.buckets*=2;
             g.head=buckets;buckets+=g.buckets;
         }
         physx::PxScopedCudaLock lock(cuda_);
         auto* ctx=cuda_.getCudaContext();
-        check(ctx->streamSynchronize(nullptr),"after PhysX fetch");
+        if(CudaDiagnostics::trace().sync)check(ctx->streamSynchronize(nullptr),"after PhysX fetch");
         if(!module_)check(ctx->moduleLoadDataEx(&module_,couplingPtx,0,nullptr,nullptr),"load coupling");
         auto bind=[&](CUfunction& f,const char* name){
             if(!f)check(ctx->moduleGetFunction(&f,module_,name),name);
         };
-        bind(gather_,"gatherPhase");bind(measure_,"measure");bind(index_,"indexCoarse");
+        bind(gather_,"gatherPhase");bind(index_,"indexCoarse");
         bind(exchange_,"exchangePairs");bind(scatter_,"scatterPhase");
         // CUDA Sample and Result both have 16-byte alignment and 48-byte stride.
-        const size_t bytes=96ull*n+4ull*(buckets+n+2);
+        // Bound the entire neighbour cache, even with many different radii.
+        const int slots=int(std::min<size_t>(25,20ull*n/queries));
+        const size_t words=2+7*groups.size();
+        // The finest group is never indexed. Each other particle
+        // can contribute up to 16 subsegments in its own hash.
+        const size_t gridEnd=96ull*n+256ull*groups.rbegin()->second.begin;
+        const size_t bytes=gridEnd+4ull*(buckets+words+slots*queries);
         if(bytes>capacity_){
             CUdeviceptr next=0;
             size_t reserve=bytes+bytes/8;
@@ -91,11 +99,14 @@ public:
             if(storage_)ctx->memFree(storage_);
             storage_=next;capacity_=reserve;
         }
-        Params q{storage_,storage_+48ull*n,storage_+96ull*n,storage_+96ull*n+4ull*buckets,
-            storage_+bytes-8,n};
+        Params q{};
+        q.samples=storage_;q.results=storage_+48ull*n;
+        q.links=storage_+96ull*n;q.heads=storage_+gridEnd;
+        q.status=q.heads+4ull*buckets;
+        const auto cache=q.status+4ull*words;
+        q.count=n;q.slots=slots;
         q.dt=dt;
-        check(ctx->memsetD32Async(q.status,0,2,nullptr),"clear phase status");
-        check(ctx->memsetD32Async(q.results,0,12*n,nullptr),"clear impulse buffers");
+        check(ctx->memsetD32Async(q.status,0,words,nullptr),"clear phase status");
         check(ctx->memsetD32Async(q.heads,~0u,buckets,nullptr),"clear spatial hash");
         auto launch=[&](CUfunction f,int count,void** args,const char* op){
             check(ctx->launchKernel(f,(count+127)/128,1,1,128,1,1,0,nullptr,args,nullptr,__FILE__,__LINE__),op);
@@ -104,6 +115,7 @@ public:
         auto transfer=[&](bool write){
             int first=0;
             for(auto& [key,g]:groups)for(auto* member:g.members){
+                q.bounds=q.status+8+28ull*g.grid;
                 auto& batch=*member;
                 auto& b=*batch.buffer;
                 int count=int(b.getNbActiveParticles());
@@ -117,15 +129,16 @@ public:
         transfer(false);
         int pass=0;
         void* args[]={&q,&pass};
-        launch(measure_,n,args,"measure");
         // Keep every grid resident for both passes. All incident pairs
         // contribute to the common load before any impulses are computed.
         const auto heads=q.heads;
         for(pass=0;pass<2;++pass){
+            q.cache=cache;
             for(auto it=groups.begin();it!=groups.end();++it){
                 const auto& coarse=it->second;
                 auto next=std::next(it);
                 if(next==groups.end())break;
+                q.bounds=q.status+8+28ull*coarse.grid;
                 q.heads=heads+4ull*coarse.head;
                 q.base=coarse.begin;q.coarse=coarse.count;q.buckets=coarse.buckets;
                 q.solidCoarse=int(coarse.solid);
@@ -141,12 +154,13 @@ public:
                     q.coefficient=.5f*(a.coefficient+b.coefficient);
                     auto field=gravity*a.gravityScale;
                     q.gx=field.x;q.gy=field.y;q.gz=field.z;
-                    launch(exchange_,fine.count,args,pass?"pair impulses":"pair weights");
+                    launch(exchange_,fine.count*8,args,pass?"pair impulses":"pair weights");
+                    q.cache+=4ull*slots*fine.count;
                 }
             }
         }
         transfer(true);
-        check(ctx->streamSynchronize(nullptr),"finish phase coupling");
+        // Blocking DtoH below also fences the default stream.
         unsigned invalid=0;
         check(ctx->memcpyDtoH(&invalid,q.status+4,4),"read phase status");
         if(invalid)throw std::runtime_error("Invalid PhysX particle before coupling");
