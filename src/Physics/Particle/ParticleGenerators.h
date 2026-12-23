@@ -141,64 +141,18 @@ class Generators {
     }
     void generate(Scene& scene,Object& o,bool baseline=false){
 
-        // Shared PhysX offsets require a coordinated rebuild only when spacing changes.
-        std::vector<Object*> active;
-        bool resize=false;
-        for(auto& item:scene.objects())if(isEmitter(*item)&&sand(*item)==sand(o)&&item->specialRuntime){
-            auto* gpu=runtime(*item).gpu.get();
-            if(!gpu||!gpu->Count())continue;
-            if(gpu->ActiveParticleRadius()!=radius(o))
-                resize=true;
-            if(item.get()!=&o)active.push_back(item.get());
-        }
-        if(resize){
-            auto total=preview(o);
-            if(!total||total>LiquidGpu::MaxParticles)throw std::runtime_error("生成数量无效");
-            for(auto& a:scene.objects())if(isEmitter(*a)&&sand(*a)!=sand(o)&&a->specialRuntime&&runtime(*a).gpu)total+=runtime(*a).gpu->Count();
-            if(total>LiquidGpu::MaxParticles)throw std::runtime_error("流体和固体颗粒合计超过 100 万");
-            for(auto* item:active){
-                if(radius(*item)!=radius(o))throw std::runtime_error("同类生成器必须使用相同的粒子半径");
-                const auto n=preview(*item);
-                if(!n||n>LiquidGpu::MaxParticles-total)throw std::runtime_error("请检查各生成尺寸及水沙合计 100 万粒子的上限");
-                total+=n;
-            }
-        }else{
-            const auto n=preview(o);
-            if(!n||n>ensure(scene,o).GenerationCapacity())
-                throw std::runtime_error("生成范围小于粒径，或超出水沙合计 100 万粒子的容量");
-        }
-        // Replacing a batch discards it permanently. History only owns generator IDs.
-        std::vector<Object::Id> batch;
-        if(resize){
-            ensure(scene,o).ClearForRadiusChange();
-            for(auto* item:active){
-                runtime(*item).gpu->ClearForRadiusChange();
-                batch.push_back(item->id());
-            }
-        }
-        batch.push_back(o.id());
-        try{
-            if(resize)for(auto* item:active)fill(scene,*item,false);
-            fill(scene,o,baseline);
-        }catch(...){
-            if(resize)for(auto id:batch)scene.findObject(id)->specialRuntime.reset();
-            throw;
-        }
+        const auto n=preview(o);
+        auto& gpu=ensure(scene,o);
+        if(!n||n>gpu.GenerationCapacity())
+            throw std::runtime_error("生成范围小于粒径，或超出流体和固体颗粒合计 100 万的容量");
+        if(gpu.Count()&&gpu.ActiveParticleRadius()!=radius(o))gpu.ClearForRadiusChange();
+        fill(scene,o,baseline);
         if(EditorHistory::recording(scene))EditorHistory::record("generate:"+std::to_string(o.id()),false,true,
-            [this,&scene,batch=std::move(batch),baseline](bool redo){
-                for(auto id:batch){
-                    auto* obj=scene.findObject(id);
-                    if(!obj||!isEmitter(*obj))throw std::runtime_error("找不到原粒子生成器");
-                }
-                for(auto id:batch)scene.findObject(id)->specialRuntime.reset();
-                if(!redo)return;
-                // After undo there are no live populations from which to infer a linked rebuild.
-                try{
-                    for(auto id:batch)fill(scene,*scene.findObject(id),baseline&&id==batch.back());
-                }catch(...){
-                    for(auto id:batch)scene.findObject(id)->specialRuntime.reset();
-                    throw;
-                }
+            [this,&scene,id=o.id(),baseline](bool redo){
+                auto* obj=scene.findObject(id);
+                if(!obj||!isEmitter(*obj))throw std::runtime_error("找不到原粒子生成器");
+                obj->specialRuntime.reset();
+                if(redo)fill(scene,*obj,baseline);
             },20,true);
     }
     void setupBounds(Object& o,LiquidGpu& g){
@@ -242,11 +196,10 @@ class Generators {
         ImGui::Text("生成数量 %llu",static_cast<unsigned long long>(preview(o)));
         float f=radius(o);
         if(ImGui::DragFloat("粒子半径",&f,.001f,LiquidGpu::MinParticleRadius,LiquidGpu::MaxParticleRadius,"%.4f",ImGuiSliderFlags_AlwaysClamp)){
-            for(auto& a:scene.objects())if(isEmitter(*a)&&sand(*a)==sand(o)){
-                EditorHistory::touch(a.get());a->specialData["particleRadius"]=f;
-            }
+            EditorHistory::touch(&o);
+            o.specialData["particleRadius"]=f;
         }
-        if(ImGui::IsItemHovered())ImGui::SetTooltip("流体和固体颗粒半径独立。修改后再次生成会重建同类生成器。");
+        if(ImGui::IsItemHovered())ImGui::SetTooltip("半径仅影响当前生成器，点击生成后生效。");
         if(o.specialRuntime&&!runtime(o).error.empty())ImGui::TextWrapped("%s",runtime(o).error.c_str());
     }
     static void physicsPanel(Scene&,Object& o){
@@ -345,12 +298,7 @@ public:
             try{
                 auto& g=ensure(scene,*target);
                 if(!g.Count()){
-                    float active=radius(*target);
-                    for(auto& a:scene.objects())if(isEmitter(*a)&&sand(*a)==solid&&a->specialRuntime){
-                        auto& other=runtime(*a);
-                        if(other.gpu&&other.gpu->Count())active=other.gpu->ActiveParticleRadius();
-                    }
-                    g.SetParticleRadius(active);
+                    g.SetParticleRadius(radius(*target));
                     configure(*target,&g);
                     if(tankOwner(*target))g.EnableTank(lightCenter_,lightSize_);
                     if(room_!="beach"&&lightSize_.x>0)g.SetLightBounds(lightCenter_,lightSize_);
@@ -372,7 +320,8 @@ public:
                 if(!r.sweep||!r.gpu||!r.gpu->Count())continue;
                 auto* b=r.gpu->buffer();
                 if(auto start=r.sweep->start(*b))
-                    batches.push_back({b,start,r.gpu->ActiveParticleRadius(),sand(*a),r.gpu->GetParameters().gravityScale});
+                    batches.push_back({b,start,r.gpu->ActiveParticleRadius(),sand(*a),r.gpu->GetParameters().gravityScale,
+                        sand(*a)?r.gpu->GetSandSimulationParameters().friction:r.gpu->GetParameters().viscosity});
             }
             if(batches.size()>1)world->couple(batches,dt);
         }

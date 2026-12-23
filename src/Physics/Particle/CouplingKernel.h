@@ -9,8 +9,10 @@ struct Params {
     int* links;
     unsigned* status;
     int count,coarse,buckets,solidCoarse;
-    float fluid,grain,dt,gx,gy,gz;
+    int base,query,queries,kind; // mixed=0, fluid pair=1, granular pair=2
+    float fluid,grain,dt,gx,gy,gz,coefficient;
 };
+static_assert(sizeof(Params)==104 && sizeof(Sample)==48 && sizeof(Result)==48,"coupling ABI");
 __device__ float3 xyz(float4 p){return make_float3(p.x,p.y,p.z);}
 __device__ float3 add(float3 a,float3 b,float t=1){return make_float3(a.x+t*b.x,a.y+t*b.y,a.z+t*b.z);}
 __device__ float3 mul(float3 a,float t){return make_float3(a.x*t,a.y*t,a.z*t);}
@@ -27,7 +29,7 @@ __device__ unsigned hashCell(int3 k,int buckets){
     return (unsigned(k.x)*73856093u ^ unsigned(k.y)*19349663u ^ unsigned(k.z)*83492791u)&(buckets-1);
 }
 __device__ float support(Params q){return q.fluid+q.grain+q.fluid*1.5f;}
-__device__ float width(Params q){return support(q)+__uint_as_float(q.status[0]);}
+__device__ float width(Params q){return 3.5f*fmaxf(q.fluid,q.grain)+__uint_as_float(q.status[0]);}
 extern "C" __global__ void measure(Params q){
     int i=blockIdx.x*blockDim.x+threadIdx.x;
     if(i>=q.count)return;
@@ -43,6 +45,7 @@ extern "C" __global__ void measure(Params q){
 extern "C" __global__ void indexCoarse(Params q){
     int i=blockIdx.x*blockDim.x+threadIdx.x;
     if(i>=q.coarse||q.status[1])return;
+    i+=q.base;
     auto k=cell(mid(q.samples[i]),width(q));
     q.links[i]=atomicExch(q.heads+hashCell(k,q.buckets),i);
 }
@@ -60,13 +63,14 @@ __device__ void pairStep(Params q,int f,int s,bool apply){
     float d2=dot3(closest,closest);
     if(d2>=h*h)return;
     float dist=sqrtf(d2);
+    if(q.kind==2&&dist>r)return;
     float influence=sat((h-dist)/(h-r));
     float weight=influence*influence;
     float inv=a.p.w+b.p.w;
     float u=a.p.w/inv,v=b.p.w/inv;
     // Fine grains represent a permeable solid phase. Smoothly recover
     // resolved spherical contacts as the grain approaches fluid spacing.
-    float resolved=sat((q.grain/q.fluid-.25f)/.5f);
+    float resolved=q.kind?1.f:sat((q.grain/q.fluid-.25f)/.5f);
     float z=sat(1.f-dot3(x,x)/(h*h));
     float kernel=.19583518f*z*z*z; // poly6 * (diameter/h)^3 below
     float af=2*q.fluid/h,as=2*q.grain/h;
@@ -74,15 +78,19 @@ __device__ void pairStep(Params q,int f,int s,bool apply){
     Result& rf=q.results[f];Result& rs=q.results[s];
     if(!apply){
         atomicAdd(&rf.load,u*weight);atomicAdd(&rs.load,v*weight);
-        atomicAdd(&rf.volume,ws);atomicAdd(&rs.volume,wf);
+        if(!q.kind){atomicAdd(&rf.volume,ws);atomicAdd(&rs.volume,wf);}
         return;
     }
     float scale=weight/fmaxf(1.f,fmaxf(rf.load,rs.load));
     float3 rel=add(xyz(a.v),xyz(b.v),-1);
     float porosity=fmaxf(.2f,1.f-rf.volume);
     float relax=1.f-expf(-q.dt*5.f/(porosity*porosity));
+    // Same-phase contacts use viscosity or Coulomb friction, never
+    // porous drag or buoyancy. Outer density solves remain native to PBD.
+    if(q.kind==1)relax=1.f-expf(-q.dt*q.coefficient/(r*r));
+    if(q.kind==2)relax=0.f;
     float3 impulse=mul(rel,-relax);
-    if(dist<r&&resolved>0){
+    if(dist<=r&&resolved>0){
         // Relative segment vs sphere, with the entry normal retained
         // even if the two centres swap sides in a single tick.
         float len2=dot3(dx,dx),b0=dot3(x0,dx),c=dot3(x0,x0)-r*r;
@@ -94,7 +102,13 @@ __device__ void pairStep(Params q,int f,int s,bool apply){
         float3 dp=mul(n,resolved*depth*scale/inv);
         accumulate(&rf.dp,dp,1);accumulate(&rs.dp,dp,-1);
         float approach=fminf(0.f,dot3(rel,n));
-        impulse=add(impulse,n,resolved*(-approach*(1-relax)+.12f*fminf(depth,q.fluid)/q.dt));
+        float bias=.12f*fminf(depth,q.kind?fminf(q.fluid,q.grain):q.fluid)/q.dt;
+        impulse=add(impulse,n,resolved*(-approach*(1-relax)+bias));
+        if(q.kind==2){
+            auto tangent=add(rel,n,-dot3(rel,n));
+            float speed=sqrtf(dot3(tangent,tangent));
+            impulse=add(impulse,tangent,-sat(q.coefficient*(bias-approach)/fmaxf(speed,1.e-9f)));
+        }
     }
     impulse=mul(impulse,scale/inv);
     // Hydrostatic closure for sub-grid grains only. Partition displaced
@@ -106,13 +120,14 @@ __device__ void pairStep(Params q,int f,int s,bool apply){
     accumulate(&rf.dv,impulse,1);accumulate(&rs.dv,impulse,-1);
 }
 extern "C" __global__ void exchangePairs(Params q,int apply){
-    int i=q.coarse+blockIdx.x*blockDim.x+threadIdx.x;
-    if(i>=q.count||q.status[1])return;
+    int i=blockIdx.x*blockDim.x+threadIdx.x;
+    if(i>=q.queries||q.status[1])return;
+    i+=q.query;
     float h=width(q);
     int3 key=cell(mid(q.samples[i]),h);
     for(int z=-1;z<=1;z++)for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){
         int3 k=make_int3(key.x+x,key.y+y,key.z+z);
-        for(int j=q.heads[hashCell(k,q.buckets)];j>=0&&j<q.coarse;j=q.links[j]){
+        for(int j=q.heads[hashCell(k,q.buckets)];j>=q.base&&j<q.base+q.coarse;j=q.links[j]){
             int3 other=cell(mid(q.samples[j]),h);
             if(other.x!=k.x||other.y!=k.y||other.z!=k.z)continue;
             pairStep(q,q.solidCoarse?i:j,q.solidCoarse?j:i,apply!=0);

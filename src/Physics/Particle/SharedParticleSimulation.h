@@ -8,7 +8,7 @@
 namespace engine::particles {
 
 
-// One PBD actor per phase. Only generators of the same phase share its grid.
+// One PBD actor per (phase, physical radius). Each generator owns a separate buffer.
 // Owners must detach their buffers before releasing their shared reference.
 class SharedParticleSimulation {
 public:

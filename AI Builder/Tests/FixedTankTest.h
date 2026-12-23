@@ -520,11 +520,151 @@ static void ratioCases(const std::filesystem::path& path){
     }
 }
 
+static void multiEmitter(const std::filesystem::path& path){
+    using namespace physx;
+    using namespace particles;
+    Generators generators;
+    std::ifstream settings(path.parent_path().parent_path()/"physics.json");
+    generators.settings(nlohmann::json::parse(settings));
+    TankScene scene(true);
+    generators.install(scene);
+    std::ifstream file(path);
+    SceneArchive::restore(scene,nlohmann::json::parse(file),path.parent_path());
+    Object* objects[4]={};
+    for(auto& o:scene.objects())if(isEmitter(*o))objects[sand(*o)?2:0]=o.get();
+    objects[1]=&scene.createParticleGenerator("particles.fluid",{0,1,0});
+    objects[3]=&scene.createParticleGenerator("particles.solid",{0,2,0});
+    check(objects[0]&&objects[2],"Missing source generators");
+    const float radii[]={.116f,.035f,.02f,.075f};
+    LiquidGpu* gpu[4]={};
+    unsigned counts[4]={};
+    auto generate=[&](int i,float radius){
+        auto& o=*objects[i];
+        o.specialData["particleRadius"]=radius;
+        counts[i]=scene.particleGeneratorAction(o,"generate").get<unsigned>();
+        gpu[i]=runtime(o).gpu.get();
+        check(counts[i]&&gpu[i]->ActiveParticleRadius()==radius,"Independent radius ignored");
+    };
+    for(int i=0;i<4;++i){
+        auto tr=objects[i]->transform();
+        tr.scale={1.18f,.71f,1.18f};
+        tr.position={i%2?.6f:-.6f,i<2?.65f:1.65f,0};
+        scene.setEditorTransform(*objects[i],tr);
+        generate(i,radii[i]);
+    }
+    auto systems=[&]{return scene.world.GetScene().getNbPBDParticleSystems();};
+    auto& world=*runtime(*objects[0]).world;
+    auto& cuda=*world.GetCuda();
+    auto simulate=[&]{
+        scene.world.Update(1.f/60,[&](float dt){generators.step(scene,dt);});
+    };
+    check(systems()==4,"Expected four grids");
+    // Same-radius buffers cohabit a native actor. Split them again while
+    // other generators are live, with no reset of the untouched buffers.
+    for(int i:{1,3}){
+        auto* peer=gpu[i-1]->buffer();
+        auto* actor=gpu[i-1]->simulation();
+        generate(i,radii[i-1]);
+        check(systems()==3&&gpu[i]->simulation()==actor,"Grid join failed");
+        simulate();generators.afterStep(scene);
+        generate(i,radii[i]);
+        check(systems()==4&&gpu[i]->simulation()!=actor&&gpu[i-1]->buffer()==peer&&
+            gpu[i-1]->simulation()==actor&&gpu[i-1]->Count()==counts[i-1],"Peer changed while splitting");
+        simulate();generators.afterStep(scene);
+    }
+    // Exercise every ordered pair in the presence of all four buffers.
+    // Bystanders are placed outside the interaction range.
+    double worst=0;
+    for(int i=0;i<4;++i)for(int j=0;j<4;++j)if(i!=j){
+        std::vector<PhaseCoupling::Batch> batches;
+        std::vector<std::unique_ptr<WallSweep>> snapshots;
+        PxVec4 p[4],v[4];
+        for(int k=0;k<4;++k){
+            float x=k==i?0.f:k==j?.9999f*(radii[i]+radii[j]):3.f+k;
+            const std::vector<glm::vec3> point={{x,1,0}};
+            gpu[k]->Reset(&point);
+            auto* b=gpu[k]->buffer();
+            {
+                PxScopedCudaLock lock(cuda);
+                PxVec4 drive(k==i?1.f:0.f,0,0,0);
+                auto* ctx=cuda.getCudaContext();
+                check(!ctx->memcpyHtoD(reinterpret_cast<CUdeviceptr>(b->getVelocities()),&drive,16),"Driver upload failed");
+                check(!ctx->memcpyDtoH(p+k,reinterpret_cast<CUdeviceptr>(b->getPositionInvMasses()),16),"Mass readback failed");
+            }
+            auto& start=*snapshots.emplace_back(std::make_unique<WallSweep>(cuda));
+            start.begin(*b);
+            batches.push_back({b,start.start(*b),radii[k],k>=2});
+        }
+        world.couple(batches,1.f/60);
+        PxScopedCudaLock lock(cuda);
+        for(int k=0;k<4;++k){
+            check(!cuda.getCudaContext()->memcpyDtoH(v+k,reinterpret_cast<CUdeviceptr>(gpu[k]->buffer()->getVelocities()),16),"Pair readback failed");
+            if(k!=i&&k!=j)check(v[k].getXYZ().magnitudeSquared()==0,"Distant emitter received impulse");
+        }
+        double loss=(1.-v[i].x)/p[i].w,gain=double(v[j].x)/p[j].w;
+        double error=std::abs(loss-gain)*p[i].w;
+        worst=std::max(worst,error);
+        std::cout<<"pair "<<i<<"->"<<j<<" loss="<<loss<<" gain="<<gain<<" error="<<error<<std::endl;
+        check(loss>0&&gain>0&&error<2.e-6,"Invalid directed impulse");
+    }
+    for(int k=0;k<4;++k)generate(k,radii[k]);
+    std::vector<PxVec4> data;
+    auto momentum=[&](int k){
+        auto* b=gpu[k]->buffer();
+        check(b->getNbActiveParticles()==counts[k],"Active count mismatch");
+        PxScopedCudaLock lock(cuda);
+        data.resize(counts[k]);
+        check(!cuda.getCudaContext()->memcpyDtoH(data.data(),reinterpret_cast<CUdeviceptr>(b->getVelocities()),data.size()*16),"Velocity readback failed");
+        glm::dvec3 sum(0);
+        for(auto v:data)sum+=glm::dvec3(v.x,v.y,v.z);
+        double spacing=2.*radii[k];
+        return sum*(double(gpu[k]->GetDensity())*spacing*spacing*spacing);
+    };
+    double total=0,residual=0,signal[4]={};
+    float peak=0;
+    for(int step=0;step<180;++step){
+        simulate();
+        glm::dvec3 before[4],net(0);
+        for(int k=0;k<4;++k)before[k]=momentum(k);
+        generators.couplePhases(scene);
+        for(int k=0;k<4;++k){
+            auto dp=momentum(k)-before[k];
+            net+=dp;signal[k]+=glm::length(dp);total+=glm::length(dp);
+        }
+        residual+=glm::length(net);
+        generators.afterStep(scene);
+        for(int k=0;k<4;++k){
+            auto stats=scene.particleGeneratorAction(*objects[k],"stats");
+            check(stats.at("radius").get<float>()==radii[k]&&stats.at("count")==counts[k],"Radius or count changed");
+            const auto lo=stats.at("low"),hi=stats.at("high");
+            check(lo[0]>=-3.002&&lo[1]>=.218&&lo[2]>=-2.002&&hi[0]<=3.002&&hi[1]<=3.662&&hi[2]<=2.002,"Four-emitter panel leak");
+            peak=std::max(peak,stats.at("speed").get<float>());
+        }
+    }
+    for(int k=0;k<4;++k){
+        std::cout<<"emitter="<<k<<" radius="<<radii[k]<<" count="<<counts[k]<<" impulse="<<signal[k]<<std::endl;
+        check(signal[k]>1.e-6,"Uncoupled emitter");
+    }
+    check(peak<50&&residual<1.e-3*total,"Unstable four-emitter step");
+    std::cout<<"PASS four emitters steps=180 peak="<<peak<<" netError="<<residual/total<<" pairError="<<worst<<std::endl;
+    for(int k:{1,3}){
+        scene.destroyObject(objects[k]->id());
+        simulate();generators.afterStep(scene);
+    }
+    check(systems()==2,"Stale system after deletion");
+    std::cout<<"PASS grid join, split and deletion"<<std::endl;
+}
+
+
 int main(int argc,char** argv)try{
     if(argc==3&&std::string_view(argv[2])=="--particles"){
         WindowConfig config;config.visible=false;Window window(config);
         generationHistory(argv[1]);
         const char* test=std::getenv("ENGINE_TANK_CASE");
+        if(!test||std::string_view(test)=="multi"){
+            multiEmitter(argv[1]);
+            if(test)return 0;
+        }
         if(!test||std::string_view(test)=="ratios"){
             ratioCases(argv[1]);
             if(test)return 0;

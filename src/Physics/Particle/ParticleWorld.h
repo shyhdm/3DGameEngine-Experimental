@@ -8,7 +8,7 @@
 namespace engine::particles {
 class ParticleWorld {
     engine::PhysicsWorld& world_;
-    std::weak_ptr<SharedParticleSimulation> shared_[2];
+    std::map<std::pair<bool,float>,std::weak_ptr<SharedParticleSimulation>> grids_;
     std::map<const void*, unsigned> counts_;
     std::unique_ptr<PhaseCoupling> coupling_;
     physx::PxMaterial* material_=nullptr;
@@ -30,7 +30,9 @@ public:
     void ClearAccumulator(){world_.ClearAccumulator();}
     auto GetSimulationRevision()const{return world_.SimulationRevision();}
     std::shared_ptr<SharedParticleSimulation> AcquireParticleSimulation(bool solid,float radius){
-        auto& weak=shared_[solid];
+        if(!std::isfinite(radius)||radius<=0)throw std::runtime_error("Invalid emitter radius");
+        std::erase_if(grids_,[](const auto& item){return item.second.expired();});
+        auto& weak=grids_[{solid,radius}];
         auto s=weak.lock();
         if(!s)weak=s=std::make_shared<SharedParticleSimulation>(GetPhysics(),GetScene(),*GetCuda(),solid,
             SharedParticleSimulation::Configuration{2*radius,solid?0.f:.07f});
