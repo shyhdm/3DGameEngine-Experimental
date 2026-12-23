@@ -16,16 +16,16 @@ namespace engine::particles {
 class PhaseCoupling {
     physx::PxCudaContextManager& cuda_;
     CUmodule module_=nullptr;
-    CUfunction gather_{},index_{},exchange_{},scatter_{};
+    CUfunction gather_{},index_{},reserve_{},pack_{},weights_{},impulses_{},weights4_{},impulses4_{},scatter_{};
     CUdeviceptr storage_=0;
     size_t capacity_=0;
     struct Params {
-        CUdeviceptr samples,results,heads,links,status,bounds,cache;
-        int slots,count,coarse,buckets,solidCoarse;
+        CUdeviceptr samples,results,heads,links,status,bounds,cache,pages;
+        int pageCount,slots,count,coarse,buckets,solidCoarse;
         int base,query,queries,kind;
         float fluid,grain,dt,gx,gy,gz,coefficient;
     };
-    static_assert(sizeof(Params)==120);
+    static_assert(sizeof(Params)==136);
     static void check(physx::PxCUresult code,const char* op){
         CudaDiagnostics::check(code.value,op,0,"phase coupling");
     }
@@ -72,7 +72,7 @@ public:
         for(auto& [key,g]:groups){
             g.grid=grid++;queries+=size_t(g.grid)*g.count;
             g.begin=offset;offset+=g.count;
-            if(offset<n)while(g.buckets<16*g.count)g.buckets*=2;
+            if(offset<n)while(g.buckets<4*g.count)g.buckets*=2;
             g.head=buckets;buckets+=g.buckets;
         }
         physx::PxScopedCudaLock lock(cuda_);
@@ -83,15 +83,20 @@ public:
             if(!f)check(ctx->moduleGetFunction(&f,module_,name),name);
         };
         bind(gather_,"gatherPhase");bind(index_,"indexCoarse");
-        bind(exchange_,"exchangePairs");bind(scatter_,"scatterPhase");
+        bind(reserve_,"reserveBins");bind(pack_,"packBins");
+        bind(weights4_,"pairWeights4");bind(impulses4_,"pairImpulses4");
+        bind(weights_,"pairWeights");bind(impulses_,"pairImpulses");bind(scatter_,"scatterPhase");
         // CUDA Sample and Result both have 16-byte alignment and 48-byte stride.
         // Bound the entire neighbour cache, even with many different radii.
-        const int slots=int(std::min<size_t>(25,20ull*n/queries));
-        const size_t words=2+7*groups.size();
+        // Store a short list per query and share the remaining storage.
+        // Each overflow page holds 32 indices.
+        const int slots=int(std::min<size_t>(18,15ull*n/queries));
+        const int pageCount=int((24ull*n-slots*queries)/32);
+        const size_t words=2+8*groups.size();
         // The finest group is never indexed. Each other particle
         // can contribute up to 16 subsegments in its own hash.
         const size_t gridEnd=96ull*n+256ull*groups.rbegin()->second.begin;
-        const size_t bytes=gridEnd+4ull*(buckets+words+slots*queries);
+        const size_t bytes=gridEnd+4ull*(2ull*buckets+words+slots*queries+32ull*pageCount);
         if(bytes>capacity_){
             CUdeviceptr next=0;
             size_t reserve=bytes+bytes/8;
@@ -102,12 +107,13 @@ public:
         Params q{};
         q.samples=storage_;q.results=storage_+48ull*n;
         q.links=storage_+96ull*n;q.heads=storage_+gridEnd;
-        q.status=q.heads+4ull*buckets;
+        q.status=q.heads+8ull*buckets;
         const auto cache=q.status+4ull*words;
+        q.pages=cache+4ull*slots*queries;q.pageCount=pageCount;
         q.count=n;q.slots=slots;
         q.dt=dt;
         check(ctx->memsetD32Async(q.status,0,words,nullptr),"clear phase status");
-        check(ctx->memsetD32Async(q.heads,~0u,buckets,nullptr),"clear spatial hash");
+        check(ctx->memsetD32Async(q.heads,0,2*buckets,nullptr),"clear spatial hash");
         auto launch=[&](CUfunction f,int count,void** args,const char* op){
             check(ctx->launchKernel(f,(count+127)/128,1,1,128,1,1,0,nullptr,args,nullptr,__FILE__,__LINE__),op);
             if(CudaDiagnostics::trace().sync)check(ctx->streamSynchronize(nullptr),op);
@@ -115,7 +121,7 @@ public:
         auto transfer=[&](bool write){
             int first=0;
             for(auto& [key,g]:groups)for(auto* member:g.members){
-                q.bounds=q.status+8+28ull*g.grid;
+                q.bounds=q.status+8+32ull*g.grid;
                 auto& batch=*member;
                 auto& b=*batch.buffer;
                 int count=int(b.getNbActiveParticles());
@@ -128,7 +134,7 @@ public:
         };
         transfer(false);
         int pass=0;
-        void* args[]={&q,&pass};
+        void* args[]={&q};
         // Keep every grid resident for both passes. All incident pairs
         // contribute to the common load before any impulses are computed.
         const auto heads=q.heads;
@@ -138,12 +144,16 @@ public:
                 const auto& coarse=it->second;
                 auto next=std::next(it);
                 if(next==groups.end())break;
-                q.bounds=q.status+8+28ull*coarse.grid;
-                q.heads=heads+4ull*coarse.head;
+                q.bounds=q.status+8+32ull*coarse.grid;
+                q.heads=heads+8ull*coarse.head;
                 q.base=coarse.begin;q.coarse=coarse.count;q.buckets=coarse.buckets;
                 q.solidCoarse=int(coarse.solid);
                 q.fluid=q.grain=coarse.radius;
-                if(!pass)launch(index_,coarse.count,args,"indexCoarse");
+                if(!pass){
+                    launch(index_,coarse.count,args,"indexCoarse");
+                    launch(reserve_,coarse.buckets,args,"reserveBins");
+                    launch(pack_,coarse.count,args,"packBins");
+                }
                 for(;next!=groups.end();++next){
                     const auto& fine=next->second;
                     q.query=fine.begin;q.queries=fine.count;
@@ -154,7 +164,9 @@ public:
                     q.coefficient=.5f*(a.coefficient+b.coefficient);
                     auto field=gravity*a.gravityScale;
                     q.gx=field.x;q.gy=field.y;q.gz=field.z;
-                    launch(exchange_,fine.count*8,args,pass?"pair impulses":"pair weights");
+                    const bool fourLanes=fine.count<=262144;
+                    auto fn=pass?(fourLanes?impulses4_:impulses_):(fourLanes?weights4_:weights_);
+                    launch(fn,fine.count*(fourLanes?4:8),args,pass?"pair impulses":"pair weights");
                     q.cache+=4ull*slots*fine.count;
                 }
             }
@@ -163,6 +175,7 @@ public:
         // Blocking DtoH below also fences the default stream.
         unsigned invalid=0;
         check(ctx->memcpyDtoH(&invalid,q.status+4,4),"read phase status");
+        if(invalid==2)throw std::runtime_error("Invalid coupling bin range");
         if(invalid)throw std::runtime_error("Invalid PhysX particle before coupling");
         for(auto& b:batches){
             b.buffer->raiseFlags(physx::PxParticleBufferFlag::eUPDATE_POSITION);

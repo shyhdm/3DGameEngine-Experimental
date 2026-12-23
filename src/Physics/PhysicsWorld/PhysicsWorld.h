@@ -254,7 +254,10 @@ public:
     static void ResetFrameTiming() noexcept { timing()={}; }
     [[nodiscard]] static double FrameMilliseconds() noexcept { return timing().milliseconds; }
     [[nodiscard]] static FrameTiming CurrentFrameTiming() noexcept { return timing(); }
-    void Update(float deltaTime,const std::function<void(float)>& beforeStep={},const std::function<bool()>& ready={}) {
+    void Update(float deltaTime,const std::function<void(float)>& beforeStep={},const std::function<bool()>& ready={},
+                unsigned substeps=1,const std::function<void()>& betweenSteps={}) {
+        if(!substeps||substeps>8||(substeps>1&&!betweenSteps))
+            throw std::invalid_argument("Invalid physics substep schedule");
         ++timing().worlds;
         timing().gpuWorlds+=UsesGpu()?1u:0u;
         timing().rigid+=state_->scene->getNbActors(physx::PxActorTypeFlag::eRIGID_STATIC|physx::PxActorTypeFlag::eRIGID_DYNAMIC);
@@ -269,20 +272,26 @@ public:
         if(ready&&accumulator_>=2*step_)accumulator_=step_;
         const auto begin=std::chrono::steady_clock::now();
         while(accumulator_>=step_) {
-            if(beforeStep)beforeStep(static_cast<float>(step_));
-            const auto submitBegin=std::chrono::steady_clock::now();
-            state_->scene->simulate(static_cast<float>(step_));
-            const auto fetchBegin=std::chrono::steady_clock::now();
-            physx::PxU32 errorState=0;
-            if(!state_->scene->fetchResults(true,&errorState) || errorState!=0)
-                throw std::runtime_error("PhysX simulation failed while fetching results.");
-            const auto fetchEnd=std::chrono::steady_clock::now();
-            if(state_->scene->getNbPBDParticleSystems()){
-                state_->scene->fetchResultsParticleSystem();
-                timing().particleFetch+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-fetchEnd).count();
+            // The scene clock, revisions and cleanup cadence remain at 60 Hz.
+            // Each internal step owns a fresh snapshot and a complete fetch.
+            const float dt=static_cast<float>(step_/substeps);
+            for(unsigned sub=0;sub<substeps;++sub){
+                if(beforeStep)beforeStep(dt);
+                const auto submitBegin=std::chrono::steady_clock::now();
+                state_->scene->simulate(dt);
+                const auto fetchBegin=std::chrono::steady_clock::now();
+                physx::PxU32 errorState=0;
+                if(!state_->scene->fetchResults(true,&errorState) || errorState!=0)
+                    throw std::runtime_error("PhysX simulation failed while fetching results.");
+                const auto fetchEnd=std::chrono::steady_clock::now();
+                if(state_->scene->getNbPBDParticleSystems()){
+                    state_->scene->fetchResultsParticleSystem();
+                    timing().particleFetch+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-fetchEnd).count();
+                }
+                timing().submit+=std::chrono::duration<double,std::milli>(fetchBegin-submitBegin).count();
+                timing().fetch+=std::chrono::duration<double,std::milli>(fetchEnd-fetchBegin).count();
+                if(sub+1<substeps)betweenSteps();
             }
-            timing().submit+=std::chrono::duration<double,std::milli>(fetchBegin-submitBegin).count();
-            timing().fetch+=std::chrono::duration<double,std::milli>(fetchEnd-fetchBegin).count();
             ++state_->revision;++timing().steps;accumulator_-=step_;
         }
         timing().milliseconds+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begin).count();

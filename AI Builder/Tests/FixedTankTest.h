@@ -694,9 +694,15 @@ static void largeTank(const std::filesystem::path& path,bool million){
         std::cout<<"large emitter="<<k<<" radius="<<r<<" particles="<<n<<std::endl;
         check(n==counts[k],"Unexpected stress population");
     }
+    const unsigned subdivisions=generators.substeps(scene);
+    std::cout<<"substeps="<<subdivisions<<std::endl;
+    check(subdivisions==(million?8u:1u),"Unexpected particle schedule");
     float peak=0;
     for(int step=1;step<=240;++step){
-        scene.world.Update(1.f/60,[&](float dt){generators.step(scene,dt);});
+        auto revision=scene.world.SimulationRevision();
+        scene.world.Update(1.f/60,[&](float dt){generators.step(scene,dt);},{},
+            subdivisions,[&]{generators.afterStep(scene);});
+        check(scene.world.SimulationRevision()==revision+1,"Unexpected clock advance");
         generators.afterStep(scene);
         check(!monitor.failed.load(),"PhysX error in stress run");
         for(int k:{0,1}){
@@ -708,7 +714,7 @@ static void largeTank(const std::filesystem::path& path,bool million){
             check(std::isfinite(speed)&&speed<100,"Stress velocity unstable");
             peak=std::max(peak,speed);
         }
-        if(step%60==0)std::cout<<"step="<<step<<" peak="<<peak<<std::endl;
+        if(step%20==0)std::cout<<"step="<<step<<" peak="<<peak<<std::endl;
     }
     std::cout<<"PASS large tank n="<<counts[0]+counts[1]<<std::endl;
 }

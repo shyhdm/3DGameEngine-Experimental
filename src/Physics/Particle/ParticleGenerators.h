@@ -309,6 +309,29 @@ public:
         jet_=settings.jets[solid];
         origin_=camera->position;direction_=camera->forward();
     }
+    // Dense fine PBD populations can collapse into a sheet before
+    // the first cross-phase contact. Subdivide the whole world tick,
+    // including collision sweeps. Never scale the material parameters.
+    unsigned substeps(Scene& scene)const{
+        auto world=world_.lock();
+        // Empirical high-resolution threshold. Use active radii, never
+        // pending editor edits, and leave normal workloads at one step.
+        constexpr unsigned largePopulation=1u<<19;
+        if(!world||world->TotalParticleCount()<largePopulation)return 1;
+        unsigned fine=0;
+        for(const auto& a:scene.objects()){
+            // These controllers own frame-scoped inputs or asynchronous buffers.
+            if(a->hasSurface()||a->player)return 1;
+            bool deformable=false;
+            a->forEachSoftBody([&](SoftBody&){deformable=true;});
+            if(deformable)return 1;
+            if(isEmitter(*a)&&a->specialRuntime){
+                const auto& r=runtime(*a);
+                if(r.gpu&&r.gpu->ActiveParticleRadius()<=.02f)fine+=r.gpu->Count();
+            }
+        }
+        return fine>=largePopulation?8u:1u;
+    }
     void couplePhases(Scene& scene){
         auto world=world_.lock();
         if(!world)return;

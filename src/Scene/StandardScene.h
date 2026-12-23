@@ -189,7 +189,7 @@ public:
         },[&surfaces]{
             for(auto* surface:surfaces)if(!surface->ready())return false;
             return true;
-        });
+        },particles_.substeps(*this),[this]{particles_.afterStep(*this);});
         if(physics_->SimulationRevision()!=revision){followFixedJoints();particles_.afterStep(*this);}
         if(!surfaces.empty()&&physics_->SimulationRevision()!=revision){
             SurfaceBody::finish(surfaces,surfaceRecovery_);
