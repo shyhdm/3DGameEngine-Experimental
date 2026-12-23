@@ -37,10 +37,16 @@ def main():
         result = json.loads((dest/"result.json").read_text("utf8"))["variants"][0]
         bodies = result["particles"]
         print(mode,bodies,flush=True)
-        expected = {"water":{"particles.fluid"},"sand":{"particles.solid"}}.get(mode,{"particles.fluid","particles.solid"})
+        expected = {"thresholds":{"particles.fluid"},"water":{"particles.fluid"},"sand":{"particles.solid"}}.get(mode,{"particles.fluid","particles.solid"})
         assert set(bodies)==expected
         for key,b in bodies.items():
             assert b["count"]>0 and b["speed"]<50,b
+            if key=="particles.fluid" and mode in ("water","thresholds"):
+                assert b["color_range"]==b["material_range"],b
+                thin,deep=b["color_range"]
+                assert deep>=thin+.001-1.e-6,b
+                if mode=="thresholds":
+                    assert abs(thin-.348)<1.e-6 and abs(deep-.349)<1.e-6,b
             if mode=="shot":
                 assert b["count"]==83,b
             else:

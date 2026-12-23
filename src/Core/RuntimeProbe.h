@@ -486,12 +486,16 @@ public:
      scene.selectObject(previous);
     }else for(auto& obj:scene.objects())if(!obj->particleGenerator.empty()){
      const bool solid=obj->particleGenerator=="particles.solid";
-     if((solid&&mode=="water")||(!solid&&mode=="sand"))continue;
+     if((solid&&(mode=="water"||mode=="thresholds"))||(!solid&&mode=="sand"))continue;
      probe::require(!obj->specialRuntime,"Particle generator already in use");
      particleBackup_[obj->id()]=obj->specialData;
      if(mode=="shot"){
       probe::require(scene.particleGeneratorAction(*obj,"testShot")==83,"Expected 83 particles for the first 5000/s frame");
       continue;
+     }
+     if(mode=="thresholds"){
+      obj->specialData["thin"]=.348f;
+      obj->specialData["deep"]=.081f;
      }
      obj->specialData["points"]=mode=="points";
      scene.particleGeneratorAction(*obj,"generate");

@@ -20,21 +20,27 @@ public:
     bool HasPassTiming() const { for (const auto& t : passTimers_) if (!t.HasResult()) return false; return true; }
     double PassMs(TimingPass pass) const { return passTimers_[pass].Milliseconds(); }
     struct RenderParameters {
-        glm::vec3 color{ 5.f / 255.f,9.f / 255.f,49.f / 255.f };
-        glm::vec3 thinColor{ 9.f / 255.f,42.f / 255.f,70.f / 255.f };
+        glm::vec3 color{ .033648446f,.05475535f,.26582277f };
+        glm::vec3 thinColor{ 0.f,.5409844f,1.f };
         glm::vec2 colorRange{ 0.f,.001f };
-        float absorption = 1.61f, reflection = 1.f, refraction = .24f, thickness = .8f;
+        float absorption = 3.f, reflection = 2.f, refraction = 3.f, thickness = 1.32f;
         float particleScale = .71f, smoothRadius = .65f, smoothSharpness = .43f, depthRejection = 3.7f;
         int smoothIterations = 3;
-        float foamEmission = 6.f, foamOpacity = .6f;
+        float foamEmission = 6.f, foamOpacity = .6f, foamLifetime = 5.f;
     };
+    static constexpr float MaxShallow = 19.99f, MaxDeep = 20.f, MinTransition = .001f;
+    static glm::vec2 ClampColorRange(glm::vec2 range) {
+        const auto defaults = RenderParameters{}.colorRange;
+        range.x = std::isfinite(range.x) ? std::clamp(range.x, 0.f, MaxShallow) : defaults.x;
+        range.y = std::clamp(std::isfinite(range.y) ? range.y : defaults.y, range.x + MinTransition, MaxDeep);
+        return range;
+    }
     static RenderParameters ClampRenderParameters(RenderParameters value) {
         const RenderParameters defaults;
         auto limit = [](float v, float lo, float hi, float fallback) { return std::isfinite(v) ? std::clamp(v, lo, hi) : fallback; };
         for (int i = 0; i < 3; ++i)value.color[i] = limit(value.color[i], 0, 1, defaults.color[i]);
         for (int i = 0; i < 3; ++i)value.thinColor[i] = limit(value.thinColor[i], 0, 1, defaults.thinColor[i]);
-        value.colorRange.x = limit(value.colorRange.x, 0, 19.99f, defaults.colorRange.x);
-        value.colorRange.y = limit(value.colorRange.y, value.colorRange.x + .001f, 20, std::max(defaults.colorRange.y, value.colorRange.x + .001f));
+        value.colorRange = ClampColorRange(value.colorRange);
         value.absorption = limit(value.absorption, 0, 5, defaults.absorption);
         value.reflection = limit(value.reflection, 0, 2, defaults.reflection);
         value.refraction = limit(value.refraction, 0, 3, defaults.refraction);
@@ -46,6 +52,7 @@ public:
         value.smoothIterations = std::clamp(value.smoothIterations, 0, 5);
         value.foamEmission = limit(value.foamEmission, 0, 10, defaults.foamEmission);
         value.foamOpacity = limit(value.foamOpacity, 0, 1, defaults.foamOpacity);
+        value.foamLifetime = limit(value.foamLifetime, 0, 30, defaults.foamLifetime);
         return value;
     }
     void SetRenderParameters(RenderParameters value) { renderParameters_ = ClampRenderParameters(value); }
@@ -131,7 +138,7 @@ public:
         GL::ActiveTexture(0x84C0); glBindTexture(GL_TEXTURE_2D, textures_[0]);
         glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, width, height);
         whitewater_.SetNeighborhood(reconstruction_.Heads(), reconstruction_.Links(), surface, reconstruction_.HashSize());
-        whitewater_.SetAppearance(renderParameters_.foamEmission, renderParameters_.foamOpacity);
+        whitewater_.SetAppearance(renderParameters_.foamEmission, renderParameters_.foamOpacity, renderParameters_.foamLifetime);
         whitewater_.Draw(positions, count, spacing, revision, view, projection, textures_[6], textures_[1], state.drawFbo, width, height, gravityScale, textures_[0], glm::vec3(state.clearColor[0], state.clearColor[1], state.clearColor[2]), environment);
         passTimers_[Whitewater].End();
     }

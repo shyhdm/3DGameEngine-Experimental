@@ -27,6 +27,28 @@ inline float radius(const Object& o){
         LiquidGpu::MinParticleRadius,LiquidGpu::MaxParticleRadius);
 }
 enum class Section {ApplyAll,Physics,Material};
+inline glm::vec2 colorThresholds(Object& o,bool edit){
+    auto& j=o.specialData;
+    const auto defaults=LiquidSurface::RenderParameters{}.colorRange;
+    const glm::vec2 saved{j.value("thin",defaults.x),j.value("deep",defaults.y)};
+    auto range=LiquidSurface::ClampColorRange(saved);
+    if(edit){
+        constexpr float speed=.01f;
+        constexpr auto flags=ImGuiSliderFlags_AlwaysClamp;
+        // Let shallow push deep forward, even from the minimum-width default.
+        ImGui::DragFloat("浅水阈值",&range.x,speed,0,LiquidSurface::MaxShallow,"%.3f",flags);
+        range=LiquidSurface::ClampColorRange(range);
+        ImGui::DragFloat("深水阈值",&range.y,speed,range.x+LiquidSurface::MinTransition,
+                         LiquidSurface::MaxDeep,"%.3f",flags);
+        range=LiquidSurface::ClampColorRange(range);
+    }
+    if(range!=saved){
+        if(edit)EditorHistory::touch(&o);
+        j["thin"]=range.x;
+        j["deep"]=range.y;
+    }
+    return range;
+}
 inline void configure(Object& o,LiquidGpu* g,Section section=Section::ApplyAll){
     const bool edit=section!=Section::ApplyAll;
     auto& j=o.specialData;
@@ -90,8 +112,7 @@ inline void configure(Object& o,LiquidGpu* g,Section section=Section::ApplyAll){
         }else{
             LiquidSurface::RenderParameters m;
             color("color","深水颜色",m.color);color("thinColor","浅水颜色",m.thinColor);
-            field("thin","浅水阈值",m.colorRange.x,0,19.99f,.0001f);
-            field("deep","深水阈值",m.colorRange.y,0,20,.0001f);
+            m.colorRange=colorThresholds(o,edit);
             field("absorption","吸收",m.absorption,0,5);
             field("reflection","反射",m.reflection,0,2);
             field("refraction","折射",m.refraction,0,3);
@@ -104,6 +125,9 @@ inline void configure(Object& o,LiquidGpu* g,Section section=Section::ApplyAll){
             if(edit&&ImGui::SliderInt("平滑次数",&m.smoothIterations,0,5)){EditorHistory::touch(&o);j["iterations"]=m.smoothIterations;}
             field("foam","白水生成",m.foamEmission,0,10);
             field("foamOpacity","白水不透明度",m.foamOpacity,0,1);
+            field("foamLifetime","白水消失时间（秒）",m.foamLifetime,0,30,.05f);
+            if(edit&&ImGui::IsItemHovered())
+                ImGui::SetTooltip("新白水的寿命在 0 到设定秒数之间随机取值。设为 0 停止生成，已有白水自然消失。");
             if(g)g->SetRenderParameters(m);
         }
     }
@@ -261,7 +285,13 @@ public:
                     glm::vec3 point{x[i].x,x[i].y,x[i].z};lo=glm::min(lo,point);hi=glm::max(hi,point);
                     speed=std::max(speed,v[i].getXYZ().magnitude());y+=point.y;
                 }
-                return Json{{"count",g.Count()},{"sand_scale",sand(o)?g.SandRenderScale():0.f},{"radius",g.ActiveParticleRadius()},{"low",{lo.x,lo.y,lo.z}},{"high",{hi.x,hi.y,hi.z}},{"mean_y",y/x.size()},{"speed",speed},{"render_ms",g.GetRenderGpuMs()}};
+                Json stats={{"count",g.Count()},{"sand_scale",sand(o)?g.SandRenderScale():0.f},{"radius",g.ActiveParticleRadius()},{"low",{lo.x,lo.y,lo.z}},{"high",{hi.x,hi.y,hi.z}},{"mean_y",y/x.size()},{"speed",speed},{"render_ms",g.GetRenderGpuMs()}};
+                if(!sand(o)){
+                    const auto range=g.GetRenderParameters().colorRange;
+                    stats["color_range"]={range.x,range.y};
+                    stats["material_range"]={o.specialData.value("thin",0.f),o.specialData.value("deep",.001f)};
+                }
+                return stats;
             };
             t.drawIcon=[solid](ImDrawList& draw,glm::vec2 p,float d,bool selected){
                 ImVec2 c(p.x,p.y);auto color=solid?IM_COL32(255,188,79,255):IM_COL32(68,203,255,255);
