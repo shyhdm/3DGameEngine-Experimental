@@ -124,6 +124,9 @@ public:
         if(!std::binary_search(h->initialIds_.begin(),h->initialIds_.end(),object->id()))return;
         h->touched_.emplace(object->id(),EditorState::object(*object,indexOf(*h->scene_,object->id())));
     }
+    static bool recording(const Scene& scene)noexcept{
+        return current_&&!current_->applying_&&current_->scene_==&scene;
+    }
     template<class T,class Apply> static void record(std::string key,const T& before,const T& after,Apply apply,int priority=10,bool isolated=false) {
         if(!current_||current_->applying_)return;
         // Repainting an unchanged scalar must not consume history or erase redo.
@@ -165,7 +168,7 @@ public:
             if(a&&b&&a->key==b->key)continue;
             const bool structural=!a||!b||bool(a->assembly)!=bool(b->assembly)||
                 (a->assembly&&b->assembly&&a->assembly->parts.size()!=b->assembly->parts.size());
-            changed=true;record("object:"+std::to_string(id),a,b,[&scene,id](const auto& value){EditorState::restoreObject(scene,id,value);},10,structural);
+            changed=true;record("object:"+std::to_string(id),a,b,[&scene,id](const auto& value){EditorState::restoreObject(scene,id,value,true);},10,structural);
         }
         if(changed) {
             EditorState::SceneData a,b;

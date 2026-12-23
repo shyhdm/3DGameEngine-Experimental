@@ -45,7 +45,6 @@ inline int requested(const Object& object){
 }
 inline int capacity(const Object& object){const auto prefabs=sources(object);return BatchGenerator::layout(prefabs,object.transform().scale,requested(object)).capacity;}
 inline void parameters(Scene& scene,Object& object){
-    if(!ImGui::CollapsingHeader("生成器参数",ImGuiTreeNodeFlags_DefaultOpen))return;
     auto runtime=std::dynamic_pointer_cast<GeneratorRuntime>(object.specialRuntime);if(!runtime){runtime=std::make_shared<GeneratorRuntime>();object.specialRuntime=runtime;}
     const auto getCapacity=[&](){
         try{return capacity(object);}catch(const std::exception& e){runtime->error=e.what();return 0;}
@@ -84,7 +83,7 @@ inline void registerObjectTypes(Scene& scene){
         if(!object.specialData.contains("smallDiamond"))object.specialData["smallDiamond"]=false;
         if(!object.specialData.contains("randomizeMaterial"))object.specialData["randomizeMaterial"]=false;
         object.specialRuntime=std::make_shared<GeneratorRuntime>();};
-    type.drawParameters=parameters;
+    type.parameterSections.push_back({"生成器参数",parameters});
     type.drawIcon=[](ImDrawList& draw,glm::vec2 center,float dpi,bool selected){
         const ImU32 color=selected?IM_COL32(255,245,185,255):IM_COL32(125,225,255,255);
         const auto point=[&](float x,float y){return ImVec2(center.x+x*dpi,center.y+y*dpi);};

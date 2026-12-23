@@ -25,6 +25,7 @@ public:
         const Configurations& configurations) : physics_(physics) {
         system_ = physics.createPBDParticleSystem(cuda, 96);
         if (!system_) throw std::runtime_error("Cannot create shared GPU particle system");
+        system_->setParticleFlag(physx::PxParticleFlag::eENABLE_SPECULATIVE_CCD,true);
         // Retain both configurations, but only populated phases contribute to solver scales.
         for (unsigned i = 0; i < 2; ++i) static_cast<Configuration&>(slots_[i]) = configurations[i];
         ApplyOffsets();
@@ -40,10 +41,14 @@ public:
     void AttachBuffer(physx::PxParticleBuffer* buffer) {
         buffers_.push_back(buffer);
         system_->addParticleBuffer(buffer);
+        NotifyParticleCountChanged();
     }
     void DetachBuffer(physx::PxParticleBuffer* buffer) {
         system_->removeParticleBuffer(buffer);
         buffers_.erase(std::remove(buffers_.begin(), buffers_.end(), buffer), buffers_.end());
+        // PhysX can move the last buffer into the removed slot. Its flat
+        // phase indices must follow the new offsets even if its count is unchanged.
+        NotifyParticleCountChanged();
     }
     // A count change shifts later buffers' offsets in PhysX's shared flat arrays.
     // Republish their unchanged user data; do not reorder, recreate, or reset particles.
@@ -117,7 +122,10 @@ private:
         system_->setFluidRestOffset(fluidRest);
         system_->setContactOffset(nextWallContact);
         system_->setParticleContactOffset(nextContact);
-        if (rebuildGrid) scene->addActor(*system_);
+        if (rebuildGrid) {
+            scene->addActor(*system_);
+            NotifyParticleCountChanged();
+        }
     }
     physx::PxPhysics& physics_;
     physx::PxPBDParticleSystem* system_ = nullptr;

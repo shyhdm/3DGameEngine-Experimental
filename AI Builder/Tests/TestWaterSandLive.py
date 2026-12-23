@@ -12,7 +12,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--pid", type=int, required=True)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--modes", nargs="+", default=["water", "sand", "mixed", "points", "spray", "beach", "placement", "shot"])
+    parser.add_argument("--modes", nargs="+", default=["water", "sand", "mixed", "points", "placement", "shot"])
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=False)
     origin = live.select_endpoint(args.pid)["scene"]
@@ -43,10 +43,10 @@ def main():
             assert b["count"]>0 and b["speed"]<50,b
             if mode=="shot":
                 assert b["count"]==83,b
-            elif mode!="spray":
+            else:
                 if mode=="placement":
                     assert b["count"]==({"particles.fluid":25*10*17,"particles.solid":15*6*10}[key]),b
-                elif mode!="beach":assert b["count"]==({"particles.fluid":62*14*39,"particles.solid":18*8*18}[key]), b
+                else:assert b["count"]==({"particles.fluid":62*14*39,"particles.solid":18*8*18}[key]), b
                 assert all(v>=lo for v,lo in zip(b["low"],[-3.05,.15,-2.05])),b
                 assert all(v<=hi for v,hi in zip(b["high"],[3.05,3.69,2.05])),b
                 if key=="particles.solid":

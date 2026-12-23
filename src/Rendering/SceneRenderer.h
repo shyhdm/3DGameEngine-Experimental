@@ -517,7 +517,9 @@ public:
         if(!probeLodDebug){
             // The native particle passes write only color 0. Keep blits out of the emission attachment.
             bloom_.emissionOutput(false);
-            scene_.drawParticles(view,projection,skybox_.texture(direction),width,height,direction);
+            const auto drawParticles=[&]{scene_.drawParticles(view,projection,skybox_.texture(direction),width,height,direction);};
+            if(hdr&&scene_.hasDrawableParticles())bloom_.drawDisplayParticles(settings.background,drawParticles);
+            else drawParticles();
             bloom_.emissionOutput(true);
         }
         const auto populations=scene_.particleStats();

@@ -3,6 +3,7 @@
 #include "Editor/SceneObjectGizmos.h"
 #include "Imgui/PrefabPanel.h"
 #include "Imgui/ObjectPanels.h"
+#include "Physics/Particle/ParticleGenerators.h"
 #include "Editor/EditorHistory.h"
 #include <iostream>
 using namespace engine;
@@ -81,10 +82,16 @@ int main(int argc,char** argv)try{
   groups.setPhysicsStatic(parent,false);require(groups.physicsStaticState(parent)==0,"Group dynamic switch failed");
   groups.setPhysicsStatic(parent,true);require(groups.physicsStaticState(parent)==1,"Group static switch failed");
   EditorHistory edits;
-  const auto checkPanel=[&](const char* log,std::initializer_list<const char*> required,bool groupFields=true){
+  const auto checkPanel=[&](const char* log,std::initializer_list<const char*> required,bool groupFields=true,Object* emitter=nullptr,const char* folded=nullptr){
    std::filesystem::remove(log);
-   ImGui::NewFrame();edits.beginFrame(&groups);ImGui::LogToFile(4,log);
+   ImGui::NewFrame();edits.beginFrame(&groups);ImGui::LogToFile(emitter?0:4,log);
    ImGui::SetNextWindowSize({720,1800});ImGui::Begin("Group properties");
+   if(emitter){
+    ImGui::PushID(std::to_string(emitter->id()).c_str());
+    for(auto title:{"生成器参数","物理参数","材质参数"})
+     ImGui::GetStateStorage()->SetInt(ImGui::GetID(title),!(folded&&std::string_view(title)==folded));
+    ImGui::PopID();
+   }
    ObjectPanels::drawProperties(&groups);
    const auto& vertices=ImGui::GetWindowDrawList()->VtxBuffer;
    std::ofstream(std::string(log)+".vertices",std::ios::binary).write(reinterpret_cast<const char*>(vertices.Data),sizeof(ImDrawVert)*vertices.Size);
@@ -168,12 +175,33 @@ int main(int argc,char** argv)try{
    if(sheet)surface.specialData["surfaceBody"]["cloth"]="Silk";
    inspect(surface,sheet?"cloth-ui.log":"bubble-ui.log");
   }
+  particles::Generators emitters;emitters.install(groups);
+  for(bool solid:{false,true}){
+   auto& emitter=groups.createParticleGenerator(solid?"particles.solid":"particles.fluid",glm::vec3(0));
+   groups.selectObject(&emitter);
+   emitter.specialData["waterRadius"]=.045f;
+   const auto data=emitter.specialData;
+   const char* titles[]={"生成器参数","物理参数","材质参数"};
+   const char* fields[]={"粒子半径","密度","渲染状态"};
+   for(int i=-1;i<3;++i){
+    auto text=checkPanel(solid?"solid-ui.log":"fluid-ui.log",{"生成尺寸","生成器参数","物理参数","材质参数"},false,&emitter,i<0?nullptr:titles[i]);
+    for(int k=0;k<3;++k)require((text.find(fields[k])!=std::string::npos)==(i!=k),fields[k]);
+    for(auto removed:{"恢复模拟参数","恢复渲染参数","清空","隐藏线框","粒子显示","连续喷射","沙滩斜坡","可用","填充数量"})
+     require(text.find(removed)==std::string::npos,removed);
+    require((text.find("生成数量")!=std::string::npos)==(i!=0),"Preview outside generator section");
+    if(i!=0)require(text.find("[ 生成 ]")<text.find("生成数量")&&text.find("生成数量")<text.find("粒子半径"),"Generator control order");
+    if(i!=0)require(text.find(solid?"生成数量 1014\n":"生成数量 5324\n")!=std::string::npos,"Grid preview mismatch");
+    require(!emitter.specialRuntime,"Preview allocated a particle runtime");
+    require(data==emitter.specialData,"Folding changed generator settings");
+   }
+  }
+  std::cout<<"PASS independent fluid and solid inspector sections\n";
   SpecialObjectType type;type.name="Extension";type.id="test.extension";type.scaleLabel="Custom size";
   type.create=[](Scene&,glm::vec3){return std::make_unique<Object>("Extension");};
   type.drawParameters=[](Scene&,Object&){ImGui::TextUnformatted("Custom parameter");};
   groups.registerSpecialObjectType(std::move(type));
   const auto extension=inspect(groups.createSpecialObject("test.extension"),"extension-ui.log");
-  require(extension.find("Custom parameter")!=std::string::npos&&extension.find("Custom size")!=std::string::npos,"Extension controls missing");
+  require(extension.find("对象参数")!=std::string::npos&&extension.find("Custom parameter")!=std::string::npos&&extension.find("Custom size")!=std::string::npos,"Extension controls missing");
   groups.selectHierarchyObjects({pieces[0]->id(),pieces[1]->id()});
   checkPanel("multi-ui.log",{"材质参数"},false);
   groups.selectObject(&parent);

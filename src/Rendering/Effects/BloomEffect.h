@@ -7,14 +7,14 @@ namespace engine {
 class BloomEffect final {
 public:
     explicit BloomEffect(std::filesystem::path path):path_(std::move(path)){}
-    ~BloomEffect(){cancel();for(auto& level:levels_)glDeleteTextures(2,level.textures);glDeleteTextures(1,&color_);glDeleteTextures(1,&depth_);glDeleteTextures(1,&emission_);glDeleteTextures(2,flareTextures_);glDeleteTextures(1,&visibility_);if(framebuffer_)gl::DeleteFramebuffers(1,&framebuffer_);if(filterFramebuffer_)gl::DeleteFramebuffers(1,&filterFramebuffer_);if(vao_)gl::DeleteVertexArrays(1,&vao_);}
+    ~BloomEffect(){cancel();glDeleteTextures(1,&particleColor_);glDeleteTextures(1,&particleBase_);if(particleFbo_)gl::DeleteFramebuffers(1,&particleFbo_);for(auto& level:levels_)glDeleteTextures(2,level.textures);glDeleteTextures(1,&color_);glDeleteTextures(1,&depth_);glDeleteTextures(1,&emission_);glDeleteTextures(2,flareTextures_);glDeleteTextures(1,&visibility_);if(framebuffer_)gl::DeleteFramebuffers(1,&framebuffer_);if(filterFramebuffer_)gl::DeleteFramebuffers(1,&filterFramebuffer_);if(vao_)gl::DeleteVertexArrays(1,&vao_);}
     BloomEffect(const BloomEffect&)=delete;
     static glm::vec3 inverseDisplay(glm::vec3 c){c=glm::clamp(c,glm::vec3(0),glm::vec3(.9999f));for(int i=0;i<3;++i)c[i]=c[i]<=.04045f?c[i]/12.92f:std::pow((c[i]+.055f)/1.055f,2.4f);return glm::min(c/(glm::vec3(1)-c),glm::vec3(60000));}
     bool begin(int width,int height,bool enabled,bool captureEmission=false){
         cancel();if(!enabled||width<=0||height<=0)return false;
         saved_=std::make_unique<State>();captureEmission_=captureEmission;
         try{
-            if(!shader_){shader_=std::make_unique<Shader>(path_,std::initializer_list<std::string>{"Down","Up","Composite"});gl::GenFramebuffers(1,&framebuffer_);gl::GenFramebuffers(1,&filterFramebuffer_);gl::GenVertexArrays(1,&vao_);glGenTextures(1,&color_);glGenTextures(1,&depth_);glGenTextures(1,&emission_);}
+            if(!shader_){shader_=std::make_unique<Shader>(path_,std::initializer_list<std::string>{"Down","Up","Composite","ParticleBackground","ParticleResolve"});gl::GenFramebuffers(1,&framebuffer_);gl::GenFramebuffers(1,&filterFramebuffer_);gl::GenVertexArrays(1,&vao_);glGenTextures(1,&color_);glGenTextures(1,&depth_);glGenTextures(1,&emission_);}
             if(width!=width_||height!=height_){
                 for(auto& level:levels_)glDeleteTextures(2,level.textures);levels_.clear();
                 allocate(color_,width,height,0x881A,GL_RGBA,GL_FLOAT);allocate(depth_,width,height,gl::DepthComponent24,GL_DEPTH_COMPONENT,GL_UNSIGNED_INT);
@@ -29,6 +29,46 @@ public:
     }
     void emissionOutput(bool enabled){if(saved_&&captureEmission_){const GLenum buffers[]={0x8CE0,enabled?GLenum(0x8CE1):GLenum(GL_NONE)};gl::DrawBuffers(2,buffers);}}
     void clearEmission(){if(saved_&&captureEmission_){GLfloat color[4];glGetFloatv(GL_COLOR_CLEAR_VALUE,color);glDrawBuffer(0x8CE1);glClearColor(0,0,0,0);glClear(GL_COLOR_BUFFER_BIT);glClearColor(color[0],color[1],color[2],color[3]);emissionOutput(true);}}
+    // The native particle shaders sample and composite display RGB, including
+    // premultiplied whitewater. Keep scene depth shared for glass and flare occlusion.
+    template<class Draw> void drawDisplayParticles(glm::vec3 background,Draw&& render){
+        State restore;
+        if(!particleFbo_){
+            gl::GenFramebuffers(1,&particleFbo_);
+            glGenTextures(1,&particleColor_);glGenTextures(1,&particleBase_);
+        }
+        if(particleWidth_!=width_||particleHeight_!=height_){
+            allocate(particleColor_,width_,height_,GL_RGBA8,GL_RGBA,GL_UNSIGNED_BYTE);
+            allocate(particleBase_,width_,height_,GL_RGBA8,GL_RGBA,GL_UNSIGNED_BYTE);
+            particleWidth_=width_;particleHeight_=height_;
+        }
+        gl::BindFramebuffer(gl::Framebuffer,particleFbo_);
+        gl::FramebufferTexture2D(gl::Framebuffer,0x8CE0,GL_TEXTURE_2D,particleColor_,0);
+        gl::FramebufferTexture2D(gl::Framebuffer,0x8CE1,GL_TEXTURE_2D,particleBase_,0);
+        gl::FramebufferTexture2D(gl::Framebuffer,0x8D00,GL_TEXTURE_2D,depth_,0);
+        glDrawBuffer(0x8CE0);glReadBuffer(0x8CE0);check();
+        auto transfer=[&](const char* pass,GLuint source){
+            glViewport(0,0,width_,height_);
+            glDisable(GL_DEPTH_TEST);glDepthMask(GL_FALSE);glDisable(GL_BLEND);
+            glDisable(GL_CULL_FACE);glDisable(GL_SCISSOR_TEST);glDisable(GL_STENCIL_TEST);
+            glDisable(0x8DB9);glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);
+            gl::BindVertexArray(vao_);shader_->usePass(pass);
+            shader_->setInt("sourceImage",0);bind(0,source);
+            if(source==particleColor_){shader_->setInt("baseImage",1);bind(1,particleBase_);}
+            draw(pass);
+        };
+        // LiquidLighting copies the entire scene with alpha=1. Save the input
+        // alongside the scratch color so a copy cannot overwrite untouched HDR.
+        const GLenum outputs[]={0x8CE0,0x8CE1};
+        gl::DrawBuffers(2,outputs);
+        transfer("ParticleBackground",color_);
+        glDrawBuffer(0x8CE0);
+        glClearColor(background.x,background.y,background.z,1);
+        glEnable(GL_DEPTH_TEST);glDepthMask(GL_TRUE);
+        render();
+        gl::BindFramebuffer(gl::Framebuffer,framebuffer_);
+        transfer("ParticleResolve",particleColor_);
+    }
     void cancel()noexcept{saved_.reset();}
     void finish(const BloomSettings& settings,const LensFlareSettings& flare,glm::vec4 sun,glm::vec3 sunRadiance){
         if(!saved_)return;
@@ -54,6 +94,8 @@ public:
     }
 private:
     struct Level{GLuint textures[2]{};int width=0,height=0;};
+    GLuint particleFbo_=0,particleColor_=0,particleBase_=0;
+    int particleWidth_=0,particleHeight_=0;
     struct State{
         GLint draw,read,readBuffer,viewport[4],program,vao,active,textures[3],samplers[3],polygon[2];GLboolean depth,blend,cull,scissor,stencil,srgb,write,colors[4];GLfloat clear[4];
         State():depth(glIsEnabled(GL_DEPTH_TEST)),blend(glIsEnabled(GL_BLEND)),cull(glIsEnabled(GL_CULL_FACE)),scissor(glIsEnabled(GL_SCISSOR_TEST)),stencil(glIsEnabled(GL_STENCIL_TEST)),srgb(glIsEnabled(0x8DB9)){

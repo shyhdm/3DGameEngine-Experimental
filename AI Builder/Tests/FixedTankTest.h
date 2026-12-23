@@ -1,4 +1,6 @@
+#include "Core/Window.h"
 #include "Editor/SceneArchive.h"
+#include "Physics/Particle/ParticleGenerators.h"
 #include "Editor/ObjectDuplicator.h"
 #include "Editor/SceneInteraction.h"
 #include <fstream>
@@ -7,7 +9,7 @@ using namespace engine;
 static void check(bool ok,const char* msg){if(!ok)throw std::runtime_error(msg);}
 class TankScene final:public Scene {
 public:
-    explicit TankScene(bool gpu):world(gpu,0,PhysicsSolver::PGS){}
+    explicit TankScene(bool gpu,PhysicsSolver solver=PhysicsSolver::PGS):world(gpu,0,solver){}
     PhysicsWorld world;
     ~TankScene(){objects_.clear();}
     PhysicsWorld* editorPhysicsWorld()noexcept override{return &world;}
@@ -92,7 +94,343 @@ static void drop(const std::filesystem::path& path,bool gpu){
     SceneArchive::restore(scene,saved);scene.syncFixedJoints();
     check(scene.tank().fixedJointCount()==5,"Archive lost dynamic constraints");
 }
+static bool stress(const std::filesystem::path& path,int mode,int opening){
+    using namespace physx;
+    particles::Generators generators;
+    std::ifstream settingsFile(path.parent_path().parent_path()/"physics.json");
+    const auto settings=nlohmann::json::parse(settingsFile);
+    generators.settings(settings);
+    TankScene scene(true,settings.at("solver")=="PGS"?PhysicsSolver::PGS:defaultPhysicsSolver);
+    generators.install(scene);
+    std::ifstream file(path);
+    SceneArchive::restore(scene,nlohmann::json::parse(file),path.parent_path());
+    auto& tank=scene.tank();
+    auto& base=*scene.findObject(tank.fixedBaseId);
+    auto center=[&]{return base.body->GetActor()->getGlobalPose()*PxTransform(PxVec3(0,1.82f,0));};
+    auto parts=scene.descendants(tank.id());
+    struct Samples {Object* o;unsigned count;unsigned leaks=0,exits=0,crossings=0;std::vector<PxVec3> last;std::vector<unsigned char> left;};
+    std::vector<Samples> populations;
+    for(auto& o:scene.objects())if(particles::isEmitter(*o)){
+        const unsigned n=scene.particleGeneratorAction(*o,"generate").get<unsigned>();
+        check(n==(particles::sand(*o)?2592u:33852u),"Unexpected particle count");
+        populations.push_back({o.get(),n});
+    }
+    check(populations.size()==2&&parts.size()==6,"Missing tank components");
+    scene.setPhysicsStatic(tank,false);
+    for(auto& s:populations){
+        auto sim=particles::runtime(*s.o).world->AcquireParticleSimulation();
+        check(sim->System()->getParticleFlags().isSet(PxParticleFlag::eENABLE_SPECULATIVE_CCD),"Particle CCD disabled");
+    }
+    SceneInteraction hand(scene);
+    const glm::vec3 eye{0,9,0},down{0,-1,0};
+    std::vector<PxVec4> points;
+    struct Panel { PxTransform from,to; PxVec3 half; int thin; };
+    std::vector<Panel> panels;
+    float speed=0,spin=0,height=0,tilt=1;
+    auto previousPose=center();
+    for(int i=-45;i<300;++i){
+        if(i==-10&&opening){
+            const int axis=opening==1?1:0;
+            auto local=[&](Object* part){return center().transformInv(part->body->GetActor()->getGlobalPose().p);};
+            auto it=std::max_element(parts.begin(),parts.end(),[&](auto a,auto b){return local(a)[axis]<local(b)[axis];});
+            auto* wall=*it;
+            parts.erase(it);
+            if(opening==1){
+                scene.detachObject(*wall);
+                scene.setPhysicsStatic(*wall,true);
+                auto tr=wall->transform();tr.position.x+=40.f;scene.setEditorTransform(*wall,tr);
+            }else scene.destroyObject(wall->id());
+            scene.syncFixedJoints();
+        }
+        if(mode==0){
+            if(i==0){hand.beginPointer(scene.world,eye,down);check(hand.active(),"Grab failed");}
+            if(i>=0&&i<220)hand.movePointer(eye+glm::vec3(4.f*std::sin(i*.155f),4.f+2.5f*std::sin(i*.13f),3.f*std::sin(i*.19f)),down);
+            if(i==220)hand.releasePhysicsDrag();
+        }else if(i>=0&&i<100){
+            const auto c=center().p;
+            const PxVec3 w=mode==1?PxVec3(0,5,0):mode==2?PxVec3(4,0,0):PxVec3(0,0,0);
+            const PxVec3 v(0,mode==3?5.f:(c.y<5?4.f:.16f),0);
+            for(auto* o:parts){
+                auto* a=const_cast<PxRigidActor*>(o->body->GetActor())->is<PxRigidDynamic>();
+                a->setAngularVelocity(w);
+                a->setLinearVelocity(v+w.cross(a->getGlobalPose().p-c));
+            }
+        }else if(i==100&&mode==3)for(auto* o:parts)o->body->SetVelocity({4,-16,1});
+        scene.syncFixedJoints();
+        panels.clear();
+        for(auto* part:parts){
+            const auto* actor=part->body->GetActor();
+            PxShape* shape=nullptr;
+            check(actor->getShapes(&shape,1)==1&&shape->getGeometry().getType()==PxGeometryType::eBOX,"Expected glass panel");
+            auto h=static_cast<const PxBoxGeometry&>(shape->getGeometry()).halfExtents;
+            panels.push_back({actor->getGlobalPose()*shape->getLocalPose(),PxTransform(PxIdentity),h,
+                h.x<h.y&&h.x<h.z?0:(h.y<h.z?1:2)});
+        }
+        scene.world.Update(1.f/60,[&](float dt){generators.step(scene,dt);});
+        scene.followFixedJoints();generators.afterStep(scene);
+        for(size_t k=0;k<parts.size();++k){
+            auto* actor=parts[k]->body->GetActor();
+            PxShape* shape=nullptr;
+            actor->getShapes(&shape,1);
+            panels[k].to=actor->getGlobalPose()*shape->getLocalPose();
+        }
+        check(tank.fixedJointCount()+1==parts.size(),"Lost fixed joint");
+        const auto pose=center();
+        const auto* actor=base.body->GetActor()->is<PxRigidDynamic>();
+        speed=std::max(speed,actor->getLinearVelocity().magnitude());
+        spin=std::max(spin,actor->getAngularVelocity().magnitude());
+        height=std::max(height,pose.p.y);tilt=std::min(tilt,pose.q.rotate(PxVec3(0,1,0)).y);
+        for(auto& s:populations){
+            auto& r=particles::runtime(*s.o);
+            auto& g=*r.gpu;
+            check(g.Count()==s.count,"Particle count changed before exit classification");
+            points.resize(g.Count());
+            PxScopedCudaLock lock(*r.world->GetCuda());
+            check(!r.world->GetCuda()->getCudaContext()->memcpyDtoH(points.data(),reinterpret_cast<CUdeviceptr>(g.buffer()->getPositionInvMasses()),points.size()*sizeof(PxVec4)),"Particle readback failed");
+            const PxVec3 half(3,1.72f,2);
+            if(s.last.empty()){s.last.resize(points.size(),PxVec3(0.f));s.left.resize(points.size());}
+            for(size_t j=0;j<points.size();++j){
+                check(points[j].isFinite(),"Nonfinite particle");
+                const auto p=pose.transformInv(points[j].getXYZ());
+                const auto a=s.last[j];s.last[j]=p;
+                // Continue checking both directions after a legitimate exit.
+                // Test the actual moving mid-plane inside each finite panel.
+                if(i>-45){
+                    const auto old=previousPose.transform(a);
+                    for(const auto& panel:panels){
+                        int k=panel.thin;
+                        auto u=panel.from.transformInv(old),v=panel.to.transformInv(points[j].getXYZ());
+                        if(u[k]*v[k]>=0)continue;
+                        auto hit=u+(v-u)*(u[k]/(u[k]-v[k]));
+                        int m=(k+1)%3,n=(k+2)%3;
+                        if(std::abs(hit[m])<panel.half[m]&&std::abs(hit[n])<panel.half[n]){
+                            if(s.crossings++<6)std::cout<<"cross step="<<i<<" axis="<<k<<" h="<<panel.half[k]<<" from="<<u.x<<","<<u.y<<","<<u.z<<" to="<<v.x<<","<<v.y<<","<<v.z<<" worldY="<<old.y<<","<<points[j].y<<" exited="<<int(s.left[j])<<std::endl;
+                        }
+                    }
+                }
+                if(s.left[j])continue;
+                float first=2;int face=0;
+                for(int k=0;k<3;++k)if(std::abs(p[k])>half[k]+.002f){
+                    float t=(std::copysign(half[k],p[k])-a[k])/(p[k]-a[k]);
+                    if(t<first){first=t;face=(p[k]>0?1:-1)*(k+1);}
+                }
+                if(!face)continue;
+                s.left[j]=1;
+                if(i>=-10&&opening&&face==(opening==1?2:1))++s.exits;
+                else if(!s.leaks++)std::cout<<"unexpected crossing step="<<i<<" face="<<face<<" p="<<p.x<<","<<p.y<<","<<p.z<<std::endl;
+            }
+        }
+        previousPose=pose;
+    }
+    std::cout<<"opening="<<opening<<" ";
+    std::cout<<"mode="<<mode<<" speed="<<speed<<" spin="<<spin<<" height="<<height<<" minUp="<<tilt<<std::endl;
+    check(mode!=0||speed>8,"Insufficient drag speed");
+    check(mode!=1||spin>4,"Insufficient rotation");
+    check(mode!=2||tilt<-.95f,"Tank did not invert");
+    check(mode!=3||(speed>15&&height>8&&center().p.y<4),"Impact was not exercised");
+    bool ok=true;
+    for(auto& s:populations){
+        std::cout<<s.o->particleGenerator<<" count="<<s.count<<" exits="<<s.exits<<" leaks="<<s.leaks<<" panelCrossings="<<s.crossings<<std::endl;
+        ok&=!s.leaks&&!s.crossings;
+        if(opening&&mode==2)ok&=s.exits>0;
+    }
+    return ok;
+}
+// Exercise the editor path that changes the collision set while CUDA/GL
+// particle buffers are registered. Include a free-standing panel.
+static void openWhileRunning(const std::filesystem::path& path){
+    using namespace physx;
+    particles::Generators generators;
+    TankScene scene(true);
+    generators.install(scene);
+    std::ifstream file(path);
+    SceneArchive::restore(scene,nlohmann::json::parse(file),path.parent_path());
+    auto& tank=scene.tank();
+    auto parts=scene.descendants(tank.id());
+    auto* lid=*std::max_element(parts.begin(),parts.end(),[](auto* a,auto* b){return a->transform().position.y<b->transform().position.y;});
+    auto initial=lid->transform();
+    const particles::Camera camera{glm::lookAt(glm::vec3(5,5,8),glm::vec3(0,1,0),glm::vec3(0,1,0)),
+        glm::perspective(glm::radians(48.f),1.f,.1f,100.f),0,{5,5,8}};
+    std::vector<Object*> emitters;
+    for(auto& o:scene.objects())if(particles::isEmitter(*o))emitters.push_back(o.get());
+    check(emitters.size()==2,"Lifecycle generators");
+    for(int i=0;i<120;++i){
+        if(i==0||i==30||i==60||i==90)for(auto* o:emitters)scene.particleGeneratorAction(*o,"generate");
+        if(i==8||i==40||i==80)scene.setPhysicsStatic(tank,false);
+        if(i==28||i==58||i==88)scene.setPhysicsStatic(tank,true);
+        if(i<90){
+            auto tr=initial;
+            tr.position.x+=7.5f*std::abs(std::sin(float(i)*.25f));
+            scene.setEditorTransform(*lid,tr);
+        }
+        if(i==90)scene.detachObject(*lid);
+        if(i==100)scene.destroyObject(lid->id());
+        if(i==105)emitters[0]->specialRuntime.reset();
+        if(i==110)scene.particleGeneratorAction(*emitters[0],"generate");
+        scene.syncFixedJoints();
+        scene.world.Update(1.f/60,[&](float dt){generators.step(scene,dt);});
+        scene.followFixedJoints();generators.afterStep(scene);
+        for(auto* o:emitters)if(o->specialRuntime){
+            auto& r=particles::runtime(*o);
+            r.gpu->SetDisplayMode(1);
+            r.gpu->Draw(camera,256,256);
+            PxScopedCudaLock lock(*r.world->GetCuda());
+            CudaDiagnostics::check(r.world->GetCuda()->getCudaContext()->streamSynchronize(nullptr).value,"tank upload",i);
+        }
+    }
+    glFinish();
+    for(auto* o:emitters)check(scene.particleGeneratorAction(*o,"stats").at("count")>0,"Lost population during lid edits");
+    std::cout<<"PASS moving lid, joint rebuild, detach, delete, regenerate and CUDA/GL upload"<<std::endl;
+}
+// Isolate the extra sweep from native contacts. Send particles through both
+// faces in one tick, past the end of the panel, and away from its surface.
+static void independentPanel(const std::filesystem::path& path){
+    using namespace physx;
+    particles::Generators generators;
+    TankScene scene(true);
+    generators.install(scene);
+    std::ifstream file(path);
+    SceneArchive::restore(scene,nlohmann::json::parse(file),path.parent_path());
+    auto parts=scene.descendants(scene.tank().id());
+    auto* wall=*std::max_element(parts.begin(),parts.end(),[](auto* a,auto* b){return a->transform().position.x<b->transform().position.x;});
+    scene.detachObject(*wall);
+    auto tr=wall->transform();tr.position={0,10,0};scene.setEditorTransform(*wall,tr);
+    particles::ColliderSweeps shapes;
+    shapes.begin(scene.world);
+    shapes.finish(scene.world);
+    for(auto& o:scene.objects())if(particles::isEmitter(*o)){
+        scene.particleGeneratorAction(*o,"generate");
+        auto& r=particles::runtime(*o);auto& gpu=*r.gpu;
+        const std::vector<glm::vec3> start={{-1,10,0},{1,10,0},{-1,10,3},{1,10,1}};
+        gpu.Reset(&start);
+        auto& buffer=*gpu.buffer();auto& cuda=*r.world->GetCuda();
+        particles::WallSweep sweep(cuda);
+        sweep.begin(buffer);
+        PxVec4 points[4]={{1,10,0,1},{-1,10,0,1},{1,10,3,1},{2,10,1,1}};
+        {
+            PxScopedCudaLock lock(cuda);
+            check(!cuda.getCudaContext()->memcpyHtoD(reinterpret_cast<CUdeviceptr>(buffer.getPositionInvMasses()),points,sizeof(points)),"Sweep fixture upload");
+        }
+        sweep.finish(buffer,shapes,gpu.ActiveParticleRadius());
+        {
+            PxScopedCudaLock lock(cuda);
+            check(!cuda.getCudaContext()->memcpyDtoH(points,reinterpret_cast<CUdeviceptr>(buffer.getPositionInvMasses()),sizeof(points)),"Sweep fixture download");
+        }
+        check(points[0].x<-.06f&&points[1].x>.06f&&points[2].x==1&&points[3].x==2,"Independent finite panel sweep failed");
+    }
+    tr.rotationDegrees.y=-60;
+    scene.setEditorTransform(*wall,tr);
+    shapes.begin(scene.world);
+    tr.rotationDegrees.y=60;
+    scene.setEditorTransform(*wall,tr);
+    shapes.finish(scene.world);
+    for(auto& o:scene.objects())if(particles::isEmitter(*o)){
+        auto& r=particles::runtime(*o);
+        const std::vector<glm::vec3> probes={{0,10,1},{0,10,3}};
+        r.gpu->Reset(&probes);
+        auto& buffer=*r.gpu->buffer();auto& cuda=*r.world->GetCuda();
+        particles::WallSweep sweep(cuda);
+        sweep.begin(buffer);
+        sweep.finish(buffer,shapes,r.gpu->ActiveParticleRadius());
+        PxVec4 result[2];
+        PxScopedCudaLock lock(cuda);
+        check(!cuda.getCudaContext()->memcpyDtoH(result,reinterpret_cast<CUdeviceptr>(buffer.getPositionInvMasses()),sizeof(result)),"Rotation readback");
+        check((result[0].getXYZ()-PxVec3(0,10,1)).magnitude()>.5f&&
+            (result[1].getXYZ()-PxVec3(0,10,3)).magnitude()<1.e-5f,"Rotating wall missed contact or blocked free edge");
+    }
+    // A moving slanted panel compresses the gap above the ground. Both
+    // constraints must hold, even if alternating normal projections stall.
+    tr.position={12,.4f,0};tr.rotationDegrees={0,0,80};
+    scene.setEditorTransform(*wall,tr);
+    shapes.begin(scene.world);
+    tr.position.y=.12f;
+    scene.setEditorTransform(*wall,tr);
+    shapes.finish(scene.world);
+    const auto pose=wall->body->GetActor()->getGlobalPose();
+    for(auto& o:scene.objects())if(particles::isEmitter(*o)){
+        auto& r=particles::runtime(*o);
+        const float radius=r.gpu->ActiveParticleRadius();
+        const std::vector<glm::vec3> probe={{12,radius,0}};
+        r.gpu->Reset(&probe);
+        auto& buffer=*r.gpu->buffer();auto& cuda=*r.world->GetCuda();
+        particles::WallSweep sweep(cuda);
+        sweep.begin(buffer);
+        sweep.finish(buffer,shapes,radius);
+        PxVec4 result;
+        PxScopedCudaLock lock(cuda);
+        check(!cuda.getCudaContext()->memcpyDtoH(&result,reinterpret_cast<CUdeviceptr>(buffer.getPositionInvMasses()),sizeof(result)),"Wedge readback");
+        check(result.y>=radius-1.e-5f&&pose.transformInv(result.getXYZ()).x<=-.06f-radius+1.e-5f,"Particle trapped between panel and floor");
+    }
+    std::cout<<"PASS closing wedge against ground"<<std::endl;
+    std::cout<<"PASS independent two-sided panel, 120 degree sweep and free edge"<<std::endl;
+}
+static void generationHistory(const std::filesystem::path& path){
+    particles::Generators generators;
+    TankScene scene(true);
+    generators.install(scene);
+    std::ifstream file(path);
+    SceneArchive::restore(scene,nlohmann::json::parse(file),path.parent_path());
+    Object *water=nullptr,*sand=nullptr;
+    for(auto& o:scene.objects())if(particles::isEmitter(*o))(particles::sand(*o)?sand:water)=o.get();
+    check(water&&sand,"Missing generators");
+    ImGui::CreateContext();
+    auto& io=ImGui::GetIO();io.IniFilename=nullptr;io.DisplaySize={800,600};io.DeltaTime=1.f/60;
+    unsigned char* pixels;int w,h;io.Fonts->GetTexDataAsRGBA32(&pixels,&w,&h);
+    EditorHistory history;
+    auto edit=[&](auto operation){
+        ImGui::NewFrame();history.beginFrame(&scene);operation();history.endFrame();ImGui::Render();
+    };
+    auto generate=[&](Object& obj){edit([&]{scene.particleGeneratorAction(obj,"generate");});};
+    auto count=[](Object& obj){return obj.specialRuntime&&particles::runtime(obj).gpu?particles::runtime(obj).gpu->Count():0u;};
+    generate(*water);
+    check(history.undo()&&!count(*water)&&scene.findObject(water->id())==water,"Undo first fill");
+    check(history.redo()&&count(*water)==33852,"Redo first fill");
+    generate(*sand);
+    check(history.undo()&&!count(*sand)&&count(*water)==33852,"Independent sand undo");
+    check(history.redo()&&count(*sand)==2592,"Redo sand");
+    for(int i=0;i<12;++i){scene.world.Update(1.f/60);generators.afterStep(scene);}
+    const auto sandRuntime=sand->specialRuntime.get();
+    generate(*water);
+    check(history.undo()&&!water->specialRuntime&&count(*sand)==2592&&sandRuntime==sand->specialRuntime.get(),"Undo replacement must delete only water");
+    check(history.redo()&&count(*water)==33852&&history.undo()&&!count(*water),"Repeated replacement history");
+    edit([&]{EditorHistory::touch(sand);sand->specialData["points"]=true;});
+    check(!history.canRedo()&&history.undo()&&count(*sand)==2592,"Parameter undo lost particles");
+    generate(*water);
+    edit([&]{for(auto* obj:{water,sand}){EditorHistory::touch(obj);obj->specialData["waterRadius"]=.05f;}});
+    generate(*sand);
+    const auto nw=count(*water),ns=count(*sand);
+    check(nw&&ns&&nw!=33852&&ns!=2592,"Linked generation did not resize");
+    check(history.undo()&&!count(*water)&&!count(*sand),"Linked undo must delete both batches");
+    check(history.undo()&&!count(*water)&&!count(*sand),"Radius undo revived particles");
+    check(history.redo()&&history.redo()&&count(*water)==nw&&count(*sand)==ns,"Linked redo failed");
+    generate(*sand);
+    check(history.undo()&&!count(*sand)&&count(*water)==nw,"Sand replacement undo");
+    check(history.redo()&&count(*sand)==ns&&count(*water)==nw,"Sand replacement redo");
+    ImGui::DestroyContext();
+    std::cout<<"PASS GPU generation undo deletes replacement, independent and linked redo"<<std::endl;
+}
 int main(int argc,char** argv)try{
+    if(argc==3&&std::string_view(argv[2])=="--particles"){
+        WindowConfig config;config.visible=false;Window window(config);
+        generationHistory(argv[1]);
+        const char* test=std::getenv("ENGINE_TANK_CASE");
+        if(!test||std::string_view(test)=="99"){
+            independentPanel(argv[1]);
+            openWhileRunning(argv[1]);
+            if(test)return 0;
+        }
+        bool ok=true,ran=false;
+        for(int opening:{1,2,0})for(int mode:{2,0,1,3}){
+            if(test&&std::to_string(opening*10+mode)!=test)continue;
+            ran=true;
+            std::cout<<"start opening="<<opening<<" mode="<<mode<<std::endl;
+            ok&=stress(argv[1],mode,opening);
+        }
+        check(ran,"Unknown ENGINE_TANK_CASE");
+        check(ok,"Particles crossed an intact wall or failed to exit through an opening");
+        std::cout<<"PASS dynamic tank particles"<<std::endl;
+        return 0;
+    }
     check(argc==2,"Missing archive");drop(argv[1],false);drop(argv[1],true);
     std::cout<<"PASS fixed tank"<<std::endl;
 }catch(const std::exception& e){std::cerr<<"FAIL "<<e.what()<<std::endl;return 1;}

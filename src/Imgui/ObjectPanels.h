@@ -492,7 +492,6 @@ private:
     inline static std::string generatorError_;
     static void generatorProperties(Scene& scene,Object& object) {
         const auto transform=object.transform();
-        if(!ImGui::CollapsingHeader("生成器参数",ImGuiTreeNodeFlags_DefaultOpen))return;
         auto& settings=*object.batchGenerator;
         auto* prefab=Prefab::find(settings.prefab);int capacity=0;
         try {if(prefab)capacity=BatchGenerator::layout(*prefab,transform.scale,settings.count).capacity;}catch(const std::exception& e){generatorError_=e.what();}
@@ -640,13 +639,19 @@ private:
             t.owner.setTransform(pose);
         }
     }
+    static void parameterList(const char* title,const ObjectTypeDefinition::Draw& draw,const InspectorTarget& t){
+        if(!draw||!ImGui::CollapsingHeader(title,ImGuiTreeNodeFlags_DefaultOpen))return;
+        ImGui::PushID(title);
+        try{draw(t.scene,t.owner);}catch(const std::exception& e){ImGui::TextWrapped("%s",e.what());}
+        ImGui::PopID();
+    }
     static void extensionControls(const InspectorTarget& t){
         const auto* type=t.scene.typeDefinition(t.owner);
         if(!type){ImGui::TextUnformatted(t.owner.particleGenerator.empty()?"场景未注册此特有类型":"未注册此粒子生成器");return;}
-        if(type->drawParameters){
-            const auto draw=type->drawParameters;
-            try{draw(t.scene,t.owner);}catch(const std::exception& e){ImGui::TextWrapped("%s",e.what());}
-        }
+        const auto draw=type->drawParameters;
+        const auto sections=type->parameterSections;
+        parameterList(t.owner.particleGenerator.empty()?"对象参数":"生成器参数",draw,t);
+        for(const auto& section:sections)parameterList(section.title.c_str(),section.draw,t);
     }
     static void bodyControls(const InspectorTarget& t,bool* terrainPomShadows){
         auto& o=t.owner;
@@ -689,7 +694,7 @@ private:
         }
         if(t.light())LightProperties::draw(o);
         if(t.generator()&&!t.physics()&&!t.player()&&!t.camera())generatorTransform(t);
-        if(t.batch)generatorProperties(t.scene,o);
+        if(t.batch)parameterList("生成器参数",generatorProperties,t);
         if(t.mesh()||t.plainTransform()||(!t.part&&o.hasChildren()))MeshProperties::draw(t);
         if(t.surface&&!o.surfaceError.empty())ImGui::TextWrapped("%s",o.surfaceError.c_str());
         if(t.extension)extensionControls(t);

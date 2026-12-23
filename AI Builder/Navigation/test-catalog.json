@@ -112,6 +112,7 @@
     "AI Builder/Tests/TestNrdDiffuse.py",
     "AI Builder/Tests/TestObjectDuplicate.py",
     "AI Builder/Tests/TestPanelLayout.py",
+    "AI Builder/Tests/TestParticleColorLive.py",
     "AI Builder/Tests/TestParticleReferenceLive.py",
     "AI Builder/Tests/TestPbrInstancesLive.py",
     "AI Builder/Tests/TestPhysicsLaunchInput.py",

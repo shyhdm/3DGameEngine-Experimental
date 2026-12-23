@@ -207,7 +207,7 @@ class RuntimeProbe final {
   if(profile_.contains("particle_test")&&scenes.current()&&scenes.activationRevision()==activation_){
    auto& scene=*scenes.current();
    for(auto& [id,data]:particleBackup_)if(auto* o=scene.findObject(id)){
-    scene.particleGeneratorAction(*o,"clear");o->specialData=data;
+    o->specialRuntime.reset();o->specialData=data;
    }
   }
   particleBackup_.clear();
@@ -459,7 +459,28 @@ public:
        pose.position={0,obj->particleGenerator=="particles.solid"?2.5f:1.f,0};
        pose.rotationDegrees={12,31,4};pose.scale={2.3f,.95f,1.55f};obj->setTransform(pose);
        particleBackup_[obj->id()]=obj->specialData;
-       scene.particleGeneratorAction(*obj,"generate");
+       const auto first=scene.particleGeneratorAction(*obj,"generate");
+       probe::require(scene.particleGeneratorAction(*obj,"generate")==first,"Regeneration changed count");
+       if(obj->particleGenerator=="particles.solid"){
+        auto* fluid=scene.findObject(previewIds_[previewIds_.size()-2]);
+        probe::require(fluid&&fluid->particleGenerator=="particles.fluid","Missing placed fluid");
+        const auto originalRadius=fluid->specialData.at("waterRadius");
+        for(const auto& radius:{Json(.05f),originalRadius}){
+         fluid->specialData["waterRadius"]=radius;
+         obj->specialData["waterRadius"]=radius;
+         scene.particleGeneratorAction(*obj,"generate");
+         const auto stats=scene.particleGeneratorAction(*fluid,"stats");
+         probe::require(stats.at("count")>0&&std::abs(stats.at("radius").get<float>()-radius.get<float>())<1.e-5f,"Shared radius rebuild failed");
+        }
+        auto& extra=scene.createParticleGenerator("particles.solid",{0,2,0});
+        previewIds_.push_back(extra.id());
+        scene.particleGeneratorAction(extra,"generate");
+        std::weak_ptr<ObjectRuntime> owned=extra.specialRuntime;
+        scene.destroyObject(extra.id());
+        previewIds_.pop_back();
+        probe::require(owned.expired(),"Deleted generator retained its population");
+        probe::require(scene.particleGeneratorAction(*obj,"stats").at("count")==first,"Deletion changed another population");
+       }
       }
      }catch(...){scene.cancelPrefabPreview();scene.selectObject(previous);throw;}
      scene.selectObject(previous);
@@ -472,7 +493,7 @@ public:
       probe::require(scene.particleGeneratorAction(*obj,"testShot")==83,"Expected 83 particles for the first 5000/s frame");
       continue;
      }
-     obj->specialData["points"]=mode=="points";obj->specialData["spray"]=mode=="spray"||(!solid&&mode=="beach");obj->specialData["beachJet"]=mode=="beach";obj->specialData["beach"]=solid&&mode=="beach";
+     obj->specialData["points"]=mode=="points";
      scene.particleGeneratorAction(*obj,"generate");
     }
    }

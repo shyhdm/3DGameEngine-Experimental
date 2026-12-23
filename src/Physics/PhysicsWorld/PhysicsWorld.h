@@ -211,6 +211,11 @@ public:
     float RenderInterpolationAlpha()const noexcept{return static_cast<float>(std::clamp(accumulator_/step_,0.0,1.0));}
     // Read after Update has completed; includes each shape's local pose.
     template<class Visitor> void ForEachCollisionShape(Visitor&& visitor) const {
+        ForEachRigidShape([&](const physx::PxRigidActor& actor,const physx::PxShape& shape){
+            visitor(shape.getGeometry(),actor.getGlobalPose()*shape.getLocalPose(),actor.is<physx::PxRigidStatic>()!=nullptr);
+        });
+    }
+    template<class Visitor> void ForEachRigidShape(Visitor&& visitor) const {
         const auto types=physx::PxActorTypeFlag::eRIGID_STATIC|physx::PxActorTypeFlag::eRIGID_DYNAMIC;
         std::vector<physx::PxActor*> actors(state_->scene->getNbActors(types));
         const auto count=state_->scene->getActors(types,actors.data(),static_cast<physx::PxU32>(actors.size()));
@@ -222,7 +227,7 @@ public:
             for(physx::PxU32 j=0;j<shapeCount;++j) {
                 const auto* shape=shapes[j];
                 if(shape->getFlags().isSet(physx::PxShapeFlag::eSIMULATION_SHAPE))
-                    visitor(shape->getGeometry(),actor->getGlobalPose()*shape->getLocalPose(),actor->is<physx::PxRigidStatic>()!=nullptr);
+                    visitor(*actor,*shape);
             }
         }
     }

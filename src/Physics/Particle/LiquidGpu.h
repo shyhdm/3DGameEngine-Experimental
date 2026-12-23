@@ -1,5 +1,6 @@
 #pragma once
 #include "SceneLight.h"
+#include <source_location>
 #include "ParticleWorld.h"
 #include "Shader.h"
 #include "ParticleView.h"
@@ -213,7 +214,8 @@ public:
     double GetRenderGpuMs() const { return renderTimer_.Milliseconds(); }
     bool HasRenderTiming() const { return renderTimer_.HasResult(); }
     // Uncapped preview; saturate only at uint64 overflow, not at GPU capacity.
-    uint64_t PreviewCount() const
+    uint64_t PreviewCount() const {return PreviewCount(position,size,particleRadius);}
+    static uint64_t PreviewCount(glm::vec3 position,glm::vec3 size,float particleRadius)
     {
         if (!std::isfinite(particleRadius) || particleRadius < MinParticleRadius || particleRadius > MaxParticleRadius) return 0;
         const float spacing = 2.f * particleRadius;
@@ -285,30 +287,6 @@ public:
             container_->setGlobalPose(PxTransform(PxVec3(center.x, center.y, center.z)));
         }
         containerPosition_ = center; containerSize_ = innerSize;
-    }
-    bool ResetBeach(glm::vec3 center, glm::vec3 innerSize,const glm::mat4* placement=nullptr) {
-        const float r = particleRadius, d = 2.f * r;
-        if (!std::isfinite(r) || r < MinParticleRadius || r > MaxParticleRadius) return false;
-        for (int i = 0; i < 3; ++i) if (!std::isfinite(center[i]) || !std::isfinite(innerSize[i]) || innerSize[i] < 1.f) return false;
-        const glm::vec3 low = center - innerSize * .5f;
-        const glm::vec3 cells = glm::floor(innerSize / d);
-        if (double(cells.x) * cells.y * cells.z > 8.0 * MaxParticles) return false;
-        const glm::ivec3 dims(cells);
-        std::vector<glm::vec3> points;
-        for (int iz = 0; iz < dims.z; ++iz) for (int ix = 0; ix < dims.x; ++ix) {
-            const float x = r + ix * d, z = r + iz * d;
-            const float t = .5f * (x / innerSize.x + z / innerSize.z);
-            // Extend the high side while keeping a continuous descent to the low corner.
-            const float top = innerSize.y * .5f * (1.f - std::pow(t, 1.5f));
-            for (int iy = 0; r + iy * d <= top - r; ++iy) {
-                if (points.size() >= GenerationCapacity()) return false;
-                points.emplace_back(low + glm::vec3(x, r + iy * d, z));
-            }
-        }
-        if (points.empty()) return false;
-        if(placement)for(auto& p:points)p=glm::vec3(*placement*glm::vec4((p-center)/innerSize,1));
-        Reset(&points);
-        return true;
     }
     void Reset(const std::vector<glm::vec3>* custom = nullptr)
     {
@@ -595,7 +573,9 @@ private:
     using Register = int(WINAPI*)(void**, unsigned int, unsigned int); using Unregister = int(WINAPI*)(void*);
     using Map = int(WINAPI*)(unsigned int, void**, CUstream); using Pointer = int(WINAPI*)(CUdeviceptr*, size_t*, void*);
     template<class T>T Load(const char* name) { auto f = reinterpret_cast<T>(GetProcAddress(driver_, name)); if (!f)throw std::runtime_error("CUDA interop unavailable"); return f; }
-    static void Check(int code) { if (code)throw std::runtime_error("CUDA liquid transfer failed"); }
+    static void Check(int code,std::source_location at=std::source_location::current()) {
+        if(code)CudaDiagnostics::check(code,at.function_name(),0,("LiquidGpu.h:"+std::to_string(at.line())).c_str());
+    }
     static void Configure(GLuint vao, GLuint buffer) { GL::BindVertexArray(vao); GL::BindBuffer(GL::ArrayBuffer, buffer); GL::VertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, sizeof(physx::PxVec4), nullptr); GL::EnableVertexAttribArray(0); GL::BindVertexArray(0); GL::BindBuffer(GL::ArrayBuffer, 0); }
     void ClearParticles() { cleanup_.reset(); if (resource_) { glFinish(); physx::PxScopedCudaLock lock(cuda_); cuda_.getCudaContext()->streamSynchronize(nullptr); }if (resource_) { physx::PxScopedCudaLock lock(cuda_); unregister_(resource_); resource_ = nullptr; }if (particles_) { if (system_ && bufferAttached_)sharedSystem_->DetachBuffer(particles_); bufferAttached_ = false; particles_->release(); particles_ = nullptr; }ReleaseSystemReference(); SetActiveCount(0); }
     void Release() { ClearParticles(); { physx::PxScopedCudaLock lock(cuda_); copyTimer_.Release(); } if (container_) { container_->release(); container_ = nullptr; }GL::DeleteBuffers(1, &vbo_); GL::DeleteBuffers(1, &boxVbo_); GL::DeleteVertexArrays(1, &vao_); GL::DeleteVertexArrays(1, &boxVao_); if (driver_) { FreeLibrary(driver_); driver_ = nullptr; } }

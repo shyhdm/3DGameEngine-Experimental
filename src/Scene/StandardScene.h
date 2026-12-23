@@ -218,6 +218,7 @@ public:
         for(const auto& object:objects_)if(object->player)object->player->updateRenderPose(physics_->RenderInterpolationAlpha());
         playerView_.refresh(*this);
     }
+    bool hasDrawableParticles()override{return particles_.populated(*this);}
     ParticleStats particleStats()const override{return particles_.stats;}
     void drawParticles(const glm::mat4& view,const glm::mat4& projection,unsigned environment,int width,int height,glm::vec3 sun) override {
         particles_.draw(*this,{view,projection,environment},width,height,sun);

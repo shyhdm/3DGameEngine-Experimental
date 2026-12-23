@@ -599,6 +599,7 @@ public:
         double waterMs=0,sandMs=0,depth=0,shade=0,passes[9]{};
         bool waterReady=false,sandReady=false;
     };
+    virtual bool hasDrawableParticles(){return false;}
     virtual ParticleStats particleStats()const{return {};}
     virtual void drawParticles(const glm::mat4&,const glm::mat4&,unsigned,int,int,glm::vec3){}
     virtual void render(float time,int width,int height) = 0;

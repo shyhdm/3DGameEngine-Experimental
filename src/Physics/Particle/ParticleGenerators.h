@@ -3,6 +3,7 @@
 #include "Editor/EditorHistory.h"
 #include "Physics/Particle/LiquidGpu.h"
 #include "ReferenceView.h"
+#include "WallSweep.h"
 #include <imgui.h>
 
 namespace engine::particles {
@@ -11,8 +12,7 @@ inline bool isEmitter(const Object& o){return o.particleGenerator=="particles.fl
 struct Population final:ObjectRuntime {
     std::shared_ptr<ParticleWorld> world;
     std::unique_ptr<LiquidGpu> gpu;
-    bool spraying=false;
-    double fraction=0;
+    std::unique_ptr<WallSweep> sweep;
     std::string error;
 };
 inline Population& runtime(Object& o){
@@ -23,7 +23,9 @@ inline bool sand(const Object& o){return o.particleGenerator=="particles.solid";
 inline float radius(const Object& o){
     return std::clamp(o.specialData.value("waterRadius",SharedParticleSimulation::DefaultWaterRadius),.01f,.15f)/(sand(o)?.6f:1.f);
 }
-inline void configure(Object& o,LiquidGpu& g,bool edit){
+enum class Section {ApplyAll,Physics,Material};
+inline void configure(Object& o,LiquidGpu* g,Section section=Section::ApplyAll){
+    const bool edit=section!=Section::ApplyAll;
     auto& j=o.specialData;
     auto field=[&](const char* key,const char* label,float& v,float lo,float hi,float speed=.01f){
         v=std::clamp(j.value(key,v),lo,hi);
@@ -35,81 +37,80 @@ inline void configure(Object& o,LiquidGpu& g,bool edit){
         if(j.contains(key))for(int i=0;i<3;i++)v[i]=j.at(key).at(i).get<float>();
         if(edit&&ImGui::ColorEdit3(label,&v.x)){EditorHistory::touch(&o);j[key]={v.x,v.y,v.z};}
     };
-    if(edit){
-        if(ImGui::Button("恢复模拟参数")){
-            EditorHistory::touch(&o);
-            for(auto key:{"viscosity","damping","tension","cohesion","vorticity","friction","adhesion",
-                          "gravity","frictionScale","adhesionScale","adhesionRadius"})j.erase(key);
-        }
-        ImGui::SameLine();
-        if(ImGui::Button("恢复渲染参数")){
-            EditorHistory::touch(&o);
-            for(auto key:{"sandScale","color","thinColor","thin","deep","absorption","reflection",
-                          "refraction","thickness","scale","smooth","sharpness","reject","iterations",
-                          "foam","foamOpacity","roughness","sparkle","mineral","micro","occlusion"})j.erase(key);
+    if(section!=Section::Material){
+        float density=sand(o)?LiquidGpu::SandDensity:LiquidGpu::WaterDensity;
+        field("density","密度",density,.001f,100000.f,.05f);
+        if(g)g->SetDensity(density);
+        if(sand(o)){
+            LiquidGpu::SandSimulationParameters p;
+            field("friction","摩擦系数",p.friction,0,2);
+            field("frictionScale","颗粒间摩擦倍率",p.particleFrictionScale,0,5);
+            field("damping","速度阻尼",p.damping,0,10);
+            field("adhesion","黏附强度",p.adhesion,0,10);
+            field("adhesionScale","颗粒间黏附倍率",p.particleAdhesionScale,0,5);
+            field("adhesionRadius","黏附范围倍率",p.adhesionRadiusScale,1.01f,5);
+            field("gravity","重力倍率",p.gravityScale,-2,5);
+            if(g)g->SetSandSimulationParameters(p);
+        }else{
+            LiquidGpu::Parameters p;
+            field("viscosity","黏度",p.viscosity,0,100);
+            field("damping","速度阻尼",p.damping,0,10);
+            field("tension","表面张力",p.surfaceTension,0,10);
+            field("cohesion","内聚力",p.cohesion,0,10);
+            field("vorticity","涡量强度",p.vorticity,0,10);
+            field("friction","摩擦",p.friction,0,2);
+            field("adhesion","黏附",p.adhesion,0,10);
+            field("gravity","重力倍率",p.gravityScale,-2,5);
+            if(g)g->SetParameters(p);
         }
     }
-    float density=sand(o)?LiquidGpu::SandDensity:LiquidGpu::WaterDensity;
-    field("density","密度",density,.001f,100000.f,.05f);
-    g.SetDensity(density);
-    if(sand(o)){
-        LiquidGpu::SandSimulationParameters p;
-        field("friction","摩擦系数",p.friction,0,2);
-        field("frictionScale","颗粒间摩擦倍率",p.particleFrictionScale,0,5);
-        field("damping","速度阻尼",p.damping,0,10);
-        field("adhesion","黏附强度",p.adhesion,0,10);
-        field("adhesionScale","颗粒间黏附倍率",p.particleAdhesionScale,0,5);
-        field("adhesionRadius","黏附范围倍率",p.adhesionRadiusScale,1.01f,5);
-        field("gravity","重力倍率",p.gravityScale,-2,5);
-        g.SetSandSimulationParameters(p);
-        if(edit)ImGui::SeparatorText("沙粒材质与光照");
-        SandRenderer::Parameters m;
-        float scale=LiquidGpu::DefaultSandRenderScale;
-        field("sandScale","多边形渲染缩放",scale,.5f,2.5f);
-        color("color","沙子颜色",m.color);
-        field("roughness","粗糙度",m.roughness,.15f,.8f);
-        field("sparkle","闪光强度",m.sparkle,0,4);
-        field("mineral","反光矿物比例",m.mineralFraction,0,1);
-        field("micro","微沙粒细节",m.microScale,2,20);
-        field("occlusion","颗粒遮蔽",m.occlusion,0,2);
-        g.SetSandRenderScale(scale);g.SetSandRenderParameters(m);
-    }else{
-        LiquidGpu::Parameters p;
-        field("viscosity","黏度",p.viscosity,0,100);
-        field("damping","速度阻尼",p.damping,0,10);
-        field("tension","表面张力",p.surfaceTension,0,10);
-        field("cohesion","内聚力",p.cohesion,0,10);
-        field("vorticity","涡量强度",p.vorticity,0,10);
-        field("friction","摩擦",p.friction,0,2);
-        field("adhesion","黏附",p.adhesion,0,10);
-        field("gravity","重力倍率",p.gravityScale,-2,5);
-        g.SetParameters(p);
-        if(edit)ImGui::SeparatorText("水面与白水");
-        LiquidSurface::RenderParameters m;
-        color("color","深水颜色",m.color);color("thinColor","浅水颜色",m.thinColor);
-        field("thin","浅水阈值",m.colorRange.x,0,19.99f,.0001f);
-        field("deep","深水阈值",m.colorRange.y,0,20,.0001f);
-        field("absorption","吸收",m.absorption,0,5);
-        field("reflection","反射",m.reflection,0,2);
-        field("refraction","折射",m.refraction,0,3);
-        field("thickness","厚度",m.thickness,.1f,3);
-        field("scale","粒子渲染倍率",m.particleScale,.5f,1.5f);
-        field("smooth","平滑半径",m.smoothRadius,0,1);
-        field("sharpness","平滑锐度",m.smoothSharpness,.1f,2);
-        field("reject","深度阈值",m.depthRejection,0,20);
-        m.smoothIterations=j.value("iterations",m.smoothIterations);
-        if(edit&&ImGui::SliderInt("平滑次数",&m.smoothIterations,0,5)){EditorHistory::touch(&o);j["iterations"]=m.smoothIterations;}
-        field("foam","白水生成",m.foamEmission,0,10);
-        field("foamOpacity","白水不透明度",m.foamOpacity,0,1);
-        g.SetRenderParameters(m);
+    if(section!=Section::Physics){
+        if(edit){
+            int mode=j.value("points",false)?1:0;
+            if(ImGui::Combo("渲染状态",&mode,"渲染\0粒子\0")){
+                EditorHistory::touch(&o);j["points"]=mode==1;
+                if(g)g->SetDisplayMode(mode);
+            }
+        }
+        if(sand(o)){
+            SandRenderer::Parameters m;
+            float scale=LiquidGpu::DefaultSandRenderScale;
+            field("sandScale","多边形渲染缩放",scale,.5f,2.5f);
+            color("color","沙子颜色",m.color);
+            field("roughness","粗糙度",m.roughness,.15f,.8f);
+            field("sparkle","闪光强度",m.sparkle,0,4);
+            field("mineral","反光矿物比例",m.mineralFraction,0,1);
+            field("micro","微沙粒细节",m.microScale,2,20);
+            field("occlusion","颗粒遮蔽",m.occlusion,0,2);
+            if(g)g->SetSandRenderScale(scale);
+            if(g)g->SetSandRenderParameters(m);
+        }else{
+            LiquidSurface::RenderParameters m;
+            color("color","深水颜色",m.color);color("thinColor","浅水颜色",m.thinColor);
+            field("thin","浅水阈值",m.colorRange.x,0,19.99f,.0001f);
+            field("deep","深水阈值",m.colorRange.y,0,20,.0001f);
+            field("absorption","吸收",m.absorption,0,5);
+            field("reflection","反射",m.reflection,0,2);
+            field("refraction","折射",m.refraction,0,3);
+            field("thickness","厚度",m.thickness,.1f,3);
+            field("scale","粒子渲染倍率",m.particleScale,.5f,1.5f);
+            field("smooth","平滑半径",m.smoothRadius,0,1);
+            field("sharpness","平滑锐度",m.smoothSharpness,.1f,2);
+            field("reject","深度阈值",m.depthRejection,0,20);
+            m.smoothIterations=j.value("iterations",m.smoothIterations);
+            if(edit&&ImGui::SliderInt("平滑次数",&m.smoothIterations,0,5)){EditorHistory::touch(&o);j["iterations"]=m.smoothIterations;}
+            field("foam","白水生成",m.foamEmission,0,10);
+            field("foamOpacity","白水不透明度",m.foamOpacity,0,1);
+            if(g)g->SetRenderParameters(m);
+        }
     }
-    g.SetDisplayMode(j.value("points",false)?1:0);
+    if(!edit&&g)g->SetDisplayMode(j.value("points",false)?1:0);
 }
 class Generators {
     std::weak_ptr<ParticleWorld> world_;
+    ColliderSweeps colliders_;
     std::unique_ptr<ReferenceView> backdrop_;
     std::shared_ptr<SkyEnvironment> sky_;
-    bool useReference_=true;
     Object::Id firingId_=0;
     double shotRemainder_=0;
     PhysicsSettings::ParticleJet jet_{};
@@ -130,102 +131,117 @@ class Generators {
         }
         return *r.gpu;
     }
+    static uint64_t preview(const Object& o){
+        const auto tr=o.transform();
+        return LiquidGpu::PreviewCount(tr.position,tr.scale,radius(o));
+    }
     void generate(Scene& scene,Object& o,bool baseline=false){
+
+        // Shared PhysX offsets require a coordinated rebuild only when spacing changes.
+        std::vector<Object*> active;
+        bool resize=false;
+        for(auto& item:scene.objects())if(isEmitter(*item)&&item->specialRuntime){
+            auto* gpu=runtime(*item).gpu.get();
+            if(!gpu||!gpu->Count())continue;
+            if(std::abs(gpu->ActiveParticleRadius()*(sand(*item)?.6f:1.f)-radius(o)*(sand(o)?.6f:1.f))>1.e-5f)
+                resize=true;
+            if(item.get()!=&o)active.push_back(item.get());
+        }
+        if(resize){
+            auto total=preview(o);
+            if(!total||total>LiquidGpu::MaxParticles)throw std::runtime_error("生成数量无效");
+            for(auto* item:active){
+                const auto n=preview(*item);
+                if(!n||n>LiquidGpu::MaxParticles-total)throw std::runtime_error("请检查各生成尺寸及水沙合计 100 万粒子的上限");
+                total+=n;
+            }
+        }else{
+            const auto n=preview(o);
+            if(!n||n>ensure(scene,o).GenerationCapacity())
+                throw std::runtime_error("生成范围小于粒径，或超出水沙合计 100 万粒子的容量");
+        }
+        // Replacing a batch discards it permanently. History only owns generator IDs.
+        std::vector<Object::Id> batch;
+        if(resize){
+            ensure(scene,o).ClearForRadiusChange();
+            for(auto* item:active){
+                runtime(*item).gpu->ClearForRadiusChange();
+                batch.push_back(item->id());
+            }
+        }
+        batch.push_back(o.id());
+        try{
+            if(resize)for(auto* item:active)fill(scene,*item,false);
+            fill(scene,o,baseline);
+        }catch(...){
+            if(resize)for(auto id:batch)scene.findObject(id)->specialRuntime.reset();
+            throw;
+        }
+        if(EditorHistory::recording(scene))EditorHistory::record("generate:"+std::to_string(o.id()),false,true,
+            [this,&scene,batch=std::move(batch),baseline](bool redo){
+                for(auto id:batch){
+                    auto* obj=scene.findObject(id);
+                    if(!obj||!isEmitter(*obj))throw std::runtime_error("找不到原粒子生成器");
+                }
+                for(auto id:batch)scene.findObject(id)->specialRuntime.reset();
+                if(!redo)return;
+                // After undo there are no live populations from which to infer a linked rebuild.
+                try{
+                    for(auto id:batch)fill(scene,*scene.findObject(id),baseline&&id==batch.back());
+                }catch(...){
+                    for(auto id:batch)scene.findObject(id)->specialRuntime.reset();
+                    throw;
+                }
+            },20,true);
+    }
+    void setupBounds(Object& o,LiquidGpu& g){
+        if(tankOwner(o))g.EnableTank(lightCenter_,lightSize_);
+        if(room_!="beach"&&glm::all(glm::greaterThan(lightSize_,glm::vec3(0))))g.SetLightBounds(lightCenter_,lightSize_);
+    }
+    void fill(Scene& scene,Object& o,bool baseline){
         auto& r=runtime(o);
         auto& g=ensure(scene,o);
         const float h=2*radius(o);
-        bool resize=false;
-        for(auto& item:scene.objects())if(isEmitter(*item)&&item->specialRuntime){
-            auto& other=runtime(*item);
-            if(other.gpu&&(other.gpu->Count()||other.spraying)&&
-                std::abs(other.gpu->ActiveParticleRadius()*(sand(*item)?.6f:1.f)-radius(o)*(sand(o)?.6f:1.f))>1.e-5f)
-                resize=true;
-        }
         g.position=o.transform().position;g.size=o.transform().scale;g.SetParticleRadius(radius(o));
-        if(!glm::all(glm::greaterThan(g.size,glm::vec3(0))))throw std::runtime_error("生成尺寸必须为正数");
-        const auto n=resize?(g.PreviewCount()<=LiquidGpu::MaxParticles?unsigned(g.PreviewCount()):0):g.RequestedCount();
-        if(!n&&!o.specialData.value("spray",false)&&!(sand(o)&&o.specialData.value("beach",false)))throw std::runtime_error("生成范围小于粒径，或超出水沙合计 100 万粒子的容量");
-        if(resize){
-            for(auto& item:scene.objects())if(isEmitter(*item)&&item->specialRuntime){
-                auto& old=runtime(*item);
-                if(old.gpu)old.gpu->ClearForRadiusChange();
-                old.fraction=0;old.spraying=false;
-            }
-        }
+        const auto n=g.RequestedCount();
+        if(!n)throw std::runtime_error("生成范围小于粒径，或超出水沙合计 100 万粒子的容量");
         // The reset control must bypass all editor defaults, including material and scale.
         if(baseline&&tankOwner(o)&&room_!="beach"){
             if(sand(o))g.ResetSandTest();else g.ResetForScene();
             r.error.clear();
             return;
         }
-        configure(o,g,false);
-        if(tankOwner(o))g.EnableTank(lightCenter_,lightSize_);
-        if(room_!="beach"&&glm::all(glm::greaterThan(lightSize_,glm::vec3(0))))g.SetLightBounds(lightCenter_,lightSize_);
+        configure(o,&g);
+        setupBounds(o,g);
         const bool aligned=o.parentId()==0&&o.transform().rotationDegrees==glm::vec3(0);
-        r.spraying=false;r.fraction=0;
-        if(o.specialData.value("spray",false)){
-            g.ClearForRadiusChange();r.spraying=true;
-        }else if(sand(o)&&o.specialData.value("beach",false)){
-            const auto placement=o.matrix();
-            if(!g.ResetBeach(g.position,g.size,aligned?nullptr:&placement))throw std::runtime_error("沙滩每边至少 1 米，请检查尺寸及剩余容量");
-        }else{
-            if(aligned)g.Reset();
-            else {
-                std::vector<glm::vec3> points;points.reserve(n);
-                const glm::ivec3 dims(glm::floor(g.size/h));
-                const auto matrix=o.matrix();
-                for(int z=0;z<dims.z;++z)for(int y=0;y<dims.y;++y)for(int x=0;x<dims.x;++x){
-                    const auto local=(glm::vec3(x,y,z)-.5f*glm::vec3(dims-1))*h/g.size;
-                    points.emplace_back(matrix*glm::vec4(local,1));
-                }
-                g.Reset(&points);
+        if(aligned)g.Reset();
+        else {
+            std::vector<glm::vec3> points;points.reserve(n);
+            const glm::ivec3 dims(glm::floor(g.size/h));
+            const auto matrix=o.matrix();
+            for(int z=0;z<dims.z;++z)for(int y=0;y<dims.y;++y)for(int x=0;x<dims.x;++x){
+                const auto local=(glm::vec3(x,y,z)-.5f*glm::vec3(dims-1))*h/g.size;
+                points.emplace_back(matrix*glm::vec4(local,1));
             }
+            g.Reset(&points);
         }
         r.error.clear();
     }
     void panel(Scene& scene,Object& o){
-        auto& r=runtime(o);auto& j=o.specialData;
-        ImGui::SeparatorText("生成器参数");
-        if(!room_.empty()){
-            ImGui::Checkbox("原项目渲染（仅水沙与测试房间）",&useReference_);
+        if(ImGui::Button("生成")){
+            try{generate(scene,o);}
+            catch(const std::exception& e){runtime(o).error=e.what();}
         }
-        if(ImGui::Button(r.spraying?"停止喷射":"生成")){
-            try{if(r.spraying)r.spraying=false;else generate(scene,o);}
-            catch(const std::exception& e){r.error=e.what();}
-        }
-        ImGui::SameLine();
-        if(ImGui::Button("清空")){o.specialRuntime.reset();return;}
-        ImGui::SameLine();
-        if(ImGui::Button("清空全部粒子")){
-            for(auto& obj:scene.objects())if(isEmitter(*obj))obj->specialRuntime.reset();
-            return;
-        }
-        ImGui::Text("%s  %u",sand(o)?"沙子":"水体",r.gpu?r.gpu->Count():0);
-        if(!r.error.empty())ImGui::TextWrapped("%s",r.error.c_str());
-        auto flag=[&](const char* key,const char* label){
-            bool b=j.value(key,false);if(ImGui::Checkbox(label,&b)){EditorHistory::touch(&o);j[key]=b;}return b;
-        };
-        o.specialBox=!flag("hideBox","隐藏线框");ImGui::SameLine();flag("points","粒子显示");
-        if(!sand(o)&&room_.empty())flag("originalSky","使用原项目天空反射");
+        ImGui::Text("生成数量 %llu",static_cast<unsigned long long>(preview(o)));
         float f=radius(o),ratio=sand(o)?.6f:1.f;
         if(ImGui::DragFloat("粒子半径",&f,.001f,.01f/ratio,.15f/ratio,"%.4f",ImGuiSliderFlags_AlwaysClamp)){
             for(auto& a:scene.objects())if(isEmitter(*a)){EditorHistory::touch(a.get());a->specialData["waterRadius"]=f*ratio;}
         }
-        if(ImGui::IsItemHovered())ImGui::SetTooltip("水半径 = 沙半径 × 0.6，更改半径后重新生成会清空全部旧粒子");
-        if(flag("spray","连续喷射")){
-            float speed=j.value("speed",3.f),nozzle=j.value("nozzle",.5f);int rate=j.value("rate",2000);
-            bool beach=!sand(o)&&flag("beachJet","沙滩斜向水流");
-            if(ImGui::DragFloat("喷口半径",&nozzle,.01f,.01f,5,"%.2f",ImGuiSliderFlags_AlwaysClamp)){EditorHistory::touch(&o);j["nozzle"]=nozzle;}
-            if(ImGui::DragFloat("喷射速度",&speed,.1f,0,100,"%.2f",ImGuiSliderFlags_AlwaysClamp)){EditorHistory::touch(&o);j["speed"]=speed;}
-            if(!beach&&ImGui::DragInt("每秒粒子数",&rate,10,1,1000000,"%d",ImGuiSliderFlags_AlwaysClamp)){EditorHistory::touch(&o);j["rate"]=rate;}
-        }
-        if(sand(o)&&!j.value("spray",false))flag("beach","沙滩斜坡");
-        try{
-        auto& g=ensure(scene,o);g.size=o.transform().scale;g.position=o.transform().position;
-        g.SetParticleRadius(radius(o));
-        ImGui::Text("填充数量 %llu   可用 %u",(unsigned long long)g.PreviewCount(),g.GenerationCapacity());
-        configure(o,g,true);
-        }catch(const std::exception& e){ImGui::TextWrapped("%s",e.what());}
+        if(ImGui::IsItemHovered())ImGui::SetTooltip("水半径 = 沙半径 × 0.6，修改半径后再次生成会重建已生成的水和沙");
+        if(o.specialRuntime&&!runtime(o).error.empty())ImGui::TextWrapped("%s",runtime(o).error.c_str());
+    }
+    static void physicsPanel(Scene&,Object& o){
+        configure(o,o.specialRuntime?runtime(o).gpu.get():nullptr,Section::Physics);
     }
 public:
     void settings(const Json& settings){
@@ -247,8 +263,15 @@ public:
                 for(auto& o:s.objects())if(isEmitter(*o)){a->specialData["waterRadius"]=o->specialData.value("waterRadius",SharedParticleSimulation::DefaultWaterRadius);break;}
                 Transform tr;tr.position=p;tr.scale={2,1,2};a->setTransform(tr);return a;
             };
-            t.restore=[](Scene&,Object& a){a.specialRuntime.reset();a.specialBox=!a.specialData.value("hideBox",false);};
+            t.restore=[](Scene&,Object& a){
+                a.specialBox=!a.specialData.value("hideBox",false);
+                if(a.specialRuntime)configure(a,runtime(a).gpu.get());
+            };
             t.drawParameters=[this](Scene& s,Object& o){panel(s,o);};
+            t.parameterSections={
+                {"物理参数",physicsPanel},
+                {"材质参数",[](Scene&,Object& o){configure(o,o.specialRuntime?runtime(o).gpu.get():nullptr,Section::Material);}}
+            };
             t.actions["generate"]=[this](Scene& s,Object& o,const Json& args){generate(s,o,args.is_object()&&args.value("baseline",false));return Json(runtime(o).gpu->Count());};
             t.actions["testShot"]=[this](Scene& s,Object& o,const Json&){
                 PhysicsSettings settings;
@@ -277,7 +300,6 @@ public:
                 }
                 return Json{{"count",g.Count()},{"sand_scale",sand(o)?g.SandRenderScale():0.f},{"radius",g.ActiveParticleRadius()},{"low",{lo.x,lo.y,lo.z}},{"high",{hi.x,hi.y,hi.z}},{"mean_y",y/x.size()},{"speed",speed},{"render_ms",g.GetRenderGpuMs()}};
             };
-            t.actions["clear"]=[](Scene&,Object& o,const Json&){o.specialRuntime.reset();return Json(true);};
             t.drawIcon=[solid](ImDrawList& draw,glm::vec2 p,float d,bool selected){
                 ImVec2 c(p.x,p.y);auto color=solid?IM_COL32(255,188,79,255):IM_COL32(68,203,255,255);
                 draw.AddCircleFilled(c,11*d,IM_COL32(16,25,38,220));
@@ -319,7 +341,7 @@ public:
                         if(other.gpu&&other.gpu->Count())water=other.gpu->ActiveParticleRadius()*(sand(*a)?.6f:1.f);
                     }
                     g.SetParticleRadius(water/(solid?.6f:1.f));
-                    configure(*target,g,false);
+                    configure(*target,&g);
                     if(tankOwner(*target))g.EnableTank(lightCenter_,lightSize_);
                     if(room_!="beach"&&lightSize_.x>0)g.SetLightBounds(lightCenter_,lightSize_);
                 }
@@ -331,13 +353,17 @@ public:
     }
     void afterStep(Scene& scene){
         if(world_.expired())return;
+        colliders_.finish(*scene.editorPhysicsWorld());
         for(auto& a:scene.objects())if(isEmitter(*a)&&a->specialRuntime){
             auto& r=runtime(*a);
+            if(r.sweep&&r.gpu&&r.gpu->Count())
+                r.sweep->finish(*r.gpu->buffer(),colliders_,r.gpu->ActiveParticleRadius());
             if(r.gpu)r.gpu->CleanupFallenParticles();
         }
     }
     void step(Scene& scene,float dt){
         if(world_.expired())return;
+        colliders_.begin(*scene.editorPhysicsWorld());
         for(auto& a:scene.objects())if(isEmitter(*a)&&a->specialRuntime){
             auto& r=runtime(*a);if(!r.gpu)continue;
             auto& g=*r.gpu;
@@ -348,39 +374,23 @@ public:
                 if(requested)g.Emit(origin_+direction_*std::max(.6f,jet_.radius+.3f),direction_,
                                     jet_.speed,jet_.radius,requested,duration);
             }
-            if(!r.spraying)continue;
-            auto& j=a->specialData;
-            const auto tr=a->transform();
-            if(!glm::all(glm::greaterThan(tr.scale,glm::vec3(0)))){r.spraying=false;r.error="生成尺寸必须为正数";continue;}
-            const auto m=a->matrix();
-            const float speed=std::clamp(j.value("speed",3.f),0.f,100.f);
-            float nozzle=std::clamp(j.value("nozzle",.5f),.01f,std::max(.01f,.5f*std::min(tr.scale.x,tr.scale.z)));
-            glm::vec3 origin=tr.position,dir=-glm::normalize(glm::vec3(m[1]));
-            double rate=std::clamp(j.value("rate",2000),1,1000000);
-            if(!sand(*a)&&j.value("beachJet",false)){
-                const float radius=g.ActiveParticleRadius(),diameter=2*radius;
-                nozzle=std::min(nozzle,std::max(.01f,std::min({tr.scale.x,tr.scale.y,tr.scale.z})*.5f-radius));
-                float inset=nozzle+radius;
-                origin=glm::vec3(m*glm::vec4(glm::vec3(-1,1,-1)*(.5f-inset/tr.scale),1));
-                float diagonal=glm::length(glm::vec2(tr.scale.x,tr.scale.z));
-                dir=glm::normalize(glm::mat3(m)*glm::vec3(1,diagonal*.0523f/tr.scale.y,1));
-                rate=3.141592653589793*nozzle*nozzle*speed/(diameter*diameter*diameter);
+            if(colliders_.active()&&g.Count()){
+                if(!r.sweep)r.sweep=std::make_unique<WallSweep>(*r.world->GetCuda());
+                r.sweep->begin(*g.buffer());
             }
-            r.fraction=std::min(r.fraction+rate*dt,double(LiquidGpu::MaxParticles));
-            const auto n=unsigned(r.fraction);r.fraction-=n;
-            if(n)g.Emit(origin,dir,speed,nozzle,n,dt);
-            if(!g.RemainingEmissionCapacity())r.spraying=false;
         }
     }
     Scene::ParticleStats stats;
-    bool reference(Scene& scene,int w,int h){
-        if(room_.empty()||!useReference_||world_.expired()||!scene.camera()||w<=0||h<=0)return false;
-        bool populated=false;
+    bool populated(Scene& scene)const {
+        if(world_.expired())return false;
         for(auto& a:scene.objects())if(isEmitter(*a)&&a->specialRuntime){
             auto& r=runtime(*a);
-            if(r.gpu&&r.gpu->Count()){populated=true;break;}
+            if(r.gpu&&r.gpu->Count())return true;
         }
-        if(!populated)return false;
+        return false;
+    }
+    bool reference(Scene& scene,int w,int h){
+        if(room_.empty()||!scene.camera()||w<=0||h<=0||!populated(scene))return false;
         const auto& c=*scene.camera();
         Camera view{glm::lookAt(c.position,c.position+c.forward(),glm::vec3(0,1,0)),
             glm::perspective(glm::radians(c.fieldOfView),float(w)/h,.1f,100.f),0,c.position};

@@ -178,7 +178,7 @@ public:
         if(s->assembly&&s->assembly->anchor){auto& assembly=*object.assembly;assembly.softAnchor_=s->assembly->anchor;assembly.softAnchor_->restore(*s->assembly->anchorState);
             for(std::size_t i=0;i<s->assembly->parts.size();++i){const auto& saved=s->assembly->parts[i];auto& part=assembly.parts_[i];part.softCache=saved.softCache;part.softRest=saved.softRest;part.soft=saved.soft;if(part.softCache)part.softCache->restore(*saved.softState);}assembly.rebindSoftCaches();}
     }
-    static void restoreObject(Scene& scene,Object::Id id,const std::optional<ObjectData>& s) {
+    static void restoreObject(Scene& scene,Object::Id id,const std::optional<ObjectData>& s,bool preserveParticles=false) {
         if(!s){scene.destroyObject(id);return;}
         auto next=instantiateObject(scene,*s,id);
         // End interaction before releasing any actors referenced by the editor.
@@ -186,6 +186,9 @@ public:
         Object* restored=nullptr;
         if(auto* existing=scene.findObject(id)) {
             existing->assembly.reset();if(existing->softBody&&existing->softBody!=next->softBody)existing->softBody->SetSceneEnabled(false);
+            // Property history replaces the object, but generation has its own history entry.
+            if(preserveParticles&&!existing->particleGenerator.empty()&&existing->particleGenerator==next->particleGenerator)
+                next->specialRuntime=std::move(existing->specialRuntime);
             *existing=std::move(*next);restored=existing;
         } else {
             const auto pos=std::min(s->index,scene.objects_.size());restored=next.get();scene.objects_.insert(scene.objects_.begin()+pos,std::move(next));

@@ -5,6 +5,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <vector>
 struct ImDrawList;
 namespace engine {
 class Scene;class Object;
@@ -16,7 +17,11 @@ struct ObjectTypeDefinition {
     using Action=std::function<nlohmann::json(Scene&,Object&,const nlohmann::json&)>;
     std::string id,name,scaleLabel="缩放";
     std::function<std::unique_ptr<Object>(Scene&,glm::vec3)> create;
-    std::function<void(Scene&,Object&)> drawParameters,restore;
+    using Draw=std::function<void(Scene&,Object&)>;
+    Draw drawParameters,restore;
+    // Callbacks draw contents only. The inspector owns headers and per-object fold state.
+    struct ParameterSection {std::string title;Draw draw;};
+    std::vector<ParameterSection> parameterSections;
     std::function<void(Scene&,Object&,float)> update;
     std::function<void(ImDrawList&,glm::vec2,float,bool)> drawIcon;
     std::map<std::string,Action> actions;
