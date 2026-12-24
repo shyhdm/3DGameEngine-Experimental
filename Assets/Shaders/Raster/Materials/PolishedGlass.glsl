@@ -21,7 +21,7 @@ vec3 GlassExitRadiance(vec3 origin,vec3 outgoing,vec3 V,float rough,float travel
     float blur=log2(1.0+max(travel*invGauge-2.0,0.0)*min(rough*12.0,1.0));
     vec3 straight=InverseDisplay(textureLod(sceneColor,pixel,max(GlassLod(rough),blur)).rgb);
     vec3 fallback=mix(straight,GlassEnvironment(outgoing,rough),turn);
-    return GlassReceiverColor(origin,outgoing,rough,fallback,0.0,blur,travel);
+    return GlassReceiverColor(origin,outgoing,rough,fallback,0.0,blur,travel,particleBackground?1.0-turn:0.0);
 }
 
 // Split energy at successive exits. Total internal reflections are handled

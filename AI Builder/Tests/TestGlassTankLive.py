@@ -16,6 +16,9 @@ args=parser.parse_args()
 dest=args.output
 dest.mkdir(parents=True,exist_ok=False)
 views=dict(front=(0,2,9),corner=(5,3,7),low=(-5,1,7),above=(4,7,4),top=(.1,9,.3),back=(-5,4,-7),side=(8,1,.2),inside=(0,1,0),edge=(3.5,4.15,3.2),grazing=(6,3.8,2.4),below=(4,.1,6),cube=(11.318,4.519,3.144))
+# Opt in with --angles waterLeft waterRight on a populated tank.
+# Aim through a pane at grazing incidence, with water at the frame edge.
+water_edges={"waterLeft":((-1.9,.91,3.2),-49,-6),"waterRight":((1.6,1.1,3.45),-128,-10)}
 block={}
 if args.block_center:
     cx,cy,cz=args.block_center
@@ -32,9 +35,11 @@ if args.block_center:
         ("turn2",1.37,.65,1.73)]}
 views.update(block)
 for name in args.angles or list(views):
-    x,y,z=views[name]
+    x,y,z=water_edges[name][0] if name in water_edges else views[name]
     tx,ty,tz=args.block_center if name in block else (3.524,2.401,14.924) if name=='cube' else (1,1.2,2) if name=='inside' else (0,1.8,0)
     camera=dict(position=[x,y,z],yaw=math.degrees(math.atan2(tz-z,tx-x)),pitch=math.degrees(math.atan2(ty-y,math.hypot(tx-x,tz-z))),fov=48)
+    if name in water_edges:
+        _,camera["yaw"],camera["pitch"]=water_edges[name]
     j=dict(scene="WaterSandTest",settings_base="current",camera=camera,pause_simulation=True,require_stable_image=False,warmup_frames=14,warmup_seconds=.2,sample_frames=20,timeout_seconds=90,variants=[dict(name=name,settings=dict(ray_tracing=args.rt))])
     if name=='cube':
         j['preview_prefab']=dict(name='Cube',position=[3.524,2.401,14.924],material='material.glass.clear')

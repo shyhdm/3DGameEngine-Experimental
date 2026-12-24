@@ -122,7 +122,7 @@
     "AI Builder/Tests/TestGlassMediumTransitions.py": "b0461e53ed42b106c00ff44545eb436ab6c662acfc3525c3d8bd7882f24a6a9a",
     "AI Builder/Tests/TestGlassOffscreenLive.py": "401dbff2715d8fcd5784543d8440714245ddcc058a3781225b79c4d9c5b2da44",
     "AI Builder/Tests/TestGlassPopulationLive.py": "146eefef87a923268f75f8103e07c2bf72d7d14adae16b7f9f434ab32e4b7496",
-    "AI Builder/Tests/TestGlassTankLive.py": "a46c3ada9692488907a2931e483b8938f8cea3cf792891a0a4317c455d6070e5",
+    "AI Builder/Tests/TestGlassTankLive.py": "67dfd8a402595393abe89a57b9c4f846355585c786f2b0075820f5959d536c4a",
     "AI Builder/Tests/TestGlassVisibilityMask.py": "3777cccdf225587761fb5f93704221f3615f17db9989d1b886bddeee912b550f",
     "AI Builder/Tests/TestGroundMappingLive.py": "fdea31d1cf9586c15b1438426d46357d9d8e817c58a22d02ef1be8b33e522299",
     "AI Builder/Tests/TestHdrTransmission.py": "e151a27e25e9e91de440e7f5b77902e660135b2f73e096763949ee5a29af0d98",
@@ -263,7 +263,7 @@
     "Assets/Shaders/Raster/Materials/Diamond.glsl": "cc2b667e3eef3dffdcabc006cde2119ae136af82bb154170a5a21fb77caa7bf6",
     "Assets/Shaders/Raster/Materials/DiffuseTransmission.glsl": "668d5bfdffaaf102fee6eda33813cee7085849d335388767c7dbb1ad4d4be1b7",
     "Assets/Shaders/Raster/Materials/DiffuseTransmission.params.glsl": "bf98c0659878dc21a138bb437e62881e557ef8dcf0610bf92cb337ed7572297f",
-    "Assets/Shaders/Raster/Materials/Glass.glsl": "1beb2be9027636ff63cf6ade89c9c79d243a3deb74c6ed9a93b46cca1c702ab5",
+    "Assets/Shaders/Raster/Materials/Glass.glsl": "4566ae68c7f95023fca637b82253a1be197d5dd24d1830f047530a1c6e080324",
     "Assets/Shaders/Raster/Materials/Glass.params.glsl": "f67083ec2432f002f03543d912c12e64ea40b43f279627e9c530c5dd0e9214c8",
     "Assets/Shaders/Raster/Materials/GlassLighting.glsl": "c03b98946a1467299156aeafd8ea08e33cba29c32622cbdcd3c0cc4789d5213b",
     "Assets/Shaders/Raster/Materials/Iridescence.glsl": "8d740a30c97005dd86a0b0834c0d8dcdd6cecf8a6a529e678cbca2cdd4a9988b",
@@ -273,7 +273,7 @@
     "Assets/Shaders/Raster/Materials/Leather.glsl": "47c2733f1518bd0219cafb783c17228974a6610d1661df61120a0d3d28fd02dc",
     "Assets/Shaders/Raster/Materials/MetallicRoughness.glsl": "59c8dc2bfe9a225ffd636ef558d11e75927ac742f465e7f8a75b8e5b0a5d5f2f",
     "Assets/Shaders/Raster/Materials/MetallicRoughness.params.glsl": "bf449243d53fe39b6852db1f110a235355e92b9caa9508a52c1a90baee09847f",
-    "Assets/Shaders/Raster/Materials/PolishedGlass.glsl": "e8c886d2cba86a4f99d7c88b80ec82259db27d03babc1fd33b0ce6583b0618a4",
+    "Assets/Shaders/Raster/Materials/PolishedGlass.glsl": "a0e102efed3d813792caa972e7f6db8a6669963e45722e4c6d0a3126e2ea5028",
     "Assets/Shaders/Raster/Materials/Retroreflection.glsl": "d46f9f616770fb6325609660633dda0936cc2268447c8146544bd746a9987a7d",
     "Assets/Shaders/Raster/Materials/Retroreflection.params.glsl": "4a8720e42083f085f67c3bddf5db973993a90e92168ceb5024a8875f4b1fc117",
     "Assets/Shaders/Raster/Materials/Sheen.glsl": "e9c05b334dbc54f3518df3b71c0869094972f6bfc6a939b0791b7bd85d21d4cc",
@@ -632,7 +632,7 @@
     "vcpkg.json": "f2ea76fc9ffd973f58f7a73cdfc377602ff3e379bdc7db16b443c1f90d84ba7e"
   },
   "documents": {
-    "AI Builder/Navigation/project-index.json": "1202352945366d88bb770795771437c1a0083bddce6bc47fa0c5da98e8c69e0e",
+    "AI Builder/Navigation/project-index.json": "79d0f89650dc924a33d91d65f984cd909e1d33e0adfd51045a3d8fe7144595ca",
     "AI Builder/README.md": "355f432894c7c801c9c0db5b340d73c8a245ba7cc564b760428ea266f3514f05",
     "AI Builder/Workflows/Build-and-Reload.md": "9d6fc400a264c7428b87b01b7b24c21147c521c66f058fa8d2c26034dac50fa8"
   },
