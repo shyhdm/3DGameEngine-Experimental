@@ -658,7 +658,7 @@ static void multiEmitter(const std::filesystem::path& path){
 
 
 // Optional high-memory regression. Keep the archive untouched.
-static void largeTank(const std::filesystem::path& path,bool million){
+static void largeTank(const std::filesystem::path& path,bool million,bool deep=false,bool dry=false){
     using namespace particles;
     Generators generators;
     std::ifstream config(path.parent_path().parent_path()/"physics.json");
@@ -679,16 +679,20 @@ static void largeTank(const std::filesystem::path& path,bool million){
                 failed.store(true);
         }
     } monitor;
-    const unsigned counts[]={million?800000u:240000u,million?200000u:60000u};
-    for(int k:{0,1}){
+    const unsigned counts[]={deep?33852u:(million?800000u:240000u),deep?394716u:(million?200000u:60000u)};
+    for(int k=dry?1:0;k<2;++k){
         auto& o=*emitter[k];
-        float r=million?(k?.015f:.0125f):(k?.02f:.016f);
+        float r=deep?(k?.02f:.045f):(million?(k?.015f:.0125f):(k?.02f:.016f));
         glm::vec3 cells=million?(k?glm::vec3(100,20,100):glm::vec3(200,40,100))
                                :(k?glm::vec3(100,10,60):glm::vec3(150,16,100));
         o.specialData["particleRadius"]=r;
         auto tr=o.transform();
         tr.scale=(cells+glm::vec3(.1f))*(2*r);
         tr.position={0,(k?(million?1.31f:.82f):.24f)+cells.y*r,0};
+        if(deep){
+            tr.scale=k?glm::vec3(5.1f,1.51f,3.364f):glm::vec3(5.6f,1.28f,3.6f);
+            tr.position=k?glm::vec3(.18220925f,2.55f,0):glm::vec3(0,1.03f,0);
+        }
         scene.setEditorTransform(o,tr);
         auto n=scene.particleGeneratorAction(o,"generate").get<unsigned>();
         std::cout<<"large emitter="<<k<<" radius="<<r<<" particles="<<n<<std::endl;
@@ -696,7 +700,7 @@ static void largeTank(const std::filesystem::path& path,bool million){
     }
     const unsigned subdivisions=generators.substeps(scene);
     std::cout<<"substeps="<<subdivisions<<std::endl;
-    check(subdivisions==(million?8u:1u),"Unexpected particle schedule");
+    check(subdivisions==(deep?4u:(million?8u:1u)),"Unexpected particle schedule");
     float peak=0;
     for(int step=1;step<=240;++step){
         auto revision=scene.world.SimulationRevision();
@@ -705,9 +709,11 @@ static void largeTank(const std::filesystem::path& path,bool million){
         check(scene.world.SimulationRevision()==revision+1,"Unexpected clock advance");
         generators.afterStep(scene);
         check(!monitor.failed.load(),"PhysX error in stress run");
-        for(int k:{0,1}){
+        for(int k=dry?1:0;k<2;++k){
             auto stats=scene.particleGeneratorAction(*emitter[k],"stats");
             check(stats.at("count")==counts[k],"Stress particle loss");
+            if(deep&&k&&step>=60)
+                check(stats.at("mean_y").get<float>()>.36f,"Granular pile collapsed onto the floor");
             const auto lo=stats.at("low"),hi=stats.at("high");
             check(lo[0]>=-3.002&&lo[1]>=.218&&lo[2]>=-2.002&&hi[0]<=3.002&&hi[1]<=3.662&&hi[2]<=2.002,"Stress panel leak");
             auto speed=stats.at("speed").get<float>();
@@ -716,7 +722,7 @@ static void largeTank(const std::filesystem::path& path,bool million){
         }
         if(step%20==0)std::cout<<"step="<<step<<" peak="<<peak<<std::endl;
     }
-    std::cout<<"PASS large tank n="<<counts[0]+counts[1]<<std::endl;
+    std::cout<<"PASS large tank n="<<(dry?0u:counts[0])+counts[1]<<std::endl;
 }
 
 int main(int argc,char** argv)try{
@@ -724,6 +730,11 @@ int main(int argc,char** argv)try{
         WindowConfig config;config.visible=false;Window window(config);
         generationHistory(argv[1]);
         const char* test=std::getenv("ENGINE_TANK_CASE");
+        if(test&&std::string_view(test)=="deep"){
+            largeTank(argv[1],false,true,true);
+            largeTank(argv[1],false,true,false);
+            return 0;
+        }
         if(test&&std::string_view(test)=="large"){
             largeTank(argv[1],false);
             largeTank(argv[1],true);

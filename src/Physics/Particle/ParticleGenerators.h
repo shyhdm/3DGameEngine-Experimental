@@ -14,6 +14,7 @@ struct Population final:ObjectRuntime {
     std::unique_ptr<LiquidGpu> gpu;
     std::unique_ptr<WallSweep> sweep;
     std::string error;
+    float generatedDepth=0; // Snapshot of the filled block, independent of pending editor changes.
 };
 inline Population& runtime(Object& o){
     if(!o.specialRuntime)o.specialRuntime=std::make_shared<Population>();
@@ -193,6 +194,7 @@ class Generators {
         // The reset control must bypass all editor defaults, including material and scale.
         if(baseline&&tankOwner(o)&&room_!="beach"){
             if(sand(o))g.ResetSandTest();else g.ResetForScene();
+            r.generatedDepth=g.size.y;
             r.error.clear();
             return;
         }
@@ -210,6 +212,7 @@ class Generators {
             }
             g.Reset(&points);
         }
+        r.generatedDepth=g.size.y;
         r.error.clear();
     }
     void panel(Scene& scene,Object& o){
@@ -347,8 +350,8 @@ public:
         // Empirical high-resolution threshold. Use active radii, never
         // pending editor edits, and leave normal workloads at one step.
         constexpr unsigned largePopulation=1u<<19;
-        if(!world||world->TotalParticleCount()<largePopulation)return 1;
-        unsigned fine=0;
+        if(!world||!world->TotalParticleCount())return 1;
+        unsigned fine=0,required=1;
         for(const auto& a:scene.objects()){
             // These controllers own frame-scoped inputs or asynchronous buffers.
             if(a->hasSurface()||a->player)return 1;
@@ -357,10 +360,23 @@ public:
             if(deformable)return 1;
             if(isEmitter(*a)&&a->specialRuntime){
                 const auto& r=runtime(*a);
-                if(r.gpu&&r.gpu->ActiveParticleRadius()<=.02f)fine+=r.gpu->Count();
+                if(!r.gpu||!r.gpu->Count())continue;
+                const float diameter=2.f*r.gpu->ActiveParticleRadius();
+                if(diameter<=.04f)fine+=r.gpu->Count();
+                // A deep granular block can collapse on impact well below the
+                // global count threshold. Estimate travel from free fall over
+                // the generated depth. This is a scheduling heuristic, not a
+                // velocity clamp. Never skip a contact or a wall sweep.
+                constexpr unsigned deepLayers=16;
+                if(!sand(*a)||r.gpu->Count()<deepLayers||r.generatedDepth<deepLayers*diameter)continue;
+                const float gravity=world->GetScene().getGravity().magnitude()*
+                    std::abs(r.gpu->GetSandSimulationParameters().gravityScale);
+                const float travel=std::sqrt(2.f*gravity*r.generatedDepth)/60.f;
+                const float budget=.6f*diameter;
+                required=std::max(required,static_cast<unsigned>(std::clamp(std::ceil(travel/budget),1.f,8.f)));
             }
         }
-        return fine>=largePopulation?8u:1u;
+        return fine>=largePopulation?8u:required;
     }
     void couplePhases(Scene& scene){
         auto world=world_.lock();
