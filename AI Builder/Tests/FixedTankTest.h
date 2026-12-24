@@ -6,6 +6,14 @@
 #include <atomic>
 #include <fstream>
 #include <iostream>
+namespace engine::particles {
+// Test-only stable IDs follow RemoveBelow's tail swaps. Never mistake a
+// reclaimed particle that already exited for a new crossing of a panel.
+struct ParticleTrace {
+    static void start(LiquidGpu& g){g.cleanup_->AssignIds(0,g.Count(),0);}
+    static CUdeviceptr ids(LiquidGpu& g){return g.cleanup_->Ids();}
+};
+}
 using namespace engine;
 static void check(bool ok,const char* msg){if(!ok)throw std::runtime_error(msg);}
 class TankScene final:public Scene {
@@ -63,14 +71,27 @@ static void drop(const std::filesystem::path& path,bool gpu){
     scene.setPhysicsStatic(tank,false);
     check(tank.fixedJointCount()==5&&scene.physicsStaticState(tank)==0,"Missing dynamic links");
     auto pose=[](Object* o){return o->body->GetActor()->getGlobalPose();};
+    auto* root=base->body->GetActor();
+    check(root->getNbShapes()==6&&root->getNbConstraints()==0,"Expected one compound actor");
     std::vector<std::pair<Object*,physx::PxTransform>> rest;
     for(auto* o:scene.descendants(tank.id()))if(o!=base)rest.emplace_back(o,pose(base).getInverse()*pose(o));
     check(rest.size()==5,"Unexpected member count");
+    float sum=base->body->GetProperties().mass;
+    for(auto& [o,t0]:rest)sum+=o->body->GetProperties().mass;
+    auto* dynamic=root->is<physx::PxRigidDynamic>();
+    check(dynamic&&std::abs(dynamic->getMass()-sum)<sum*1.e-5f,"Lost member mass");
+    physx::PxU32 pos,vel;dynamic->getSolverIterationCounts(pos,vel);
+    check(pos<16,"Fixed joint iteration override survived");
     base->body->SetVelocity({4,-2,1});
     float distance=0,angle=0,raw=0;
     for(int i=0;i<600;++i){
         scene.syncFixedJoints();scene.world.Update(1.f/60);
-        for(auto& [o,initial]:rest)raw=std::max(raw,((pose(base).getInverse()*pose(o)).p-initial.p).magnitude());
+        for(auto& [o,initial]:rest){
+            const auto& shapes=o->body->compoundShapes();
+            check(shapes.size()==1&&o->body->simulationActor()==root,"Detached compound shape");
+            physx::PxShape* local=nullptr;o->body->GetActor()->getShapes(&local,1);
+            raw=std::max(raw,(shapes.front()->getLocalPose().p-(initial*local->getLocalPose()).p).magnitude());
+        }
         scene.followFixedJoints();
         check(tank.fixedJointCount()==5,"Lost a joint");
         for(auto& [o,initial]:rest){
@@ -114,6 +135,7 @@ static bool stress(const std::filesystem::path& path,int mode,int opening){
     for(auto& o:scene.objects())if(particles::isEmitter(*o)){
         const unsigned n=scene.particleGeneratorAction(*o,"generate").get<unsigned>();
         check(n==(particles::sand(*o)?2592u:33852u),"Unexpected particle count");
+        particles::ParticleTrace::start(*particles::runtime(*o).gpu);
         populations.push_back({o.get(),n});
     }
     check(populations.size()==2&&parts.size()==6,"Missing tank components");
@@ -184,16 +206,23 @@ static bool stress(const std::filesystem::path& path,int mode,int opening){
         for(auto& s:populations){
             auto& r=particles::runtime(*s.o);
             auto& g=*r.gpu;
-            check(g.Count()==s.count,"Particle count changed before exit classification");
+            check(g.Count()<=s.count,"Unexpected emission");
+            std::vector<unsigned> ids(g.Count());
             points.resize(g.Count());
             PxScopedCudaLock lock(*r.world->GetCuda());
-            check(!r.world->GetCuda()->getCudaContext()->memcpyDtoH(points.data(),reinterpret_cast<CUdeviceptr>(g.buffer()->getPositionInvMasses()),points.size()*sizeof(PxVec4)),"Particle readback failed");
+            if(g.Count())check(!r.world->GetCuda()->getCudaContext()->memcpyDtoH(points.data(),reinterpret_cast<CUdeviceptr>(g.buffer()->getPositionInvMasses()),points.size()*sizeof(PxVec4)),"Particle readback failed");
+            if(g.Count())check(!r.world->GetCuda()->getCudaContext()->memcpyDtoH(ids.data(),particles::ParticleTrace::ids(g),ids.size()*sizeof(unsigned)),"ID readback failed");
+            std::vector<bool> present(s.count);
+            for(auto id:ids){check(id<s.count&&!present[id],"Invalid particle ID");present[id]=true;}
+            if(g.Count()!=s.count)for(unsigned j=0;j<s.count;++j)
+                check(present[j]||(!s.left.empty()&&s.left[j]),"Reclaimed before a valid exit");
             const PxVec3 half(3,1.72f,2);
-            if(s.last.empty()){s.last.resize(points.size(),PxVec3(0.f));s.left.resize(points.size());}
+            if(s.last.empty()){s.last.resize(s.count,PxVec3(0.f));s.left.resize(s.count);}
             for(size_t j=0;j<points.size();++j){
+                auto id=ids[j];
                 check(points[j].isFinite(),"Nonfinite particle");
                 const auto p=pose.transformInv(points[j].getXYZ());
-                const auto a=s.last[j];s.last[j]=p;
+                const auto a=s.last[id];s.last[id]=p;
                 // Continue checking both directions after a legitimate exit.
                 // Test the actual moving mid-plane inside each finite panel.
                 if(i>-45){
@@ -205,18 +234,18 @@ static bool stress(const std::filesystem::path& path,int mode,int opening){
                         auto hit=u+(v-u)*(u[k]/(u[k]-v[k]));
                         int m=(k+1)%3,n=(k+2)%3;
                         if(std::abs(hit[m])<panel.half[m]&&std::abs(hit[n])<panel.half[n]){
-                            if(s.crossings++<6)std::cout<<"cross step="<<i<<" axis="<<k<<" h="<<panel.half[k]<<" from="<<u.x<<","<<u.y<<","<<u.z<<" to="<<v.x<<","<<v.y<<","<<v.z<<" worldY="<<old.y<<","<<points[j].y<<" exited="<<int(s.left[j])<<std::endl;
+                            if(s.crossings++<6)std::cout<<"cross step="<<i<<" axis="<<k<<" h="<<panel.half[k]<<" from="<<u.x<<","<<u.y<<","<<u.z<<" to="<<v.x<<","<<v.y<<","<<v.z<<" worldY="<<old.y<<","<<points[j].y<<" exited="<<int(s.left[id])<<std::endl;
                         }
                     }
                 }
-                if(s.left[j])continue;
+                if(s.left[id])continue;
                 float first=2;int face=0;
                 for(int k=0;k<3;++k)if(std::abs(p[k])>half[k]+.002f){
                     float t=(std::copysign(half[k],p[k])-a[k])/(p[k]-a[k]);
                     if(t<first){first=t;face=(p[k]>0?1:-1)*(k+1);}
                 }
                 if(!face)continue;
-                s.left[j]=1;
+                s.left[id]=1;
                 if(i>=-10&&opening&&face==(opening==1?2:1))++s.exits;
                 else if(!s.leaks++)std::cout<<"unexpected crossing step="<<i<<" face="<<face<<" p="<<p.x<<","<<p.y<<","<<p.z<<std::endl;
             }
@@ -807,7 +836,7 @@ static void wetTank(const std::filesystem::path& path,bool fine){
         std::cout<<id<<" wettability="<<wet()<<" contact="<<contact<<" rms="<<radius<<std::endl;
     }
 }
-static void wetMixTank(const std::filesystem::path& path,bool delayed=false,bool fineWater=false){
+static void wetMixTank(const std::filesystem::path& path,bool delayed=false,bool fineWater=false,bool compound=false){
     using namespace particles;
     using namespace physx;
     Generators generators;
@@ -832,6 +861,57 @@ static void wetMixTank(const std::filesystem::path& path,bool delayed=false,bool
 
     auto& base=*scene.findObject(tank.fixedBaseId);
     auto center=[&]{return base.body->GetActor()->getGlobalPose()*PxTransform(PxVec3(0,1.82f,0));};
+    if(compound){
+        auto w=emitters[0]->transform();
+        w.position.y=1.39825308f;w.scale={5.6f,2.11f,3.6f};
+        scene.setEditorTransform(*emitters[0],w);
+        emitters[0]->specialData["particleRadius"]=.025f;
+        emitters[1]->specialData["particleRadius"]=.02f;
+        constexpr unsigned expected[]={338688,134670};
+        std::vector<PxVec4> data;
+        unsigned waterPeak=0,grainPeak=0;
+        for(int tick=0;tick<390;++tick){
+            if(tick==0||tick==70){
+                int k=tick==70;
+                check(scene.particleGeneratorAction(*emitters[k],"generate").get<unsigned>()==expected[k],"Wrong block");
+            }
+            if(tick==170||tick==350)scene.setPhysicsStatic(tank,tick==350);
+            if(tick==260){
+                auto* root=const_cast<PxRigidActor*>(base.body->GetActor())->is<PxRigidDynamic>();
+                check(root&&root->getNbShapes()==6,"Lost dynamic compound");
+                root->setLinearVelocity(PxVec3(3,3,0));
+                root->setAngularVelocity(PxVec3(.3f,1.f,.1f));
+            }
+            scene.syncFixedJoints();
+            auto n=generators.substeps(scene);
+            if(tick>=170&&tick<350)check(n>=5&&!runtime(*emitters[0]).world->split(),"Missed moving boundary");
+            auto finish=[&]{generators.afterStep(scene);};
+            scene.world.Update(1.f/60,[&](float dt){generators.step(scene,dt);},{},n,finish);
+            scene.followFixedJoints();finish();
+            check(!monitor.failed.load(),"PhysX reported a solver error");
+            const auto pose=center();
+            for(int k=0;k<=int(tick>=70);++k){
+                auto& r=runtime(*emitters[k]);
+                auto& peak=k?grainPeak:waterPeak;
+                peak=std::max(peak,r.pressure.peak);
+                check(peak<128,"Runaway compression");
+                auto* b=r.gpu->buffer();
+                check(b->getNbActiveParticles()==expected[k],"Lost particles");
+                auto& cuda=*r.world->GetCuda();PxScopedCudaLock lock(cuda);
+                data.resize(expected[k]);
+                check(!cuda.getCudaContext()->memcpyDtoH(data.data(),reinterpret_cast<CUdeviceptr>(b->getPositionInvMasses()),data.size()*16),"Readback failed");
+                double mean=0;
+                for(auto v:data){
+                    auto q=pose.transformInv(v.getXYZ());
+                    check(q.isFinite()&&fabsf(q.x)<3.002f&&fabsf(q.y)<1.722f&&fabsf(q.z)<2.002f,"Escaped compound");
+                    mean+=(q.y+1.72)/data.size();
+                }
+                if(tick>=225&&tick<260)check(mean>(k?.18:.53)&&mean<(k?.40:.80),"Unstable fill height");
+            }
+        }
+        std::cout<<"PASS compound 473358 peaks="<<waterPeak<<","<<grainPeak<<std::endl;
+        return;
+    }
     if(fineWater){
         auto& source=*emitters[0];
         source.specialData["particleRadius"]=.021f;
@@ -973,6 +1053,7 @@ int main(int argc,char** argv)try{
         WindowConfig config;config.visible=false;Window window(config);
         generationHistory(argv[1]);
         const char* test=std::getenv("ENGINE_TANK_CASE");
+        if(test&&std::string_view(test)=="compound"){wetMixTank(argv[1],false,false,true);return 0;}
         if(test&&std::string_view(test)=="finewater"){wetMixTank(argv[1],false,true);return 0;}
         if(test&&std::string_view(test)=="stepchange"){wetMixTank(argv[1],true);return 0;}
         if(test&&std::string_view(test)=="wetmix"){wetMixTank(argv[1]);return 0;}

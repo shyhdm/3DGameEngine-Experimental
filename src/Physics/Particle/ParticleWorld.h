@@ -25,7 +25,8 @@ class ParticleWorld {
     };
     std::vector<Boundary> boundaries_;
     unsigned grainSpan_=1;
-    bool split_=false,boosted_=false;
+    bool split_=false;
+    unsigned projectionBudget_=4;
     void clearBoundaries(size_t n=0){
         while(boundaries_.size()>n){
             boundaries_.back().copy->release();
@@ -121,10 +122,10 @@ public:
     // topology change. Lowering the PBD actor count alone leaves the GPU
     // paying for the impact iterations indefinitely. Invalidate between
     // fetch and simulate. This shape-free actor never enters a solver step.
-    void finishBoost(bool active){
-        const bool previous=boosted_;
-        boosted_=active;
-        if(!previous||active)return;
+    void finishBoost(unsigned budget){
+        const unsigned previous=projectionBudget_;
+        projectionBudget_=budget;
+        if(previous<=budget)return;
         auto* marker=GetPhysics().createRigidDynamic(physx::PxTransform(physx::PxIdentity));
         if(!marker)throw std::runtime_error("Cannot refresh GPU iteration budget");
         GetScene().addActor(*marker);

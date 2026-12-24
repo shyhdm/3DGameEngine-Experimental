@@ -102,7 +102,7 @@ public:
         }else if(hitObject) {
             scene_.selectHierarchyObjects({hitObject->id()},hitNode);
         } else if(physicalHit.hasBlock) {
-            scene_.selectActor(physicalHit.block.actor);hitObject=scene_.selectedObject();softDistance=physicalHit.block.distance;
+            scene_.selectActor(physicalHit.block.actor,physicalHit.block.shape);hitObject=scene_.selectedObject();softDistance=physicalHit.block.distance;
         } else scene_.selectObject(nullptr);
         if(hitObject&&hitObject->surfaceBody){
             if(!scene_.paused()&&surfaceHit.anchor>=0){

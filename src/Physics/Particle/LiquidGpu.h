@@ -23,6 +23,7 @@ namespace engine::particles {
 
 class LiquidGpu
 {
+    friend struct ParticleTrace;
 public:
     static constexpr unsigned MaxParticles = ParticleWorld::ParticleLimit;
     static constexpr float WaterDensity = 3.f;

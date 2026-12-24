@@ -14,6 +14,7 @@ class ColliderSweeps {
     using Key=std::pair<const physx::PxRigidActor*,const physx::PxShape*>;
     std::map<Key,physx::PxTransform> starts_;
     std::map<const physx::PxRigidActor*,float> wetting_;
+    std::map<const physx::PxShape*,float> shapeWet_;
     bool hasWet_=false;
     struct Frame{
         Vec x,y,z;
@@ -30,11 +31,12 @@ class ColliderSweeps {
         return t==T::eBOX||t==T::ePLANE||t==T::eSPHERE||t==T::eCAPSULE||t==T::eCONVEXMESH;
     }
 public:
+    void wetShape(const physx::PxShape* s,float value){shapeWet_[s]=value>=0?1.f+2.f*value:0.f;}
     void wet(const physx::PxRigidActor* a,float value){
         if(a&&value>=0)wetting_[a]=1.f+2.f*value;
     }
     void begin(const PhysicsWorld& world){
-        wetting_.clear();hasWet_=false;
+        shapeWet_.clear();wetting_.clear();hasWet_=false;
         starts_.clear();shapes_.clear();planes_.clear();
         world.ForEachRigidShape([&](const physx::PxRigidActor& a,const physx::PxShape& s){
             if(supported(s.getGeometry().getType()))starts_.emplace(Key{&a,&s},a.getGlobalPose()*s.getLocalPose());
@@ -62,7 +64,9 @@ public:
             const float steps=std::max(1.f,std::ceil(angle/.10f));
             Sweep item{Frame(it->second),Frame(end),Vec(u,steps),Vec(w,0),Vec(q.x,q.y,q.z,q.w),unsigned(planes_.size()),0,0,0};
             // omega.w is unused by CCD. Zero disables the contact-line kernel.
-            if(auto wet=wetting_.find(&a);wet!=wetting_.end()){
+            if(auto part=shapeWet_.find(&s);part!=shapeWet_.end()){
+                item.omega.w=part->second;hasWet_|=part->second>0;
+            }else if(auto wet=wetting_.find(&a);wet!=wetting_.end()){
                 item.omega.w=wet->second;hasWet_=true;
             }
             const auto& g=s.getGeometry();

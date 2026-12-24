@@ -35,6 +35,11 @@ struct RigidBodyDesc {
 
 class RigidBody final {
     friend class EditorState;
+    friend class FixedJointGroup;
+    physx::PxRigidDynamic* compoundRoot_=nullptr;
+    float componentMass_=0,componentDefaultMass_=0;
+    physx::PxVec3 componentCenter_{0.f};
+    std::vector<const physx::PxShape*> compoundShapes_;
 public:
     RigidBody(PhysicsWorld& world,const RigidBodyDesc& desc)
         :RigidBody(world.state_,desc) {}
@@ -124,6 +129,8 @@ public:
         return *this;
     }
     [[nodiscard]] const physx::PxRigidActor* GetActor() const noexcept { return actor_.get(); }
+    const physx::PxRigidActor* simulationActor()const noexcept{return compoundRoot_?compoundRoot_:actor_.get();}
+    const auto& compoundShapes()const noexcept{return compoundShapes_;}
     [[nodiscard]] glm::vec3 GetPosition() const {
         const auto p=actor_->getGlobalPose().p;
         return {p.x,p.y,p.z};
@@ -147,8 +154,11 @@ public:
         value.rotationDegrees=continuousRotation(glm::quat{pose.q.w,pose.q.x,pose.q.y,pose.q.z});
         value.scale=size_;
         if(const auto* dynamic=actor_->is<physx::PxRigidDynamic>()) {
-            value.isStatic=false; value.sleeping=!dynamic->getScene()||dynamic->isSleeping(); value.mass=dynamic->getMass();
-            const auto v=dynamic->getLinearVelocity(),w=dynamic->getAngularVelocity();
+            value.isStatic=false; auto* active=compoundRoot_?compoundRoot_:dynamic;
+            value.sleeping=!active->getScene()||active->isSleeping(); value.mass=componentMass_>0?componentMass_:dynamic->getMass();
+            auto v=dynamic->getLinearVelocity();
+            const auto w=dynamic->getAngularVelocity();
+            if(componentMass_>0)v+=w.cross(pose.q.rotate(componentCenter_-dynamic->getCMassLocalPose().p));
             value.velocity={v.x,v.y,v.z}; value.angularVelocity={w.x,w.y,w.z};
             value.linearDamping=dynamic->getLinearDamping(); value.angularDamping=dynamic->getAngularDamping();
         }
@@ -182,7 +192,7 @@ public:
             result->SetDamping(saved.linearDamping,saved.angularDamping);
             result->SetVelocity(saved.velocity);result->SetAngularVelocity(saved.angularVelocity);
         }
-        if(!actor_->getScene())result->SetSceneEnabled(false);
+        if(!simulationActor()->getScene())result->SetSceneEnabled(false);
         return result;
     }
     void SetStatic(bool value) {
@@ -301,17 +311,20 @@ public:
     std::uint64_t poseRevision() const noexcept {return poseRevision_;}
     void RememberDynamicProperties(const Properties& p) {dynamicMemory_=p;}
     float DefaultMass() const {
+        if(componentMass_>0)return componentDefaultMass_;
         const auto* dynamic=actor_->is<physx::PxRigidDynamic>();
         if(!dynamic||!dynamic->getNbShapes())return 1.f;
         return CollisionLibrary::MassProperties(*dynamic,sourceDesc_.density).mass;
     }
     void SetMass(float mass) {
+        if(compoundRoot_)disconnectJoints();
         auto* dynamic=actor_->is<physx::PxRigidDynamic>();
         if(!dynamic || !std::isfinite(mass) || mass<=0) throw std::invalid_argument("Invalid dynamic body mass.");
         const auto inertia=dynamic->getMassSpaceInertiaTensor()*(mass/dynamic->getMass());
         dynamic->setMass(mass); dynamic->setMassSpaceInertiaTensor(inertia);
     }
     void SetVelocity(glm::vec3 velocity) {
+        if(compoundRoot_)disconnectJoints();
         auto* dynamic=actor_->is<physx::PxRigidDynamic>();
         if(!dynamic || editorMoving_) throw std::logic_error("Cannot set velocity on a static body or during an editor move.");
         if(!std::isfinite(velocity.x)||!std::isfinite(velocity.y)||!std::isfinite(velocity.z))
@@ -325,11 +338,13 @@ public:
         displayRotation_=rotationDegrees;displayOrientation_=q;displayRotationValid_=true;
     }
     void SetAngularVelocity(glm::vec3 velocity) {
+        if(compoundRoot_)disconnectJoints();
         auto* dynamic=actor_->is<physx::PxRigidDynamic>();
         if(!dynamic||!Finite(velocity)) throw std::invalid_argument("Invalid angular velocity.");
         dynamic->setAngularVelocity({velocity.x,velocity.y,velocity.z});
     }
     void SetDamping(float linear,float angular) {
+        if(compoundRoot_)disconnectJoints();
         auto* dynamic=actor_->is<physx::PxRigidDynamic>();
         if(!dynamic||!std::isfinite(linear)||!std::isfinite(angular)||linear<0||angular<0)
             throw std::invalid_argument("Invalid damping.");
@@ -349,11 +364,12 @@ public:
             material->setDynamicFriction(dynamicFriction);
             material->setRestitution(restitution);
         }
-        if(auto* dynamic=actor_->is<physx::PxRigidDynamic>();dynamic&&dynamic->getScene())dynamic->wakeUp();
+        if(auto* dynamic=const_cast<physx::PxRigidActor*>(simulationActor())->is<physx::PxRigidDynamic>();dynamic&&dynamic->getScene())dynamic->wakeUp();
     }
 
     // A direct editor move must not compete with gravity or a mouse spring joint.
     void BeginEditorMove() {
+        if(compoundRoot_)disconnectJoints();
         if(editorMoving_) return;
         if(auto* body=actor_->is<physx::PxRigidDynamic>()) {
             savedFlags_=body->getRigidBodyFlags();
@@ -419,7 +435,7 @@ public:
         return overlaps;
     }
     void SetSceneEnabled(bool enabled) {
-        if(!enabled)disconnectJoints();
+        if(!enabled||compoundRoot_)disconnectJoints();
         if(!enabled&&actorChange)actorChange(0);
         if(enabled) {
             if(!actor_->getScene() && !state_->scene->addActor(*actor_))
@@ -442,6 +458,7 @@ public:
             }
         }
         editorMoving_=false;
+        ++poseRevision_;
     }
 
 private:
@@ -524,6 +541,7 @@ private:
     }
     void setActorPose(const physx::PxTransform& pose) {
         using namespace physx;
+        if(compoundRoot_)disconnectJoints();
         const auto previous=actor_->getGlobalPose();
         const bool changed=previous.p!=pose.p||previous.q.x!=pose.q.x||previous.q.y!=pose.q.y||previous.q.z!=pose.q.z||previous.q.w!=pose.q.w;
         auto* scene=changed&&actor_->is<PxRigidStatic>()&&actor_->getNbShapes()?actor_->getScene():nullptr;

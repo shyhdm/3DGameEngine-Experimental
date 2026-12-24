@@ -147,7 +147,7 @@ public:
             if(!owner->fixedBaseId){group.reset();continue;}
             auto* base=findObject(owner->fixedBaseId);
             const auto eligible=[&](const Object* o){
-                return o&&o->parent_==owner.get()&&o->body&&!o->assembly&&!o->softBody&&o->body->GetActor()->getScene();
+                return o&&o->parent_==owner.get()&&o->body&&!o->assembly&&!o->softBody&&o->body->simulationActor()->getScene();
             };
             if(!eligible(base)){group.reset();continue;}
             members.clear();members.push_back(base->body.get());
@@ -475,7 +475,9 @@ public:
         selectObject(object);
         if(mouseTool_!=MouseTool::BoxSelect&&object&&selectedId_==object->id()&&object->assembly&&node<object->assembly->parts().size())selectedNode_=node;if(selectedNode_!=noNode&&!selectionItems_.empty())selectionItems_.back().node=selectedNode_;
     }
-    void selectActor(const physx::PxRigidActor* actor) noexcept {
+    void selectActor(const physx::PxRigidActor* actor,const physx::PxShape* shape=nullptr) noexcept {
+        if(shape)for(const auto& item:objects_)if(item->body&&item->body->simulationActor()==actor)
+            for(auto* s:item->body->compoundShapes())if(s==shape){actor=item->body->GetActor();break;}
         Scene::selectObject(nullptr);
         for(const auto& item:objects_)if(item->ownsActor(actor)) {
             Scene::selectObject(item.get());

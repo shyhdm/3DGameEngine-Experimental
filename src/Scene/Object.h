@@ -53,7 +53,7 @@ public:
         if(player)return player->freeRigid()?player->actor():nullptr;
         const RigidBody* target=body.get();
         if(assembly&&node<assembly->parts().size()){const auto& part=assembly->parts()[node];target=part.soft?nullptr:part.body.get();}
-        return target?const_cast<physx::PxRigidActor*>(target->GetActor())->is<physx::PxRigidDynamic>():nullptr;
+        return target?const_cast<physx::PxRigidActor*>(target->simulationActor())->is<physx::PxRigidDynamic>():nullptr;
     }
     bool allowsMultiSelection()const noexcept{
         return isGroup()||(meshRenderer&&!meshRenderer->groundSlab&&!camera&&!light&&!pointLight&&!spotLight);

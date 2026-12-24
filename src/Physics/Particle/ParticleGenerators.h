@@ -374,8 +374,9 @@ public:
         auto world=world_.lock();
         if(!world)return 1;
         unsigned grains=0,loaded=0,steps=1,fluidSteps=1,fluids=0;
-        bool locked=false;
+        bool locked=false,compound=false;
         for(auto& a:scene.objects()){
+            compound|=a->body&&!a->body->compoundShapes().empty();
             locked|=a->hasSurface()||bool(a->player);
             a->forEachSoftBody([&](SoftBody&){locked=true;});
             if(!isEmitter(*a)||!a->specialRuntime)continue;
@@ -384,7 +385,7 @@ public:
             if(sand(*a))grains+=r.gpu->Count();else fluids+=r.gpu->Count();
         }
         const bool liquid=fluids!=0;
-        if(!grains&&fluids<largeFluid){world->finishBoost(false);world->granularSteps(1);return 1;}
+        if(!grains&&fluids<largeFluid){world->finishBoost(4);world->granularSteps(1);return 1;}
         const bool many=grains>=largeBed;
         const bool staticMix=grains&&liquid&&!locked&&world->staticOnly();
         const float gravity=world->GetScene().getGravity().magnitude();
@@ -461,16 +462,26 @@ public:
             steps=std::max(steps,r.loadSteps);
         }
         if(loaded<largeBed)steps=1;
-        bool boosted=false;
+        // A moving boundary needs an impulse exchange on every shared tick.
+        // Preserve the finer clock. Without the D6 group's 16 global iterations
+        // a compressed bed needs additional position projections, not more broad phases.
+        const auto common=std::max(steps,fluidSteps);
+        if(compound&&!staticMix&&liquid&&steps>1){
+            // Calibrated with the loaded block: 5 x 12 reduced bed height.
+            // Reserve the full 16 only under high load, never on the actor.
+            const unsigned projections=std::min(16u,4u*(common-1));
+            for(auto& [ps,p]:iterations)p=std::max(p,projections);
+        }
+        unsigned budget=4;
         for(auto [ps,p]:iterations){
             unsigned old,v;ps->getSolverIterationCounts(old,v);
             if(old!=p)ps->setSolverIterationCounts(p,v);
-            boosted|=p>4;
+            budget=std::max(budget,p);
         }
-        world->finishBoost(boosted);
+        world->finishBoost(budget);
         // Auxiliary grain steps run inside each native fluid tick.
         world->granularSteps(staticMix?(steps+fluidSteps-1)/fluidSteps:1u);
-        return staticMix?fluidSteps:std::max(steps,fluidSteps);
+        return staticMix?fluidSteps:common;
     }
     void couplePhases(Scene& scene){
         auto world=world_.lock();
@@ -538,7 +549,11 @@ public:
             if(o->assembly){
                 for(const auto& part:o->assembly->parts())if(!part.soft&&part.body)
                     colliders_.wet(part.body->GetActor(),Wetting::coefficient(*o,part.node));
-            }else if(o->body)colliders_.wet(o->body->GetActor(),Wetting::coefficient(*o));
+            }else if(o->body){
+                auto value=Wetting::coefficient(*o);
+                colliders_.wet(o->body->GetActor(),value);
+                for(auto* shape:o->body->compoundShapes())colliders_.wetShape(shape,value);
+            }
         }
 
         if(world->split()){
