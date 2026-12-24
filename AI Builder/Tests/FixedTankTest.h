@@ -807,7 +807,7 @@ static void wetTank(const std::filesystem::path& path,bool fine){
         std::cout<<id<<" wettability="<<wet()<<" contact="<<contact<<" rms="<<radius<<std::endl;
     }
 }
-static void wetMixTank(const std::filesystem::path& path,bool delayed=false){
+static void wetMixTank(const std::filesystem::path& path,bool delayed=false,bool fineWater=false){
     using namespace particles;
     using namespace physx;
     Generators generators;
@@ -832,6 +832,32 @@ static void wetMixTank(const std::filesystem::path& path,bool delayed=false){
 
     auto& base=*scene.findObject(tank.fixedBaseId);
     auto center=[&]{return base.body->GetActor()->getGlobalPose()*PxTransform(PxVec3(0,1.82f,0));};
+    if(fineWater){
+        auto& source=*emitters[0];
+        source.specialData["particleRadius"]=.021f;
+        check(scene.particleGeneratorAction(source,"generate").get<unsigned>()==339150,"Wrong water block");
+        auto& r=runtime(source);
+        unsigned peak=0,first=120;
+        for(unsigned tick=0;tick<120;++tick){
+            scene.syncFixedJoints();
+            const auto n=generators.substeps(scene);
+            check(n==generators.substeps(scene)&&!r.world->split(),"Unstable fluid clock");
+            if(n>1)first=std::min(first,tick);
+            check(n==(tick<first?1u:2u),"Fluid rate oscillation");
+            peak=std::max(peak,r.pressure.peak);
+            check(peak<80,"Runaway fluid compression");
+            auto finish=[&]{generators.afterStep(scene);};
+            scene.world.Update(1.f/60,[&](float dt){generators.step(scene,dt);},{},n,finish);
+            scene.followFixedJoints();finish();
+            check(!monitor.failed.load()&&r.gpu->Count()==339150,"Fluid solver failure");
+        }
+        check(first>0&&first<14&&peak>=8,"Expected protection before impact");
+        source.specialData["particleRadius"]=.045f;
+        scene.particleGeneratorAction(source,"generate");
+        check(generators.substeps(scene)==1,"Regenerated water retained high rate");
+        std::cout<<"PASS pure water first="<<first<<" peak="<<peak<<std::endl;
+        return;
+    }
     const unsigned expected[]={delayed?33852u:50778u,delayed?100467u:127512u};
     const int release=delayed?90:60;
     if(delayed){
@@ -947,6 +973,7 @@ int main(int argc,char** argv)try{
         WindowConfig config;config.visible=false;Window window(config);
         generationHistory(argv[1]);
         const char* test=std::getenv("ENGINE_TANK_CASE");
+        if(test&&std::string_view(test)=="finewater"){wetMixTank(argv[1],false,true);return 0;}
         if(test&&std::string_view(test)=="stepchange"){wetMixTank(argv[1],true);return 0;}
         if(test&&std::string_view(test)=="wetmix"){wetMixTank(argv[1]);return 0;}
         if(test&&std::string_view(test)=="wet"){wetTank(argv[1],false);wetTank(argv[1],true);return 0;}

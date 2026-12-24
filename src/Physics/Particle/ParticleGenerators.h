@@ -367,34 +367,38 @@ public:
         origin_=camera->position;direction_=camera->forward();
     }
     // A size gate alone cannot tell a sparse cloud from a compressed bed.
-    // Only active grains contribute. No preview or water reservation.
+    // Ignore pending emitters. Fine fluid blocks can compact even without grains.
     static constexpr unsigned largeBed=32768;
+    static constexpr unsigned largeFluid=131072;
     unsigned substeps(Scene& scene)const{
         auto world=world_.lock();
         if(!world)return 1;
-        unsigned grains=0,loaded=0,steps=1;
-        bool liquid=false,locked=false;
+        unsigned grains=0,loaded=0,steps=1,fluidSteps=1,fluids=0;
+        bool locked=false;
         for(auto& a:scene.objects()){
             locked|=a->hasSurface()||bool(a->player);
             a->forEachSoftBody([&](SoftBody&){locked=true;});
             if(!isEmitter(*a)||!a->specialRuntime)continue;
             auto& r=runtime(*a);
             if(!r.gpu||!r.gpu->Count()){r.loadSteps=1;r.calm=0;continue;}
-            if(sand(*a))grains+=r.gpu->Count();else liquid=true;
+            if(sand(*a))grains+=r.gpu->Count();else fluids+=r.gpu->Count();
         }
-        if(!grains){world->finishBoost(false);world->granularSteps(1);return 1;}
+        const bool liquid=fluids!=0;
+        if(!grains&&fluids<largeFluid){world->finishBoost(false);world->granularSteps(1);return 1;}
         const bool many=grains>=largeBed;
-        const bool staticMix=liquid&&!locked&&world->staticOnly();
+        const bool staticMix=grains&&liquid&&!locked&&world->staticOnly();
         const float gravity=world->GetScene().getGravity().magnitude();
         std::map<physx::PxPBDParticleSystem*,unsigned> iterations;
-        for(auto& a:scene.objects())if(isEmitter(*a)&&sand(*a)&&a->specialRuntime){
+        for(auto& a:scene.objects())if(isEmitter(*a)&&a->specialRuntime){
             auto& r=runtime(*a);
             if(!r.gpu||!r.gpu->Count())continue;
             auto& g=*r.gpu;
-            auto& it=iterations[g.simulation()];
-            it=std::max(it,4u);
+            const bool solid=sand(*a);
+            if(solid)iterations.try_emplace(g.simulation(),4u);
             const float d=2*g.ActiveParticleRadius();
-            if(locked||(!many&&(g.Count()<512||d>=.1f||r.generatedDepth<6*d))){
+            const bool skip=solid ? !many&&(g.Count()<512||d>=.1f||r.generatedDepth<6*d)
+                                  : fluids<largeFluid||d>.05f;
+            if(locked||skip){
                 r.loadSteps=1;r.calm=0;continue;
             }
             if(!r.sweep)r.sweep=std::make_unique<WallSweep>(*world->GetCuda());
@@ -408,9 +412,24 @@ public:
             }
             const auto m=r.pressure;
             constexpr float tick=float(PhysicsDefaults::timeStep);
-            const float travel=(m.speed+gravity*std::abs(g.GetSandSimulationParameters().gravityScale)*tick)*tick/d;
+            const float scale=solid?g.GetSandSimulationParameters().gravityScale:g.GetParameters().gravityScale;
+            const float travel=(m.speed+gravity*std::abs(scale)*tick)*tick/d;
             // Cell width 1.98 diameters: a regular lattice peaks at eight.
             const bool packed=m.occupancy>=4.f||m.peak>=14;
+            if(!solid){
+                // At 60 Hz a dense falling block can outrun pressure projection
+                // before the first compression peak. Hold the rate while loaded
+                // to avoid changing the resting water level on every rebound.
+                if((packed&&travel>.55f)||m.peak>=48||m.occupancy>=20.f){
+                    r.loadSteps=std::max(r.loadSteps,(d<.035f||m.peak>=56)?3u:2u);
+                    r.calm=0;
+                }else if(fresh&&r.loadSteps>1){
+                    if(packed)r.calm=0;
+                    else if(++r.calm>=24){r.loadSteps=1;r.calm=0;}
+                }
+                fluidSteps=std::max(fluidSteps,r.loadSteps);
+                continue;
+            }
             const bool impact=packed&&travel>.85f;
             const bool compression=m.peak>=20||m.occupancy>10.f;
             if(!many){
@@ -421,7 +440,7 @@ public:
                     if(!liquid&&(m.peak>=22||(impact&&travel>1.6f)))r.calm=8;
                     else if(r.calm)--r.calm;
                 }
-                if(r.calm&&!liquid)it=48;
+                if(r.calm&&!liquid)iterations[g.simulation()]=48;
                 r.loadSteps=1;
                 continue;
             }
@@ -449,8 +468,9 @@ public:
             boosted|=p>4;
         }
         world->finishBoost(boosted);
-        world->granularSteps(staticMix?steps:1u);
-        return staticMix?1u:steps;
+        // Auxiliary grain steps run inside each native fluid tick.
+        world->granularSteps(staticMix?(steps+fluidSteps-1)/fluidSteps:1u);
+        return staticMix?fluidSteps:std::max(steps,fluidSteps);
     }
     void couplePhases(Scene& scene){
         auto world=world_.lock();
