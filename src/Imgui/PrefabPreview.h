@@ -18,7 +18,10 @@ namespace engine {
 class PrefabPreview final {
 public:
     void open(const Prefab& prefab) {
-        draft_=prefab;draft_.initializeParameters();selectedNode_=-1;open_=true;center_=true;refresh_=true;error_.clear();
+        draft_=prefab;draft_.initializeParameters();
+        const auto* base=Prefab::defaults(draft_.templateId);
+        defaults_=base?*base:draft_;defaults_.initializeParameters();
+        selectedNode_=-1;open_=true;center_=true;refresh_=true;error_.clear();
         yaw_=.6f;pitch_=.3f;zoom_=1;collisionJobs_.clear();
     }
     void draw(LightingModel lighting=LightingModel::CookTorranceGGX,float exposureEV=0.76f,float environmentStrength=0.60f,bool rayTracing=false,const RayTracingSettings& rayParameters={},const CausticSettings& caustics={},const BloomSettings& bloom={false},const PreviewIllumination& illumination={}) {
@@ -67,12 +70,12 @@ public:
                     }
                     ImGui::EndChild();ImGui::SameLine();
                     if(ImGui::BeginChild("PreviewDisplayOptions",ImVec2(controls,headerHeight),ImGuiChildFlags_None,ImGuiWindowFlags_NoScrollbar|ImGuiWindowFlags_NoScrollWithMouse)) {
-                        ImGui::Checkbox(EditorPresentation::label("presentation/PrefabPreview/text/地面","地面").c_str(),&showGround_);ImGui::SameLine();ImGui::Checkbox(EditorPresentation::label("presentation/PrefabPreview/text/线框","线框").c_str(),&wireframe_);ImGui::SameLine();
+                        EditWidgets::parameter(showGround_,true,ImGui::Checkbox(EditorPresentation::label("presentation/PrefabPreview/text/地面","地面").c_str(),&showGround_));ImGui::SameLine();EditWidgets::parameter(wireframe_,false,ImGui::Checkbox(EditorPresentation::label("presentation/PrefabPreview/text/线框","线框").c_str(),&wireframe_));ImGui::SameLine();
                         const float collisionX=ImGui::GetCursorPosX();
-                        ImGui::Checkbox(EditorPresentation::label("presentation/PrefabPreview/text/碰撞网格","碰撞网格").c_str(),&showCollision_);
+                        EditWidgets::parameter(showCollision_,false,ImGui::Checkbox(EditorPresentation::label("presentation/PrefabPreview/text/碰撞网格","碰撞网格").c_str(),&showCollision_));
                         if(!showCollision_)collisionOnly_=false;
                         ImGui::SetCursorPosX(collisionX);ImGui::BeginDisabled(!showCollision_);
-                        ImGui::Checkbox(EditorPresentation::label("presentation/PrefabPreview/text/只显示碰撞网格","只显示碰撞网格").c_str(),&collisionOnly_);ImGui::EndDisabled();
+                        EditWidgets::parameter(collisionOnly_,false,ImGui::Checkbox(EditorPresentation::label("presentation/PrefabPreview/text/只显示碰撞网格","只显示碰撞网格").c_str(),&collisionOnly_));ImGui::EndDisabled();
                     }
                     ImGui::EndChild();
                     if(renderer_&&renderDirty_&&!TextureResources::prepareModel(draft_)){
@@ -111,19 +114,20 @@ public:
                 if(ImGui::BeginChild("PrefabParameters",ImVec2(0,std::max(EditorPresentation::number("presentation/PrefabPreview/ImVec2/layout/y/7",40.f),ImGui::GetContentRegionAvail().y-footer)))) {
                     ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x*EditorPresentation::number("presentation/PrefabPreview/PushItemWidth/layout/width/1",.60f));
                     previewAnimationControls();
-                    EditWidgets::InputText(EditorPresentation::label("presentation/PrefabPreview/text/名称","名称").c_str(),&draft_.name);
+                    EditWidgets::parameter(draft_.name,defaults_.name,EditWidgets::InputText(EditorPresentation::label("presentation/PrefabPreview/text/名称","名称").c_str(),&draft_.name));
                     const auto multiSelectionControl=[&]{
                         bool value=draft_.groundSlab||draft_.disableMultiSelection;
                         ImGui::BeginDisabled(draft_.groundSlab||(selectedNode_>=0&&draft_.imported&&!draft_.imported->parts.empty()));
-                        if(EditWidgets::Checkbox(EditorPresentation::label("presentation/PrefabPreview/text/禁止多选","禁止多选").c_str(),&value))draft_.disableMultiSelection=value;
+                        if(EditWidgets::parameter(value,defaults_.disableMultiSelection,EditWidgets::Checkbox(EditorPresentation::label("presentation/PrefabPreview/text/禁止多选","禁止多选").c_str(),&value)))draft_.disableMultiSelection=value;
                         ImGui::EndDisabled();
                     };
                     ImGui::BeginDisabled(draft_.deformableSurface);
                     EditWidgets::InputText(EditorPresentation::label("presentation/PrefabPreview/text/模型资源","模型资源").c_str(),&draft_.modelName);
-                    if(ImGui::IsItemDeactivatedAfterEdit()) refresh_=true;
+                    if(EditWidgets::resetOnRightClick(draft_.modelName,defaults_.modelName)||ImGui::IsItemDeactivatedAfterEdit()) refresh_=true;
                     int modelIndex=draft_.model==ModelType::Imported?static_cast<int>(ModelType::Imported):static_cast<int>(draft_.model);
-                    if(EditWidgets::Combo(EditorPresentation::label("presentation/PrefabPreview/text/模型类型","模型类型").c_str(),&modelIndex,"方块\0平面\0球体\0圆柱\0圆锥\0胶囊\0圆环\0三棱柱\0导入模型\0")) {
-                        if(modelIndex<static_cast<int>(ModelType::Imported)){draft_.modelName=Object::ModelName(static_cast<ModelType>(modelIndex));refresh_=true;}
+                    if(EditWidgets::parameter(modelIndex,int(defaults_.model),EditWidgets::Combo(EditorPresentation::label("presentation/PrefabPreview/text/模型类型","模型类型").c_str(),&modelIndex,"方块\0平面\0球体\0圆柱\0圆锥\0胶囊\0圆环\0三棱柱\0导入模型\0"))) {
+                        if(EditWidgets::resetRequested()){draft_.modelName=defaults_.modelName;refresh_=true;}
+                        else if(modelIndex<static_cast<int>(ModelType::Imported)){draft_.modelName=Object::ModelName(static_cast<ModelType>(modelIndex));refresh_=true;}
                         else {draft_.model=ModelType::Imported;draft_.modelName="Models/";refresh_=false;error_.clear();}
                     }
                     ImGui::EndDisabled();
@@ -138,15 +142,15 @@ public:
                         info("类型",draft_.isStatic?"静态表面软体":"动态表面软体");
                         info("物理类型","表面软体");
                         CheckboxFlow flags;flags.next("禁止多选");multiSelectionControl();flags.next("静态");
-                        if(EditWidgets::Checkbox("静态",&draft_.isStatic))draft_.physics.isStatic=draft_.isStatic;
-                        if(ScaleEditor::draw("缩放",draft_.initialScale,true,draft_.cloth!=nullptr)){
+                        if(EditWidgets::parameter(draft_.isStatic,defaults_.isStatic,EditWidgets::Checkbox("静态",&draft_.isStatic)))draft_.physics.isStatic=draft_.isStatic;
+                        if(ScaleEditor::draw("缩放",draft_.initialScale,true,draft_.cloth!=nullptr,nullptr,defaults_.initialScale)){
                             const float thickness=draft_.initialScale.y;
                             draft_.initialScale=glm::clamp(draft_.initialScale,glm::vec3(.3f),glm::vec3(4.f));
                             if(draft_.cloth)draft_.initialScale.y=thickness;
                         }
                         if(ImGui::CollapsingHeader("物理参数",ImGuiTreeNodeFlags_DefaultOpen)){
-                            auto field=[](const char* label,float& value,float lo,float hi,float speed=.01f){
-                                return EditWidgets::DragFloat(label,&value,speed,lo,hi,"%.3f",ImGuiSliderFlags_AlwaysClamp);
+                            auto field=[](const char* label,float& value,float initial,float lo,float hi,float speed=.01f){
+                                return EditWidgets::parameter(value,initial,EditWidgets::DragFloat(label,&value,speed,lo,hi,"%.3f",ImGuiSliderFlags_AlwaysClamp));
                             };
                             if(draft_.cloth&&ImGui::BeginCombo("物理材质",draft_.cloth->label)){
                                 for(auto& option:clothPresets)if(ImGui::Selectable(option.label,draft_.cloth==&option)){
@@ -159,21 +163,27 @@ public:
                                 }
                                 ImGui::EndCombo();
                             }
+                            else if(draft_.cloth&&defaults_.cloth&&EditWidgets::resetRequested()){
+                                EditorHistory::touch();
+                                draft_.cloth=defaults_.cloth;draft_.fabric=defaults_.fabric;
+                                draft_.filmStiffness=defaults_.filmStiffness;draft_.linearDamping=defaults_.linearDamping;
+                                draft_.surfaceDamping=defaults_.surfaceDamping;draft_.collisionLoss=defaults_.collisionLoss;
+                            }
                             if(!draft_.isSheet()){
-                                field("表面张力 (N/m)",draft_.tension,.005f,.09f);
-                                field("内部气体密度 (kg/m³)",draft_.gasDensity,.01f,5.f,.001f);
-                                field("气压系数",draft_.pressure,0,6);
-                                field("体积约束",draft_.volumeConstraint,0,1);
+                                field("表面张力 (N/m)",draft_.tension,defaults_.tension,.005f,.09f);
+                                field("内部气体密度 (kg/m³)",draft_.gasDensity,defaults_.gasDensity,.01f,5.f,.001f);
+                                field("气压系数",draft_.pressure,defaults_.pressure,0,6);
+                                field("体积约束",draft_.volumeConstraint,defaults_.volumeConstraint,0,1);
                             }
                             if(draft_.cloth)drawClothParameters([&](const ClothField& f){
                                 float value=(draft_.fabric.*f.member)*f.scale;
-                                if(EditWidgets::DragFloat(f.label,&value,f.speed,f.lo*f.scale,f.hi*f.scale,"%.3f",ImGuiSliderFlags_AlwaysClamp))
+                                if(EditWidgets::parameter(value,(draft_.cloth->properties.*f.member)*f.scale,EditWidgets::DragFloat(f.label,&value,f.speed,f.lo*f.scale,f.hi*f.scale,"%.3f",ImGuiSliderFlags_AlwaysClamp)))
                                     draft_.fabric.*f.member=value/f.scale;
                             });
-                            field("形变阻尼",draft_.surfaceDamping,0,8);
-                            field("线性阻尼",draft_.linearDamping,0,8);
-                            field("碰撞耗散",draft_.collisionLoss,0,1);
-                            field(draft_.isSheet()?"杨氏模量 (kPa)":"薄膜刚度 (kPa)",draft_.filmStiffness,.05f,500);
+                            field("形变阻尼",draft_.surfaceDamping,defaults_.surfaceDamping,0,8);
+                            field("线性阻尼",draft_.linearDamping,defaults_.linearDamping,0,8);
+                            field("碰撞耗散",draft_.collisionLoss,defaults_.collisionLoss,0,1);
+                            field(draft_.isSheet()?"杨氏模量 (kPa)":"薄膜刚度 (kPa)",draft_.filmStiffness,defaults_.filmStiffness,.05f,500);
                         }
                     }else if(assembly&&selectedNode_<0) {
                         int type=draft_.nodePhysics.empty()?int(draft_.physics.soft):int(draft_.nodePhysics.front().soft);
@@ -181,17 +191,20 @@ public:
                         if(ImGui::BeginCombo(EditorPresentation::label("presentation/PrefabPreview/text/物理类型","物理类型").c_str(),type<0?"混合":type?"体积软体":"刚体")) {
                             for(int i=0;i<2;++i)if(ImGui::Selectable(i?"体积软体":"刚体",type==i)){EditorHistory::touch();draft_.physics.soft=i!=0;for(auto& node:draft_.nodePhysics)node.soft=i!=0;}
                             ImGui::EndCombo();
+                        }else if(EditWidgets::resetRequested()){
+                            EditorHistory::touch();draft_.physics.soft=defaults_.physics.soft;
+                            for(int i=0;i<int(draft_.nodePhysics.size());++i)draft_.nodePhysics[i].soft=physicsDefaults(i).soft;
                         }
                     } else if(assembly) {
                         auto& physics=draft_.nodePhysics[selectedNode_];
-                        int type=physics.soft?1:0;if(EditWidgets::Combo(EditorPresentation::label("presentation/PrefabPreview/text/物理类型","物理类型").c_str(),&type,"刚体\0体积软体\0"))physics.soft=type==1;
+                        int type=physics.soft?1:0;if(EditWidgets::parameter(type,int(physicsDefaults(selectedNode_).soft),EditWidgets::Combo(EditorPresentation::label("presentation/PrefabPreview/text/物理类型","物理类型").c_str(),&type,"刚体\0体积软体\0")))physics.soft=type==1;
                     } else {
                         int type=draft_.physics.soft?1:0;ImGui::BeginDisabled(draft_.groundSlab);
-                        if(EditWidgets::Combo(EditorPresentation::label("presentation/PrefabPreview/text/物理类型","物理类型").c_str(),&type,"刚体\0体积软体\0"))draft_.physics.soft=type==1;
+                        if(EditWidgets::parameter(type,int(physicsDefaults(selectedNode_).soft),EditWidgets::Combo(EditorPresentation::label("presentation/PrefabPreview/text/物理类型","物理类型").c_str(),&type,"刚体\0体积软体\0")))draft_.physics.soft=type==1;
                         ImGui::EndDisabled();
                     }
                     if(!draft_.deformableSurface&&(selectedNode_<0||!assembly)) {
-                        ScaleEditor::draw(draft_.groundSlab?"尺寸":"初始缩放",draft_.initialScale,false,draft_.groundSlab);
+                        ScaleEditor::draw(draft_.groundSlab?"尺寸":"初始缩放",draft_.initialScale,false,draft_.groundSlab,nullptr,defaults_.initialScale);
                     }
                     if(assembly) {
                         const char* label=selectedNode_>=0&&selectedNode_<static_cast<int>(draft_.nodePhysics.size())?draft_.imported->nodes[selectedNode_].name.c_str():"整体";
@@ -209,14 +222,14 @@ public:
                             CheckboxFlow flags;flags.next("禁止多选");multiSelectionControl();flags.next("静态");
                             bool anyStatic=draft_.isStatic,anyDynamic=!draft_.isStatic;for(const auto& node:draft_.nodePhysics){anyStatic|=node.isStatic;anyDynamic|=!node.isStatic;}
                             bool value=anyStatic&&!anyDynamic;if(anyStatic&&anyDynamic)ImGui::PushItemFlag(ImGuiItemFlags_MixedValue,true);
-                            const bool changed=EditWidgets::Checkbox(EditorPresentation::label("presentation/PrefabPreview/text/静态","静态").c_str(),&value);if(anyStatic&&anyDynamic)ImGui::PopItemFlag();if(changed)draft_.setStatic(value);
-                            EditWidgets::ColorEdit3(EditorPresentation::label("presentation/PrefabPreview/text/整体颜色","整体颜色").c_str(),&draft_.color.x,ImGuiColorEditFlags_Float);
+                            const bool changed=EditWidgets::parameter(value,defaults_.isStatic,EditWidgets::Checkbox(EditorPresentation::label("presentation/PrefabPreview/text/静态","静态").c_str(),&value));if(anyStatic&&anyDynamic)ImGui::PopItemFlag();if(EditWidgets::resetRequested()){EditorHistory::touch();draft_.isStatic=defaults_.isStatic;draft_.physics.isStatic=defaults_.physics.isStatic;for(int i=0;i<int(draft_.nodePhysics.size());++i)draft_.nodePhysics[i].isStatic=physicsDefaults(i).isStatic;}else if(changed)draft_.setStatic(value);
+                            EditWidgets::parameter(draft_.color,defaults_.color,EditWidgets::ColorEdit3(EditorPresentation::label("presentation/PrefabPreview/text/整体颜色","整体颜色").c_str(),&draft_.color.x,ImGuiColorEditFlags_Float|ImGuiColorEditFlags_NoOptions));
                         } else {
                             auto& physics=draft_.nodePhysics[selectedNode_];
                             CheckboxFlow flags;flags.next("禁止多选");multiSelectionControl();flags.next("静态");
-                            EditWidgets::Checkbox(EditorPresentation::label("presentation/PrefabPreview/text/静态","静态").c_str(),&physics.isStatic);
+                            EditWidgets::parameter(physics.isStatic,physicsDefaults(selectedNode_).isStatic,EditWidgets::Checkbox(EditorPresentation::label("presentation/PrefabPreview/text/静态","静态").c_str(),&physics.isStatic));
                             collisionOptions(physics.collision,selectedNode_);
-                            PrefabPhysicsEditor::draw(physics,PrefabAssembly::hingeDescription(draft_.imported->nodes[selectedNode_],glm::vec3(1)).has_value());
+                            PrefabPhysicsEditor::draw(physics,PrefabAssembly::hingeDescription(draft_.imported->nodes[selectedNode_],glm::vec3(1)).has_value(),physicsDefaults(selectedNode_));
                             for(std::size_t i=0;i<draft_.materialSlots.size();++i)if(draft_.imported->parts[i].node==static_cast<std::size_t>(selectedNode_)) {
                                 ImGui::PushID(static_cast<int>(i));auto& slot=draft_.materialSlots[i];
                                 if(ImGui::TreeNodeEx("Material",ImGuiTreeNodeFlags_DefaultOpen,"%s",draft_.imported->parts[i].material.name.c_str())) {
@@ -231,13 +244,13 @@ public:
                     } else {
                         CheckboxFlow flags;flags.next("禁止多选");multiSelectionControl();flags.next("静态");
                         ImGui::BeginDisabled(draft_.groundSlab);
-                        EditWidgets::Checkbox(EditorPresentation::label("presentation/PrefabPreview/text/静态","静态").c_str(),&draft_.isStatic);ImGui::EndDisabled();
+                        EditWidgets::parameter(draft_.isStatic,defaults_.isStatic,EditWidgets::Checkbox(EditorPresentation::label("presentation/PrefabPreview/text/静态","静态").c_str(),&draft_.isStatic));ImGui::EndDisabled();
                         draft_.physics.isStatic=draft_.isStatic||draft_.groundSlab;draft_.physics.density=draft_.density;
-                        PrefabPhysicsEditor::draw(draft_.physics);draft_.density=draft_.physics.density;
+                        PrefabPhysicsEditor::draw(draft_.physics,false,defaults_.physics);draft_.density=draft_.physics.density;
                         collisionOptions(draft_.physics.collision,-1);
                         if(!draft_.imported && draft_.physics.collision.mode==CollisionMode::Primitive) {
                         int collision=static_cast<int>(draft_.collision);
-                        if(EditWidgets::Combo(EditorPresentation::label("presentation/PrefabPreview/text/基础碰撞体","基础碰撞体").c_str(),&collision,"方盒\0球体\0平面\0圆柱\0圆锥\0胶囊\0圆环\0三棱柱\0"))draft_.collision=static_cast<BodyShape>(collision);
+                        if(EditWidgets::parameter(collision,int(defaults_.collision==BodyShape::ConvexMesh?BodyShape::Box:defaults_.collision),EditWidgets::Combo(EditorPresentation::label("presentation/PrefabPreview/text/基础碰撞体","基础碰撞体").c_str(),&collision,"方盒\0球体\0平面\0圆柱\0圆锥\0胶囊\0圆环\0三棱柱\0")))draft_.collision=static_cast<BodyShape>(collision);
                         }
                         draft_.maxVertices=static_cast<physx::PxU16>(draft_.physics.collision.maxVertices);
                         MaterialEditor::draw(draft_.material,draft_.color,draft_.surface,lighting==LightingModel::CookTorranceGGX,nullptr,true,draft_.physics.soft,nullptr,Prefab::localMaterial(draft_.modelName,draft_.deformableSurface&&!draft_.isSheet()));
@@ -284,7 +297,7 @@ private:
     }
     void collisionOptions(CollisionSettings& settings,int node) {
         const bool authored=node>=0&&draft_.imported&&!draft_.imported->nodes.at(static_cast<std::size_t>(node)).collisionHulls.empty();
-        const bool changed=CollisionEditor::draw(settings,node<0&&!draft_.imported,authored);
+        const bool changed=CollisionEditor::draw(settings,node<0&&!draft_.imported,authored,physicsDefaults(node).collision);
         if(settings.mode!=CollisionMode::Decomposition){collisionJobs_.erase(node);return;}
         try {
             auto it=collisionJobs_.find(node);
@@ -306,9 +319,10 @@ private:
         auto* pose=renderer_->animationPose();const auto& clips=pose->source->animation->clips;if(clips.empty())return;
         auto& settings=renderer_->animationSettings();const auto index=std::clamp(settings.clip,0,int(clips.size())-1);
         if(ImGui::BeginCombo(EditorPresentation::label("presentation/PrefabPreview/text/动画","动画").c_str(),clips[index].name.c_str())){for(std::size_t i=0;i<clips.size();++i)if(ImGui::Selectable(clips[i].name.c_str(),int(i)==index)){settings.clip=int(i);settings.seek=0;++settings.seekSerial;renderDirty_=true;}ImGui::EndCombo();}
-        CheckboxFlow flags;flags.next("播放");if(ImGui::Checkbox(EditorPresentation::label("presentation/PrefabPreview/text/播放","播放").c_str(),&settings.playing))renderDirty_=true;flags.next("循环");ImGui::Checkbox(EditorPresentation::label("presentation/PrefabPreview/text/循环","循环").c_str(),&settings.loop);
-        ImGui::DragFloat(EditorPresentation::label("presentation/PrefabPreview/text/播放速度","播放速度").c_str(),&settings.speed,EditorPresentation::number<float>("presentation/PrefabPreview/DragFloat/播放速度/speed/1",.01f),EditorPresentation::number<float>("presentation/PrefabPreview/DragFloat/播放速度/minimum/1",0.f),EditorPresentation::number<float>("presentation/PrefabPreview/DragFloat/播放速度/maximum/1",4.f),"%.2f",ImGuiSliderFlags_AlwaysClamp);
-        float time=pose->time;if(ImGui::SliderFloat(EditorPresentation::label("presentation/PrefabPreview/text/动画时间","动画时间").c_str(),&time,EditorPresentation::number<float>("presentation/PrefabPreview/SliderFloat/动画时间/minimum/1",0),clips[index].duration,"%.2f s")){settings.seek=time;++settings.seekSerial;renderer_->tickAnimation(0);renderDirty_=true;}
+        if(EditWidgets::resetOnRightClick(settings.clip,0)){settings.seek=0;++settings.seekSerial;renderDirty_=true;}
+        CheckboxFlow flags;flags.next("播放");if(EditWidgets::parameter(settings.playing,AnimatorSettings{}.playing,ImGui::Checkbox(EditorPresentation::label("presentation/PrefabPreview/text/播放","播放").c_str(),&settings.playing)))renderDirty_=true;flags.next("循环");EditWidgets::parameter(settings.loop,AnimatorSettings{}.loop,ImGui::Checkbox(EditorPresentation::label("presentation/PrefabPreview/text/循环","循环").c_str(),&settings.loop));
+        EditWidgets::parameter(settings.speed,AnimatorSettings{}.speed,ImGui::DragFloat(EditorPresentation::label("presentation/PrefabPreview/text/播放速度","播放速度").c_str(),&settings.speed,EditorPresentation::number<float>("presentation/PrefabPreview/DragFloat/播放速度/speed/1",.01f),EditorPresentation::number<float>("presentation/PrefabPreview/DragFloat/播放速度/minimum/1",0.f),EditorPresentation::number<float>("presentation/PrefabPreview/DragFloat/播放速度/maximum/1",4.f),"%.2f",ImGuiSliderFlags_AlwaysClamp));
+        float time=pose->time;if(EditWidgets::parameter(time,0.f,ImGui::SliderFloat(EditorPresentation::label("presentation/PrefabPreview/text/动画时间","动画时间").c_str(),&time,EditorPresentation::number<float>("presentation/PrefabPreview/SliderFloat/动画时间/minimum/1",0),clips[index].duration,"%.2f s"))){settings.seek=time;++settings.seekSerial;renderer_->tickAnimation(0);renderDirty_=true;}
     }
     bool renderDirty_=true;
     bool animatedMaterial(LightingModel lighting) const {
@@ -318,6 +332,10 @@ private:
         return false;
     }
     int selectedNode_=-1;
+    const PrefabPhysics& physicsDefaults(int node) const {
+        return node>=0&&std::size_t(node)<defaults_.nodePhysics.size()?defaults_.nodePhysics[node]:defaults_.physics;
+    }
+    Prefab defaults_;
     Prefab draft_;bool open_=false,center_=false,refresh_=false;
     bool showGround_=true,wireframe_=false,showCollision_=false,collisionOnly_=false;
     float yaw_=.6f,pitch_=.3f,zoom_=1;

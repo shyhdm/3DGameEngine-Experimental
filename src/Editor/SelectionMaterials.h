@@ -83,6 +83,7 @@ public:
             if(preset){*target.material=after.material;*target.color=after.color;*target.surface=after.surface;continue;}
             const auto patch=[&](auto member){if(before.material.*member!=after.material.*member)target.material->*member=after.material.*member;};
             std::apply([&](auto... member){(patch(member),...);},std::tuple{
+                &MaterialSettings::wettability,
                 &MaterialSettings::normalScale,
                 &MaterialSettings::aoStrength,
                 &MaterialSettings::emissiveColor,

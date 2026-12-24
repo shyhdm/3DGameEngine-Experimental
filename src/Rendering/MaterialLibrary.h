@@ -35,6 +35,7 @@ public:
         value.roughness=number(L,"roughness",value.roughness,0,1);
         value.clearcoat=number(L,"clearcoat",value.clearcoat,0,1);
         value.clearcoatRoughness=number(L,"clearcoatRoughness",value.clearcoatRoughness,0,1);
+        value.wettability=number(L,"wettability",value.wettability,0,1);
         value.normalScale=number(L,"normalScale",value.normalScale,0,4);
         value.aoStrength=number(L,"aoStrength",value.aoStrength,0,1);
         value.emissiveStrength=number(L,"emissiveStrength",value.emissiveStrength,0,1000);

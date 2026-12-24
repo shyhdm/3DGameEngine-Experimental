@@ -167,7 +167,7 @@ static bool stress(const std::filesystem::path& path,int mode,int opening){
             panels.push_back({actor->getGlobalPose()*shape->getLocalPose(),PxTransform(PxIdentity),h,
                 h.x<h.y&&h.x<h.z?0:(h.y<h.z?1:2)});
         }
-        scene.world.Update(1.f/60,[&](float dt){generators.step(scene,dt);});
+        scene.world.Update(1.f/60,[&](float dt){generators.step(scene,dt);},{},generators.substeps(scene),[&]{generators.afterStep(scene);});
         scene.followFixedJoints();generators.afterStep(scene);
         for(size_t k=0;k<parts.size();++k){
             auto* actor=parts[k]->body->GetActor();
@@ -698,12 +698,13 @@ static void largeTank(const std::filesystem::path& path,bool million,bool deep=f
         std::cout<<"large emitter="<<k<<" radius="<<r<<" particles="<<n<<std::endl;
         check(n==counts[k],"Unexpected stress population");
     }
-    const unsigned subdivisions=generators.substeps(scene);
-    std::cout<<"substeps="<<subdivisions<<std::endl;
-    check(subdivisions==(deep?4u:(million?8u:1u)),"Unexpected particle schedule");
+    check(generators.substeps(scene)==1,"Unloaded particles must start at 60 Hz");
+    unsigned maxSteps=1;
     float peak=0;
     for(int step=1;step<=240;++step){
         auto revision=scene.world.SimulationRevision();
+        const unsigned subdivisions=generators.substeps(scene);
+        maxSteps=std::max({maxSteps,subdivisions,runtime(*emitter[1]).world->grainSpan()});
         scene.world.Update(1.f/60,[&](float dt){generators.step(scene,dt);},{},
             subdivisions,[&]{generators.afterStep(scene);});
         check(scene.world.SimulationRevision()==revision+1,"Unexpected clock advance");
@@ -722,14 +723,234 @@ static void largeTank(const std::filesystem::path& path,bool million,bool deep=f
         }
         if(step%20==0)std::cout<<"step="<<step<<" peak="<<peak<<std::endl;
     }
+    check(maxSteps>1,"Loaded grain bed did not trigger protection");
     std::cout<<"PASS large tank n="<<(dry?0u:counts[0])+counts[1]<<std::endl;
 }
 
+static void wetTank(const std::filesystem::path& path,bool fine){
+    using namespace particles;
+    using namespace physx;
+    Generators generators;
+    std::ifstream settingsFile(path.parent_path().parent_path()/"physics.json");
+    generators.settings(nlohmann::json::parse(settingsFile));
+    TankScene scene(true);
+    generators.install(scene);
+    std::ifstream file(path);
+    SceneArchive::restore(scene,nlohmann::json::parse(file),path.parent_path());
+    auto& base=*scene.findObject(scene.tank().fixedBaseId);
+    Object* source=nullptr;
+    for(auto& o:scene.objects())if(isEmitter(*o)&&!sand(*o))source=o.get();
+    auto wet=[&]{return Wetting::coefficient(base);};
+    check(source&&base.meshRenderer&&std::abs(wet()-.9330127f)<1.e-4f,"Glass not detected");
+    auto& mat=base.meshRenderer->material;
+    mat.wettability=.125f;
+    const auto encoded=SceneArchiveCodec{}.encode(mat);
+    check(SceneArchiveCodec{}.decode<MaterialSettings>(encoded).wettability==.125f,"Wetting archive round trip");
+    check(wet()==.125f,"Wettability override lost");
+    mat.wettability=-1;
+    auto t=source->transform();
+    t.position={0,.58f,0};t.scale={.55f,.55f,.55f};
+    if(fine){
+        source->specialData["particleRadius"]=.02f;
+        source->specialData["gravity"]=.1f;
+        t.position={0,.47f,0};
+        t.scale={.402f,.402f,.402f};
+    }
+    scene.setEditorTransform(*source,t);
+    std::ofstream out(fine?"fine.csv":"wet.csv");
+    out<<"material,wettability,tick,count,contact,rmsRadius,maxHeight,baseRadius,capAngle"<<std::endl;
+    std::ofstream profile(fine?"fine-profile.csv":"wet-profile.csv");
+    profile<<"material,x,y,z"<<std::endl;
+    double glassRadius=0,dryRadius=0;
+    for(auto id:{"material.glass.clear","material.metal.aluminum","material.marble.grid","material.wood","material.standard","same.dry","same.wet"}){
+        std::string_view label=id;
+        mat.id=label.starts_with("same.")?"material.standard":id;
+        mat.wettability=label=="same.dry"?.2f:label=="same.wet"?.8f:-1.f;
+        const unsigned count=scene.particleGeneratorAction(*source,"generate").get<unsigned>();
+        auto& pop=runtime(*source);
+        check(count==(fine?1000:216)&&pop.gpu->GetParameters().adhesion==.07f,"Drop inputs changed");
+        std::vector<PxVec4> data(count);
+        double contact=0,radius=0;
+        for(int tick=0;tick<180;++tick){
+            auto finish=[&]{generators.afterStep(scene);};
+            scene.syncFixedJoints();
+            scene.world.Update(1.f/60,[&](float dt){generators.step(scene,dt);},{},generators.substeps(scene),finish);
+            scene.followFixedJoints();finish();
+            auto* buf=pop.gpu->buffer();
+            check(buf->getNbActiveParticles()==count,"Lost water");
+            auto& cuda=*pop.world->GetCuda();PxScopedCudaLock lock(cuda);
+            check(!cuda.getCudaContext()->memcpyDtoH(data.data(),reinterpret_cast<CUdeviceptr>(buf->getPositionInvMasses()),count*16ull),"Drop readback");
+            std::vector<float> footprint;
+            unsigned nearWall=0;
+            double r2=0;float high=0;
+            for(auto p:data){
+                check(p.isFinite()&&p.y>.218f&&p.y<3.662f&&fabsf(p.x)<3.002f&&fabsf(p.z)<2.002f,"Invalid or escaped water");
+                if(p.y<(fine?.28f:.355f)){
+                    ++nearWall;footprint.push_back(std::sqrt(p.x*p.x+p.z*p.z));
+                }
+                high=std::max(p.y,high);r2+=p.x*p.x+p.z*p.z;
+            }
+            double rms=std::sqrt(r2/count);
+            if(tick>=120){contact+=nearWall/60.;radius+=rms/60.;}
+            // Spherical-cap proxy, not a microscopic measurement.
+            std::sort(footprint.begin(),footprint.end());
+            const float r=fine?.02f:.045f;
+            float a=footprint.empty()?0:footprint[footprint.size()*95/100]+r;
+            float angle=a>0?114.59156f*std::atan2(high+r-.22f,a):0;
+            out<<id<<","<<wet()<<","<<tick<<","<<count<<","<<nearWall<<","<<rms<<","<<high<<","<<a<<","<<angle<<std::endl;
+        }
+        for(auto p:data)profile<<id<<","<<p.x<<","<<p.y<<","<<p.z<<"\n";
+        if(label=="same.dry")dryRadius=radius;
+        if(label=="same.wet")check(radius>dryRadius,"Single slider did not change spreading");
+        if(std::string_view(id)=="material.glass.clear")glassRadius=radius;
+        if(std::string_view(id)=="material.wood")check(glassRadius>radius,"Contact angle failed to change spreading");
+        std::cout<<id<<" wettability="<<wet()<<" contact="<<contact<<" rms="<<radius<<std::endl;
+    }
+}
+static void wetMixTank(const std::filesystem::path& path,bool delayed=false){
+    using namespace particles;
+    using namespace physx;
+    Generators generators;
+    std::ifstream config(path.parent_path().parent_path()/"physics.json");
+    generators.settings(nlohmann::json::parse(config));
+    TankScene scene(true);
+    generators.install(scene);
+    std::ifstream file(path);
+    SceneArchive::restore(scene,nlohmann::json::parse(file),path.parent_path());
+    Object* emitters[2]={};
+    for(auto& o:scene.objects())if(isEmitter(*o))emitters[sand(*o)]=o.get();
+    check(emitters[0]&&emitters[1],"Missing generator");
+    struct Monitor final:PxErrorCallback{
+        std::atomic<bool> failed{false};
+        Monitor(){PxGetFoundation().registerErrorCallback(*this);}
+        ~Monitor(){PxGetFoundation().deregisterErrorCallback(*this);}
+        void reportError(PxErrorCode::Enum code,const char*,const char*,int)override{
+            if(code!=PxErrorCode::eDEBUG_INFO&&code!=PxErrorCode::eDEBUG_WARNING)failed.store(true);
+        }
+    } monitor;
+    auto& tank=scene.tank();
+
+    auto& base=*scene.findObject(tank.fixedBaseId);
+    auto center=[&]{return base.body->GetActor()->getGlobalPose()*PxTransform(PxVec3(0,1.82f,0));};
+    const unsigned expected[]={delayed?33852u:50778u,delayed?100467u:127512u};
+    const int release=delayed?90:60;
+    if(delayed){
+        emitters[1]->specialData["particleRadius"]=.022f;
+    }else{
+        auto& sandSource=*emitters[1];
+        auto tr=sandSource.transform();
+        tr.scale={5.2f,1.2f,3.7f};tr.position={.008094f,1.855067f,-.050917f};
+        scene.setEditorTransform(sandSource,tr);
+        sandSource.specialData["particleRadius"]=.028f;
+        auto w=emitters[0]->transform();
+        w.scale={5.6f,1.91f,3.59f};w.position={0,1.2456715f,0};
+        scene.setEditorTransform(*emitters[0],w);
+    }
+    auto generate=[&](int k){
+        auto n=scene.particleGeneratorAction(*emitters[k],"generate").get<unsigned>();
+        check(n==expected[k],"Unexpected generator count");
+    };
+    generate(0);
+    auto& water=*runtime(*emitters[0]).gpu;
+    check(water.GetParameters().adhesion==.07f,"Wrong default adhesion");
+    const unsigned fluidSteps=generators.substeps(scene);
+    check(fluidSteps==1,"Water or a pending emitter reserved substeps");
+    unsigned maxGrainSteps=1;
+    std::ofstream out(delayed?"stepchange.csv":"mix.csv");
+    out<<"tick,steps,center99,p99,high,edge2,sandMean,waterRms"<<std::endl;
+    std::vector<PxVec4> data;
+    for(int tick=0;tick<(delayed?360:240);++tick){
+        if(tick==release)generate(1);
+        scene.syncFixedJoints();
+        unsigned n=generators.substeps(scene);
+        check(n==fluidSteps,"Adding grains changed the active fluid timestep");
+        auto& clock=*runtime(*emitters[0]).world;
+        if(tick<=release)check(!clock.split(),"Unloaded grains triggered substeps");
+        maxGrainSteps=std::max(maxGrainSteps,clock.grainSpan());
+        auto finish=[&]{generators.afterStep(scene);};
+        scene.world.Update(1.f/60,[&](float dt){generators.step(scene,dt);},{},n,finish);
+        scene.followFixedJoints();finish();
+        check(!monitor.failed.load(),"PhysX error in wetting test");
+        const auto pose=center();
+        double sandMean=0,waterSpeed2=0;
+        float center99=0,top=0;
+        unsigned high=0,edge2=0;
+        for(int k=0;k<=int(tick>=release);k++){
+            auto& r=runtime(*emitters[k]);
+            auto* buf=r.gpu->buffer();
+            auto count=buf->getNbActiveParticles();
+            check(count==expected[k],"Lost particles");
+            auto& cuda=*r.world->GetCuda();PxScopedCudaLock lock(cuda);
+            data.resize(count);
+            auto read=[&](auto ptr){check(!cuda.getCudaContext()->memcpyDtoH(data.data(),reinterpret_cast<CUdeviceptr>(ptr),count*16ull),"CUDA readback failed");};
+            read(buf->getPositionInvMasses());
+            std::vector<float> central;
+            for(auto p:data){
+                auto q=pose.transformInv(p.getXYZ());
+                check(q.isFinite()&&fabsf(q.x)<3.002f&&fabsf(q.y)<1.722f&&fabsf(q.z)<2.002f,"Panel leak or invalid position");
+                if(k)sandMean+=double(p.y)/count;
+                if(!k){
+                    bool wall=std::abs(q.x)>2.8f||std::abs(q.z)>1.8f;
+                    if(p.y>3)++high;
+                    if(p.y>2&&wall)++edge2;
+                }
+                if(!k&&fabsf(q.x)<2.5f&&fabsf(q.z)<1.5f)central.push_back(p.y);
+            }
+            if(!k){
+                check(!central.empty(),"Empty central region");
+                std::sort(data.begin(),data.end(),[](auto a,auto b){return a.y<b.y;});
+                top=data[count*99/100].y;
+                std::sort(central.begin(),central.end());
+                center99=central[central.size()*99/100];
+            }
+            read(buf->getVelocities());
+            for(auto v:data){
+                check(v.getXYZ().isFinite(),"Invalid velocity");
+                if(!k)waterSpeed2+=double(v.getXYZ().magnitudeSquared())/count;
+            }
+        }
+        out<<tick<<","<<n<<","<<center99<<","<<top<<","<<high<<","<<edge2<<","<<sandMean<<","<<std::sqrt(waterSpeed2)<<std::endl;
+        // The grains are still in free fall here. A velocity spike cannot be
+        // caused by contact, and indicates a timestep-induced pressure release.
+        if(delayed&&tick>=release&&tick<release+5)
+            check(waterSpeed2<1.0&&center99<1.3f,"Water surged before grain contact");
+        if(delayed&&tick>=240)check(sandMean>.38&&center99<1.25f,"Collapsed pile or elevated central surface");
+        if(tick>=180)check(high<100&&edge2<500,"Persistent wall climbing");
+    }
+    check(maxGrainSteps>1,"Dense falling grains were not protected");
+    std::cout<<"PASS fluid=1 grain peak="<<maxGrainSteps<<std::endl;
+    if(delayed){
+        // A count above the threshold is insufficient on its own. Give the
+        // previously loaded population a sparse distribution, then shrink it.
+        auto& r=runtime(*emitters[1]);
+        std::vector<glm::vec3> points;
+        for(int x=0;x<52;++x)for(int z=0;z<34;++z)for(int y=0;y<20;++y)
+            points.emplace_back((x-25.5f)*.105f,1.34f+y*.105f,(z-16.5f)*.105f);
+        r.gpu->Reset(&points);
+        for(int i=0;i<30;++i){
+            const unsigned n=generators.substeps(scene);
+            check(n==generators.substeps(scene),"Render polling changed clock");
+            auto finish=[&]{generators.afterStep(scene);};
+            scene.world.Update(1.f/60,[&](float dt){generators.step(scene,dt);},{},n,finish);
+            finish();
+            if(i==24)check(!r.world->split(),"Sparse cloud did not release protection");
+            check(!monitor.failed.load(),"PhysX error on density transition");
+        }
+        points.resize(1000);
+        r.gpu->Reset(&points);
+        check(generators.substeps(scene)==1&&!r.world->split(),"Small batch inherited high cadence");
+        std::cout<<"PASS sparse 35360 and small 1000"<<std::endl;
+    }
+}
 int main(int argc,char** argv)try{
     if(argc==3&&std::string_view(argv[2])=="--particles"){
         WindowConfig config;config.visible=false;Window window(config);
         generationHistory(argv[1]);
         const char* test=std::getenv("ENGINE_TANK_CASE");
+        if(test&&std::string_view(test)=="stepchange"){wetMixTank(argv[1],true);return 0;}
+        if(test&&std::string_view(test)=="wetmix"){wetMixTank(argv[1]);return 0;}
+        if(test&&std::string_view(test)=="wet"){wetTank(argv[1],false);wetTank(argv[1],true);return 0;}
+
         if(test&&std::string_view(test)=="deep"){
             largeTank(argv[1],false,true,true);
             largeTank(argv[1],false,true,false);

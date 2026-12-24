@@ -1,9 +1,11 @@
 #pragma once
 #include "Scene/Scene.h"
 #include "Editor/EditorHistory.h"
+#include "Imgui/EditWidgets.h"
 #include "Physics/Particle/LiquidGpu.h"
 #include "ReferenceView.h"
 #include "WallSweep.h"
+#include "Wetting.h"
 #include <imgui.h>
 
 namespace engine::particles {
@@ -12,8 +14,11 @@ inline bool isEmitter(const Object& o){return o.particleGenerator=="particles.fl
 struct Population final:ObjectRuntime {
     std::shared_ptr<ParticleWorld> world;
     std::unique_ptr<LiquidGpu> gpu;
-    std::unique_ptr<WallSweep> sweep;
+    std::unique_ptr<WallSweep> sweep,interval;
     std::string error;
+    unsigned loadSteps=1,calm=0;
+    std::uint64_t sampled=~std::uint64_t{0};
+    WallSweep::StepSample pressure{};
     float generatedDepth=0; // Snapshot of the filled block, independent of pending editor changes.
 };
 inline Population& runtime(Object& o){
@@ -38,9 +43,14 @@ inline glm::vec2 colorThresholds(Object& o,bool edit){
         constexpr auto flags=ImGuiSliderFlags_AlwaysClamp;
         // Let shallow push deep forward, even from the minimum-width default.
         ImGui::DragFloat("浅水阈值",&range.x,speed,0,LiquidSurface::MaxShallow,"%.3f",flags);
+        if(ImGui::IsItemClicked(ImGuiMouseButton_Right))range.x=defaults.x;
         range=LiquidSurface::ClampColorRange(range);
         ImGui::DragFloat("深水阈值",&range.y,speed,range.x+LiquidSurface::MinTransition,
                          LiquidSurface::MaxDeep,"%.3f",flags);
+        if(ImGui::IsItemClicked(ImGuiMouseButton_Right)){
+            range.y=defaults.y;
+            range.x=std::min(range.x,range.y-LiquidSurface::MinTransition);
+        }
         range=LiquidSurface::ClampColorRange(range);
     }
     if(range!=saved){
@@ -54,14 +64,18 @@ inline void configure(Object& o,LiquidGpu* g,Section section=Section::ApplyAll){
     const bool edit=section!=Section::ApplyAll;
     auto& j=o.specialData;
     auto field=[&](const char* key,const char* label,float& v,float lo,float hi,float speed=.01f){
+        const float initial=v;
         v=std::clamp(j.value(key,v),lo,hi);
         if(edit&&ImGui::DragFloat(label,&v,speed,lo,hi,"%.3f",ImGuiSliderFlags_AlwaysClamp)){
             EditorHistory::touch(&o);j[key]=v;
         }
+        if(edit&&EditWidgets::resetOnRightClick(v,initial,&o))j.erase(key);
     };
     auto color=[&](const char* key,const char* label,glm::vec3& v){
+        const auto initial=v;
         if(j.contains(key))for(int i=0;i<3;i++)v[i]=j.at(key).at(i).get<float>();
-        if(edit&&ImGui::ColorEdit3(label,&v.x)){EditorHistory::touch(&o);j[key]={v.x,v.y,v.z};}
+        if(edit&&ImGui::ColorEdit3(label,&v.x,ImGuiColorEditFlags_NoOptions)){EditorHistory::touch(&o);j[key]={v.x,v.y,v.z};}
+        if(edit&&EditWidgets::resetOnRightClick(v,initial,&o))j.erase(key);
     };
     if(section!=Section::Material){
         float density=sand(o)?LiquidGpu::SandDensity:LiquidGpu::WaterDensity;
@@ -97,6 +111,10 @@ inline void configure(Object& o,LiquidGpu* g,Section section=Section::ApplyAll){
                 EditorHistory::touch(&o);j["points"]=mode==1;
                 if(g)g->SetDisplayMode(mode);
             }
+            if(EditWidgets::resetOnRightClick(mode,0,&o)){
+                j.erase("points");
+                if(g)g->SetDisplayMode(mode);
+            }
         }
         if(sand(o)){
             SandRenderer::Parameters m;
@@ -122,8 +140,10 @@ inline void configure(Object& o,LiquidGpu* g,Section section=Section::ApplyAll){
             field("smooth","平滑半径",m.smoothRadius,0,1);
             field("sharpness","平滑锐度",m.smoothSharpness,.1f,2);
             field("reject","深度阈值",m.depthRejection,0,20);
+            const auto defaultIterations=m.smoothIterations;
             m.smoothIterations=j.value("iterations",m.smoothIterations);
             if(edit&&ImGui::SliderInt("平滑次数",&m.smoothIterations,0,5)){EditorHistory::touch(&o);j["iterations"]=m.smoothIterations;}
+            if(edit&&EditWidgets::resetOnRightClick(m.smoothIterations,defaultIterations,&o))j.erase("iterations");
             field("foam","白水生成",m.foamEmission,0,10);
             field("foamOpacity","白水不透明度",m.foamOpacity,0,1);
             field("foamLifetime","白水消失时间（秒）",m.foamLifetime,0,30,.05f);
@@ -137,7 +157,7 @@ inline void configure(Object& o,LiquidGpu* g,Section section=Section::ApplyAll){
 class Generators {
     std::weak_ptr<ParticleWorld> world_;
     ColliderSweeps colliders_;
-    float couplingStep_=0;
+    float couplingStep_=0,wetStep_=0;
     std::unique_ptr<ReferenceView> backdrop_;
     std::shared_ptr<SkyEnvironment> sky_;
     Object::Id firingId_=0;
@@ -194,7 +214,7 @@ class Generators {
         // The reset control must bypass all editor defaults, including material and scale.
         if(baseline&&tankOwner(o)&&room_!="beach"){
             if(sand(o))g.ResetSandTest();else g.ResetForScene();
-            r.generatedDepth=g.size.y;
+            r.sampled=~std::uint64_t{0};r.loadSteps=1;r.calm=0;r.generatedDepth=g.size.y;
             r.error.clear();
             return;
         }
@@ -212,7 +232,7 @@ class Generators {
             }
             g.Reset(&points);
         }
-        r.generatedDepth=g.size.y;
+        r.sampled=~std::uint64_t{0};r.loadSteps=1;r.calm=0;r.generatedDepth=g.size.y;
         r.error.clear();
     }
     void panel(Scene& scene,Object& o){
@@ -226,6 +246,8 @@ class Generators {
             EditorHistory::touch(&o);
             o.specialData["particleRadius"]=f;
         }
+        const float initial=sand(o)?SharedParticleSimulation::DefaultSandRadius:SharedParticleSimulation::DefaultWaterRadius;
+        if(EditWidgets::resetOnRightClick(f,initial,&o))o.specialData["particleRadius"]=f;
         if(ImGui::IsItemHovered())ImGui::SetTooltip("半径仅影响当前生成器，点击生成后生效。");
         if(o.specialRuntime&&!runtime(o).error.empty())ImGui::TextWrapped("%s",runtime(o).error.c_str());
     }
@@ -246,12 +268,13 @@ public:
         for(bool solid:{false,true}){
             ParticleGeneratorType t;
             t.id=solid?"particles.solid":"particles.fluid";t.name=solid?"固体生成器":"流体生成器";t.scaleLabel="生成尺寸";
-            t.create=[solid](Scene& s,glm::vec3 p){
+            t.defaultScale={2,1,2};
+            t.create=[solid,scale=t.defaultScale](Scene& s,glm::vec3 p){
                 auto a=std::make_unique<Object>(solid?"固体生成器":"流体生成器");
                 a->specialBox=true;a->specialData["material"]=solid?"sand":"water";
                 a->specialData["particleRadius"]=solid?SharedParticleSimulation::DefaultSandRadius:SharedParticleSimulation::DefaultWaterRadius;
                 for(auto& o:s.objects())if(isEmitter(*o)&&sand(*o)==solid){a->specialData["particleRadius"]=radius(*o);break;}
-                Transform tr;tr.position=p;tr.scale={2,1,2};a->setTransform(tr);return a;
+                Transform tr;tr.position=p;tr.scale=scale;a->setTransform(tr);return a;
             };
             t.restore=[](Scene&,Object& a){
                 a.specialBox=!a.specialData.value("hideBox",false);
@@ -268,7 +291,8 @@ public:
                 settings.projectileKind=sand(o)?2:1;
                 aim(s,settings,true);
                 if(firingId_!=o.id())throw std::runtime_error("Particle launch target unavailable");
-                step(s,1.f/60.f);
+                // The inspector emits one shot without advancing scene time.
+                step(s,1.f/60.f,true);
                 aim(s,settings,false);
                 return Json(runtime(o).gpu->Count());
             };
@@ -342,41 +366,91 @@ public:
         jet_=settings.jets[solid];
         origin_=camera->position;direction_=camera->forward();
     }
-    // Dense fine PBD populations can collapse into a sheet before
-    // the first cross-phase contact. Subdivide the whole world tick,
-    // including collision sweeps. Never scale the material parameters.
+    // A size gate alone cannot tell a sparse cloud from a compressed bed.
+    // Only active grains contribute. No preview or water reservation.
+    static constexpr unsigned largeBed=32768;
     unsigned substeps(Scene& scene)const{
         auto world=world_.lock();
-        // Empirical high-resolution threshold. Use active radii, never
-        // pending editor edits, and leave normal workloads at one step.
-        constexpr unsigned largePopulation=1u<<19;
-        if(!world||!world->TotalParticleCount())return 1;
-        unsigned fine=0,required=1;
-        for(const auto& a:scene.objects()){
-            // These controllers own frame-scoped inputs or asynchronous buffers.
-            if(a->hasSurface()||a->player)return 1;
-            bool deformable=false;
-            a->forEachSoftBody([&](SoftBody&){deformable=true;});
-            if(deformable)return 1;
-            if(isEmitter(*a)&&a->specialRuntime){
-                const auto& r=runtime(*a);
-                if(!r.gpu||!r.gpu->Count())continue;
-                const float diameter=2.f*r.gpu->ActiveParticleRadius();
-                if(diameter<=.04f)fine+=r.gpu->Count();
-                // A deep granular block can collapse on impact well below the
-                // global count threshold. Estimate travel from free fall over
-                // the generated depth. This is a scheduling heuristic, not a
-                // velocity clamp. Never skip a contact or a wall sweep.
-                constexpr unsigned deepLayers=16;
-                if(!sand(*a)||r.gpu->Count()<deepLayers||r.generatedDepth<deepLayers*diameter)continue;
-                const float gravity=world->GetScene().getGravity().magnitude()*
-                    std::abs(r.gpu->GetSandSimulationParameters().gravityScale);
-                const float travel=std::sqrt(2.f*gravity*r.generatedDepth)/60.f;
-                const float budget=.6f*diameter;
-                required=std::max(required,static_cast<unsigned>(std::clamp(std::ceil(travel/budget),1.f,8.f)));
-            }
+        if(!world)return 1;
+        unsigned grains=0,loaded=0,steps=1;
+        bool liquid=false,locked=false;
+        for(auto& a:scene.objects()){
+            locked|=a->hasSurface()||bool(a->player);
+            a->forEachSoftBody([&](SoftBody&){locked=true;});
+            if(!isEmitter(*a)||!a->specialRuntime)continue;
+            auto& r=runtime(*a);
+            if(!r.gpu||!r.gpu->Count()){r.loadSteps=1;r.calm=0;continue;}
+            if(sand(*a))grains+=r.gpu->Count();else liquid=true;
         }
-        return fine>=largePopulation?8u:required;
+        if(!grains){world->finishBoost(false);world->granularSteps(1);return 1;}
+        const bool many=grains>=largeBed;
+        const bool staticMix=liquid&&!locked&&world->staticOnly();
+        const float gravity=world->GetScene().getGravity().magnitude();
+        std::map<physx::PxPBDParticleSystem*,unsigned> iterations;
+        for(auto& a:scene.objects())if(isEmitter(*a)&&sand(*a)&&a->specialRuntime){
+            auto& r=runtime(*a);
+            if(!r.gpu||!r.gpu->Count())continue;
+            auto& g=*r.gpu;
+            auto& it=iterations[g.simulation()];
+            it=std::max(it,4u);
+            const float d=2*g.ActiveParticleRadius();
+            if(locked||(!many&&(g.Count()<512||d>=.1f||r.generatedDepth<6*d))){
+                r.loadSteps=1;r.calm=0;continue;
+            }
+            if(!r.sweep)r.sweep=std::make_unique<WallSweep>(*world->GetCuda());
+            // Rendering can ask for a schedule several times before a tick.
+            // Sample fetched buffers and advance hysteresis only once per tick.
+            const auto revision=world->GetSimulationRevision();
+            const bool fresh=r.sampled!=revision;
+            if(fresh){
+                r.pressure=r.sweep->measure(*g.buffer(),d);
+                r.sampled=revision;
+            }
+            const auto m=r.pressure;
+            constexpr float tick=float(PhysicsDefaults::timeStep);
+            const float travel=(m.speed+gravity*std::abs(g.GetSandSimulationParameters().gravityScale)*tick)*tick/d;
+            // Cell width 1.98 diameters: a regular lattice peaks at eight.
+            const bool packed=m.occupancy>=4.f||m.peak>=14;
+            const bool impact=packed&&travel>.85f;
+            const bool compression=m.peak>=20||m.occupancy>10.f;
+            if(!many){
+                // No extra simulation ticks for small populations. A compact
+                // fast falling column can still need extra contact projections
+                // for the impact. Drop them again when the load disperses.
+                if(fresh){
+                    if(!liquid&&(m.peak>=22||(impact&&travel>1.6f)))r.calm=8;
+                    else if(r.calm)--r.calm;
+                }
+                if(r.calm&&!liquid)it=48;
+                r.loadSteps=1;
+                continue;
+            }
+            // Pick one support rate for a loaded bed. Chasing every peak
+            // changes effective stiffness and pumps energy into the stack.
+            // Calibrated for the 60 Hz impact tests: 4 steps at r=.022,
+            // 5 at .020, 6 at .015. Cap the extreme compaction response.
+            const unsigned support=std::clamp(unsigned(std::ceil(.168f/d)),3u,8u);
+            if(impact||compression){
+                r.loadSteps=std::max(r.loadSteps,support);
+                if(m.peak>=80||m.occupancy>48.f)r.loadSteps=8;
+                r.calm=0;
+            }else if(fresh&&r.loadSteps>1){
+                if(m.peak>=14||m.occupancy>=8.f)r.calm=0;
+                else if(++r.calm>=24){r.loadSteps=1;r.calm=0;}
+            }
+            if(r.loadSteps>1)loaded+=g.Count();
+            steps=std::max(steps,r.loadSteps);
+        }
+        if(loaded<largeBed)steps=1;
+        bool boosted=false;
+        for(auto [ps,p]:iterations){
+            unsigned old,v;ps->getSolverIterationCounts(old,v);
+            if(old!=p)ps->setSolverIterationCounts(p,v);
+            boosted|=p>4;
+        }
+        world->finishBoost(boosted);
+        world->granularSteps(staticMix?steps:1u);
+        return staticMix?1u:steps;
     }
     void couplePhases(Scene& scene){
         auto world=world_.lock();
@@ -388,7 +462,8 @@ public:
                 auto& r=runtime(*a);
                 if(!r.sweep||!r.gpu||!r.gpu->Count())continue;
                 auto* b=r.gpu->buffer();
-                if(auto start=r.sweep->start(*b))
+                const auto& path=world->split()&&sand(*a)?r.interval:r.sweep;
+                if(auto start=path->start(*b))
                     batches.push_back({b,start,r.gpu->ActiveParticleRadius(),sand(*a),r.gpu->GetParameters().gravityScale,
                         sand(*a)?r.gpu->GetSandSimulationParameters().friction:r.gpu->GetParameters().viscosity});
             }
@@ -397,19 +472,26 @@ public:
     }
     void afterStep(Scene& scene){
         if(world_.expired())return;
-        colliders_.finish(*scene.editorPhysicsWorld());
+        const float wetDt=std::exchange(wetStep_,0.f);
+        auto world=world_.lock();
+        if(!world->split())colliders_.finish(*scene.editorPhysicsWorld());
         couplePhases(scene);
         for(auto& a:scene.objects())if(isEmitter(*a)&&a->specialRuntime){
             auto& r=runtime(*a);
             if(r.sweep&&r.gpu&&r.gpu->Count())
-                r.sweep->finish(*r.gpu->buffer(),colliders_,r.gpu->ActiveParticleRadius());
+                r.sweep->finish(*r.gpu->buffer(),colliders_,r.gpu->ActiveParticleRadius(),
+                    sand(*a)?0.f:wetDt,r.gpu->GetParameters().surfaceTension);
             if(r.gpu)r.gpu->CleanupFallenParticles();
         }
     }
-    void step(Scene& scene,float dt){
+    void step(Scene& scene,float dt,bool emitOnly=false){
         if(world_.expired())return;
-        couplingStep_=dt;
-        colliders_.begin(*scene.editorPhysicsWorld());
+        auto world=world_.lock();
+        if(!emitOnly){
+            wetStep_=dt;couplingStep_=dt;
+            colliders_.begin(*scene.editorPhysicsWorld());
+        }
+        bool fluid=false;
         for(auto& a:scene.objects())if(isEmitter(*a)&&a->specialRuntime){
             auto& r=runtime(*a);if(!r.gpu)continue;
             auto& g=*r.gpu;
@@ -420,9 +502,41 @@ public:
                 if(requested)g.Emit(origin_+direction_*std::max(.6f,jet_.radius+.3f),direction_,
                                     jet_.speed,jet_.radius,requested,duration);
             }
-            if(g.Count()){
+            if(!emitOnly&&g.Count()){
+                if(!sand(*a))g.PrepareFluidStep(dt);
+                fluid|=!sand(*a)&&g.GetParameters().surfaceTension>0;
                 if(!r.sweep)r.sweep=std::make_unique<WallSweep>(*r.world->GetCuda());
-                r.sweep->begin(*g.buffer());
+                if(world->split()&&sand(*a)){
+                    if(!r.interval)r.interval=std::make_unique<WallSweep>(*world->GetCuda());
+                    r.interval->begin(*g.buffer());
+                }
+                if(!world->split()||!sand(*a))r.sweep->begin(*g.buffer());
+            }
+        }
+        if(emitOnly)return;
+        if(fluid)for(auto& o:scene.objects()){
+            if(o->assembly){
+                for(const auto& part:o->assembly->parts())if(!part.soft&&part.body)
+                    colliders_.wet(part.body->GetActor(),Wetting::coefficient(*o,part.node));
+            }else if(o->body)colliders_.wet(o->body->GetActor(),Wetting::coefficient(*o));
+        }
+
+        if(world->split()){
+            colliders_.finish(*scene.editorPhysicsWorld());
+            // Fixed shapes cannot exchange momentum. Advance the independent
+            // grain scene up to the next common time only when water arrives.
+            // Each microstep has CCD; interval stores the entire coupling path.
+            for(unsigned i=0;i<world->grainSpan();++i){
+                for(auto& a:scene.objects())if(isEmitter(*a)&&sand(*a)&&a->specialRuntime){
+                    auto& r=runtime(*a);
+                    if(r.gpu&&r.gpu->Count())r.sweep->begin(*r.gpu->buffer());
+                }
+                world->solveGrains(couplingStep_/world->grainSpan());
+                if(i+1<world->grainSpan())for(auto& a:scene.objects())if(isEmitter(*a)&&sand(*a)&&a->specialRuntime){
+                    auto& r=runtime(*a);
+                    if(r.gpu&&r.gpu->Count())
+                        r.sweep->finish(*r.gpu->buffer(),colliders_,r.gpu->ActiveParticleRadius());
+                }
             }
         }
     }

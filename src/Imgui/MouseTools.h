@@ -1,4 +1,5 @@
 #pragma once
+#include "Imgui/ParameterReset.h"
 #include "Core/EditorPresentation.h"
 #include "Scene/Scene.h"
 #include <imgui.h>
@@ -24,19 +25,20 @@ public:
             icon(Scene::MouseTool::BoxSelect,"框选工具",dpi);
             ImGui::PushItemWidth(EditorPresentation::number("presentation/MouseTools/PushItemWidth/layout/width/1",105)*dpi);
 
+            const Scene::MouseOptions defaults{};
             int scope=options_.selectParts?1:0;
-            if(ImGui::Combo(EditorPresentation::label("presentation/MouseTools/text/选取","选取").c_str(),&scope,"整体\0部件\0"))options_.selectParts=scope==1;
+            if(ParameterReset::edit(scope,int(defaults.selectParts),ImGui::Combo(EditorPresentation::label("presentation/MouseTools/text/选取","选取").c_str(),&scope,"整体\0部件\0")))options_.selectParts=scope==1;
             if(ImGui::IsItemHovered())ImGui::SetTooltip(selected_==Scene::MouseTool::Drag?"整体对预置件主体施力；部件对命中的刚体或体积软体施力。静态物体请使用移动工具调整位置。":"整体选取对象组；部件选取命中的模型节点或子对象。");
             if(selected_==Scene::MouseTool::Drag) {
-                ImGui::DragFloat(EditorPresentation::label("presentation/MouseTools/text/强度","强度").c_str(),&options_.dragStrength,EditorPresentation::number<float>("presentation/MouseTools/DragFloat/强度/speed/1",1.0f),EditorPresentation::number<float>("presentation/MouseTools/DragFloat/强度/minimum/1",0),EditorPresentation::number<float>("presentation/MouseTools/DragFloat/强度/maximum/1",2000),"%.1f",ImGuiSliderFlags_AlwaysClamp);
+                ParameterReset::edit(options_.dragStrength,defaults.dragStrength,ImGui::DragFloat(EditorPresentation::label("presentation/MouseTools/text/强度","强度").c_str(),&options_.dragStrength,EditorPresentation::number<float>("presentation/MouseTools/DragFloat/强度/speed/1",1.0f),EditorPresentation::number<float>("presentation/MouseTools/DragFloat/强度/minimum/1",0),EditorPresentation::number<float>("presentation/MouseTools/DragFloat/强度/maximum/1",2000),"%.1f",ImGuiSliderFlags_AlwaysClamp));
                 if(ImGui::IsItemHovered()) ImGui::SetTooltip("%s",EditorPresentation::text("presentation/MouseTools/text/弹簧强度系数，越大越贴近鼠标；实际刚度按物体质量缩放","弹簧强度系数，越大越贴近鼠标；实际刚度按物体质量缩放").c_str());
-                ImGui::DragFloat(EditorPresentation::label("presentation/MouseTools/text/阻尼","阻尼").c_str(),&options_.dragDamping,EditorPresentation::number<float>("presentation/MouseTools/DragFloat/阻尼/speed/1",0.1f),EditorPresentation::number<float>("presentation/MouseTools/DragFloat/阻尼/minimum/1",0),EditorPresentation::number<float>("presentation/MouseTools/DragFloat/阻尼/maximum/1",200),"%.1f",ImGuiSliderFlags_AlwaysClamp);
+                ParameterReset::edit(options_.dragDamping,defaults.dragDamping,ImGui::DragFloat(EditorPresentation::label("presentation/MouseTools/text/阻尼","阻尼").c_str(),&options_.dragDamping,EditorPresentation::number<float>("presentation/MouseTools/DragFloat/阻尼/speed/1",0.1f),EditorPresentation::number<float>("presentation/MouseTools/DragFloat/阻尼/minimum/1",0),EditorPresentation::number<float>("presentation/MouseTools/DragFloat/阻尼/maximum/1",200),"%.1f",ImGuiSliderFlags_AlwaysClamp));
                 if(ImGui::IsItemHovered()) ImGui::SetTooltip("%s",EditorPresentation::text("presentation/MouseTools/text/抑制拖拽振荡；实际阻尼按物体质量缩放","抑制拖拽振荡；实际阻尼按物体质量缩放").c_str());
-                ImGui::DragFloat(EditorPresentation::label("presentation/MouseTools/text/拉力上限","拉力上限").c_str(),&options_.dragForceLimit,EditorPresentation::number<float>("presentation/MouseTools/DragFloat/拉力上限/speed/1",1.0f),EditorPresentation::number<float>("presentation/MouseTools/DragFloat/拉力上限/minimum/1",0),EditorPresentation::number<float>("presentation/MouseTools/DragFloat/拉力上限/maximum/1",10000),"%.1f",ImGuiSliderFlags_AlwaysClamp);
+                ParameterReset::edit(options_.dragForceLimit,defaults.dragForceLimit,ImGui::DragFloat(EditorPresentation::label("presentation/MouseTools/text/拉力上限","拉力上限").c_str(),&options_.dragForceLimit,EditorPresentation::number<float>("presentation/MouseTools/DragFloat/拉力上限/speed/1",1.0f),EditorPresentation::number<float>("presentation/MouseTools/DragFloat/拉力上限/minimum/1",0),EditorPresentation::number<float>("presentation/MouseTools/DragFloat/拉力上限/maximum/1",10000),"%.1f",ImGuiSliderFlags_AlwaysClamp));
                 if(ImGui::IsItemHovered()) ImGui::SetTooltip("%s",EditorPresentation::text("presentation/MouseTools/text/每个轴的驱动力上限系数；实际力上限为该值乘以物体质量","每个轴的驱动力上限系数；实际力上限为该值乘以物体质量").c_str());
             } else {
                 int space=options_.localSpace?1:0;
-                if(ImGui::Combo(EditorPresentation::label("presentation/MouseTools/text/坐标系","坐标系").c_str(),&space,"全局\0局部\0")) options_.localSpace=space==1;
+                if(ParameterReset::edit(space,int(defaults.localSpace),ImGui::Combo(EditorPresentation::label("presentation/MouseTools/text/坐标系","坐标系").c_str(),&space,"全局\0局部\0"))) options_.localSpace=space==1;
             }
             ImGui::PopItemWidth();
         }

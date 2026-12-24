@@ -56,7 +56,7 @@ inline void parameters(Scene& scene,Object& object){
     if(ImGui::Button("生成"))try{scene.specialObjectAction(object,"generate");runtime->error.clear();}catch(const std::exception& e){runtime->error=e.what();}
     ImGui::EndDisabled();
     int size=object.specialData.value("smallDiamond",false)?1:0;
-    if(EditWidgets::Combo("钻石类型",&size,"大钻石\0小钻石\0")){
+    if(EditWidgets::parameter(size,0,EditWidgets::Combo("钻石类型",&size,"大钻石\0小钻石\0"))){
         EditorHistory::touch(&object);
         object.specialData["smallDiamond"]=size==1;
         runtime->error.clear();
@@ -64,10 +64,10 @@ inline void parameters(Scene& scene,Object& object){
         count=std::clamp(count,maximum?1:0,maximum);
     }
     ImGui::BeginDisabled(!maximum);
-    EditWidgets::DragInt("生成钻石数量",&count,.1f,maximum?1:0,maximum,"%d",ImGuiSliderFlags_AlwaysClamp);
+    EditWidgets::parameter(count,std::min(32,maximum),EditWidgets::DragInt("生成钻石数量",&count,.1f,maximum?1:0,maximum,"%d",ImGuiSliderFlags_AlwaysClamp));
     ImGui::EndDisabled();
     bool randomize=object.specialData.value("randomizeMaterial",false);
-    if(EditWidgets::Checkbox("随机化实例材质参数",&randomize)){
+    if(EditWidgets::parameter(randomize,false,EditWidgets::Checkbox("随机化实例材质参数",&randomize))){
         EditorHistory::touch(&object);
         object.specialData["randomizeMaterial"]=randomize;
     }
@@ -77,7 +77,8 @@ inline void parameters(Scene& scene,Object& object){
 inline void registerObjectTypes(Scene& scene){
     auto random=std::make_shared<std::mt19937>(std::random_device{}());
     SpecialObjectType type;type.id=DiamondGeneratorType;type.name="钻石生成器";type.scaleLabel="生成尺寸";
-    type.create=[](Scene&,glm::vec3 position){auto object=std::make_unique<Object>("钻石生成器");object->specialData={{"count",32},{"smallDiamond",false},{"randomizeMaterial",false}};object->specialBox=true;object->specialRuntime=std::make_shared<GeneratorRuntime>();Transform transform;transform.position=position;transform.scale={8.7f,2.9f,8.2f};object->setTransform(transform);return object;};
+    type.defaultScale={8.7f,2.9f,8.2f};
+    type.create=[scale=type.defaultScale](Scene&,glm::vec3 position){auto object=std::make_unique<Object>("钻石生成器");object->specialData={{"count",32},{"smallDiamond",false},{"randomizeMaterial",false}};object->specialBox=true;object->specialRuntime=std::make_shared<GeneratorRuntime>();Transform transform;transform.position=position;transform.scale=scale;object->setTransform(transform);return object;};
     type.restore=[](Scene&,Object& object){requested(object);
         object.specialData.erase("mixSizes");
         if(!object.specialData.contains("smallDiamond"))object.specialData["smallDiamond"]=false;

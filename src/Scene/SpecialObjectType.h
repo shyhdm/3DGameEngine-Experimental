@@ -25,6 +25,7 @@ struct ObjectTypeDefinition {
     std::function<void(Scene&,Object&,float)> update;
     std::function<void(ImDrawList&,glm::vec2,float,bool)> drawIcon;
     std::map<std::string,Action> actions;
+    glm::vec3 defaultScale{1};
 };
 struct SpecialObjectType : ObjectTypeDefinition {};
 struct ParticleGeneratorType : ObjectTypeDefinition {};

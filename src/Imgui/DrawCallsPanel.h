@@ -1,4 +1,5 @@
 #pragma once
+#include "Imgui/ParameterReset.h"
 #include "Core/EditorPresentation.h"
 #include "Diagnostics/DrawCalls.h"
 #include <imgui.h>
@@ -23,7 +24,7 @@ public:
                 if(pos.y+size.y>bottom)ImGui::SetWindowPos({pos.x,std::max(viewport->WorkPos.y,bottom-size.y)});
             }
             ImGui::SetNextItemWidth(EditorPresentation::number("presentation/DrawCallsPanel/SetNextItemWidth/layout/width/1",110)*dpi);
-            ImGui::Combo(EditorPresentation::label("presentation/DrawCallsPanel/text/阶段","阶段").c_str(),&stage_,"All\0Scene\0Outline\0Physics\0Preview\0ImGui\0Other\0");ImGui::SameLine();
+            ParameterReset::edit(stage_,0,ImGui::Combo(EditorPresentation::label("presentation/DrawCallsPanel/text/阶段","阶段").c_str(),&stage_,"All\0Scene\0Outline\0Physics\0Preview\0ImGui\0Other\0"));ImGui::SameLine();
             const auto& style=ImGui::GetStyle();
             const float copyWidth=ImGui::CalcTextSize("复制").x+2*style.FramePadding.x;
             ImGui::SetNextItemWidth(std::max(40*dpi,ImGui::GetContentRegionAvail().x-ImGui::CalcTextSize("搜索").x-style.ItemInnerSpacing.x-style.ItemSpacing.x-copyWidth));

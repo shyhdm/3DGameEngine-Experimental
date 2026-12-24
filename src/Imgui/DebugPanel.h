@@ -1,4 +1,5 @@
 #pragma once
+#include "Imgui/ParameterReset.h"
 #include "Core/EditorPresentation.h"
 #include "Diagnostics/SystemResourceMonitor.h"
 #include "Diagnostics/Debuger.h"
@@ -231,10 +232,10 @@ private:
                 ImGui::SetClipboardText(text.c_str());
             }
             if(!history_.error().empty())ImGui::TextWrapped("%s",history_.error().c_str());
-            ImGui::Checkbox(EditorPresentation::label("presentation/DebugPanel/text/暂停","暂停").c_str(),&paused_);
+            ParameterReset::edit(paused_,false,ImGui::Checkbox(EditorPresentation::label("presentation/DebugPanel/text/暂停","暂停").c_str(),&paused_));
             ImGui::SameLine();
-            ImGui::Checkbox(EditorPresentation::label("presentation/DebugPanel/text/调试信息","调试信息").c_str(),&showDebugInfo_);
-            ImGui::SameLine();ImGui::Checkbox(EditorPresentation::label("presentation/DebugPanel/text/显示图标","显示图标").c_str(),&showIcons_);
+            ParameterReset::edit(showDebugInfo_,true,ImGui::Checkbox(EditorPresentation::label("presentation/DebugPanel/text/调试信息","调试信息").c_str(),&showDebugInfo_));
+            ImGui::SameLine();ParameterReset::edit(showIcons_,true,ImGui::Checkbox(EditorPresentation::label("presentation/DebugPanel/text/显示图标","显示图标").c_str(),&showIcons_));
 
 
         }

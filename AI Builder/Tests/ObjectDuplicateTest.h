@@ -29,6 +29,93 @@ struct Ui{
  void frame(DuplicateScene& scene){ImGui::NewFrame();if(editing){ImGui::SetNextWindowPos({0,0});ImGui::SetNextWindowSize({200,100});ImGui::Begin("Text input");if(focus){ImGui::SetKeyboardFocusHere();focus=false;}ImGui::InputText("Name",text,sizeof(text));ImGui::End();}history.beginFrame(&scene);panel.drop(&scene);history.endFrame();ImGui::Render();}
  void key(DuplicateScene& scene,ImGuiKey key,bool down){ImGui::GetIO().AddKeyEvent(key,down);frame(scene);}
 };
+#include "SettingsDefaultsTest.h"
+static void rightClickDefaults(){
+ using namespace particles;
+ DuplicateScene scene;
+ Generators generators;generators.install(scene);
+ auto& water=scene.createParticleGenerator("particles.fluid",glm::vec3(0));
+ const auto id=water.id();
+ water.specialData["adhesion"]=.35f;water.specialData["viscosity"]=.23f;
+ auto& io=ImGui::GetIO();
+ EditorHistory edits;
+ const auto click=[&](int row,auto draw){
+    ImVec2 origin{};float height=0;
+    auto frame=[&]{
+        ImGui::NewFrame();edits.beginFrame(&scene);
+        ImGui::SetNextWindowPos({0,0});ImGui::SetNextWindowSize({600,570});
+        ImGui::Begin("Parameter reset",nullptr,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_NoSavedSettings);
+        origin=ImGui::GetCursorScreenPos();height=ImGui::GetFrameHeightWithSpacing();
+        draw();
+        ImGui::End();edits.endFrame();ImGui::Render();
+    };
+    frame();io.AddMousePosEvent(origin.x+40,origin.y+(row+.4f)*height);frame();
+    io.AddMouseButtonEvent(1,true);frame();io.AddMouseButtonEvent(1,false);frame();
+ };
+ click(7,[&]{configure(*scene.findObject(id),nullptr,Section::Physics);});
+ auto data=[&]()->auto&{return scene.findObject(id)->specialData;};
+ require(!data().contains("adhesion")&&data().at("viscosity")==.23f,"Water single-property reset");
+ require(edits.undo()&&data().at("adhesion")==.35f,"Water reset undo");
+ require(edits.redo()&&!data().contains("adhesion"),"Water reset redo");
+ auto draw=[&]{configure(*scene.findObject(id),nullptr,Section::Material);};
+ data()["deep"]=.9f;data()["thin"]=.55f;data()["foamLifetime"]=2.f;
+ click(4,draw);
+ require(data().at("deep")==.001f&&data().at("thin")==0.f,"Depth reset left an invalid interval");
+ data()["color"]={1.f,1.f,1.f};click(1,draw);
+ require(!data().contains("color")&&data().at("foamLifetime")==2.f,"Water color reset");
+ click(16,draw);
+ require(!data().contains("foamLifetime"),"Foam lifetime reset");
+ auto& sand=scene.createParticleGenerator("particles.solid",glm::vec3(0));
+ sand.specialData["roughness"]=.78f;
+ click(3,[&]{configure(sand,nullptr,Section::Material);});
+ require(!sand.specialData.contains("roughness"),"Sand roughness reset");
+ MaterialSettings m;glm::vec3 color(.3f);glm::vec2 surface(.25f,32);
+ ImportedPart original;original.material=m;original.material.roughness=.37f;
+ m.roughness=.82f;m.metallic=.14f;m.wettability=.12f;
+ auto material=[&]{MaterialEditor::draw(m,color,surface,true,&original);};
+ click(4,material);
+ require(m.roughness==.37f&&m.metallic==.14f,"Imported roughness reset");
+ click(5,material);
+ require(m.wettability==original.material.wettability,"Wettability reset");
+ auto& sun=scene.createObject("Sun");sun.light=std::make_unique<DirectionalLight>();
+ const auto sunId=sun.id();sun.light->intensity=19;sun.light->azimuth=120;
+ auto light=[&]{auto* o=scene.findObject(sunId);EditorHistory::ObjectEdit scope(o);LightProperties::draw(*o);};
+ click(1,light);
+ require(sun.light->azimuth==DirectionalLight{}.azimuth&&sun.light->intensity==19,"Directional light defaults");
+ require(edits.undo()&&scene.findObject(sunId)->light->azimuth==120,"Light reset undo");
+ require(edits.redo()&&scene.findObject(sunId)->light->azimuth==DirectionalLight{}.azimuth,"Light reset redo");
+ auto& eye=scene.createObject("Camera");eye.camera=std::make_unique<SceneCamera>();
+ eye.camera->position={1,4,8};eye.camera->fieldOfView=74;
+ auto camera=[&]{CameraProperties::draw(scene,eye);};
+ click(1,camera);
+ require(eye.camera->position==SceneCamera{}.position&&eye.camera->fieldOfView==74,"Camera position reset");
+ click(5,camera);
+ require(eye.camera->fieldOfView==SceneCamera{}.fieldOfView,"Camera lens reset");
+ Prefab prefab;prefab.name=prefab.modelName="Cube";prefab.initializeParameters();
+ auto& cube=scene.addObject(std::make_unique<Object>(prefab.instantiate(scene.physics,{1,2,3},{2,3,4})));
+ const float mass=cube.body->GetProperties().mass;
+ cube.body->SetMass(2*mass);std::string error;
+ click(4,[&]{EditorHistory::ObjectEdit scope(&cube);RigidBodyProperties::draw(*cube.body,error);});
+ require(cube.body->GetProperties().mass==mass,"Reset rigid mass using collision volume");
+ glm::vec3 scale(2,3,4);click(0,[&]{ScaleEditor::draw("Scale",scale,true);});
+ require(scale==glm::vec3(1),"Linked scale reset");
+ scale={7,3,8};click(0,[&]{ScaleEditor::draw("Ground",scale,false,true,nullptr,glm::vec3(20));});
+ require(scale==glm::vec3(20,3,20),"Ground dimensions reset");
+ CollisionSettings collision;collision.mode=CollisionMode::Decomposition;collision.maxVertices=90;
+ bool committed=false;
+ click(1,[&]{committed|=CollisionEditor::draw(collision);});
+ require(committed&&collision.maxVertices==CollisionSettings{}.maxVertices,"Collision immediate commit");
+ click(0,[&]{CollisionEditor::draw(collision);});
+ require(collision.mode==CollisionSettings{}.mode,"Collision combo reset");
+ PrefabPhysics physics;physics.density=42;
+ click(0,[&]{PrefabPhysicsEditor::draw(physics);});
+ require(physics.density==PhysicsDefaults::density,"Prefab density reset");
+ bool enabled=false;click(0,[&]{EditWidgets::parameter(enabled,true,EditWidgets::Checkbox("Enabled",&enabled));});
+ require(enabled,"Boolean reset");
+ std::cout<<"PASS component parameters, camera, light history, mass, linked scale, collisions and prefab"<<std::endl;
+ std::cout<<"PASS parameter right-click defaults and undo/redo"<<std::endl;
+}
+
 int main(int argc,char** argv)try{
  // CUDA interop buffers must be released before their owning GL context.
  const bool testSoft=argc>2&&std::string_view(argv[2])=="--gpu-inspector";
@@ -40,7 +127,7 @@ int main(int argc,char** argv)try{
  auto clone=ObjectDuplicator::copy(scene,source);
  require(clone->name==source.name,"Copy changed original name");require(clone->id()!=source.id()&&clone->persistentId!=source.persistentId,"Copy reused object identity");require(clone->body->GetActor()!=source.body->GetActor(),"Copy shared original actor");require(!clone->body->GetActor()->getScene(),"Preview participates in physics");require(clone->transform().scale==source.transform().scale,"Scale not copied");require(clone->meshRenderer->material.roughness==.87f,"Material not copied");
  clone->meshRenderer->color={1,0,0};require(source.meshRenderer->color==glm::vec3(.2f,.3f,.4f),"Instance edits affected source");clone.reset();
- Ui ui;ImGui::GetIO().AddMousePosEvent(400,300);ui.frame(scene);
+ Ui ui;rightClickDefaults();settingsDefaultsTest();if(argc==2&&std::string_view(argv[1])=="--defaults")return 0;ImGui::GetIO().AddMousePosEvent(400,300);ui.frame(scene);
  ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl,true);ui.key(scene,ImGuiKey_D,true);
  require(scene.objectCount()==3,"Ctrl+D must create immediately without a click");
  auto* placed=scene.selectedObject();const auto copiedId=placed->id();require(placed->name==source.name,"Ctrl+D added a name suffix");require(placed!=&source&&placed->body->GetActor()->getScene(),"Copy is not enabled/selected");
@@ -179,6 +266,7 @@ int main(int argc,char** argv)try{
   for(bool solid:{false,true}){
    auto& emitter=groups.createParticleGenerator(solid?"particles.solid":"particles.fluid",glm::vec3(0));
    groups.selectObject(&emitter);
+   emitter.specialData.erase("particleRadius"); // Legacy archives only stored waterRadius.
    emitter.specialData["waterRadius"]=.045f;
    const auto data=emitter.specialData;
    const char* titles[]={"生成器参数","物理参数","材质参数"};

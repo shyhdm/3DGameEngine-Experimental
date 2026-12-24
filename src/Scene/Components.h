@@ -63,6 +63,7 @@ struct MeshRenderer {
     }
 };
 struct BatchGeneratorSettings {
+    static constexpr glm::vec3 defaultScale{5.9f,2.9f,4.2f};
     std::string prefab;
     int count=1;
 };

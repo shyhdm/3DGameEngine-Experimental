@@ -144,3 +144,135 @@ extern "C" __global__ void sweepWalls(const float4* previous,float4* positions,f
         velocities[i]=make_float4(v.x,v.y,v.z,velocities[i].w);
     }
 }
+
+// Post-CCD wetting. Positions stay immutable during both passes.
+__device__ int3 wetCell(float3 p,float r){
+    float s=.25f/r;
+    return make_int3(__float2int_rd(p.x*s),__float2int_rd(p.y*s),__float2int_rd(p.z*s));
+}
+__device__ unsigned wetHash(int3 c,unsigned mask){
+    return (c.x*73856093u^c.y*19349663u^c.z*83492791u)&mask;
+}
+extern "C" __global__ void wetGrid(const float4* p,unsigned count,float r,unsigned* heads,unsigned* next,unsigned mask){
+    unsigned i=blockIdx.x*blockDim.x+threadIdx.x;
+    if(i<count)next[i]=atomicExch(heads+wetHash(wetCell(xyz(p[i]),r),mask),i);
+}
+extern "C" __global__ void wetContact(const float4* p,float4* vel,unsigned count,float r,
+    const unsigned* heads,const unsigned* next,unsigned mask,const Sweep* shapes,unsigned ns,
+    const float4* planes,unsigned np,float dt,float tension){
+    unsigned i=blockIdx.x*blockDim.x+threadIdx.x;
+    if(i>=count||p[i].w<=0)return;
+    float3 x=xyz(p[i]),n={};
+    int wall=-1;
+    float nearest=3.f*r;
+    for(unsigned j=0;j<ns;j++){
+        const auto& s=shapes[j];
+        if(!s.omega.w)continue;
+        auto b=local(x,s.after);
+        auto range=s.range;
+        float d=-1.e30f;float3 axis={};
+        if(range.y){
+            if(range.x>np||range.y>np-range.x)continue;
+            for(unsigned k=0;k<range.y;k++){
+                auto plane=planes[range.x+k];
+                float gap=dot3(b,xyz(plane))-plane.w;
+                if(gap>d){d=gap;axis=xyz(plane);}
+                if(d>=nearest)break;
+            }
+        }else{
+            float h=__uint_as_float(range.w);
+            b.x-=fminf(h,fmaxf(-h,b.x));
+            float len=sqrtf(dot3(b,b));
+            if(len<=1.e-7f)continue;
+            d=len-__uint_as_float(range.z);
+            axis=make_float3(b.x/len,b.y/len,b.z/len);
+        }
+        if(d>=0&&d<nearest){nearest=d;wall=j;n=world(axis,s.after);}
+    }
+    if(wall<0)return;
+    // Estimate the bisector of the liquid wedge at the first mobile layer.
+    // The inward tangent points into the liquid. A filled layer has no
+    // preferred tangent and must not be pulled up the wall.
+    int3 c=wetCell(x,r);
+    float3 moment={};float weight=0;
+    for(int z=-1;z<=1;z++)for(int y=-1;y<=1;y++)for(int a=-1;a<=1;a++){
+        int3 cell=make_int3(c.x+a,c.y+y,c.z+z);
+        for(unsigned j=heads[wetHash(cell,mask)];j<count;j=next[j]){
+            if(i==j)continue;
+            float3 q=xyz(p[j]),u=sub(q,x);
+            float d2=dot3(u,u);
+            if(d2>=16*r*r)continue;
+            auto actual=wetCell(q,r);
+            if(actual.x!=cell.x||actual.y!=cell.y||actual.z!=cell.z)continue;
+            float w=1.f-d2/(16*r*r);
+            moment=plus(moment,u,w);weight+=w;
+        }
+    }
+    if(weight<1.f)return;
+    float h=dot3(moment,n);
+    float3 t=plus(moment,n,-h);
+    float len=sqrtf(dot3(t,t));
+    float edge=fminf(1.f,(len/(r*weight)-.32f)*2.f);
+    if(edge<=0)return;
+    t=make_float3(-t.x/len,-t.y/len,-t.z/len);
+    h=fmaxf(0.f,h+.35f*r*weight);
+    float cosine=(len*len-h*h)/(len*len+h*h);
+    const auto& s=shapes[wall];
+    float3 v=xyz(vel[i]);
+    float3 wallV=plus(xyz(s.velocity),cross3(xyz(s.omega),sub(x,center(s.after))),1);
+    // Young imbalance along the outward tangent. Relax relative speed
+    // rather than accumulating an unbounded impulse on resting layers.
+    float error=(s.omega.w-2.f)-cosine;
+    float mobility=fminf(1.5f,sqrtf(tension));
+    float target=mobility*error;
+    float fade=fminf(1.f,(3.f-nearest/r)*.8f);
+    float speed=dot3(sub(v,wallV),t);
+    float dv=(1.f-expf(-32.f*dt*edge*fade))*fminf(.9f,fmaxf(-.9f,target-speed));
+    v=plus(v,t,dv);
+    vel[i]=make_float4(v.x,v.y,v.z,vel[i].w);
+}
+
+// Granular pressure grid only. No truncation of the PhysX or coupling neighbor lists.
+// Saturation, a long probe chain or invalid input requests maximum resolution.
+extern "C" __global__ void measureGrainPressure(const float4* pos,const float4* vel,
+    unsigned count,float invCell,unsigned mask,unsigned* grid,unsigned* stats){
+    unsigned i=blockIdx.x*blockDim.x+threadIdx.x;
+    unsigned peak=0,speed=0,weight=0;
+    if(i<count){
+        float3 p=xyz(pos[i]),v=xyz(vel[i]);
+        float vv=dot3(v,v);
+        if(!isfinite(vv)||!isfinite(p.x)||!isfinite(p.y)||!isfinite(p.z)){
+            atomicExch(stats+3,1u);
+        }else{
+            speed=__float_as_uint(vv);
+            unsigned h=__float2int_rd(p.x*invCell)*73856093u +
+                       __float2int_rd(p.y*invCell)*19349663u +
+                       __float2int_rd(p.z*invCell)*83492791u;
+            h^=h>>16;h*=0x7feb352du;h^=h>>15;
+            // A fingerprint collision only overestimates pressure.
+            unsigned tag=h&0xffffff00u;if(!tag)tag=0x100u;
+            for(unsigned k=0;k<32;k++){
+                unsigned* slot=grid+((h+k)&mask);
+                unsigned old=atomicCAS(slot,0u,tag);
+                if(old&&(old&0xffffff00u)!=tag)continue;
+                for(;;){
+                    if(!old)old=tag;
+                    if((old&255u)==255u)break;
+                    unsigned observed=atomicCAS(slot,old,old+1);
+                    if(observed==old){peak=(old&255u)+1;weight=2*peak-1;break;}
+                    old=observed;
+                }
+                break;
+            }
+            if(!peak)atomicExch(stats+3,1u);
+        }
+    }
+    for(int d=16;d;d/=2){
+        peak=max(peak,__shfl_down_sync(0xffffffffu,peak,d));
+        speed=max(speed,__shfl_down_sync(0xffffffffu,speed,d));
+        weight+=__shfl_down_sync(0xffffffffu,weight,d);
+    }
+    if((threadIdx.x&31)==0){
+        atomicMax(stats,speed);atomicMax(stats+1,peak);atomicAdd(stats+2,weight);
+    }
+}

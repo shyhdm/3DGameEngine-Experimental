@@ -28,13 +28,14 @@ public:
         if(!ImGui::CollapsingHeader(EditorPresentation::label("presentation/MeshProperties/text/动画参数","动画参数").c_str(),ImGuiTreeNodeFlags_DefaultOpen))return;
         auto& settings=mesh.animator;const auto index=std::clamp(settings.clip,0,int(clips.size())-1);
         if(ImGui::BeginCombo(EditorPresentation::label("presentation/MeshProperties/text/动画","动画").c_str(),clips[index].name.c_str())) {for(std::size_t i=0;i<clips.size();++i)if(ImGui::Selectable(clips[i].name.c_str(),int(i)==index)){EditorHistory::touch(&object);settings.clip=int(i);settings.seek=0;++settings.seekSerial;}ImGui::EndCombo();}
-        CheckboxFlow flags;flags.next("播放");EditWidgets::Checkbox(EditorPresentation::label("presentation/MeshProperties/text/播放","播放").c_str(),&settings.playing);flags.next("循环");EditWidgets::Checkbox(EditorPresentation::label("presentation/MeshProperties/text/循环","循环").c_str(),&settings.loop);
-        EditWidgets::DragFloat(EditorPresentation::label("presentation/MeshProperties/text/播放速度","播放速度").c_str(),&settings.speed,EditorPresentation::number<float>("presentation/MeshProperties/DragFloat/播放速度/speed/1",.01f),EditorPresentation::number<float>("presentation/MeshProperties/DragFloat/播放速度/minimum/1",0.f),EditorPresentation::number<float>("presentation/MeshProperties/DragFloat/播放速度/maximum/1",4.f));
+        if(EditWidgets::resetOnRightClick(settings.clip,0)){settings.seek=0;++settings.seekSerial;}
+        CheckboxFlow flags;flags.next("播放");EditWidgets::parameter(settings.playing,AnimatorSettings{}.playing,EditWidgets::Checkbox(EditorPresentation::label("presentation/MeshProperties/text/播放","播放").c_str(),&settings.playing));flags.next("循环");EditWidgets::parameter(settings.loop,AnimatorSettings{}.loop,EditWidgets::Checkbox(EditorPresentation::label("presentation/MeshProperties/text/循环","循环").c_str(),&settings.loop));
+        EditWidgets::parameter(settings.speed,AnimatorSettings{}.speed,EditWidgets::DragFloat(EditorPresentation::label("presentation/MeshProperties/text/播放速度","播放速度").c_str(),&settings.speed,EditorPresentation::number<float>("presentation/MeshProperties/DragFloat/播放速度/speed/1",.01f),EditorPresentation::number<float>("presentation/MeshProperties/DragFloat/播放速度/minimum/1",0.f),EditorPresentation::number<float>("presentation/MeshProperties/DragFloat/播放速度/maximum/1",4.f)));
         auto* pose=mesh.pose();float time=pose?pose->time:0;
-        if(ImGui::SliderFloat(EditorPresentation::label("presentation/MeshProperties/text/动画时间","动画时间").c_str(),&time,EditorPresentation::number<float>("presentation/MeshProperties/SliderFloat/动画时间/minimum/1",0),clips[index].duration,"%.2f s")){EditorHistory::touch(&object);settings.seek=time;++settings.seekSerial;mesh.pose();}
+        if(EditWidgets::parameter(time,0.f,ImGui::SliderFloat(EditorPresentation::label("presentation/MeshProperties/text/动画时间","动画时间").c_str(),&time,EditorPresentation::number<float>("presentation/MeshProperties/SliderFloat/动画时间/minimum/1",0),clips[index].duration,"%.2f s"))){EditorHistory::touch(&object);settings.seek=time;++settings.seekSerial;mesh.pose();}
     }
     static void transformControls(Object& object,Scene* scene=nullptr){
-        auto transform=object.transform();bool changed=editVector("位置",transform.position);changed|=editVector("旋转（度）",transform.rotationDegrees,.5f);changed|=editVector("缩放",transform.scale);
+        auto transform=object.transform();bool changed=editVector("位置",transform.position);changed|=editVector("旋转（度）",transform.rotationDegrees,.5f);changed|=editVector("缩放",transform.scale,.05f,glm::vec3(1));
         if(changed){if(scene&&object.assembly)for(auto* child:scene->descendants(object.id()))EditorHistory::touch(child);object.setTransform(transform);}
     }
     static void sharedMaterial(const std::vector<SelectionMaterials::Target>& slots,bool pbr){
@@ -78,7 +79,7 @@ public:
             if(target.plainTransform())transformControls(object,scene);
             if(ImGui::CollapsingHeader(EditorPresentation::label("presentation/MeshProperties/text/材质参数","材质参数").c_str(),ImGuiTreeNodeFlags_DefaultOpen)){
                 if(mesh.importedModel&&!mesh.importedModel->parts.empty()) {
-                    EditWidgets::ColorEdit3(EditorPresentation::label("presentation/MeshProperties/text/整体颜色","整体颜色").c_str(),&mesh.color.x,ImGuiColorEditFlags_Float);
+                    EditWidgets::parameter(mesh.color,glm::vec3(1),EditWidgets::ColorEdit3(EditorPresentation::label("presentation/MeshProperties/text/整体颜色","整体颜色").c_str(),&mesh.color.x,ImGuiColorEditFlags_Float|ImGuiColorEditFlags_NoOptions));
                     if(!object.assembly)materialSlots(object,pbr);
                     else if(!shared.empty())sharedMaterial(shared,pbr);
                 } else MaterialEditor::draw(mesh.material,mesh.color,mesh.surface,pbr,nullptr,true,bool(object.softBody),nullptr,Prefab::localMaterial(object));
@@ -88,7 +89,7 @@ public:
             auto transform=object.transform();
             bool changed=editVector("位置",transform.position);
             changed|=editVector("旋转（度）",transform.rotationDegrees,0.5f);
-            changed|=editVector("缩放",transform.scale);
+            changed|=editVector("缩放",transform.scale,.05f,glm::vec3(1));
             if(changed&&scene){
                 transform.scale=glm::clamp(transform.scale,glm::vec3(.001f),glm::vec3(1000000));
                 EditorHistory::touch(&object);

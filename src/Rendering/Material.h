@@ -41,6 +41,8 @@ struct MaterialSettings : SurfaceInputs {
     glm::vec3 emissiveColor{1};
     float normalScale=1,aoStrength=1,emissiveStrength=0;
     glm::vec2 tiling{1};
+    // -1 inherits the material family. Explicit values are instance-local.
+    float wettability=-1.f;
     float groundRepeatMeters=0; // Zero keeps authored UVs for non-metric materials.
     glm::vec2 terrainTiling()const{
         // Only LOD patches retain the historical terrain UV domain.

@@ -203,7 +203,7 @@ private:
     }
     static void multiSelectionControl(Scene* scene,Object& object) {
         bool value=object.multiSelectionDisabled();ImGui::BeginDisabled(object.multiSelectionLocked()||(scene&&scene->selectedNode()!=Scene::noNode));
-        if(ImGui::Checkbox(EditorPresentation::label("presentation/ObjectPanels/text/禁止多选","禁止多选").c_str(),&value)){EditorHistory::touch(&object);object.setMultiSelectionDisabled(value);if(value&&scene&&scene->selectionCount()>1)scene->selectObject(&object);}
+        if(EditWidgets::parameter(value,false,ImGui::Checkbox(EditorPresentation::label("presentation/ObjectPanels/text/禁止多选","禁止多选").c_str(),&value))){EditorHistory::touch(&object);object.setMultiSelectionDisabled(value);if(value&&scene&&scene->selectionCount()>1)scene->selectObject(&object);}
         ImGui::EndDisabled();
     }
     struct SoftScaleEdit {std::weak_ptr<SoftBody> body;Scene* scene=nullptr;bool renewed=false;};
@@ -230,7 +230,7 @@ private:
             }
             if(hasBody) {
                 bool value=anyStatic&&!anyDynamic;if(anyStatic&&anyDynamic)ImGui::PushItemFlag(ImGuiItemFlags_MixedValue,true);
-                const bool changed=ImGui::Checkbox(EditorPresentation::label("presentation/ObjectPanels/text/静态","静态").c_str(),&value);if(anyStatic&&anyDynamic)ImGui::PopItemFlag();
+                const bool changed=EditWidgets::parameter(value,false,ImGui::Checkbox(EditorPresentation::label("presentation/ObjectPanels/text/静态","静态").c_str(),&value))||(anyStatic&&anyDynamic&&EditWidgets::resetRequested());if(anyStatic&&anyDynamic)ImGui::PopItemFlag();
                 if(changed)SelectionGroup::setStatic(scene,value);
             }
             ImGui::BeginDisabled(childSelection);transformControlsOpen=true;
@@ -409,6 +409,7 @@ private:
             if(ImGui::Selectable("体积软体",type==1)){choice=1;changed=type!=1;}
             ImGui::EndCombo();
         }
+        changed|=EditWidgets::resetOnRightClick(choice,0);
         ImGui::EndDisabled();
         if(changed) {
             auto before=EditorState::scene(scene);
@@ -436,9 +437,9 @@ private:
         flags.next("静态");
         ImGui::BeginDisabled(object->meshRenderer&&object->meshRenderer->groundSlab);
         if(staticState==-1)ImGui::PushItemFlag(ImGuiItemFlags_MixedValue,true);
-        const bool staticChanged=EditWidgets::Checkbox(EditorPresentation::label("presentation/ObjectPanels/text/静态","静态").c_str(),&value);
+        const bool staticChanged=EditWidgets::parameter(value,false,EditWidgets::Checkbox(EditorPresentation::label("presentation/ObjectPanels/text/静态","静态").c_str(),&value));
         if(staticState==-1)ImGui::PopItemFlag();
-        if(staticChanged) {
+        if(staticChanged||(staticState==-1&&EditWidgets::resetRequested())) {
             try {
                 EditorHistory::touch(object);if(!child)for(auto* descendant:scene->descendants(object->id()))EditorHistory::touch(descendant);
                 scene->setPhysicsStatic(*object,value,child?node:Scene::noNode);
@@ -477,14 +478,15 @@ private:
         if(scene.playerView()==object.id()){if(ImGui::Button("退出玩家视角"))scene.setPlayerView(0);}
         else if(ImGui::Button("进入玩家视角"))scene.setPlayerView(object.id());
         ImGui::SameLine();if(ImGui::Button("视角切换"))object.player->setThirdPerson(!object.player->thirdPerson());
+        const PlayerControllerSettings defaults{};
         auto settings=object.player->settings();bool changed=false;
-        changed|=ImGui::Combo("控制器物理",&settings.physicsMode,"运动学\0自由刚体\0");
-        const auto number=[&](const char* name,float& v,float lo,float hi){const float before=v;if(EditWidgets::DragFloat(name,&v,.01f,lo,hi,"%.3f",ImGuiSliderFlags_AlwaysClamp)){v=std::isfinite(v)?std::clamp(v,lo,hi):before;changed|=v!=before;}};
-        number("鼠标灵敏度",settings.sensitivity,.01f,2);number("移动速度（米/秒）",settings.speed,0,100);number("跳跃高度（米）",settings.jumpHeight,0,20);number("台阶高度（米）",settings.stepOffset,0,settings.height);number("胶囊半径（米）",settings.radius,.05f,object.player->maximumRadius());number("胶囊高度（米）",settings.height,object.player->minimumHeight(settings.radius),30);number("皮肤宽度（米）",settings.skinWidth,.005f,settings.radius*.5f);number("视点高度（米）",settings.eyeHeight,.05f,settings.height);
-        changed|=EditWidgets::Checkbox("坡度限制",&settings.slopeLimitEnabled);
-        if(settings.slopeLimitEnabled)number("坡度上限（度）",settings.slopeLimit,0,89);
-        changed|=EditWidgets::Checkbox("自定义重力",&settings.customGravityEnabled);
-        if(settings.customGravityEnabled)number("重力（米/秒²）",settings.gravity,.1f,100);
+        changed|=EditWidgets::parameter(settings.physicsMode,defaults.physicsMode,ImGui::Combo("控制器物理",&settings.physicsMode,"运动学\0自由刚体\0"));
+        const auto number=[&](const char* name,float& v,float initial,float lo,float hi){const float before=v;if(EditWidgets::parameter(v,std::clamp(initial,lo,hi),EditWidgets::DragFloat(name,&v,.01f,lo,hi,"%.3f",ImGuiSliderFlags_AlwaysClamp))){v=std::isfinite(v)?std::clamp(v,lo,hi):before;changed|=v!=before;}};
+        number("鼠标灵敏度",settings.sensitivity,defaults.sensitivity,.01f,2);number("移动速度（米/秒）",settings.speed,defaults.speed,0,100);number("跳跃高度（米）",settings.jumpHeight,defaults.jumpHeight,0,20);number("台阶高度（米）",settings.stepOffset,defaults.stepOffset,0,settings.height);number("胶囊半径（米）",settings.radius,defaults.radius,.05f,object.player->maximumRadius());number("胶囊高度（米）",settings.height,defaults.height,object.player->minimumHeight(settings.radius),30);number("皮肤宽度（米）",settings.skinWidth,defaults.skinWidth,.005f,settings.radius*.5f);number("视点高度（米）",settings.eyeHeight,defaults.eyeHeight,.05f,settings.height);
+        changed|=EditWidgets::parameter(settings.slopeLimitEnabled,defaults.slopeLimitEnabled,EditWidgets::Checkbox("坡度限制",&settings.slopeLimitEnabled));
+        if(settings.slopeLimitEnabled)number("坡度上限（度）",settings.slopeLimit,defaults.slopeLimit,0,89);
+        changed|=EditWidgets::parameter(settings.customGravityEnabled,defaults.customGravityEnabled,EditWidgets::Checkbox("自定义重力",&settings.customGravityEnabled));
+        if(settings.customGravityEnabled)number("重力（米/秒²）",settings.gravity,defaults.gravity,.1f,100);
         if(changed)try{EditorHistory::touch(&object);const bool geometry=settings.radius!=object.player->settings().radius||settings.height!=object.player->settings().height;object.player->editSettings(settings);if(geometry)object.meshRenderer->importedModel=object.player->surface();playerError_.clear();}catch(const std::invalid_argument&){playerError_.clear();}catch(const std::exception& e){playerError_=e.what();}
         if(!playerError_.empty())ImGui::TextWrapped("%s",playerError_.c_str());
     }
@@ -500,12 +502,12 @@ private:
         ImGui::BeginDisabled(capacity==0);
         if(ImGui::Button("生成")){try{BatchGenerator::generate(scene,object);generatorError_.clear();}catch(const std::exception& e){generatorError_=e.what();}}
         ImGui::EndDisabled();
-        if(EditWidgets::InputText("生成物预制件",&settings.prefab))generatorError_.clear();
+        if(EditWidgets::parameter(settings.prefab,BatchGeneratorSettings{}.prefab,EditWidgets::InputText("生成物预制件",&settings.prefab)))generatorError_.clear();
         prefab=Prefab::find(settings.prefab);capacity=0;
         if(!prefab)ImGui::TextUnformatted("预制件不存在");
         try{if(prefab)capacity=BatchGenerator::layout(*prefab,transform.scale,settings.count).capacity;}catch(const std::exception& e){generatorError_=e.what();}
         ImGui::BeginDisabled(capacity==0);
-        EditWidgets::DragInt("生成物数量",&settings.count,.1f,capacity?1:0,capacity,"%d",ImGuiSliderFlags_AlwaysClamp);
+        EditWidgets::parameter(settings.count,std::min(capacity,BatchGeneratorSettings{}.count),EditWidgets::DragInt("生成物数量",&settings.count,.1f,capacity?1:0,capacity,"%d",ImGuiSliderFlags_AlwaysClamp));
         ImGui::EndDisabled();
         const int count=std::clamp(settings.count,capacity?1:0,capacity);
         if(settings.count!=count){EditorHistory::touch(&object);settings.count=count;}
@@ -517,7 +519,7 @@ private:
         const bool sheet=config.value("sheet",false);
         bool fixed=config.value("static",false);
         CheckboxFlow flags;flags.next("禁止多选");multiSelectionControl(&scene,object);flags.next("静态");
-        if(EditWidgets::Checkbox("静态",&fixed)){
+        if(EditWidgets::parameter(fixed,false,EditWidgets::Checkbox("静态",&fixed))){
             EditorHistory::touch(&object);
             config["static"]=fixed;object.surfaceError.clear();
         }
@@ -532,16 +534,23 @@ private:
         }
         if(changed){EditorHistory::touch(&object);object.setTransform(pose);object.surfaceError.clear();}
         if(ImGui::CollapsingHeader("物理参数",ImGuiTreeNodeFlags_DefaultOpen)){
+            const auto* cloth=sheet?clothPreset(config.value("cloth",std::string{})):nullptr;
             const auto field=[&](const char* label,const char* key,float lo,float hi,float fallback=0.f,float speed=.01f){
-                float value=config.value(key,std::string_view(key)=="tension"?.03f:fallback);
-                if(EditWidgets::DragFloat(label,&value,speed,lo,hi,"%.3f",ImGuiSliderFlags_AlwaysClamp)){
+                const std::string_view id=key;
+                if(cloth){
+                    if(id=="damping")fallback=cloth->damping;
+                    if(id=="linearDamping")fallback=cloth->linear;
+                    if(id=="collisionLoss")fallback=cloth->loss;
+                    if(id=="filmStiffness")fallback=cloth->young;
+                }
+                float value=config.value(key,fallback);
+                if(EditWidgets::parameter(value,fallback,EditWidgets::DragFloat(label,&value,speed,lo,hi,"%.3f",ImGuiSliderFlags_AlwaysClamp))){
                     EditorHistory::touch(&object);config[key]=value;
                 }
             };
             if(sheet){
                 if(const auto* preset=clothPreset(config.value("cloth",std::string{}))){
-                    if(ImGui::BeginCombo("物理材质",preset->label)){
-                        for(auto& option:clothPresets)if(ImGui::Selectable(option.label,preset==&option)){
+                    const auto applyCloth=[&](const ClothPreset& option){
                             EditorHistory::touch(&object);
                             if(!config.contains("sourcePrefab"))
                                 if(const auto* base=Prefab::localMaterial(object))config["sourcePrefab"]=base->templateId;
@@ -552,16 +561,21 @@ private:
                             config["collisionLoss"]=option.loss;
                             for(const auto& f:clothFields)config[f.key]=option.properties.*f.member;
                             object.surfaceError.clear();
-                        }
+                    };
+                    if(ImGui::BeginCombo("物理材质",preset->label)){
+                        for(auto& option:clothPresets)if(ImGui::Selectable(option.label,preset==&option))applyCloth(option);
                         ImGui::EndCombo();
+                    }else if(EditWidgets::resetRequested()){
+                        const auto* original=Prefab::defaults(config.value("sourcePrefab",std::string{}));
+                        applyCloth(original&&original->cloth?*original->cloth:clothPresets[0]);
                     }
                 }
             }else{
-                field("表面张力 (N/m)","tension",.005f,.09f);
+                field("表面张力 (N/m)","tension",.005f,.09f,.03f);
                 field("内部气体密度 (kg/m³)","gasDensity",.01f,5.f,1.204f,.001f);
                 if(object.surfaceBody&&ImGui::IsItemHovered())
                     ImGui::SetTooltip("当前尺寸的悬浮密度约为 %.3f kg/m³，低于此值上升，高于此值下落。",object.surfaceBody->neutralDensity());
-                field("气压系数","pressure",0,6);field("体积约束","volume",0,1);
+                field("气压系数","pressure",0,6,1.f);field("体积约束","volume",0,1,.85f);
             }
             if(sheet)if(const auto* preset=clothPreset(config.value("cloth",std::string{}))){
                 // Commit once per edit, not once per drag frame.
@@ -572,7 +586,7 @@ private:
                     const auto key=ImGui::GetID(f.label);
                     const float current=(values.*f.member)*f.scale;
                     float value=ImGui::GetActiveID()==key?storage->GetFloat(key,current):current;
-                    const bool changed=ImGui::DragFloat(f.label,&value,f.speed,f.lo*f.scale,f.hi*f.scale,"%.3f",ImGuiSliderFlags_AlwaysClamp);
+                    const bool changed=EditWidgets::parameter(value,(preset->properties.*f.member)*f.scale,ImGui::DragFloat(f.label,&value,f.speed,f.lo*f.scale,f.hi*f.scale,"%.3f",ImGuiSliderFlags_AlwaysClamp));
                     if(ImGui::IsItemActive())storage->SetFloat(key,value);
                     else if((changed||ImGui::IsItemDeactivatedAfterEdit())&&value!=current){
                         EditorHistory::touch(&object);
@@ -633,7 +647,7 @@ private:
         bool changed=editVector("位置",pose.position);
         changed|=editVector("旋转（度）",pose.rotationDegrees);
         const auto* type=t.scene.typeDefinition(t.owner);
-        changed|=editVector(t.batch?"生成尺寸":type?type->scaleLabel.c_str():"缩放",pose.scale,.1f);
+        changed|=editVector(t.batch?"生成尺寸":type?type->scaleLabel.c_str():"缩放",pose.scale,.1f,t.batch?BatchGeneratorSettings::defaultScale:type?type->defaultScale:glm::vec3(1));
         if(changed){
             pose.scale=glm::clamp(pose.scale,glm::vec3(.001f),glm::vec3(1000000));
             t.owner.setTransform(pose);

@@ -56,6 +56,7 @@
     "AI Builder/Tests/ScreenSpaceReflectionVisibilityTests.h",
     "AI Builder/Tests/ScreenSpaceReflectionsTests.h",
     "AI Builder/Tests/ScreenSpaceResolutionTests.h",
+    "AI Builder/Tests/SettingsDefaultsTest.h",
     "AI Builder/Tests/ShortcutInputTest.h",
     "AI Builder/Tests/SkyEnvironmentTest.h",
     "AI Builder/Tests/SoftAssemblyCollisionTest.h",

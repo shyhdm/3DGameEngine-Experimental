@@ -300,6 +300,11 @@ public:
     }
     std::uint64_t poseRevision() const noexcept {return poseRevision_;}
     void RememberDynamicProperties(const Properties& p) {dynamicMemory_=p;}
+    float DefaultMass() const {
+        const auto* dynamic=actor_->is<physx::PxRigidDynamic>();
+        if(!dynamic||!dynamic->getNbShapes())return 1.f;
+        return CollisionLibrary::MassProperties(*dynamic,sourceDesc_.density).mass;
+    }
     void SetMass(float mass) {
         auto* dynamic=actor_->is<physx::PxRigidDynamic>();
         if(!dynamic || !std::isfinite(mass) || mass<=0) throw std::invalid_argument("Invalid dynamic body mass.");

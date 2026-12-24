@@ -1,4 +1,5 @@
 #pragma once
+#include "Imgui/ParameterReset.h"
 #include "Editor/EditorHistory.h"
 #include <imgui_stdlib.h>
 #include <array>
@@ -12,6 +13,17 @@ class EditWidgets final {
         return changed;
     }
 public:
+    static bool resetRequested(){return ParameterReset::requested();}
+    // Combine normal edits and single-field resets before the caller validates
+    // and commits the value. Use immediately around the widget that owns it.
+    template<class T> static bool parameter(T& current,const T& initial,bool edited){
+        return edited||resetOnRightClick(current,initial);
+    }
+    // Call immediately after drawing the corresponding item, even when it
+    // was not edited. Record the old value before applying the reset.
+    template<class T> static bool resetOnRightClick(T& current,const T& initial,Object* owner=nullptr){
+        return ParameterReset::reset(current,initial,[&]{EditorHistory::touch(owner);});
+    }
     static bool InputText(const char* l,std::string* p,ImGuiInputTextFlags f=0){const auto before=*p;const bool changed=ImGui::InputText(l,p,f);if(changed){auto after=std::move(*p);*p=before;EditorHistory::touch();*p=std::move(after);}return changed;}
     static bool Checkbox(const char* l,bool* p){return value<1>(p,[&]{return ImGui::Checkbox(l,p);});}
     static bool ColorEdit3(const char* l,float* p,ImGuiColorEditFlags f=0){return value<3>(p,[&]{return ImGui::ColorEdit3(l,p,f);});}

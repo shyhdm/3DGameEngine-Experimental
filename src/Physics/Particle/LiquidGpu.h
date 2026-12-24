@@ -52,7 +52,7 @@ public:
     struct Parameters
     {
         float viscosity = .05f, damping = .05f, surfaceTension = .77f, cohesion = 5.06f;
-        float vorticity = 1.0f, friction = .05f, adhesion = .07f, gravityScale = 1.0f;
+        float vorticity = 1.0f, friction = .05f, adhesion = ParticleWorld::DefaultFluidAdhesion, gravityScale = 1.0f;
     };
     struct SandSimulationParameters
     {
@@ -79,6 +79,9 @@ public:
         sandSimulationParameters_ = value;
         ApplySandSimulationParameters();
     }
+    void PrepareFluidStep(float dt) {
+        if(sharedSystem_)sharedSystem_->PrepareFluidStep(dt);
+    }
     const Parameters& GetParameters() const { return parameters_; }
     void SetParameters(Parameters value)
     {
@@ -89,7 +92,7 @@ public:
         value.cohesion = bounded(value.cohesion, 0, 10, 5.06f);
         value.vorticity = bounded(value.vorticity, 0, 10, 1.0f);
         value.friction = bounded(value.friction, 0, 2, .05f);
-        value.adhesion = bounded(value.adhesion, 0, 10, .07f);
+        value.adhesion = bounded(value.adhesion, 0, 10, ParticleWorld::DefaultFluidAdhesion);
         value.gravityScale = bounded(value.gravityScale, -2, 5, 1);
         parameters_ = value;
         UpdateSharedOffsets();
@@ -97,7 +100,7 @@ public:
         material_->setViscosity(value.viscosity); material_->setDamping(value.damping);
         material_->setSurfaceTension(value.surfaceTension); material_->setCohesion(value.cohesion);
         material_->setVorticityConfinement(value.vorticity); material_->setFriction(value.friction);
-        material_->setAdhesion(value.adhesion); material_->setAdhesionRadiusScale(2.0f); material_->setGravityScale(value.gravityScale);
+        sharedSystem_->SetFluidAdhesion(value.adhesion); material_->setAdhesionRadiusScale(2.0f); material_->setGravityScale(value.gravityScale);
         UpdateSharedOffsets();
     }
     glm::vec3 position{ 0,5.55f,0 }, size{ 8.40f,4.50f,9.30f };

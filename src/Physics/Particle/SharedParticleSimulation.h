@@ -1,5 +1,6 @@
 #pragma once
 #include <PxPhysicsAPI.h>
+#include "Physics/PhysicsWorld/PhysicsDefaults.h"
 #include <algorithm>
 #include <array>
 #include <vector>
@@ -65,6 +66,23 @@ public:
         return material_;
     }
     unsigned Phase() { Material(); return phase_; }
+    // The GPU rigid contact limit in PhysX particleAdhesionImpulseBound
+    // is proportional to adhesion / dt. For a fixed interval there are
+    // also 1/dt solves. Convert the 60 Hz material input to the per-solve
+    // bound, preserving the authored coefficient and the contact offsets.
+    void SetFluidAdhesion(float value) {
+        if(solid_)return;
+        fluidAdhesion_=value;
+        if(material_)material_->setAdhesion(value*adhesionTimeScale_);
+    }
+    void PrepareFluidStep(float dt) {
+        if(solid_)return;
+        const float ratio=dt/float(PhysicsDefaults::timeStep);
+        const float scale=ratio*ratio;
+        if(scale==adhesionTimeScale_)return;
+        adhesionTimeScale_=scale;
+        SetFluidAdhesion(fluidAdhesion_);
+    }
     void Configure(Configuration config) {
         config_ = config;
         ApplyOffsets();
@@ -104,6 +122,7 @@ private:
     physx::PxPhysics& physics_;
     physx::PxPBDParticleSystem* system_ = nullptr;
     bool solid_;
+    float fluidAdhesion_=0,adhesionTimeScale_=1;
     Configuration config_;
     physx::PxPBDMaterial* material_=nullptr;
     unsigned phase_=0;

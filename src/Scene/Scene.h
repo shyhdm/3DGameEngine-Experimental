@@ -359,7 +359,7 @@ public:
     }
     Object& createBatchGenerator(std::string name="批量生成器",glm::vec3 position={0,2,0}) {
         auto object=std::make_unique<Object>(std::move(name));object->batchGenerator.emplace();
-        Transform transform;transform.position=position;transform.scale={5.9f,2.9f,4.2f};object->setTransform(transform);
+        Transform transform;transform.position=position;transform.scale=BatchGeneratorSettings::defaultScale;object->setTransform(transform);
         return addObject(std::move(object));
     }
     Object& createPlayer(std::string name="玩家",glm::vec3 position={0,2,0}) {

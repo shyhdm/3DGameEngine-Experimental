@@ -149,7 +149,7 @@ public:
     }
 
     // Use the SDK's header-only mass helpers, avoiding /MD static extensions.
-    static void UpdateMass(physx::PxRigidDynamic& actor,float density) {
+    static physx::PxMassProperties MassProperties(const physx::PxRigidDynamic& actor,float density) {
         using namespace physx;
         const PxU32 count=actor.getNbShapes();
         std::vector<PxShape*> shapes(count);
@@ -163,6 +163,11 @@ public:
         }
         auto total=PxMassProperties::sum(properties.data(),poses.data(),count);
         total.mass*=density; total.inertiaTensor*=density;
+        return total;
+    }
+    static void UpdateMass(physx::PxRigidDynamic& actor,float density) {
+        using namespace physx;
+        const auto total=MassProperties(actor,density);
         PxQuat axes(PxIdentity);
         const PxVec3 inertia=PxMassProperties::getMassSpaceInertia(total.inertiaTensor,axes);
         if(!PxIsFinite(total.mass) || total.mass<=0 || !inertia.isFinite() ||
