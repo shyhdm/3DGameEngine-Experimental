@@ -318,7 +318,7 @@ private:
     inline static std::size_t hierarchySelectedNode_=Scene::noNode;
     inline static ImGuiTextFilter hierarchyFilter_;
     inline static std::string hierarchyError_;
-    enum class CreateKind { None, PointLight, SpotLight, Player, BatchGenerator, Ground, Special };
+    enum class CreateKind { None, PointLight, SpotLight, Player, BatchGenerator, Generator, Ground, Special };
     struct CreateRequest {CreateKind kind=CreateKind::None;std::string typeId;};
     static Object* createHierarchyObject(Scene& scene,const CreateRequest& request) {
         const auto kind=request.kind;
@@ -334,6 +334,7 @@ private:
             return &object;
         }
         case CreateKind::Player:return &scene.createPlayer("玩家",position);
+        case CreateKind::Generator:return &scene.createParticleGenerator(request.typeId,position);
         case CreateKind::BatchGenerator:return &scene.createBatchGenerator("批量生成器",position);
         default:return nullptr;
         }
@@ -361,7 +362,15 @@ private:
             if(ImGui::MenuItem(EditorPresentation::label("presentation/ObjectPanels/text/点光源","点光源").c_str()))kind=CreateKind::PointLight;
             if(ImGui::MenuItem(EditorPresentation::label("presentation/ObjectPanels/text/聚光灯","聚光灯").c_str()))kind=CreateKind::SpotLight;
             if(ImGui::MenuItem("玩家控制器"))kind=CreateKind::Player;
-            if(ImGui::MenuItem("批量生成器"))kind=CreateKind::BatchGenerator;
+            if(beginCreateMenu("生成器")){
+                if(ImGui::MenuItem("批量生成器"))kind=CreateKind::BatchGenerator;
+                for(const auto& type:scene.particleGeneratorTypes()){
+                    ImGui::PushID(type.id.c_str());
+                    if(ImGui::MenuItem(type.name.c_str()))request={CreateKind::Generator,type.id};
+                    ImGui::PopID();
+                }
+                ImGui::EndMenu();
+            }
             ImGui::EndMenu();
         }
         const auto& types=scene.specialObjectTypes();
@@ -620,7 +629,7 @@ private:
         if(t.part)readOnlyText("所属对象",o.name.c_str());
         else readOnlyText("ID",std::to_string(o.id()).c_str());
 
-        if(t.extension)readOnlyText("类型",!o.particleGenerator.empty()?"粒子生成器":"特有类型");
+        if(t.extension)readOnlyText("类型",!o.particleGenerator.empty()?"生成器":"特有类型");
         else if(t.batch)readOnlyText("类型","批量生成器");
         else if(t.surface){
             readOnlyText("类型",o.specialData.at("surfaceBody").value("static",false)?"静态表面软体":"动态表面软体");

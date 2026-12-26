@@ -1,6 +1,7 @@
 #pragma once
 #include "Scene/Scene.h"
 #include "Physics/Particle/ParticleGenerators.h"
+#include "Physics/Flow/GasGenerator.h"
 #include "Scene/SpecialObjectProviders.h"
 #include "Scene/TerrainStreaming.h"
 #include "Scene/Prefab.h"
@@ -45,6 +46,7 @@ public:
         }
         physics_=std::make_unique<PhysicsWorld>(useGpu,clothPairUpdates_,settings_.solver);settings_.useGpu=useGpu;
         particles_.install(*this);
+        gas::install(*this);
         if(!scriptPath_.empty())SpecialObjectProviders::install(*this,SceneDataFiles::home(scriptPath_));
         ensureDefaults();watchPrefabAssets();
     }
@@ -200,6 +202,7 @@ public:
             std::vector<SoftBody*> softBodies;for(const auto& object:objects_)object->forEachSoftBody([&](SoftBody& body){softBodies.push_back(&body);});
             softContactRecovery_.update(*physics_,softBodies);
         }
+        gas_.update(*this,physics_->GetScene(),paused()?0.f:dt);
         placement_.update(*physics_);
         std::vector<Object::Id> invalid;
         for(const auto& object:objects_)if(object->body){
@@ -218,10 +221,11 @@ public:
         for(const auto& object:objects_)if(object->player)object->player->updateRenderPose(physics_->RenderInterpolationAlpha());
         playerView_.refresh(*this);
     }
-    bool hasDrawableParticles()override{return particles_.populated(*this);}
+    bool hasDrawableParticles()override{return gas_.active()||particles_.populated(*this);}
     ParticleStats particleStats()const override{return particles_.stats;}
     void drawParticles(const glm::mat4& view,const glm::mat4& projection,unsigned environment,int width,int height,glm::vec3 sun) override {
         particles_.draw(*this,{view,projection,environment},width,height,sun);
+        gas_.draw(*this,{view,projection,environment},width,height);
     }
     void render(float,int width,int height) override {
         for(auto& terrain:terrainStreaming_)terrain->synchronize();
@@ -459,6 +463,7 @@ private:
     unsigned clothPairUpdates_=0;
     std::unique_ptr<PhysicsWorld> physics_;
     particles::Generators particles_;
+    gas::Generators gas_;
     bool solverOverride_=false;
     SceneInteraction interaction_;
     TerrainInteraction terrainInteraction_;

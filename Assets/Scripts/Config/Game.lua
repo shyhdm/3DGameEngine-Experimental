@@ -10,6 +10,7 @@ return {
         {name = "GITestRoom", file = "Scene/Test/GITestRoom/data/scene.json"},
         {name = "GIWallRoom", file = "Scene/Test/GIWallRoom/data/scene.json"},
         {name = "WaterSandTest", file = "Scene/Test/WaterSandTest/data/scene.json"},
+        {name = "GasTest", file = "Scene/Test/GasTest/data/scene.json"},
         {name = "GlassTest", file = "Scene/Test/GlassTest/data/scene.json"},
         {name = "Castle", file = "Scene/Test/GlobalIllumination/data/scene.json"},
         {name = "RayTracingTest", file = "Scene/Test/RayTracing/data/scene.json"},

@@ -5,6 +5,7 @@
 #include "Editor/SceneObjectGizmos.h"
 #include <iostream>
 #include <set>
+#include "Physics/Flow/GasGenerator.h"
 using namespace engine;
 namespace {
 int checks=0;
@@ -79,34 +80,60 @@ int main()try{
     {
         Fixture menuScene;SpecialObjectProviders::install(menuScene,"Assets/Scripts/Scene/Test/Museum");EditorHistory menuHistory;io.ClearEventsQueue();io.ClearInputKeys();io.ClearInputMouse();
         const auto menuFrame=[&](ImVec2 pos,bool right,bool left){io.AddMousePosEvent(pos.x,pos.y);io.AddMouseButtonEvent(1,right);io.AddMouseButtonEvent(0,left);ImGui::NewFrame();menuHistory.beginFrame(&menuScene);ImGui::SetNextWindowPos({0,0});ImGui::SetNextWindowSize({650,750});ImGui::Begin("Hierarchy",nullptr,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_NoSavedSettings);ObjectPanels::drawHierarchy(&menuScene,"Museum");ImGui::End();menuHistory.endFrame();ImGui::Render();};
-        menuFrame({200,200},false,false);menuFrame({200,200},true,false);menuFrame({200,200},false,false);
-        require(ImGui::GetCurrentContext()->OpenPopupStack.Size==1,"Hierarchy context menu did not open");
-        auto* parent=ImGui::GetCurrentContext()->OpenPopupStack[0].Window;const ImVec2 hover{parent->Pos.x+parent->WindowPadding.x+4,parent->Pos.y+parent->WindowPadding.y+ImGui::GetFontSize()*.5f};
-        for(int i=0;i<40;++i)menuFrame(hover,false,false);
-        require(ImGui::GetCurrentContext()->OpenPopupStack.Size>=2,"Create submenu did not open");auto* submenu=ImGui::GetCurrentContext()->OpenPopupStack[1].Window;
-        // Ground, point light, spot light, player controller, batch generator.
-        constexpr int commonItems=5;
-        require(submenu->DC.CursorMaxPos.y-submenu->DC.CursorStartPos.y<(commonItems+.5f)*(ImGui::GetFontSize()+ImGui::GetStyle().ItemSpacing.y),"Scene-private types leaked into hierarchy create menu");
-        const ImVec2 item{submenu->Pos.x+submenu->WindowPadding.x+12,submenu->Pos.y+submenu->WindowPadding.y+(commonItems-1)*(ImGui::GetFontSize()+ImGui::GetStyle().ItemSpacing.y)+ImGui::GetFontSize()*.5f};
-        menuFrame(item,false,false);menuFrame(item,false,true);menuFrame(item,false,false);
-        require(menuScene.objectCount()==1&&menuScene.selectedObject()->specialType.empty()&&menuScene.selectedObject()->batchGenerator,"Common batch-generator menu entry changed");
-        require(menuHistory.undo()&&menuScene.objectCount()==0&&menuHistory.redo()&&menuScene.objectCount()==1,"Common creation undo/redo failed");
-
+        for(auto id:{"particles.fluid","particles.solid"}){
+            ParticleGeneratorType t;t.id=id;t.name=id;
+            t.create=[](Scene&,glm::vec3){return std::make_unique<Object>("Emitter");};
+            menuScene.registerParticleGenerator(std::move(t));
+        }
+        gas::install(menuScene);
+        for(int choice=0;choice<4;++choice){
+            menuFrame({200,200},false,false);menuFrame({200,200},true,false);menuFrame({200,200},false,false);
+            require(ImGui::GetCurrentContext()->OpenPopupStack.Size==1,"Hierarchy context menu did not open");
+            auto* parent=ImGui::GetCurrentContext()->OpenPopupStack[0].Window;const ImVec2 hover{parent->Pos.x+parent->WindowPadding.x+4,parent->Pos.y+parent->WindowPadding.y+ImGui::GetFontSize()*.5f};
+            for(int i=0;i<40;++i)menuFrame(hover,false,false);
+            require(ImGui::GetCurrentContext()->OpenPopupStack.Size>=2,"Create submenu did not open");auto* submenu=ImGui::GetCurrentContext()->OpenPopupStack[1].Window;
+            // Ground, point light, spot light, player controller, generator submenu.
+            constexpr int commonItems=5;
+            require(submenu->DC.CursorMaxPos.y-submenu->DC.CursorStartPos.y<(commonItems+.5f)*(ImGui::GetFontSize()+ImGui::GetStyle().ItemSpacing.y),"Scene-private types leaked into hierarchy create menu");
+            const ImVec2 item{submenu->Pos.x+submenu->WindowPadding.x+12,submenu->Pos.y+submenu->WindowPadding.y+(commonItems-1)*(ImGui::GetFontSize()+ImGui::GetStyle().ItemSpacing.y)+ImGui::GetFontSize()*.5f};
+            for(int i=0;i<40;++i)menuFrame(item,false,false);
+            require(ImGui::GetCurrentContext()->OpenPopupStack.Size==3,"Generator submenu did not open");
+            auto* list=ImGui::GetCurrentContext()->OpenPopupStack[2].Window;
+            ImVec2 entry{list->Pos.x+list->WindowPadding.x+12,list->Pos.y+list->WindowPadding.y+
+                choice*(ImGui::GetFontSize()+ImGui::GetStyle().ItemSpacing.y)+ImGui::GetFontSize()*.5f};
+            menuFrame(entry,false,false);menuFrame(entry,false,true);menuFrame(entry,false,false);
+            auto* o=menuScene.selectedObject();
+            require(menuScene.objectCount()==1&&o&&o->specialType.empty(),"Generator creation or selection failed");
+            require(choice?o->particleGenerator==menuScene.particleGeneratorTypes()[choice-1].id:o->batchGenerator.has_value(),"Wrong generator");
+            if(choice==3){
+                require(!gas::smoke(*o)&&gas::settings(*o).fuel>0,"Missing fire default");
+                o->specialData["fire"]["fuel"]=2.f;
+                o->specialData["preset"]="smoke";
+                require(gas::settings(*o).fuel==0&&gas::settings(*o).radius==1.6f,"Smoke preset");
+                o->specialData["smoke"]["smoke"]=3.f;
+                const auto encoded=codec.encode(EditorState::object(*o,0,false));
+                auto decoded=codec.decode<EditorState::ObjectData>(encoded);
+                require(decoded.particleGenerator==gas::typeId&&decoded.specialData==o->specialData,"Gas archive");
+                o->specialData["preset"]="fire";
+                require(gas::settings(*o).fuel==2.f,"Lost fire overrides");
+            }
+            require(menuHistory.undo()&&menuScene.objectCount()==0&&menuHistory.redo()&&menuScene.objectCount()==1,"Generator undo/redo failed");
+            require(menuHistory.undo()&&menuScene.objectCount()==0,"Expected empty Museum");
+        }
         // The type must still be available when there are no instances.
-        require(menuHistory.undo()&&menuScene.objectCount()==0,"Expected empty Museum");
         const auto popup=[&](){
             menuFrame({200,300},false,false);menuFrame({200,300},true,false);
             menuFrame({200,300},false,false);menuFrame({200,300},false,false);
             require(ImGui::GetCurrentContext()->OpenPopupStack.Size==1,"Expected hierarchy popup");
             return ImGui::GetCurrentContext()->OpenPopupStack[0].Window;
         };
-        parent=popup();
+        auto* parent=popup();
         const float withSpecial=parent->DC.CursorMaxPos.y-parent->DC.CursorStartPos.y;
         const ImVec2 second{parent->Pos.x+parent->WindowPadding.x+4,
             parent->Pos.y+parent->WindowPadding.y+withSpecial*.5f};
         for(int i=0;i<40;++i)menuFrame(second,false,false);
         require(ImGui::GetCurrentContext()->OpenPopupStack.Size==2,"Missing scene-specific submenu");
-        submenu=ImGui::GetCurrentContext()->OpenPopupStack[1].Window;
+        auto* submenu=ImGui::GetCurrentContext()->OpenPopupStack[1].Window;
         const ImVec2 diamond{submenu->Pos.x+submenu->WindowPadding.x+8,submenu->Pos.y+submenu->WindowPadding.y+ImGui::GetFontSize()*.5f};
         menuFrame(diamond,false,false);menuFrame(diamond,false,true);menuFrame(diamond,false,false);
         require(menuScene.objectCount()==1&&menuScene.selectedObject()&&

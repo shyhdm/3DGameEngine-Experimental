@@ -484,7 +484,7 @@ public:
       }
      }catch(...){scene.cancelPrefabPreview();scene.selectObject(previous);throw;}
      scene.selectObject(previous);
-    }else for(auto& obj:scene.objects())if(!obj->particleGenerator.empty()){
+    }else for(auto& obj:scene.objects())if(obj->particleGenerator=="particles.fluid"||obj->particleGenerator=="particles.solid"){
      const bool solid=obj->particleGenerator=="particles.solid";
      if((solid&&(mode=="water"||mode=="thresholds"))||(!solid&&mode=="sand"))continue;
      probe::require(!obj->specialRuntime,"Particle generator already in use");

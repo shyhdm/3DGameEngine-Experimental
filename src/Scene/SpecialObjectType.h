@@ -11,7 +11,7 @@ namespace engine {
 class Scene;class Object;
 struct ObjectRuntime {virtual ~ObjectRuntime()=default;};
 using SpecialObjectRuntime=ObjectRuntime;
-// Shared callback contract. Scene extensions and engine particle prefabs have separate registries.
+// Shared callback contract. Scene extensions and engine generators have separate registries.
 // Only the object's type ID and JSON state are persisted, never code pointers.
 struct ObjectTypeDefinition {
     using Action=std::function<nlohmann::json(Scene&,Object&,const nlohmann::json&)>;
@@ -26,6 +26,7 @@ struct ObjectTypeDefinition {
     std::function<void(ImDrawList&,glm::vec2,float,bool)> drawIcon;
     std::map<std::string,Action> actions;
     glm::vec3 defaultScale{1};
+    std::function<float(const Object&)> debugSphereRadius;
 };
 struct SpecialObjectType : ObjectTypeDefinition {};
 struct ParticleGeneratorType : ObjectTypeDefinition {};

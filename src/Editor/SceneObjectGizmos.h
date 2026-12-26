@@ -30,7 +30,7 @@ public:
         for(const auto& object:scene.objects()) {
             const auto transform=object->transform();
             const auto* light=object->spotLight?static_cast<const PointLight*>(object->spotLight.get()):object->pointLight.get();
-            if(object->boxDebugGizmo())debugGenerator(*draw,vp,size,viewport->Pos,*object,dpi);
+            if(object->boxDebugGizmo())debugGenerator(scene,*draw,vp,size,viewport->Pos,*object,dpi);
             if(light&&light->debugGrid)debugLight(*draw,vp,size,viewport->Pos,*object,dpi);
             if(!scene.showIcons()||!hasIcon(*object))continue;
             glm::vec2 screen;if(!TranslationGizmo::project(vp,transform.position,size,screen))continue;
@@ -39,7 +39,7 @@ public:
             icon(scene,*draw,*object,center,dpi,scene.isSelected(object->id()));
         }
         if(ghost&&ghost->specialBox){
-            debugGenerator(*draw,vp,size,viewport->Pos,*ghost,dpi);
+            debugGenerator(scene,*draw,vp,size,viewport->Pos,*ghost,dpi);
             glm::vec2 screen;
             if(scene.showIcons()&&TranslationGizmo::project(vp,ghost->transform().position,size,screen))
                 icon(scene,*draw,*ghost,{viewport->Pos.x+screen.x,viewport->Pos.y+screen.y},dpi,true);
@@ -82,7 +82,26 @@ private:
         start=screen(first);end=screen(last);
         return std::isfinite(start.x)&&std::isfinite(start.y)&&std::isfinite(end.x)&&std::isfinite(end.y);
     }
-    static void debugGenerator(ImDrawList& draw,const glm::mat4& vp,glm::vec2 size,ImVec2 offset,const Object& object,float dpi) {
+    static void debugGenerator(const Scene& scene,ImDrawList& draw,const glm::mat4& vp,glm::vec2 size,ImVec2 offset,const Object& object,float dpi) {
+        if(const auto* type=scene.typeDefinition(object);type&&type->debugSphereRadius){
+            const float radius=type->debugSphereRadius(object);
+            const auto origin=object.transform().position;
+            for(int axis=0;axis<3;++axis){
+                auto point=[&](int i){
+                    glm::vec3 v=origin;
+                    const float angle=glm::radians(i*7.5f);
+                    v[axis]+=radius*std::cos(angle);
+                    v[(axis+1)%3]+=radius*std::sin(angle);
+                    return glm::vec4(v,1);
+                };
+                for(int i=0;i<48;++i){
+                    glm::vec2 a,b;
+                    if(segment(vp,point(i),point(i+1),size,a,b))
+                        draw.AddLine({offset.x+a.x,offset.y+a.y},{offset.x+b.x,offset.y+b.y},IM_COL32(255,151,86,200),1.25f*dpi);
+                }
+            }
+            return;
+        }
         const ImU32 tint=object.particleGenerator=="particles.fluid"?IM_COL32(48,195,255,230):
             object.particleGenerator=="particles.solid"?IM_COL32(255,180,63,230):IM_COL32(65,225,105,230);
         const auto matrix=object.matrix();std::array<glm::vec3,8> corners;

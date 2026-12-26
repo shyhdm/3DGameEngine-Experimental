@@ -183,6 +183,7 @@ endif()
 
 # Synchronize changed assets even without a C++ relink; unchanged multi-GB
 # textures/models and generated SPIR-V files are not recopied on each reload.
+include(cmake/Flow.cmake)
 include(cmake/RuntimeAssets.cmake)
 engine_sync_assets(EngineRuntimeAssets "${CMAKE_CURRENT_SOURCE_DIR}/Assets" "${CMAKE_BINARY_DIR}/bin/assets" ${_rt_assets} ${nrd_adapters})
 if(TARGET EngineRayTracingShader)

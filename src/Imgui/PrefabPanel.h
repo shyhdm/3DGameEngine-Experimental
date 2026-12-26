@@ -14,7 +14,7 @@ namespace engine {
 class PrefabPanel final {
 public:
     void drawPreview(const RenderSettings& settings,const PreviewIllumination& illumination={}) { preview_.draw(settings.lightingModel,settings.lighting().exposureEV,settings.lighting().environmentStrength,settings.rayTracing,settings.rayParameters,settings.caustics,settings.bloom,illumination); }
-    void draw(Scene* scene) {
+    void draw(Scene*) {
         const auto& prefabs=Prefab::all();
         ImGui::Text("%s %zu",EditorPresentation::text("presentation/PrefabPanel/title","Prefabs:").c_str(),prefabs.size());
         if(!copyError_.empty())ImGui::TextWrapped("%s",copyError_.c_str());
@@ -35,35 +35,12 @@ public:
                 }
                 ImGui::PopID();
             };
-            const auto drawGenerators=[&]{
-                if(scene&&!scene->particleGeneratorTypes().empty()&&(filter_.PassFilter("粒子生成器")||
-                   std::any_of(scene->particleGeneratorTypes().begin(),scene->particleGeneratorTypes().end(),
-                       [&](const auto& t){return filter_.PassFilter(t.name.c_str());}))){
-                    if(filter_.IsActive())ImGui::SetNextItemOpen(true,ImGuiCond_Always);
-                    if(ImGui::TreeNode("粒子生成器")){
-                        for(const auto& type:scene->particleGeneratorTypes())if(
-                            (filter_.PassFilter(type.name.c_str())||filter_.PassFilter("粒子生成器"))){
-                            if(ImGui::Selectable(type.name.c_str(),selected_==type.id))selected_=type.id;
-                            if(ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceNoPreviewTooltip)){
-                                ImGui::SetDragDropPayload("ENGINE_PREFAB",type.id.c_str(),type.id.size()+1);
-                                ImGui::EndDragDropSource();
-                            }
-                        }
-                        ImGui::TreePop();
-                    }
-                }
-            };
-            bool generatorsDrawn=false;
             // Walk the flattened Lua list in place, preserving group boundaries and order.
             for(std::size_t i=0;i<prefabs.size();) {
                 const auto& first=prefabs[i];
                 if(first.groupId==0) {
                     if(filter_.PassFilter(first.name.c_str()))drawPrefab(first);
                     ++i;continue;
-                }
-                if(!generatorsDrawn&&first.group=="Example Models"){
-                    drawGenerators();
-                    generatorsDrawn=true;
                 }
                 auto end=i+1;
                 while(end<prefabs.size()&&prefabs[end].groupId==first.groupId)++end;
@@ -83,7 +60,6 @@ public:
                 }
                 i=end;
             }
-            if(!generatorsDrawn)drawGenerators();
         }
         ImGui::EndChild();
     }
@@ -104,7 +80,7 @@ public:
         const float x=mouse.x-viewport->Pos.x,y=mouse.y-viewport->Pos.y;
         if(x<0 || y<0 || x>=viewport->Size.x || y>=viewport->Size.y) { scene->cancelPrefabPreview(); return; }
         const char* name=static_cast<const char*>(payload->Data);
-        if(payload->DataSize<=0 || name[payload->DataSize-1]!='\0' || (!Prefab::find(name)&&!scene->particleGeneratorType(name))) return;
+        if(payload->DataSize<=0 || name[payload->DataSize-1]!='\0' || !Prefab::find(name)) return;
         try {
             const int width=static_cast<int>(viewport->Size.x),height=static_cast<int>(viewport->Size.y);
             if(ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
