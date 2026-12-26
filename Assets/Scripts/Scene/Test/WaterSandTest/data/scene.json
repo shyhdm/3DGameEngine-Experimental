@@ -5526,11 +5526,7 @@
       },
       "particleGenerator": "particles.fluid",
       "specialBox": true,
-      "specialData": {
-        "material": "water",
-        "originalSky": true,
-        "waterRadius": 0.045
-      }
+      "specialData": {}
     },
     {
       "assembly": null,
@@ -5606,10 +5602,7 @@
       },
       "particleGenerator": "particles.solid",
       "specialBox": true,
-      "specialData": {
-        "material": "sand",
-        "waterRadius": 0.045
-      }
+      "specialData": {}
     },
     {
       "assembly": null,

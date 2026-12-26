@@ -134,7 +134,7 @@ static bool stress(const std::filesystem::path& path,int mode,int opening){
     std::vector<Samples> populations;
     for(auto& o:scene.objects())if(particles::isEmitter(*o)){
         const unsigned n=scene.particleGeneratorAction(*o,"generate").get<unsigned>();
-        check(n==(particles::sand(*o)?2592u:33852u),"Unexpected particle count");
+        check(n==(particles::sand(*o)?11700u:33852u),"Unexpected particle count");
         particles::ParticleTrace::start(*particles::runtime(*o).gpu);
         populations.push_back({o.get(),n});
     }
@@ -417,20 +417,20 @@ static void generationHistory(const std::filesystem::path& path){
     check(history.redo()&&count(*water)==33852,"Redo first fill");
     generate(*sand);
     check(history.undo()&&!count(*sand)&&count(*water)==33852,"Independent sand undo");
-    check(history.redo()&&count(*sand)==2592,"Redo sand");
+    check(history.redo()&&count(*sand)==11700,"Redo sand");
     for(int i=0;i<12;++i){scene.world.Update(1.f/60);generators.afterStep(scene);}
     const auto sandRuntime=sand->specialRuntime.get();
     generate(*water);
-    check(history.undo()&&!water->specialRuntime&&count(*sand)==2592&&sandRuntime==sand->specialRuntime.get(),"Undo replacement must delete only water");
+    check(history.undo()&&!water->specialRuntime&&count(*sand)==11700&&sandRuntime==sand->specialRuntime.get(),"Undo replacement must delete only water");
     check(history.redo()&&count(*water)==33852&&history.undo()&&!count(*water),"Repeated replacement history");
     edit([&]{EditorHistory::touch(sand);sand->specialData["points"]=true;});
-    check(!history.canRedo()&&history.undo()&&count(*sand)==2592,"Parameter undo lost particles");
+    check(!history.canRedo()&&history.undo()&&count(*sand)==11700,"Parameter undo lost particles");
     generate(*water);
     const auto original=water->specialRuntime.get();
     edit([&]{EditorHistory::touch(sand);sand->specialData["particleRadius"]=.05f;});
     generate(*sand);
     const auto nw=count(*water),ns=count(*sand);
-    check(nw==33852&&ns&&ns!=2592&&original==water->specialRuntime.get(),"Solid resize changed fluid");
+    check(nw==33852&&ns&&ns!=11700&&original==water->specialRuntime.get(),"Solid resize changed fluid");
     check(history.undo()&&count(*water)==nw&&!count(*sand),"Undo changed fluid");
     check(history.undo()&&count(*water)==nw&&!count(*sand),"Radius undo revived solid");
     check(history.redo()&&history.redo()&&count(*water)==nw&&count(*sand)==ns,"Independent redo failed");
@@ -683,11 +683,10 @@ static void multiEmitter(const std::filesystem::path& path){
         auto id=objects[k]->id();
         auto before=manager.count(),removed=gpu[k]->Count();
         scene.destroyObject(id);
-        check(manager.count()==before&&systems()==expected,"Deletion removed live particles");
-        simulate();generators.afterStep(scene);
-        manager.clear(Source::Generator,id);
         --expected;
-        check(systems()==expected&&manager.count()==before-removed,"Explicit population clear failed");
+        check(systems()==expected&&manager.count()==before-removed,"Generator cleanup failed");
+        simulate();generators.afterStep(scene);
+        check(manager.count()==before-removed,"Deletion changed another population");
     }
     std::cout<<"PASS grid join, split and deletion"<<std::endl;
 }

@@ -17,12 +17,14 @@ inline Population& runtime(Object& o){
 }
 inline bool sand(const Object& o){return o.particleGenerator=="particles.solid";}
 inline float radius(const Object& o){
-    // Old archives stored the fluid radius on both emitter types.
-    if(!o.specialData.contains("waterRadius")&&!o.specialData.contains("particleRadius"))
-        return defaultMaterial(sand(o)).radius;
-    const float legacy=std::clamp(o.specialData.value("waterRadius",.1f),.01f,.15f);
-    return std::clamp(o.specialData.value("particleRadius",sand(o)?legacy/.6f:legacy),
-        LiquidGpu::MinParticleRadius,LiquidGpu::MaxParticleRadius);
+    float value=defaultMaterial(sand(o)).radius;
+    if(o.specialData.contains("particleRadius"))value=o.specialData.at("particleRadius").get<float>();
+    else if(o.specialData.contains("waterRadius")){
+        // Only old archives encoded both radii as the fluid radius.
+        value=std::clamp(o.specialData.at("waterRadius").get<float>(),.01f,.15f);
+        if(sand(o))value/=.6f;
+    }
+    return std::clamp(value,LiquidGpu::MinParticleRadius,LiquidGpu::MaxParticleRadius);
 }
 enum class Section {ApplyAll,Physics,Material};
 inline glm::vec2 colorThresholds(Object& o,bool edit,glm::vec2 defaults){
@@ -164,7 +166,7 @@ class Generators {
         if(!physics||!physics->UsesGpu())throw std::runtime_error("请先在物理设置中启用 GPU");
         auto b=ParticleManager::get(*physics).acquire(Source::Generator,o.id(),defaultMaterial(sand(o)).species,radius(o));
         o.specialRuntime=b;
-        b->originalSky=o.specialData.value("originalSky",false);
+        b->originalSky=o.specialData.value("originalSky",defaultMaterial(sand(o)).originalSky);
         b->debugTank=tankOwner(o)&&o.specialBox;
         return *b->gpu;
     }
@@ -236,7 +238,10 @@ class Generators {
             o.specialData["particleRadius"]=f;
         }
         const float initial=defaultMaterial(sand(o)).radius;
-        if(EditWidgets::resetOnRightClick(f,initial,&o))o.specialData["particleRadius"]=f;
+        if(EditWidgets::resetOnRightClick(f,initial,&o)){
+            o.specialData.erase("particleRadius");
+            o.specialData.erase("waterRadius");
+        }
         if(ImGui::IsItemHovered())ImGui::SetTooltip("半径仅影响当前生成器，点击生成后生效。");
         if(o.specialRuntime&&!runtime(o).error.empty())ImGui::TextWrapped("%s",runtime(o).error.c_str());
     }
@@ -260,13 +265,16 @@ public:
             t.defaultScale={2,1,2};
             t.create=[solid,scale=t.defaultScale](Scene& s,glm::vec3 p){
                 auto a=std::make_unique<Object>(solid?"固体生成器":"流体生成器");
-                a->specialBox=true;a->specialData["material"]=defaultMaterial(solid).id;
-                a->specialData["particleRadius"]=defaultMaterial(solid).radius;
+                a->specialBox=true;
                 Transform tr;tr.position=p;tr.scale=scale;a->setTransform(tr);return a;
             };
             t.restore=[](Scene&,Object& a){
                 a.specialBox=!a.specialData.value("hideBox",false);
                 // Authoring changes apply only on explicit regeneration.
+            };
+            t.onDestroy=[](Scene& scene,const Object& o){
+                if(auto* manager=current(scene);manager&&o.id())
+                    manager->clear(Source::Generator,o.id());
             };
             t.drawParameters=[this](Scene& s,Object& o){panel(s,o);};
             t.parameterSections={

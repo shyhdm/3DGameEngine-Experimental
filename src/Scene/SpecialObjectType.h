@@ -30,5 +30,8 @@ struct ObjectTypeDefinition {
     std::function<glm::vec3(const Object&)> debugEmissionDirection;
 };
 struct SpecialObjectType : ObjectTypeDefinition {};
-struct ParticleGeneratorType : ObjectTypeDefinition {};
+struct ParticleGeneratorType : ObjectTypeDefinition {
+    // Only for actual scene deletion, not property edits or preview teardown.
+    std::function<void(Scene&,const Object&)> onDestroy;
+};
 }

@@ -46,8 +46,8 @@ struct Population final:ObjectRuntime {
     float generatedDepth=0; // Snapshot of the filled block, independent of pending editor changes.
 };
 
-// The physics world owns live populations. Deleting a source drops only its
-// editor handle. Refill, explicit clear and world teardown release storage.
+// The world manages all populations. Generator batches end with their scene
+// object, while launcher and code batches have independent lifetimes.
 class ParticleManager {
     explicit ParticleManager(PhysicsWorld& physics):world(std::make_shared<ParticleWorld>(physics)){}
     static void release(Population& b){
@@ -78,6 +78,7 @@ public:
             (source==Source::Generator||b->gpu->ActiveParticleRadius()==radius))return b;
         auto b=std::make_shared<Population>();
         b->source=source;b->owner=owner;b->species=species;b->solid=material->solid;
+        b->originalSky=material->originalSky;
         b->world=world;
         b->gpu=std::make_unique<LiquidGpu>(*world,false,b->solid);
         b->gpu->SetParticleRadius(radius);

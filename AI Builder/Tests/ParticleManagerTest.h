@@ -91,7 +91,7 @@ int main(int argc,char** argv)try{
     using namespace particles;
     auto& pool=ParticleManager::get(scene.world);
     const unsigned initial=pool.count();
-    check(initial==36444&&pool.remaining()==1000000-initial,"default quota");
+    check(initial==45552&&pool.remaining()==1000000-initial,"default quota");
     auto* water=runtime(*a[0]).gpu.get();
     auto* sandGpu=runtime(*a[1]).gpu.get();
     if(!scene.camera())scene.createCamera();
@@ -122,7 +122,7 @@ int main(int argc,char** argv)try{
             &&jet.GetRenderParameters().foamLifetime==reference.GetRenderParameters().foamLifetime
             &&jet.GetRenderParameters().colorRange==reference.GetRenderParameters().colorRange,"water preset");
     }
-    check(scene.objectCount()==objects&&water->Count()==33852&&sandGpu->Count()==2592,"jet touched generator");
+    check(scene.objectCount()==objects&&water->Count()==33852&&sandGpu->Count()==11700,"jet touched generator");
     const Seed single{{0,2,0},{1,0,0}};
     check(pool.append(Species::Water,.045f,single)==0,"quota bypass");
     scene.world.particleLimit=1;
@@ -148,15 +148,28 @@ int main(int argc,char** argv)try{
     check(pool.count()==initial+2,"Lua quota");
     scene.world.particleLimit=DefaultLimit;
     auto waterId=a[0]->id();
-    scene.destroyObject(waterId);
-    check(pool.count()==initial+2,"deleted source destroyed water");
+    check(pool.append(Species::Water,.045f,single,waterId)==1,"code owner collision setup");
+    options.particleType=0;
+    manager.aim(scene,options,true);manager.step(scene,1.f/60,true);manager.aim(scene,options,false);
+    auto& peer=scene.createParticleGenerator("particles.fluid",{0,5,0});
+    const auto peerId=peer.id();
+    const auto peerCount=scene.particleGeneratorAction(peer,"generate").get<unsigned>();
+    const auto freeBefore=pool.remaining();
+    check(pool.count()==initial+3+83+peerCount,"shared budget before deletion");
+    std::weak_ptr<ObjectRuntime> deleted=a[0]->specialRuntime;
+    check(scene.destroyObject(waterId)&&deleted.expired(),"generator GPU population retained");
+    check(pool.remaining()==freeBefore+33852&&sandGpu->Count()==11700,"incorrect quota refund");
     tick();draw();
-    check(manager.stats.water==33854&&manager.stats.sand==2592,"detached draw");
-    pool.clear(Source::Generator,waterId);
+    check(manager.stats.water==peerCount+86&&manager.stats.sand==11700,"shared grid invalidated");
+    check(scene.destroyObject(a[1]->id())&&pool.count()==peerCount+86,"sand deletion");
+    check(scene.destroyObject(peerId)&&pool.count()==86,"source isolation");
+    tick();draw();
+    check(manager.stats.water==86&&!manager.stats.sand,"launcher or code particles lost");
     pool.clear(Source::Code);
-    check(pool.count()==2592,"selective cleanup");
-    scene.destroyObject(a[1]->id());
-    pool.clear(Source::Generator);
+    check(pool.count()==83,"launcher changed after generator deletion");
+    pool.clear(Source::Launcher);
+    check(!pool.count()&&pool.remaining()==DefaultLimit,"budget not returned");
+    std::cout<<"PASS generator deletion, same-radius peer, launcher, code and quota refund"<<std::endl;
     objects=scene.objectCount();
     options.particleType=1;options.jets[1].particleRadius=.02f;options.jets[1].rate=60000;
     manager.aim(scene,options,true);

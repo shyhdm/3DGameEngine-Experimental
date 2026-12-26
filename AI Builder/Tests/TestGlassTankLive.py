@@ -57,7 +57,7 @@ for name in args.angles or list(views):
     assert r['hardware_ray_tracing']==args.rt
     if args.mixed and name!='cube':
         bodies=r['particles']
-        assert bodies['particles.fluid']['count']==33852 and bodies['particles.solid']['count']==2592
+        assert bodies['particles.fluid']['count']==33852 and bodies['particles.solid']['count']==11700
     if args.empty and args.mixed and name in ("front","above","corner"):
         ref=args.empty/name
         control=json.loads((ref/'result.json').read_text())['variants'][0]

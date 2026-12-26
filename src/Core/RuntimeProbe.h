@@ -464,16 +464,16 @@ public:
        pose.position={0,obj->particleGenerator=="particles.solid"?2.5f:1.f,0};
        pose.rotationDegrees={12,31,4};pose.scale={2.3f,.95f,1.55f};obj->setTransform(pose);
        particleBackup_[obj->id()]=obj->specialData;
-       obj->specialData["particleRadius"]=obj->particleGenerator=="particles.fluid"?.045f:.075f;
        const auto first=scene.particleGeneratorAction(*obj,"generate");
        probe::require(scene.particleGeneratorAction(*obj,"generate")==first,"Regeneration changed count");
        if(obj->particleGenerator=="particles.solid"){
         auto* fluid=scene.findObject(previewIds_[previewIds_.size()-2]);
         probe::require(fluid&&fluid->particleGenerator=="particles.fluid","Missing placed fluid");
-        const auto originalRadius=obj->specialData.at("particleRadius");
+        const auto originalData=obj->specialData;
         const auto fluidBefore=scene.particleGeneratorAction(*fluid,"stats");
-        for(const auto& radius:{Json(.05f),originalRadius}){
-         obj->specialData["particleRadius"]=radius;
+        for(bool resized:{true,false}){
+         if(resized)obj->specialData["particleRadius"]=.05f;
+         else obj->specialData=originalData;
          scene.particleGeneratorAction(*obj,"generate");
          const auto stats=scene.particleGeneratorAction(*fluid,"stats");
          probe::require(stats.at("count")==fluidBefore.at("count")&&stats.at("radius")==fluidBefore.at("radius"),"Solid resize changed fluid");
@@ -484,8 +484,7 @@ public:
         std::weak_ptr<ObjectRuntime> owned=extra.specialRuntime;
         auto extraId=extra.id();scene.destroyObject(extraId);
         previewIds_.pop_back();
-        probe::require(!owned.expired(),"Deletion discarded simulated particles");
-        scene.editorPhysicsWorld()->particleManager->clear(particles::Source::Generator,extraId);
+        probe::require(owned.expired(),"Deleted generator retained its particles");
         probe::require(scene.particleGeneratorAction(*obj,"stats").at("count")==first,"Deletion changed another population");
        }
       }

@@ -586,6 +586,10 @@ public:
         for(auto child:children)destroyObject(child);
         const auto it=std::find_if(objects_.begin(),objects_.end(),[id](const auto& object){return object->id()==id;});
         if(it==objects_.end())return false;
+        if(!(*it)->particleGenerator.empty()){
+            const auto* type=particleGeneratorType((*it)->particleGenerator);
+            if(type&&type->onDestroy)type->onDestroy(*this,**it);
+        }
         std::erase_if(selectionItems_,[&](auto item){return item.id==id;});std::erase(selectedIds_,id);if(selectedId_==id){selectedId_=selectionItems_.empty()?0:selectionItems_.back().id;selectedNode_=selectionItems_.empty()?noNode:selectionItems_.back().node;}++selectionRevision_;
         if(activeCameraId_==id)activeCameraId_=0;
         if(activeLightId_==id)activeLightId_=0;

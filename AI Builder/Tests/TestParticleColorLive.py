@@ -47,7 +47,7 @@ def main():
                 raise RuntimeError(name)
             result = json.loads((dest / "result.json").read_text("utf8"))["variants"][0]
             key = "particles.solid" if mode == "sand" else "particles.fluid"
-            assert result["particles"][key]["count"] == (2592 if mode == "sand" else 33852)
+            assert result["particles"][key]["count"] == (11700 if mode == "sand" else 33852)
             with Image.open(dest / "0.png") as image:
                 w, h = image.size
                 # Look down from within the tank to exclude the front pane.

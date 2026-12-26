@@ -51,8 +51,8 @@ def main():
                 assert b["count"]==83,b
             else:
                 if mode=="placement":
-                    assert b["count"]==({"particles.fluid":25*10*17,"particles.solid":15*6*10}[key]),b
-                else:assert b["count"]==({"particles.fluid":62*14*39,"particles.solid":18*8*18}[key]), b
+                    assert b["count"]==({"particles.fluid":25*10*17,"particles.solid":25*10*17}[key]),b
+                else:assert b["count"]==({"particles.fluid":62*14*39,"particles.solid":30*13*30}[key]), b
                 assert all(v>=lo for v,lo in zip(b["low"],[-3.05,.15,-2.05])),b
                 assert all(v<=hi for v,hi in zip(b["high"],[3.05,3.69,2.05])),b
                 if key=="particles.solid":

@@ -136,7 +136,10 @@ static void settingsDefaultsTest(){
     const float launchClosed=treeHeight("PhysicsConfig","发射参数",false,simulation);
     const float launchOpen=treeHeight("PhysicsConfig","发射参数",true,simulation);
     require(launchHidden<launchClosed&&launchClosed<launchOpen,"Launch tree visibility failed");
+    physics.particleLimit=12345;
     click(5,simulation);
+    require(physics.particleLimit==PhysicsSettings{}.particleLimit&&physics.middleLaunch,"Global particle limit reset isolation");
+    click(6,simulation);
     require(!physics.middleLaunch&&physics.launchSpeed==37.f,"Middle launch checkbox reset or retained speed failed");
     std::cout<<"PASS launch parameters hidden, collapsed, expanded and retained speed"<<std::endl;
 

@@ -327,8 +327,12 @@ int main(int argc,char** argv)try{
   for(bool solid:{false,true}){
    auto& emitter=groups.createParticleGenerator(solid?"particles.solid":"particles.fluid",glm::vec3(0));
    groups.selectObject(&emitter);
-   emitter.specialData.erase("particleRadius"); // Legacy archives only stored waterRadius.
-   emitter.specialData["waterRadius"]=.045f;
+   require(emitter.specialData.empty(),"Unexpected generator overrides");
+   require(particles::radius(emitter)==.045f,"Default particle radius");
+   require(emitter.transform().scale==glm::vec3(2,1,2),"Default fill size");
+   emitter.specialData["waterRadius"]=.03f;
+   require(std::abs(particles::radius(emitter)-(solid?.05f:.03f))<1.e-6f,"Legacy radius");
+   emitter.specialData.erase("waterRadius");
    const auto data=emitter.specialData;
    const char* titles[]={"生成器参数","物理参数","材质参数"};
    const char* fields[]={"粒子半径","密度","显示模式"};
@@ -340,7 +344,7 @@ int main(int argc,char** argv)try{
      require(text.find(removed)==std::string::npos,removed);
     require((text.find("生成数量")!=std::string::npos)==(i!=0),"Preview outside generator section");
     if(i!=0)require(text.find("[ 生成 ]")<text.find("生成数量")&&text.find("生成数量")<text.find("粒子半径"),"Generator control order");
-    if(i!=0)require(text.find(solid?"生成数量 1014\n":"生成数量 5324\n")!=std::string::npos,"Grid preview mismatch");
+    if(i!=0)require(text.find("生成数量 5324\n")!=std::string::npos,"Grid preview mismatch");
     if(i!=2)require(text.find("材质参数")<text.find("显示模式")&&text.find("显示模式")<text.find(solid?"多边形渲染缩放":"深水颜色"),"Particle display mode order");
     require(!emitter.specialRuntime,"Preview allocated a particle runtime");
     require(data==emitter.specialData,"Folding changed generator settings");

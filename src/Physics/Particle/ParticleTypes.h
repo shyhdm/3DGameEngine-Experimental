@@ -7,10 +7,10 @@ class ParticleManager;
 inline constexpr unsigned DefaultLimit=1000000;
 inline constexpr unsigned IndexCapacity=1u<<23; // CouplingKernel packs 23 + 4 + 4 bits.
 enum class Species { Water, Sand };
-struct MaterialType {Species species;bool solid;const char* id;const char* label;float radius;};
+struct MaterialType {Species species;bool solid;const char* id;const char* label;float radius;bool originalSky;};
 inline constexpr MaterialType materials[]={
-    {Species::Water,false,"water","水体",.1f},
-    {Species::Sand,true,"sand","沙子",1.f/6.f}
+    {Species::Water,false,"water","水体",.045f,true},
+    {Species::Sand,true,"sand","沙子",.0450f,false}
 };
 inline constexpr auto& defaultMaterial(bool solid){return materials[solid?1:0];}
 inline constexpr const MaterialType* findMaterial(Species species){
