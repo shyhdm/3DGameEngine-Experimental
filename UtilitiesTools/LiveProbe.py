@@ -178,8 +178,8 @@ def validate_profile(profile):
         for field in ('position','size'):
             validate_camera(dict(position=g[field],yaw=0,pitch=0,fov=60))
         if any(not 0<x<=1000 for x in g['size']):raise ValueError('Invalid generator size')
-    if 'particle_test' in profile and (profile.get('scene')!='WaterSandTest' or profile.get('pause_simulation',True)
-            or profile['particle_test'] not in ('water','sand','mixed','points','spray','beach','placement','shot','thresholds','densewater','sparsemix','sparseoutside') or len(profile['variants'])!=1):
+    if 'particle_test' in profile and (profile.get('scene')!=('GasTest' if profile['particle_test'] in ('gasboth','gasswap','gasverify','gasfar') else 'WaterSandTest') or profile.get('pause_simulation',True)
+            or profile['particle_test'] not in ('water','sand','mixed','points','spray','beach','placement','shot','thresholds','densewater','sparsemix','sparseoutside','gasboth','gasswap','gasverify','gasfar') or len(profile['variants'])!=1):
         raise ValueError('Invalid particle test')
     cuda_test='cuda_diagnostics' in profile
     if cuda_test and (profile['cuda_diagnostics'] not in ('sync','sync_no_pairs','async','async_no_pairs')

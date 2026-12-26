@@ -105,6 +105,7 @@
     "AI Builder/Tests/TestFogVolumeInputs.py",
     "AI Builder/Tests/TestGasLive.py",
     "AI Builder/Tests/TestGasParity.py",
+    "AI Builder/Tests/TestGasParticlesLive.py",
     "AI Builder/Tests/TestGgxVisibility.py",
     "AI Builder/Tests/TestGlassMediumTransitions.py",
     "AI Builder/Tests/TestGlassOffscreenLive.py",

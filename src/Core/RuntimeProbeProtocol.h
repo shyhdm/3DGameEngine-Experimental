@@ -57,8 +57,8 @@ inline void validate(const Json& r){
  if(p.contains("settings"))settings(p.at("settings"));if(p.contains("objects"))materials(p.at("objects"));
  if(p.contains("particle_test")){
     const auto& test=p.at("particle_test");
-    require(p.at("variants").size()==1&&scene=="WaterSandTest"&&!p.value("pause_simulation",true)&&
-        (test=="water"||test=="sand"||test=="mixed"||test=="points"||test=="spray"||test=="beach"||test=="placement"||test=="shot"||test=="thresholds"||test=="densewater"||test=="sparsemix"||test=="sparseoutside"),"Invalid particle test");
+    require(p.at("variants").size()==1&&!p.value("pause_simulation",true)&&
+        ((scene=="GasTest"&&(test=="gasboth"||test=="gasswap"||test=="gasfar"||test=="gasverify"))||(scene=="WaterSandTest"&&(test=="water"||test=="sand"||test=="mixed"||test=="points"||test=="spray"||test=="beach"||test=="placement"||test=="shot"||test=="thresholds"||test=="densewater"||test=="sparsemix"||test=="sparseoutside"))),"Invalid particle test");
  }
  if(p.contains("physics_mode")){
     const auto mode=p.at("physics_mode").get<std::string>();

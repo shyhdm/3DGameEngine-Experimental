@@ -2,6 +2,7 @@
 #include "Scene/SpecialObjectType.h"
 #include "LiquidGpu.h"
 #include "WallSweep.h"
+#include "GasGrid.h"
 
 namespace engine::particles {
 // Value copy per batch. Only an explicit generator fill overlays authored values.
@@ -56,6 +57,7 @@ class ParticleManager {
 public:
     std::shared_ptr<ParticleWorld> world;
     std::vector<std::shared_ptr<Population>> batches;
+    std::unique_ptr<GasGrid> gasGrid;
     static ParticleManager& get(PhysicsWorld& physics){
         if(!physics.particleManager)physics.particleManager.reset(new ParticleManager(physics));
         return *physics.particleManager;

@@ -1328,6 +1328,9 @@
       "id": "water-sand",
       "title": "水沙 GPU 粒子与生成器",
       "keywords": [
+        "气体粒子双向耦合",
+        "气流阻力",
+        "FlowParticleFeedback",
         "水沙",
         "显示模式",
         "流体生成器",
@@ -1399,6 +1402,16 @@
         "src/Physics/Particle/SharedParticleSimulation.h"
       ],
       "related": [
+        "src/Physics/Flow/FlowParticleFeedback.h",
+        "src/Physics/Flow/FlowMeshFeedback.h",
+        "src/Physics/Particle/GasGrid.h",
+        "src/Physics/Particle/GasCells.h",
+        "src/Physics/Particle/GasCellsImage.h",
+        "src/Physics/Particle/ParticleManager.h",
+        "UtilitiesTools/BuildGasCells.py",
+        "src/Core/RuntimeProbe.h",
+        "src/Core/RuntimeProbeProtocol.h",
+        "UtilitiesTools/LiveProbe.py",
         "src/Physics/Joints/FixedJoint.h",
         "src/Scene/PrefabAssembly.h",
         "src/Imgui/PhysicsConfig.h",
@@ -1428,9 +1441,6 @@
         "Assets/Shaders/Particle/liquid_screen.glsl",
         "Assets/Shaders/Particle/liquid_whitewater.glsl",
         "Assets/Shaders/Particle/sand_granular.glsl",
-        "UtilitiesTools/LiveProbe.py",
-        "src/Core/RuntimeProbe.h",
-        "src/Core/RuntimeProbeProtocol.h",
         "src/Editor/PrefabPlacement.h",
         "src/Editor/SceneObjectGizmos.h",
         "src/Imgui/ObjectPanels.h",
@@ -1476,11 +1486,11 @@
         "src/Rendering/SceneRenderer.h",
         "src/Scene/Scene.h",
         "src/Scene/StandardScene.h",
-        "src/Physics/Particle/ParticleManager.h",
         "src/Physics/Particle/ParticleTypes.h",
         "src/Scripting/SceneBindings.h"
       ],
       "test_files": [
+        "AI Builder/Tests/TestGasParticlesLive.py",
         "AI Builder/Tests/FixedTankTest.h",
         "AI Builder/Tests/TestObjectDuplicate.py",
         "AI Builder/Tests/TestGlassTankLive.py",
@@ -1518,7 +1528,7 @@
           "kind": "manual"
         }
       ],
-      "notes": "材质、粒子生成器参数右键单项恢复当前材质或粒子预设，颜色右键重置，深水阈值恢复时同步约束浅水阈值。ObjectDuplicateTest.h 的 --defaults 无窗口模拟右键和撤销。材质参数仅暴露润湿度 wettability (0 到 1)，右键重置。负值继承材质 ID，玻璃 .933、金属 .711、木材 .289、石材 .544，其他 .5。接触角余弦为 2w-1。多槽刚体按节点使用首个匹配槽。粒子生成器在刚体扫掠后仅对流体执行 CUDA wetGrid 和 wetContact，按单个粒子缓冲区估计接触线的液体楔角并沿壁调整速度，不改变刚体或砂粒速度。ENGINE_TANK_CASE=wet 运行两组铺展对照，球冠角仅为轮廓近似。wetmix 对 50778 水和 127512 砂做 240 步穿板和爬壁回归。流体预制件和未指定 adhesion 的 WaterSandTest 共用 ParticleWorld::DefaultFluidAdhesion（0.07），显式值优先。输入值按 60 Hz 定义，LiquidGpu::PrepareFluidStep 按 (dt / timeStep)² 换算流体的每子步黏附系数，保留生成器原值和壁面检测半径。流体预制件和未单独配置材质的 WaterSandTest 生成器共用 LiquidSurface::RenderParameters 默认值。流体材质浅水和深水阈值按 0.01 拖动，ClampColorRange 在面板和渲染端保持至少 0.001 间隔。TestWaterSandLive.py --modes thresholds 检查反转值修正。流体生成器材质参数 foamLifetime 控制新白水随机寿命上限（模拟秒，默认 5，0 停止生成），已有白水自然消失，随 specialData 存档。生成接入 EditorHistory 独立撤销与重做，历史只记录本次生成涉及的生成器 ID。撤销直接删除本批粒子，重做重新生成，重新生成只替换当前生成器。普通属性撤销保留运行时。TestObjectDuplicate.py --particle-tank 覆盖首次生成、重新生成和独立半径历史。开启原生粒子预测 CCD。按独立刚体的模拟形状和局部位姿做 GPU 扫掠，支持盒、平面、球、胶囊和凸包。对静态与动态形状都生效，无封闭或关节条件。大角度旋转按最短四元数弧分段检测。盒体先按最薄轴逐段排除不可能接触的轨迹。修改 WallSweepKernel.h 后用 UtilitiesTools/BuildWallSweep.py 更新 PTX（CUDA 12.8 使用 MSVC 14.44）。共享粒子缓冲区增删或网格重建后重新提交位置、速度与相位。TestObjectDuplicate.py --particle-tank 在独立 GPU 世界加载 WaterSandTest 的存档和求解器配置，逐步检查开顶、拆侧壁和封闭状态下的抓手、旋转、翻滚及撞击，首次出口和双向穿板分别计数，流出后继续检查。另测板与地面夹压时沿接触面滑动、独立板旋转 120 度、移动顶盖和 CUDA/GL 上传。设置 ENGINE_TANK_CASE=99 并追加 --memcheck 可隔离检查生命周期。流体与固体生成器分别显示生成器参数、物理参数、材质参数三个独立折叠列表。HDR 模式下 BloomEffect::drawDisplayParticles 共享场景深度，在显示空间绘制沙、水和白水，再只对改色像素反解 sRGB 与 Reinhard。玻璃随后读取 HDR。TestParticleColorLive.py 在 WaterSandTest 空闲窗口对照 Bloom 和镜头光晕开关。玻璃箱通过 fixedBaseId 指定底板。TestObjectDuplicate.py --fixed-tank 运行 CPU/GPU PGS 动态跌落、静态切换与拆卸测试。流体、固体与气体通过 Scene::particleGeneratorTypes 单独注册，统一从层级右键的创建 → 生成器创建，不在预制件面板展示。存档用 particleGenerator，旧版 specialType 中的两个粒子生成器在读取时迁移。暂停采集可用 preview_prefab 的 scale 和 rotation 指定临时 Cube 变换，用 objects.static_position 暂移静态刚体，结束时恢复。TestGlassTankLive.py 测试透明箱多视角、粒子和光追合成。从 Opengl_Physx 接入 PBD、水面重建、白水、沙粒遮蔽与光照。生成按钮按有向框重新填充当前生成器，生成器参数中的粒子半径控制下次生成，生成数量复用 PreviewCount，材质参数切换渲染或粒子。PhysicsWorld 持有 ParticleManager，生成器按对象 ID 替换批次，删除生成器时由 Scene::destroyObject 调用 onDestroy，仅释放该对象 ID 的 Generator 批次并归还全局额度，不影响中键和代码粒子，物理参数在生成时生效。中键独立按种类和粒径追加，代码支持单个或批量位置速度。统一计数，默认 100 万，调低后保留存量。PhysX 按类型与半径复用 PBD 网格，独立相位材质。GL 与 PhysX 缓冲同步分档扩容。CUDA 网格链接使用 23 位索引和两个 4 位时间字段，修改后用 BuildCoupling.py 更新 PTX。TestObjectDuplicate.py --particle-manager 检查共用预算、删除来源、扩容、Lua、跨越旧索引边界并输出 DXGI 与 GL 占用。水体和沙子默认半径均为 0.045，水体使用原始天空反射。新建生成器尺寸 2×1×2。WaterSandTest 保留场景变换并继承种类默认值，半径右键重置移除覆盖。旧 waterRadius 按原 0.6 比例读取。PhaseCoupling 在 fetch 后、刚体扫掠与清理前执行。不同网格按半径降序构建运动扩展哈希，较细网格每粒子用 4 或 8 个线程查询较粗网格。跨相且细侧至少 32768 粒、粗侧至多为其 1/32 时改为一线程一查询，先按两相全段运动包围盒和作用距离保守剔除。粗网格按桶计数并通过前缀和打包到连续区间，紧凑区域用直接寻址，稀疏区域用哈希。长轨迹最多分 16 段索引，按整段最近时刻去重。所有网格对先累计权重再交换冲量，细侧分组归约，单步邻居缓存共享扩展页，容量耗尽时完整重查，最后统一写回。StandardScene 默认 60Hz 单子步，预览不触发升档。活跃流体合计至少 131072 粒时，各半径流体按直径归一化的预测位移、局部峰值及加权占用增长启用 2 或 3 子步，已有支撑不因数量下降立即取消。TestWaterSandLive.py --modes densewater sparseoutside sparsemix 托管原窗口，以相同的高水柱对照纯水和延迟投放的箱外、箱内少量砂粒。仅这些模式采集 fluid_trace，物理计时不含诊断读回。ENGINE_TANK_CASE=finewater 覆盖 339150 粒纯水冲击和重新生成。WallSweep::measure 用 CUDA 统计每个受测缓冲区的速度峰值、1.98 倍直径网格的最大和粒子加权平均占用，按物理修订号去重。至少 32768 粒固体被判定存在密集高速撞击或压缩风险才启用额外子步，平缓稀疏 24 步后逐级解除；阈值是 WaterSandTest 经验值。小批细砂单独模拟时仅在撞击风险期间增加接触位置迭代，结束时通过瞬时无形状刚体使 PhysX GPU 更新缓存预算。静态水砂混合的额外砂步使用临时同 CUDA 上下文 PxScene 镜像静态模拟形状，逐步扫掠，在外层统一双向耦合，砂粒的额外步数按流体步数折算，水体按自身风险确定步长。动态刚体需要原生反作用力时，按较高需求同步子步。复合刚体与密集水砂共同求解时，按共同子步分配颗粒位置迭代（最多 16），预算下降时清除 PhysX 的高迭代缓存。开口回归用 ParticleTrace 追踪被清理的粒子。ENGINE_TANK_CASE=compound 验证 473358 粒的静动态切换、撞击和压缩；玩家、软体和表面组件仍固定单步。ENGINE_TANK_CASE=stepchange 验证延迟投砂、纯水单步、稀疏释放与小批量回退。ENGINE_TANK_CASE=deep 检查纯砂和水砂堆积、粒子计数与穿板。ENGINE_TANK_CASE=large 单独运行 30 万与 100 万粒子各 240 步的封闭水砂压力测试，逐步检查数量、有限值、速度、箱体边界和 PhysX 错误。GPU 世界在 PhysicsWorld.h 创建场景时预留 4194304 条粒子接触记录，避免百万粒子同时接触多个形状时耗尽 SDK 默认容量。不同半径的流体使用接触与黏性，固体使用接触与库仑摩擦。按粒径比混合接触、孔隙率阻力和近似静水浮力，成对交换冲量，不求解跨相完整压力场。修改 CouplingKernel.h 后用 UtilitiesTools/BuildCoupling.py 生成 PTX。ENGINE_TANK_CASE=multi 运行两流体两固体四粒径同场测试，检查 12 个方向的冲量、全局动量平衡和网格合并、拆分与删除。ENGINE_TANK_CASE=ratios 运行七组缩小填充范围的独立半径、双向驱动与整批动量检查，取消变量后运行全套。WaterSandTest 用六面透明玻璃和 PGS。玻璃箱为独立空父对象，六面为静态刚体子对象，生成器独立。Scene::setEditorTransform 为对象组的物理子对象同步编辑变换，加载存档时不重复应用。particleLightBox 定义焦散范围，originalSky 选择原项目天空反射，默认沙粒多边形缩放 1.82。TestParticleReferenceLive.py 核对原项目 PBD 材料默认参数、粒子着色器和棋盘纹理，不依赖独立对照场景。TestWaterSandLive.py 使用已打开窗口验证粒子数据和截帧，执行前保存场景。"
+      "notes": "材质、粒子生成器参数右键单项恢复当前材质或粒子预设，颜色右键重置，深水阈值恢复时同步约束浅水阈值。ObjectDuplicateTest.h 的 --defaults 无窗口模拟右键和撤销。材质参数仅暴露润湿度 wettability (0 到 1)，右键重置。负值继承材质 ID，玻璃 .933、金属 .711、木材 .289、石材 .544，其他 .5。接触角余弦为 2w-1。多槽刚体按节点使用首个匹配槽。粒子生成器在刚体扫掠后仅对流体执行 CUDA wetGrid 和 wetContact，按单个粒子缓冲区估计接触线的液体楔角并沿壁调整速度，不改变刚体或砂粒速度。ENGINE_TANK_CASE=wet 运行两组铺展对照，球冠角仅为轮廓近似。wetmix 对 50778 水和 127512 砂做 240 步穿板和爬壁回归。流体预制件和未指定 adhesion 的 WaterSandTest 共用 ParticleWorld::DefaultFluidAdhesion（0.07），显式值优先。输入值按 60 Hz 定义，LiquidGpu::PrepareFluidStep 按 (dt / timeStep)² 换算流体的每子步黏附系数，保留生成器原值和壁面检测半径。流体预制件和未单独配置材质的 WaterSandTest 生成器共用 LiquidSurface::RenderParameters 默认值。流体材质浅水和深水阈值按 0.01 拖动，ClampColorRange 在面板和渲染端保持至少 0.001 间隔。TestWaterSandLive.py --modes thresholds 检查反转值修正。流体生成器材质参数 foamLifetime 控制新白水随机寿命上限（模拟秒，默认 5，0 停止生成），已有白水自然消失，随 specialData 存档。生成接入 EditorHistory 独立撤销与重做，历史只记录本次生成涉及的生成器 ID。撤销直接删除本批粒子，重做重新生成，重新生成只替换当前生成器。普通属性撤销保留运行时。TestObjectDuplicate.py --particle-tank 覆盖首次生成、重新生成和独立半径历史。开启原生粒子预测 CCD。按独立刚体的模拟形状和局部位姿做 GPU 扫掠，支持盒、平面、球、胶囊和凸包。对静态与动态形状都生效，无封闭或关节条件。大角度旋转按最短四元数弧分段检测。盒体先按最薄轴逐段排除不可能接触的轨迹。修改 WallSweepKernel.h 后用 UtilitiesTools/BuildWallSweep.py 更新 PTX（CUDA 12.8 使用 MSVC 14.44）。共享粒子缓冲区增删或网格重建后重新提交位置、速度与相位。TestObjectDuplicate.py --particle-tank 在独立 GPU 世界加载 WaterSandTest 的存档和求解器配置，逐步检查开顶、拆侧壁和封闭状态下的抓手、旋转、翻滚及撞击，首次出口和双向穿板分别计数，流出后继续检查。另测板与地面夹压时沿接触面滑动、独立板旋转 120 度、移动顶盖和 CUDA/GL 上传。设置 ENGINE_TANK_CASE=99 并追加 --memcheck 可隔离检查生命周期。流体与固体生成器分别显示生成器参数、物理参数、材质参数三个独立折叠列表。HDR 模式下 BloomEffect::drawDisplayParticles 共享场景深度，在显示空间绘制沙、水和白水，再只对改色像素反解 sRGB 与 Reinhard。玻璃随后读取 HDR。TestParticleColorLive.py 在 WaterSandTest 空闲窗口对照 Bloom 和镜头光晕开关。玻璃箱通过 fixedBaseId 指定底板。TestObjectDuplicate.py --fixed-tank 运行 CPU/GPU PGS 动态跌落、静态切换与拆卸测试。流体、固体与气体通过 Scene::particleGeneratorTypes 单独注册，统一从层级右键的创建 → 生成器创建，不在预制件面板展示。存档用 particleGenerator，旧版 specialType 中的两个粒子生成器在读取时迁移。暂停采集可用 preview_prefab 的 scale 和 rotation 指定临时 Cube 变换，用 objects.static_position 暂移静态刚体，结束时恢复。TestGlassTankLive.py 测试透明箱多视角、粒子和光追合成。从 Opengl_Physx 接入 PBD、水面重建、白水、沙粒遮蔽与光照。生成按钮按有向框重新填充当前生成器，生成器参数中的粒子半径控制下次生成，生成数量复用 PreviewCount，材质参数切换渲染或粒子。PhysicsWorld 持有 ParticleManager，生成器按对象 ID 替换批次，删除生成器时由 Scene::destroyObject 调用 onDestroy，仅释放该对象 ID 的 Generator 批次并归还全局额度，不影响中键和代码粒子，物理参数在生成时生效。中键独立按种类和粒径追加，代码支持单个或批量位置速度。统一计数，默认 100 万，调低后保留存量。PhysX 按类型与半径复用 PBD 网格，独立相位材质。GL 与 PhysX 缓冲同步分档扩容。CUDA 网格链接使用 23 位索引和两个 4 位时间字段，修改后用 BuildCoupling.py 更新 PTX。TestObjectDuplicate.py --particle-manager 检查共用预算、删除来源、扩容、Lua、跨越旧索引边界并输出 DXGI 与 GL 占用。水体和沙子默认半径均为 0.045，水体使用原始天空反射。新建生成器尺寸 2×1×2。WaterSandTest 保留场景变换并继承种类默认值，半径右键重置移除覆盖。旧 waterRadius 按原 0.6 比例读取。PhaseCoupling 在 fetch 后、刚体扫掠与清理前执行。不同网格按半径降序构建运动扩展哈希，较细网格每粒子用 4 或 8 个线程查询较粗网格。跨相且细侧至少 32768 粒、粗侧至多为其 1/32 时改为一线程一查询，先按两相全段运动包围盒和作用距离保守剔除。粗网格按桶计数并通过前缀和打包到连续区间，紧凑区域用直接寻址，稀疏区域用哈希。长轨迹最多分 16 段索引，按整段最近时刻去重。所有网格对先累计权重再交换冲量，细侧分组归约，单步邻居缓存共享扩展页，容量耗尽时完整重查，最后统一写回。StandardScene 默认 60Hz 单子步，预览不触发升档。活跃流体合计至少 131072 粒时，各半径流体按直径归一化的预测位移、局部峰值及加权占用增长启用 2 或 3 子步，已有支撑不因数量下降立即取消。TestWaterSandLive.py --modes densewater sparseoutside sparsemix 托管原窗口，以相同的高水柱对照纯水和延迟投放的箱外、箱内少量砂粒。仅这些模式采集 fluid_trace，物理计时不含诊断读回。ENGINE_TANK_CASE=finewater 覆盖 339150 粒纯水冲击和重新生成。WallSweep::measure 用 CUDA 统计每个受测缓冲区的速度峰值、1.98 倍直径网格的最大和粒子加权平均占用，按物理修订号去重。至少 32768 粒固体被判定存在密集高速撞击或压缩风险才启用额外子步，平缓稀疏 24 步后逐级解除；阈值是 WaterSandTest 经验值。小批细砂单独模拟时仅在撞击风险期间增加接触位置迭代，结束时通过瞬时无形状刚体使 PhysX GPU 更新缓存预算。静态水砂混合的额外砂步使用临时同 CUDA 上下文 PxScene 镜像静态模拟形状，逐步扫掠，在外层统一双向耦合，砂粒的额外步数按流体步数折算，水体按自身风险确定步长。动态刚体需要原生反作用力时，按较高需求同步子步。复合刚体与密集水砂共同求解时，按共同子步分配颗粒位置迭代（最多 16），预算下降时清除 PhysX 的高迭代缓存。开口回归用 ParticleTrace 追踪被清理的粒子。ENGINE_TANK_CASE=compound 验证 473358 粒的静动态切换、撞击和压缩；玩家、软体和表面组件仍固定单步。ENGINE_TANK_CASE=stepchange 验证延迟投砂、纯水单步、稀疏释放与小批量回退。ENGINE_TANK_CASE=deep 检查纯砂和水砂堆积、粒子计数与穿板。ENGINE_TANK_CASE=large 单独运行 30 万与 100 万粒子各 240 步的封闭水砂压力测试，逐步检查数量、有限值、速度、箱体边界和 PhysX 错误。GPU 世界在 PhysicsWorld.h 创建场景时预留 4194304 条粒子接触记录，避免百万粒子同时接触多个形状时耗尽 SDK 默认容量。不同半径的流体使用接触与黏性，固体使用接触与库仑摩擦。按粒径比混合接触、孔隙率阻力和近似静水浮力，成对交换冲量，不求解跨相完整压力场。修改 CouplingKernel.h 后用 UtilitiesTools/BuildCoupling.py 生成 PTX。ENGINE_TANK_CASE=multi 运行两流体两固体四粒径同场测试，检查 12 个方向的冲量、全局动量平衡和网格合并、拆分与删除。ENGINE_TANK_CASE=ratios 运行七组缩小填充范围的独立半径、双向驱动与整批动量检查，取消变量后运行全套。WaterSandTest 用六面透明玻璃和 PGS。玻璃箱为独立空父对象，六面为静态刚体子对象，生成器独立。Scene::setEditorTransform 为对象组的物理子对象同步编辑变换，加载存档时不重复应用。particleLightBox 定义焦散范围，originalSky 选择原项目天空反射，默认沙粒多边形缩放 1.82。TestParticleReferenceLive.py 核对原项目 PBD 材料默认参数、粒子着色器和棋盘纹理，不依赖独立对照场景。TestWaterSandLive.py 使用已打开窗口验证粒子数据和截帧，执行前保存场景。 FlowParticleFeedback 按全局 ParticleManager 批次筛选活跃区域，CUDA 按空间单元聚合投影面积并施加相对气流阻力，FlowMeshFeedback 用异步速度采样和三线性反冲量沉积。网格速度存在延迟，稀疏边界和限幅不保证严格守恒。GasCells.h 用 BuildGasCells.py 更新，FlowMesh.hlsl 用 BuildFlowExchange.py 更新。TestGasParticlesLive.py --pid PID --output 新目录 在当前 GasTest 窗口临时投放水砂，gasboth、gasswap、gasfar 分别覆盖交叉投放和远场。gasverify 单独测量沉积前后的速度场差值。"
     },
     {
       "id": "physics",
@@ -2109,6 +2119,9 @@
       "id": "batch-generator",
       "title": "层级生成器菜单、批量生成器和 NVIDIA Flow 气体",
       "keywords": [
+        "气体粒子双向耦合",
+        "气流阻力",
+        "FlowParticleFeedback",
         "气体软体双向交互",
         "布料气动力",
         "变形网格阻流",
@@ -2153,7 +2166,16 @@
         "src/Physics/Flow/GasGenerator.h"
       ],
       "related": [
+        "src/Physics/Flow/FlowParticleFeedback.h",
         "src/Physics/Flow/FlowMeshFeedback.h",
+        "src/Physics/Particle/GasGrid.h",
+        "src/Physics/Particle/GasCells.h",
+        "src/Physics/Particle/GasCellsImage.h",
+        "src/Physics/Particle/ParticleManager.h",
+        "UtilitiesTools/BuildGasCells.py",
+        "src/Core/RuntimeProbe.h",
+        "src/Core/RuntimeProbeProtocol.h",
+        "UtilitiesTools/LiveProbe.py",
         "src/Physics/Flow/Gpu/FlowMesh.hlsl",
         "src/Physics/Flow/Gpu/FlowMesh.hlsl.h",
         "src/Physics/SoftBody/SoftBody.h",
@@ -2191,6 +2213,7 @@
         "src/Imgui/PrefabPanel.h"
       ],
       "test_files": [
+        "AI Builder/Tests/TestGasParticlesLive.py",
         "AI Builder/Tests/GasMeshTest.h",
         "AI Builder/Tests/BatchGeneratorTest.h",
         "AI Builder/Tests/SpecialObjectTypesTest.h",
@@ -2219,7 +2242,7 @@
           "kind": "manual"
         }
       ],
-      "notes": "GasTest 丝绸面密度对照用 TestBatchGenerator.py --gas-cloth-air。动态布料按三角形采样 Flow 速度，SurfaceKernel 在局部空气参考系只计算一次气动力，独立于抓取。顶点反向冲量通过三线性权重回写，异步延迟、稀疏边缘与网格限幅使全局动量交换近似。修改设备代码需同步生成 PTX 和 SPIR-V。GasTest 变形网格气动力用 TestBatchGenerator.py --gas-mesh，固定和自由体积、封闭表面与棉布，比较上方烟雾亮度、位移及每步耗时。FlowMeshFeedback 按 PhysX 碰撞四面体映射和表面三角形收集变形几何，非布料软体使用 FlowMesh.hlsl 动压投影阻力、升力，固定布料保留最近三角形速度边界。Vulkan 异步回读，CUDA 主机镜像回写速度，非严格动量守恒，不能保证亚体素不透气。修改后用 BuildFlowExchange.py 生成 SPIR-V。属性面板类型显示生成器注册名。气体生成器参数只提供生成器预设和持续发射，物理参数烟雾消散（smokeDissipation）默认火焰 5.0、烟雾 0.55，气体发射球形范围随编辑器工具常显，无需选中，恢复时清除旧 hideBox。SpecialObjectTypesTest.h 验证旧存档和未选中绘制。气体、流体、固体生成器的显示模式统一放在材质参数首行，气体仍使用 voxels，流体和固体使用 points。ObjectDuplicateTest.h 检查控件顺序及分组折叠。气体体积渲染使用 Flow 原生求解、offscreen 阴影和自定义 Vulkan 体积积分。按相对温度色表发光，烟雾使用主光照射、消光和短程接收阴影，BuildFlowVolume.py 生成 32×32 void-and-cluster 蓝噪声，屏幕锁定抖动、三维哈希噪声、温度和密度变化驱动的自适应步进（最多约 1.5 倍名义步数）及高温核心消光仅影响渲染。使用 NvFlowGlobalAccessor 缓存主采样、细节和阴影的稀疏块映射，保留原采样位置与积分顺序，不混合历史画面。CPU 与 HLSL 的 blueNoise 常量布局需同步。GL 侧线性解码和显示变换，Vulkan 侧按层累加可调近场火光近似，无遮挡追踪。修改 FlowVoxelCS.hlsl 后用 python UtilitiesTools/BuildFlowVolume.py 从 Vulkan SDK DXC 重建 SPIR-V。TestGasParity.py 480 帧中后 240 帧切换为烟雾，比较网格而非要求新旧画面相同。GasTest 在 Test 组紧随 WaterSandTest。30×30 地面，相机 (0,6,16)，火焰 (-5,0.32,0) 和烟雾 (5,0.32,0) 同时发射。对照测试单独提取火焰并恢复原始相机与发射点。TestGasParity.py --build-dir 已构建的Release目录 --output 工程外专用目录，可指定 --original 原项目目录 --sdk Flow目录。用两个独立 Vulkan 设备隔离测试，外部副本插入只读网格统计，使用同一物理场景，比较暂停、挡板增删、发射开关、体素模式及对齐相机前后的像素。控制组使用纯色背景，不含主场景后处理。FlowGLInterop 暂时解绑材质遗留的 0/1 单元采样器，以免没有 mip 链的场景颜色与深度被读成黑色，绘制结束恢复。TestGasLive.py --pid PID --output 新目录 在当前窗口检查泛光与光晕全关、仅泛光和仅光晕的画面。首次启动等待 Flow 加载后再测。层级右键 → 创建 → 生成器包含批量、流体、固体和气体。气体使用 particles.gas，共用 Vulkan 设备与 GL 互操作缓冲，同场景共用一个后台加载的 NvFlowGrid（8192 个块），每个生成器拥有稳定层号和独立的模拟、发射、阴影、渲染参数。按帧批量提交，FlowExchange 按实际模拟时长和相对速度，以示踪量估算有效质量，双向交换动量，并在相邻六面按闭合速度平方施加有界的局部压力冲量。未统一求解全局压力，不跨层传输燃料或温度。GasGenerator 对各层按稳定层号提交并一次合成，FlowVoxelRenderer 使用动态介质缓冲，FlowVoxelCS 沿同一射线分段累加各层消光和发光，最近调试体素截断光线。只穿过单层的射线直接积分，省略逐采样点的层遍历。单层与双层使用常量缓冲内联材质，双层重叠采用固定索引和独立稀疏块缓存。更多层按区间缩小遍历范围。CPU 仅对确定分离的层跳过气体间交换，刚体反馈独立执行。TestBatchGenerator.py --gas-profile 启用 Flow Vulkan 时间戳，写入工程外 flow-gpu.csv，测试六组工况及三层与混合显示。计时含 GPU 调度干扰，不能将 CPU 提交时间作为纯求解时间。TestBatchGenerator.py --gas-volume 在隔离 GPU 进程检查反序绘制、分层偏转和异分辨率。修改 FlowExchange.hlsl 后执行 UtilitiesTools/BuildFlowExchange.py。TestBatchGenerator.py --gas-cross 加载 GasTest 临时交叉喷射，验证双向偏转、不同体素尺寸与删除。火焰和烟雾切换清空对应层，分别保存参数。球形发射按缩放最大分量乘以半径，沿世界变换的局部 +Y 轴发射，发射速度沿用 upwardVelocity 键，青色箭头标注发射方向，浮力仍按世界坐标。物理参数中的速度耦合强度（coupleRateVelocity）按预设单独保存，火焰与烟雾默认均为30，范围0至120，不随发射方向或速度变化。GasLifecycleTest.h 验证默认速度运行中转向及高速启动。支持体积和体素、刚体碰撞以及变形网格气动力。FlowRigidFeedback 在 Flow 求解后按碰撞形状采样来流，投影面积和法向相对速度估算合力及力矩，异步回读，在 StandardScene 的 PhysX 子步前验证存活对象并施力。排除静态、运动学和非场景刚体，模拟力有上限，并非严格守恒。修改 FlowRigid.hlsl 后执行 UtilitiesTools/BuildFlowExchange.py。TestBatchGenerator.py --gas-rigid 在隔离 GPU 进程对照 GasTest 无障碍、不同质量、运动学及单源重力工况。TestBatchGenerator.py --special-types 检查四项创建、历史、预设及存档。--gas 在独立 GL 上下文验证后台初始化、火焰和烟雾体积与体素像素、暂停、共享设备与删除。层级右键创建批量生成器：无网格/碰撞的场景对象，绿色旋转长方体线框和四格图标。Transform.scale为全长生成尺寸，属性保持通用位置/旋转并将缩放显示为生成尺寸。生成器参数首行生成按钮，其后预制件精确名称和数量；缺失显示预制件不存在并禁用生成。以预制件初始缩放及完整可见子部件变换后的局部包围盒计算保守三维规则网格容量，数量按容量限制，不宣称任意形状最优装箱。均匀分配单批对象，校正偏心模型原点，随生成框旋转；复用Prefab实例化和物理类型逻辑，不改变预制件大小，每次点击追加独立可撤销/重做的一批，保持生成器选中，失败回滚该批已建对象。仅保证同一批包围盒互不重叠，连续点击独立生成可占用相同位置，不扫描其他场景对象。EditorState及SceneArchive保存组件，旧场景缺失该字段时按无组件读取；增量保存指纹包含预制件名/数量。无窗口CPU PhysX/ImGui回归覆盖容量、偏心多部件、旋转、连续生成、撤销重做、复制、增量缓存和旧格式兼容；不另启引擎窗口。 生成器接入SceneInteraction的移动/旋转/缩放资格，缩放只改变范围不改变已生成实例；预制件包围盒按不可变资源身份/初始缩放缓存，避免属性面板每帧扫描大型网格。 新建生成器默认全长尺寸为X=5.9、Y=2.9、Z=4.2米，仅影响新建入口，不覆盖已有/归档/复制对象的尺寸。 数量上限仅通过生成物数量控件的动态范围限制，不另显示最多可生成数量；预制件不存在提示紧随生成物预制件输入框，位于数量控件之前。 生成物数量拖动速度为0.1（原1的十分之一），保留整数累积、直接输入和动态容量范围限制。 批量布局新增混合预制件池接口，使用所有来源的边界包络保守排布，每个实例按自身中心对齐；生成工具接受可选逐实例配置回调并在失败时回滚整批。不含任何场景/独有类型判断。场景独有对象接口和Museum业务见scene-special-objects。"
+      "notes": "GasTest 丝绸面密度对照用 TestBatchGenerator.py --gas-cloth-air。动态布料按三角形采样 Flow 速度，SurfaceKernel 在局部空气参考系只计算一次气动力，独立于抓取。顶点反向冲量通过三线性权重回写，异步延迟、稀疏边缘与网格限幅使全局动量交换近似。修改设备代码需同步生成 PTX 和 SPIR-V。GasTest 变形网格气动力用 TestBatchGenerator.py --gas-mesh，固定和自由体积、封闭表面与棉布，比较上方烟雾亮度、位移及每步耗时。FlowMeshFeedback 按 PhysX 碰撞四面体映射和表面三角形收集变形几何，非布料软体使用 FlowMesh.hlsl 动压投影阻力、升力，固定布料保留最近三角形速度边界。Vulkan 异步回读，CUDA 主机镜像回写速度，非严格动量守恒，不能保证亚体素不透气。修改后用 BuildFlowExchange.py 生成 SPIR-V。属性面板类型显示生成器注册名。气体生成器参数只提供生成器预设和持续发射，物理参数烟雾消散（smokeDissipation）默认火焰 5.0、烟雾 0.55，气体发射球形范围随编辑器工具常显，无需选中，恢复时清除旧 hideBox。SpecialObjectTypesTest.h 验证旧存档和未选中绘制。气体、流体、固体生成器的显示模式统一放在材质参数首行，气体仍使用 voxels，流体和固体使用 points。ObjectDuplicateTest.h 检查控件顺序及分组折叠。气体体积渲染使用 Flow 原生求解、offscreen 阴影和自定义 Vulkan 体积积分。按相对温度色表发光，烟雾使用主光照射、消光和短程接收阴影，BuildFlowVolume.py 生成 32×32 void-and-cluster 蓝噪声，屏幕锁定抖动、三维哈希噪声、温度和密度变化驱动的自适应步进（最多约 1.5 倍名义步数）及高温核心消光仅影响渲染。使用 NvFlowGlobalAccessor 缓存主采样、细节和阴影的稀疏块映射，保留原采样位置与积分顺序，不混合历史画面。CPU 与 HLSL 的 blueNoise 常量布局需同步。GL 侧线性解码和显示变换，Vulkan 侧按层累加可调近场火光近似，无遮挡追踪。修改 FlowVoxelCS.hlsl 后用 python UtilitiesTools/BuildFlowVolume.py 从 Vulkan SDK DXC 重建 SPIR-V。TestGasParity.py 480 帧中后 240 帧切换为烟雾，比较网格而非要求新旧画面相同。GasTest 在 Test 组紧随 WaterSandTest。30×30 地面，相机 (0,6,16)，火焰 (-5,0.32,0) 和烟雾 (5,0.32,0) 同时发射。对照测试单独提取火焰并恢复原始相机与发射点。TestGasParity.py --build-dir 已构建的Release目录 --output 工程外专用目录，可指定 --original 原项目目录 --sdk Flow目录。用两个独立 Vulkan 设备隔离测试，外部副本插入只读网格统计，使用同一物理场景，比较暂停、挡板增删、发射开关、体素模式及对齐相机前后的像素。控制组使用纯色背景，不含主场景后处理。FlowGLInterop 暂时解绑材质遗留的 0/1 单元采样器，以免没有 mip 链的场景颜色与深度被读成黑色，绘制结束恢复。TestGasLive.py --pid PID --output 新目录 在当前窗口检查泛光与光晕全关、仅泛光和仅光晕的画面。首次启动等待 Flow 加载后再测。层级右键 → 创建 → 生成器包含批量、流体、固体和气体。气体使用 particles.gas，共用 Vulkan 设备与 GL 互操作缓冲，同场景共用一个后台加载的 NvFlowGrid（8192 个块），每个生成器拥有稳定层号和独立的模拟、发射、阴影、渲染参数。按帧批量提交，FlowExchange 按实际模拟时长和相对速度，以示踪量估算有效质量，双向交换动量，并在相邻六面按闭合速度平方施加有界的局部压力冲量。未统一求解全局压力，不跨层传输燃料或温度。GasGenerator 对各层按稳定层号提交并一次合成，FlowVoxelRenderer 使用动态介质缓冲，FlowVoxelCS 沿同一射线分段累加各层消光和发光，最近调试体素截断光线。只穿过单层的射线直接积分，省略逐采样点的层遍历。单层与双层使用常量缓冲内联材质，双层重叠采用固定索引和独立稀疏块缓存。更多层按区间缩小遍历范围。CPU 仅对确定分离的层跳过气体间交换，刚体反馈独立执行。TestBatchGenerator.py --gas-profile 启用 Flow Vulkan 时间戳，写入工程外 flow-gpu.csv，测试六组工况及三层与混合显示。计时含 GPU 调度干扰，不能将 CPU 提交时间作为纯求解时间。TestBatchGenerator.py --gas-volume 在隔离 GPU 进程检查反序绘制、分层偏转和异分辨率。修改 FlowExchange.hlsl 后执行 UtilitiesTools/BuildFlowExchange.py。TestBatchGenerator.py --gas-cross 加载 GasTest 临时交叉喷射，验证双向偏转、不同体素尺寸与删除。火焰和烟雾切换清空对应层，分别保存参数。球形发射按缩放最大分量乘以半径，沿世界变换的局部 +Y 轴发射，发射速度沿用 upwardVelocity 键，青色箭头标注发射方向，浮力仍按世界坐标。物理参数中的速度耦合强度（coupleRateVelocity）按预设单独保存，火焰与烟雾默认均为30，范围0至120，不随发射方向或速度变化。GasLifecycleTest.h 验证默认速度运行中转向及高速启动。支持体积和体素、刚体碰撞以及变形网格气动力。FlowRigidFeedback 在 Flow 求解后按碰撞形状采样来流，投影面积和法向相对速度估算合力及力矩，异步回读，在 StandardScene 的 PhysX 子步前验证存活对象并施力。排除静态、运动学和非场景刚体，模拟力有上限，并非严格守恒。修改 FlowRigid.hlsl 后执行 UtilitiesTools/BuildFlowExchange.py。TestBatchGenerator.py --gas-rigid 在隔离 GPU 进程对照 GasTest 无障碍、不同质量、运动学及单源重力工况。TestBatchGenerator.py --special-types 检查四项创建、历史、预设及存档。--gas 在独立 GL 上下文验证后台初始化、火焰和烟雾体积与体素像素、暂停、共享设备与删除。层级右键创建批量生成器：无网格/碰撞的场景对象，绿色旋转长方体线框和四格图标。Transform.scale为全长生成尺寸，属性保持通用位置/旋转并将缩放显示为生成尺寸。生成器参数首行生成按钮，其后预制件精确名称和数量；缺失显示预制件不存在并禁用生成。以预制件初始缩放及完整可见子部件变换后的局部包围盒计算保守三维规则网格容量，数量按容量限制，不宣称任意形状最优装箱。均匀分配单批对象，校正偏心模型原点，随生成框旋转；复用Prefab实例化和物理类型逻辑，不改变预制件大小，每次点击追加独立可撤销/重做的一批，保持生成器选中，失败回滚该批已建对象。仅保证同一批包围盒互不重叠，连续点击独立生成可占用相同位置，不扫描其他场景对象。EditorState及SceneArchive保存组件，旧场景缺失该字段时按无组件读取；增量保存指纹包含预制件名/数量。无窗口CPU PhysX/ImGui回归覆盖容量、偏心多部件、旋转、连续生成、撤销重做、复制、增量缓存和旧格式兼容；不另启引擎窗口。 生成器接入SceneInteraction的移动/旋转/缩放资格，缩放只改变范围不改变已生成实例；预制件包围盒按不可变资源身份/初始缩放缓存，避免属性面板每帧扫描大型网格。 新建生成器默认全长尺寸为X=5.9、Y=2.9、Z=4.2米，仅影响新建入口，不覆盖已有/归档/复制对象的尺寸。 数量上限仅通过生成物数量控件的动态范围限制，不另显示最多可生成数量；预制件不存在提示紧随生成物预制件输入框，位于数量控件之前。 生成物数量拖动速度为0.1（原1的十分之一），保留整数累积、直接输入和动态容量范围限制。 批量布局新增混合预制件池接口，使用所有来源的边界包络保守排布，每个实例按自身中心对齐；生成工具接受可选逐实例配置回调并在失败时回滚整批。不含任何场景/独有类型判断。场景独有对象接口和Museum业务见scene-special-objects。 FlowParticleFeedback 按全局 ParticleManager 批次筛选活跃区域，CUDA 按空间单元聚合投影面积并施加相对气流阻力，FlowMeshFeedback 用异步速度采样和三线性反冲量沉积。网格速度存在延迟，稀疏边界和限幅不保证严格守恒。GasCells.h 用 BuildGasCells.py 更新，FlowMesh.hlsl 用 BuildFlowExchange.py 更新。TestGasParticlesLive.py --pid PID --output 新目录 在当前 GasTest 窗口临时投放水砂，gasboth、gasswap、gasfar 分别覆盖交叉投放和远场。gasverify 单独测量沉积前后的速度场差值。"
     },
     {
       "id": "scene-special-objects",

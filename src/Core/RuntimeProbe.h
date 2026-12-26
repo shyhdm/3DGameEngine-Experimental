@@ -480,7 +480,23 @@ public:
      fillStart_=fillLast_=scene.editorPhysicsWorld()->SimulationRevision();
      fluidTrace_=Json::array();
     }
-    if(mode=="placement"){
+    if(mode=="gasboth"||mode=="gasswap"||mode=="gasfar"||mode=="gasverify"){
+     auto* previous=scene.selectedObject();
+     fillStart_=fillLast_=scene.editorPhysicsWorld()->SimulationRevision();
+     fluidTrace_=Json::array();
+     try{
+      for(bool solid:{false,true}){
+       float side=(solid!=(mode=="gasswap"))?5.f:-5.f;
+       auto& o=scene.createParticleGenerator(solid?"particles.solid":"particles.fluid",{side,3.f,mode=="gasfar"?8.f:0.f});
+       previewIds_.push_back(o.id());
+       particleBackup_[o.id()]=o.specialData;
+       auto t=o.transform();t.scale={1.201f,.601f,1.201f};o.setTransform(t);
+       o.specialData["particleRadius"]=.03f;
+       scene.particleGeneratorAction(o,"generate");
+      }
+     }catch(...){scene.selectObject(previous);throw;}
+     scene.selectObject(previous);
+    }else if(mode=="placement"){
      auto* previous=scene.selectedObject();
      try{
       for(const char* name:{"particles.fluid","particles.solid"}){
@@ -806,6 +822,20 @@ public:
   width_=width;height_=height;if(!active_||!prepared_||appliedVariant_!=variant_)return;
   probe::require(scenes.current()&&scenes.current()->camera(),"Scene camera disappeared during probe");
   if(!fillPoses_.empty())recordFluid(*scenes.current());
+  else if(!particleBackup_.empty()&&profile_.at("scene")=="GasTest"){
+   auto& scene=*scenes.current();
+   auto tick=scene.editorPhysicsWorld()->SimulationRevision();
+   if(tick!=fillLast_&&(tick-fillStart_)%5==0&&tick-fillStart_<=120){
+    fillLast_=tick;
+    Json row={{"tick",tick-fillStart_}};
+    for(auto& o:scene.objects())if(o->particleGenerator=="particles.gas"){
+     row["flow"]=scene.particleGeneratorAction(*o,profile_.at("particle_test")=="gasverify"?"gasParticleVerify":"gasParticleStats");break;
+    }
+    for(auto& [id,data]:particleBackup_)if(auto* o=scene.findObject(id))
+     row[o->particleGenerator]=scene.particleGeneratorAction(*o,"stats");
+    fluidTrace_.push_back(std::move(row));
+   }
+  }
   if(!runWidth_){runWidth_=width;runHeight_=height;}probe::require(width==runWidth_&&height==runHeight_,"Framebuffer resized during capture");
   probe::require(scenes.current()->scriptError().empty(),"Scene Lua error during capture");
   const auto streaming=scenes.current()->terrainStreamingStatistics();probe::require(streaming.error.empty(),"Terrain streaming failed");if(streaming.pending){stableFrames_=0;return;}
@@ -907,7 +937,7 @@ public:
   }
   if(profile_.contains("particle_test")){
    auto& scene=*scenes.current();
-   if(!fillPoses_.empty())results_.back()["fluid_trace"]=fluidTrace_;
+   if(fluidTrace_.is_array())results_.back()["fluid_trace"]=fluidTrace_;
    probe::require(!particleBackup_.empty(),"No generators in particle test");
    for(auto& [id,data]:particleBackup_)if(auto* o=scene.findObject(id))
     results_.back()["particles"][o->particleGenerator]=scene.particleGeneratorAction(*o,profile_.at("particle_test")=="shot"?"shotStats":"stats");

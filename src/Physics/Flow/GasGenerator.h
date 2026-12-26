@@ -182,6 +182,22 @@ inline void install(Scene& scene){
                 {p.x+(x-5)*d,p.y+(y-1)*d},{p.x+x*d,p.y+(y-6)*d},color,1.8f*d);
         }
     };
+    t.actions["gasParticleStats"]=[](Scene&,Object& o,const Json&){
+        auto& r=runtime(o);
+        if(!r.error.empty())throw std::runtime_error(r.error);
+        if(!r.device)return Json{};
+        auto& p=r.device->domain->exchange.mesh.particles;
+        return Json{{"cells",p.submittedCells},{"wind",p.sampledWind},{"impulse",p.reaction}};
+    };
+    t.actions["gasParticleVerify"]=[](Scene&,Object& o,const Json&){
+        auto& r=runtime(o);
+        if(!r.error.empty())throw std::runtime_error(r.error);
+        if(!r.device)return Json{};
+        auto& p=r.device->domain->exchange.mesh.particles;
+        p.verify=true;
+        return Json{{"impulse",p.reaction},{"wind",p.sampledWind},{"cells",p.submittedCells},
+                    {"checks",p.checks},{"max_change",p.maxChange}};
+    };
     t.drawParameters=panel;
     t.parameterSections={
         {"物理参数",[](Scene&,Object& o){settings(o,Section::Physics);}},
@@ -235,8 +251,11 @@ public:
             rigid.apply(dt);
             auto& mesh=d->domain->exchange.mesh;
             auto* cuda=world.getCudaContextManager();
-            if(!mesh.active()||!cuda)return;
+            if(!cuda)return;
             mesh.advance(dt);
+            auto* physics=scene.editorPhysicsWorld();
+            mesh.particles.step(physics?physics->particleManager.get():nullptr,dt);
+            if(!mesh.active())return;
             for(auto& o:scene.objects()){
                 o->forEachSoftBody([&](SoftBody& b){
                     auto& a=b.GetActor();

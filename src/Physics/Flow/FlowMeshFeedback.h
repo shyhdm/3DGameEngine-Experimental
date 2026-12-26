@@ -1,6 +1,7 @@
 #pragma once
 #include <bit>
 #include "FlowContext.h"
+#include "FlowParticleFeedback.h"
 #include "Gpu/FlowMesh.hlsl.h"
 #include <PxPhysicsAPI.h>
 #include <array>
@@ -35,12 +36,15 @@ class FlowMeshFeedback {
         bool seen=false;
 
     };
-    struct Range { Key key;size_t first,count;V anchor;bool fabric; };
+    struct Range { Key key;size_t first,count;V anchor;bool fabric;bool particles=false; };
     struct Slot {
         NvFlowBuffer *upload=nullptr,*readback=nullptr;
         size_t capacity=0;
         NvFlowUint64 frame=0;
         std::vector<Range> ranges;
+        std::vector<Node> points;
+        float spacing=0;
+        size_t comparison=0;
     };
     FlowContext& flow_;
     std::array<Slot,4> slots_{};
@@ -132,6 +136,12 @@ class FlowMeshFeedback {
         auto* src=static_cast<const NvFlowFloat4*>(api.mapBuffer(ctx,latest->readback));
         if(!src)throw std::runtime_error("Flow deformable readback failed");
         for(auto& r:latest->ranges){
+            if(r.particles){
+                if(latest->comparison)
+                    particles.compare(src+r.first,src+latest->comparison+r.first,r.count);
+                particles.read(latest->points,src+r.first,latest->spacing);
+                continue;
+            }
             auto it=meshes_.find(r.key);if(it==meshes_.end())continue;
             auto& m=it->second;
             if(m.fabric!=r.fabric||m.indices.size()!=3*r.count||m.positions.empty()||
@@ -172,6 +182,7 @@ class FlowMeshFeedback {
         for(auto& s:slots_)if(s.frame<=last_)s.ranges.clear();
     }
 public:
+    FlowParticleFeedback particles;
     explicit FlowMeshFeedback(FlowContext& f):flow_(f){}
     ~FlowMeshFeedback(){
         for(auto& s:slots_)release(s);
@@ -183,7 +194,7 @@ public:
     bool tracking()const{return tracking_;}
     void observe(const NvFlowSparseParams& grid){
         regions_.clear();
-        if(!tracking_)return;
+        if(!tracking_){particles.observe(grid);return;}
         for(U i=0;i<grid.layerCount;i++){
             auto& l=grid.layers[i];if(!l.numLocations)continue;
             V h=vec(l.blockSizeWorld);
@@ -191,6 +202,7 @@ public:
             V hi(float(l.locationMax.x),float(l.locationMax.y),float(l.locationMax.z));
             regions_.emplace_back((lo-V(1.f)).multiply(h),(hi+V(2.f)).multiply(h));
         }
+        particles.observe(grid);
     }
     template<class Layers>
     bool overlapsGas(const physx::PxBounds3& bounds,const Layers& layers){
@@ -205,7 +217,7 @@ public:
         return false;
     }
     void begin(){
-        tracking_=false;
+        tracking_=particles.tracking();
         triangles_=0;probes_.clear();ranges_.clear();
         for(auto& [k,m]:meshes_)m.seen=false;
     }
@@ -276,15 +288,24 @@ public:
     void finish(){
         if(!tracking_)regions_.clear();
         std::erase_if(meshes_,[](auto& pair){return !pair.second.seen;});
-        if(probes_.empty())for(auto& s:slots_)s.ranges.clear();
+        particles.organize();
+        if(!particles.pending().empty()){
+            ranges_.push_back({0,probes_.size(),particles.pending().size(),V(0.f),false,true});
+            for(auto& c:particles.pending()){
+                auto p=c.point.getXYZ();
+                probes_.push_back({pack(p,1),pack(V(0.f),-2),{},pack(p,c.value.x),pack(p,c.value.y),pack(p,c.value.z)});
+            }
+        }
+        if(probes_.empty())for(auto& s:slots_)
+            std::erase_if(s.ranges,[](auto& r){return !r.particles;});
         triangles_=U(probes_.size());
-        for(auto& r:ranges_)tree(U(r.first),U(r.first+r.count));
+        for(auto& r:ranges_)if(!r.particles||particles.hasKick)tree(U(r.first),U(r.first+r.count));
     }
     U triangles()const{return triangles_;}
     U records()const{return U(probes_.size());}
     bool active()const{return !probes_.empty();}
     void advance(float dt){
-        if(!active())return;
+        if(!active()&&!particles.tracking())return;
         poll();for(auto& [key,m]:meshes_)m.age+=dt;
     }
     const std::vector<Node>* wind(Key key)const{
@@ -324,9 +345,11 @@ public:
         auto& slot=*it;slot.ranges=ranges_;
         const size_t count=triangles_;
         NvFlowBufferDesc desc{};
-        if(slot.capacity<probes_.size()){
+        const bool verify=particles.verify&&!particles.pending().empty();
+        const size_t capacity=std::max(probes_.size(),verify?2*count:count);
+        if(slot.capacity<capacity){
             auto ranges=std::move(slot.ranges);release(slot);slot.ranges=std::move(ranges);
-            slot.capacity=std::max<size_t>(8,probes_.size());
+            slot.capacity=std::max<size_t>(8,capacity+capacity/4);
             desc.structureStride=sizeof(Probe);desc.sizeInBytes=sizeof(Probe)*slot.capacity;
             desc.usageFlags=eNvFlowBufferUsage_structuredBuffer;
             slot.upload=api.createBuffer(ctx,eNvFlowMemoryType_upload,&desc);
@@ -334,6 +357,10 @@ public:
             desc.usageFlags=eNvFlowBufferUsage_bufferCopyDst;
             slot.readback=api.createBuffer(ctx,eNvFlowMemoryType_readback,&desc);
         }
+        slot.comparison=verify?count:0;
+        slot.points.clear();
+        slot.spacing=particles.spacing();
+        for(auto& c:particles.pending())slot.points.push_back(c.point);
         void* mapped=slot.upload&&slot.readback?api.mapBuffer(ctx,slot.upload):nullptr;
         if(!mapped)throw std::runtime_error("Flow deformable buffer allocation failed");
         std::memcpy(mapped,probes_.data(),sizeof(Probe)*probes_.size());
@@ -352,7 +379,7 @@ public:
         NvFlowResource wall[]={resources[0],resources[1],resources[2],resources[4],resources[5]};
         const NvFlowDescriptorType wallTypes[]={eNvFlowDescriptorType_constantBuffer,eNvFlowDescriptorType_structuredBuffer,
             eNvFlowDescriptorType_rwTexture,eNvFlowDescriptorType_structuredBuffer,eNvFlowDescriptorType_structuredBuffer};
-        dispatch(boundary_,FlowMeshBoundary,wallTypes,wall,NvFlowUint3{(vel.threadsPerBlock+127)/128,vel.numLocations,1});
+        if(records()>triangles())dispatch(boundary_,FlowMeshBoundary,wallTypes,wall,NvFlowUint3{(vel.threadsPerBlock+127)/128,vel.numLocations,1});
         for(auto& r:ranges_)if(r.fabric){
             auto& m=meshes_.at(r.key);
             if(m.hasReaction)std::fill(m.pending.begin(),m.pending.end(),V(0.f));
@@ -360,7 +387,19 @@ public:
         }
         NvFlowPassCopyBufferParams copy{0,0,desc.sizeInBytes,output,api.registerBufferAsTransient(ctx,slot.readback),"Flow deformable readback"};
         api.addPassCopyBuffer(ctx,&copy);
+        // A separate live diagnostic reads the exact same spatial probes
+        // after deposition. No extra dispatch in production or timing runs.
+        if(verify){
+            auto* measured=api.getBufferTransient(ctx,&desc);
+            if(!measured)throw std::runtime_error("Flow gas verification allocation failed");
+            resources[7].bufferTransient=measured;
+            dispatch(pipeline_,FlowMeshForce,types,resources,NvFlowUint3{NvFlowUint(std::min<size_t>(65535,groups)),NvFlowUint((groups+65534)/65535),1});
+            copy.src=measured;copy.dstOffset=desc.sizeInBytes;
+            api.addPassCopyBuffer(ctx,&copy);
+            particles.verify=false;
+        }
         slot.frame=api.getCurrentFrame(ctx);
+        particles.submitted();
     }
 };
 }

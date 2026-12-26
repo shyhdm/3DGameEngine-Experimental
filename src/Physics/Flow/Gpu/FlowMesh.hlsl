@@ -151,7 +151,9 @@ void main(uint3 group:SV_GroupID,uint lane:SV_GroupIndex){
         air+=NvFlowGlobalReadLinear4f(velocity,linearSampler,table,p.vel,b*float3(p.vel.blockDimLessOne+1),l.layerAndLevel).xyz;
         countLayers++;
     }
-    result[index].force=float4(air/max(1u,countLayers),q.positionArea.w);
+    // Inactive bricks have no air reservoir for particle exchange.
+    float valid=q.normalDrag.w < -1.5f && countLayers==0 ? 0 : q.positionArea.w;
+    result[index].force=float4(air/max(1u,countLayers),valid);
 }
 
 #endif
