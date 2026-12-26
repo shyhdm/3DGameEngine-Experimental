@@ -199,6 +199,29 @@ class RuntimeProbe final {
  Json heldSurface_;
  unsigned clothStart_=0,releaseTick_=0;
  Json throwSample_,beforeRelease_,afterRelease_;
+ // Only read GPU diagnostics during a managed density regression.
+ std::map<Object::Id,Transform> fillPoses_;
+ Json fluidTrace_;
+ std::uint64_t fillStart_=0,fillLast_=0;
+ void recordFluid(Scene& scene){
+  auto tick=scene.editorPhysicsWorld()->SimulationRevision();
+  if(tick==fillLast_)return;
+  fillLast_=tick;
+  for(auto& entry:fillPoses_){
+   auto* o=scene.findObject(entry.first);
+   if(!o||o->particleGenerator!="particles.fluid"||!o->specialRuntime)continue;
+   auto& r=static_cast<particles::Population&>(*o->specialRuntime);
+   Json row={{"tick",tick-fillStart_},{"ms",PhysicsWorld::FrameMilliseconds()},{"support",r.loadSteps}};
+   if((tick-fillStart_)%5==0){
+    const auto& g=*r.gpu;
+    probe::require(g.Count()&&r.sweep,"Missing water in density test");
+    auto m=r.sweep->measure(*g.buffer(),2*g.ActiveParticleRadius());
+    row["occupancy"]=m.occupancy;row["peak"]=m.peak;row["speed"]=m.speed;
+    row["mean_y"]=scene.particleGeneratorAction(*o,"stats").at("mean_y");
+   }
+   fluidTrace_.push_back(std::move(row));
+  }
+ }
  std::map<Object::Id,Json> particleBackup_;
  Json stackChecks_;
  unsigned stackLast_=0;
@@ -213,9 +236,10 @@ class RuntimeProbe final {
     if(auto* physics=scene.editorPhysicsWorld();physics&&physics->particleManager)
         physics->particleManager->clear(particles::Source::Generator,id);
     o->specialRuntime.reset();o->specialData=data;
+    if(auto it=fillPoses_.find(id);it!=fillPoses_.end())o->setTransform(it->second);
    }
   }
-  particleBackup_.clear();
+  particleBackup_.clear();fillPoses_.clear();fluidTrace_=nullptr;
   CudaDiagnostics::reset();
   if(pressed_&&!released_&&(profile_.contains("cloth_drag")||profile_.contains("cloth_stack"))&&scenes.current()&&scenes.activationRevision()==activation_)
     scenes.current()->surfacePointer({}, {}, {},false,false);
@@ -451,6 +475,11 @@ public:
    if(profile_.contains("particle_test")){
     probe::require(scene.editorPhysicsWorld()&&scene.editorPhysicsWorld()->UsesGpu(),"Particle tests require GPU mode");
     const auto mode=profile_.at("particle_test");
+    const bool densityRun=mode=="densewater"||mode=="sparsemix"||mode=="sparseoutside";
+    if(densityRun){
+     fillStart_=fillLast_=scene.editorPhysicsWorld()->SimulationRevision();
+     fluidTrace_=Json::array();
+    }
     if(mode=="placement"){
      auto* previous=scene.selectedObject();
      try{
@@ -492,6 +521,7 @@ public:
      scene.selectObject(previous);
     }else for(auto& obj:scene.objects())if(obj->particleGenerator=="particles.fluid"||obj->particleGenerator=="particles.solid"){
      const bool solid=obj->particleGenerator=="particles.solid";
+     if(solid&&mode=="densewater")continue;
      if((solid&&(mode=="water"||mode=="thresholds"))||(!solid&&mode=="sand"))continue;
      probe::require(!obj->specialRuntime,"Particle generator already in use");
      particleBackup_[obj->id()]=obj->specialData;
@@ -502,6 +532,15 @@ public:
      if(mode=="thresholds"){
       obj->specialData["thin"]=.348f;
       obj->specialData["deep"]=.081f;
+     }
+     if(densityRun){
+      auto t=obj->transform();
+      fillPoses_[obj->id()]=t;
+      t.scale=solid?glm::vec3(1.351f,.901f,.901f):glm::vec3(5.6f,2.403f,3.6f);
+      t.position=solid?glm::vec3(1.1f,2.55f,mode=="sparseoutside"?3.25f:0.f):glm::vec3(0,1.712175f,0);
+      obj->setTransform(t);
+      obj->specialData["particleRadius"]=solid?.045f:.027f;
+      if(solid)continue;
      }
      obj->specialData["points"]=mode=="points";
      scene.particleGeneratorAction(*obj,"generate");
@@ -635,6 +674,10 @@ public:
   Json config=variant.value("camera",profile_.at("camera"));
   if(variant.contains("camera_path")){const double t=ready_?std::min(1.,double(samples_.size())/std::max(1,profile_.at("sample_frames").get<int>()-1)):0.;config=probe::pathCamera(variant.at("camera_path"),t);}
   c->position={config["position"][0].get<float>(),config["position"][1].get<float>(),config["position"][2].get<float>()};c->yaw=config["yaw"].get<float>();c->pitch=config["pitch"].get<float>();c->fieldOfView=config["fov"].get<float>();c->reset();
+  if(!fillPoses_.empty()&&scene.editorPhysicsWorld()->SimulationRevision()-fillStart_>=60){
+   for(auto& e:fillPoses_)if(auto* o=scene.findObject(e.first);o&&o->particleGenerator=="particles.solid"&&!o->specialRuntime)
+    scene.particleGeneratorAction(*o,"generate");
+  }
   if(profile_.contains("placement_test")&&previewIds_.empty()){
    const auto& mode=profile_.at("placement_test");
    placementSamples_=Json::array();
@@ -762,6 +805,7 @@ public:
  void afterScene(SceneManager& scenes,int width,int height){
   width_=width;height_=height;if(!active_||!prepared_||appliedVariant_!=variant_)return;
   probe::require(scenes.current()&&scenes.current()->camera(),"Scene camera disappeared during probe");
+  if(!fillPoses_.empty())recordFluid(*scenes.current());
   if(!runWidth_){runWidth_=width;runHeight_=height;}probe::require(width==runWidth_&&height==runHeight_,"Framebuffer resized during capture");
   probe::require(scenes.current()->scriptError().empty(),"Scene Lua error during capture");
   const auto streaming=scenes.current()->terrainStreamingStatistics();probe::require(streaming.error.empty(),"Terrain streaming failed");if(streaming.pending){stableFrames_=0;return;}
@@ -863,6 +907,7 @@ public:
   }
   if(profile_.contains("particle_test")){
    auto& scene=*scenes.current();
+   if(!fillPoses_.empty())results_.back()["fluid_trace"]=fluidTrace_;
    probe::require(!particleBackup_.empty(),"No generators in particle test");
    for(auto& [id,data]:particleBackup_)if(auto* o=scene.findObject(id))
     results_.back()["particles"][o->particleGenerator]=scene.particleGeneratorAction(*o,profile_.at("particle_test")=="shot"?"shotStats":"stats");

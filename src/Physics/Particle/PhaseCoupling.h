@@ -17,7 +17,7 @@ namespace engine::particles {
 class PhaseCoupling {
     physx::PxCudaContextManager& cuda_;
     CUmodule module_=nullptr;
-    CUfunction gather_{},index_{},reserve_{},pack_{},weights_{},impulses_{},weights4_{},impulses4_{},scatter_{};
+    CUfunction gather_{},index_{},reserve_{},pack_{},weights_{},impulses_{},weights4_{},impulses4_{},weights1_{},impulses1_{},scatter_{};
     CUdeviceptr storage_=0;
     size_t capacity_=0;
     struct Params {
@@ -79,7 +79,7 @@ public:
         physx::PxScopedCudaLock lock(cuda_);
         auto* ctx=cuda_.getCudaContext();
         if(CudaDiagnostics::trace().sync)check(ctx->streamSynchronize(nullptr),"after PhysX fetch");
-        if(!module_)check(ctx->moduleLoadDataEx(&module_,couplingPtx,0,nullptr,nullptr),"load coupling");
+        if(!module_)check(ctx->moduleLoadDataEx(&module_,couplingImage,0,nullptr,nullptr),"load coupling");
         auto bind=[&](CUfunction& f,const char* name){
             if(!f)check(ctx->moduleGetFunction(&f,module_,name),name);
         };
@@ -165,9 +165,18 @@ public:
                     q.coefficient=.5f*(a.coefficient+b.coefficient);
                     auto field=gravity*a.gravityScale;
                     q.gx=field.x;q.gy=field.y;q.gz=field.z;
-                    const bool fourLanes=fine.count<=262144;
-                    auto fn=pass?(fourLanes?impulses4_:impulses_):(fourLanes?weights4_:weights_);
-                    launch(fn,fine.count*(fourLanes?4:8),args,pass?"pair impulses":"pair weights");
+                    // Avoid scheduling four/eight copies of the same bounds
+                    // check when the opposing population is very small.
+                    const bool sparse=q.kind==0&&fine.count>=32768&&coarse.count<=fine.count/32;
+                    const int lanes=sparse?1:(fine.count<=262144?4:8);
+                    if(sparse){
+                        bind(weights1_,"pairWeights1");bind(impulses1_,"pairImpulses1");
+                    }
+                    auto fn=sparse?(pass?impulses1_:weights1_):
+                        (pass?(lanes==4?impulses4_:impulses_):(lanes==4?weights4_:weights_));
+                    CUdeviceptr fineBounds=q.status+8+32ull*fine.grid;
+                    void* sparseArgs[]={&q,&fineBounds};
+                    launch(fn,fine.count*lanes,sparse?sparseArgs:args,pass?"pair impulses":"pair weights");
                     q.cache+=4ull*slots*fine.count;
                 }
             }

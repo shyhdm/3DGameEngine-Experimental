@@ -358,7 +358,7 @@ public:
         auto world=manager?manager->world:nullptr;
         if(!world||!manager->count())return 1;
         unsigned grains=0,loaded=0,steps=1,fluidSteps=1,fluids=0;
-        bool locked=false,compound=false;
+        bool locked=false,compound=false,heldFluid=false;
         for(auto& a:scene.objects()){
             compound|=a->body&&!a->body->compoundShapes().empty();
             locked|=a->hasSurface()||bool(a->player);
@@ -367,10 +367,11 @@ public:
         for(auto& a:manager->batches){
             auto& r=*a;
             if(!r.gpu||!r.gpu->Count()){r.loadSteps=1;r.calm=0;continue;}
-            if(r.solid)grains+=r.gpu->Count();else fluids+=r.gpu->Count();
+            if(r.solid)grains+=r.gpu->Count();
+            else {fluids+=r.gpu->Count();heldFluid|=r.loadSteps>1;}
         }
         const bool liquid=fluids!=0;
-        if(!grains&&fluids<largeFluid){world->finishBoost(4);world->granularSteps(1);return 1;}
+        if(!grains&&!heldFluid&&fluids<largeFluid){world->finishBoost(4);world->granularSteps(1);return 1;}
         const bool many=grains>=largeBed;
         const bool staticMix=grains&&liquid&&!locked&&world->staticOnly();
         const float gravity=world->GetScene().getGravity().magnitude();
@@ -383,7 +384,7 @@ public:
             if(solid)iterations.try_emplace(g.simulation(),4u);
             const float d=2*g.ActiveParticleRadius();
             const bool skip=solid ? !many&&(g.Count()<512||d>=.1f||r.generatedDepth<6*d)
-                                  : fluids<largeFluid||d>.05f;
+                                  : fluids<largeFluid&&r.loadSteps==1;
             if(locked||skip){
                 r.loadSteps=1;r.calm=0;continue;
             }
@@ -392,6 +393,7 @@ public:
             // Sample fetched buffers and advance hysteresis only once per tick.
             const auto revision=world->GetSimulationRevision();
             const bool fresh=r.sampled!=revision;
+            const float previous=r.sampled==~std::uint64_t{0}?0.f:r.pressure.occupancy;
             if(fresh){
                 r.pressure=r.sweep->measure(*g.buffer(),d);
                 r.sampled=revision;
@@ -403,15 +405,25 @@ public:
             // Cell width 1.98 diameters: a regular lattice peaks at eight.
             const bool packed=m.occupancy>=4.f||m.peak>=14;
             if(!solid){
-                // At 60 Hz a dense falling block can outrun pressure projection
-                // before the first compression peak. Hold the rate while loaded
-                // to avoid changing the resting water level on every rebound.
-                if((packed&&travel>.55f)||m.peak>=48||m.occupancy>=20.f){
-                    r.loadSteps=std::max(r.loadSteps,(d<.035f||m.peak>=56)?3u:2u);
-                    r.calm=0;
-                }else if(fresh&&r.loadSteps>1){
-                    if(packed)r.calm=0;
-                    else if(++r.calm>=24){r.loadSteps=1;r.calm=0;}
+                // Use the same 1.98d cells at all radii. A regular lattice
+                // peaks at eight. Extrapolate compression by at most one
+                // quarter-cell load so a single grid crossing cannot dominate.
+                if(fresh){
+                    const float growth=previous>0?std::clamp(m.occupancy-previous,0.f,2.f):0.f;
+                    const float predicted=m.occupancy+growth;
+                    const bool closing=packed&&travel>.55f;
+                    const bool loaded=m.peak>=40||predicted>=18.f;
+                    // Promote before peak compression. A loaded bed stays
+                    // supported even when cleanup crosses the population gate.
+                    if(closing||loaded){
+                        unsigned demand=(m.peak>=56||m.occupancy>=26.f||
+                            (packed&&gravity*std::abs(scale)*tick*tick/d>.078f))?3u:2u;
+                        r.loadSteps=std::max(r.loadSteps,demand);
+                        r.calm=0;
+                    }else if(r.loadSteps>1){
+                        if(packed||travel>.45f)r.calm=0;
+                        else if(++r.calm>=24){--r.loadSteps;r.calm=0;}
+                    }
                 }
                 fluidSteps=std::max(fluidSteps,r.loadSteps);
                 continue;
@@ -440,8 +452,10 @@ public:
                 if(m.peak>=80||m.occupancy>48.f)r.loadSteps=8;
                 r.calm=0;
             }else if(fresh&&r.loadSteps>1){
-                if(m.peak>=14||m.occupancy>=8.f)r.calm=0;
-                else if(++r.calm>=24){r.loadSteps=1;r.calm=0;}
+                // Never classify the same bed as packed and ready to drop
+                // to 60 Hz. Release only sustained, genuinely dispersed loads.
+                if(packed||(m.occupancy>=2.f&&travel>.85f))r.calm=0;
+                else if(++r.calm>=24){--r.loadSteps;r.calm=0;}
             }
             if(r.loadSteps>1)loaded+=g.Count();
             steps=std::max(steps,r.loadSteps);

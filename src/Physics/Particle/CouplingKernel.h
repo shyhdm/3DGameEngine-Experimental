@@ -259,7 +259,7 @@ template<bool apply,int lanes> __device__ void exchange(Params q){
     }
     if(!apply&&capacity){
         if(!lane){q.cache[row]=0;q.cache[row+q.queries]=-1;}
-        __syncwarp(mask);
+        if(lanes>1)__syncwarp(mask);
     }
     Sample a=q.samples[i];
     float r=q.kind==2?q.fluid+q.grain:support(q);
@@ -325,6 +325,27 @@ template<bool apply,int lanes> __device__ void exchange(Params q){
 }
 extern "C" __global__ void pairWeights(Params q){exchange<false,8>(q);}
 extern "C" __global__ void pairImpulses(Params q){exchange<true,8>(q);
+}
+// With sparse coarse particles most query intervals miss. One lane
+// checks each fine sweep once. The exact pair predicate, overflow
+// replay, volume weights and equal/opposite updates are unchanged.
+// gatherPhase bounds both endpoints, hence every point on each sweep.
+// Only reject if the entire pair of swept clouds is separated. Both
+// passes see the same immutable bounds, so neither reads a skipped cache.
+__device__ bool overlap(Params q,const unsigned* fine){
+    for(int i=1;i<7;i+=2){
+        float hi=upper(q.bounds[i]),lo=-upper(q.bounds[i+1]);
+        float end=upper(fine[i]),start=-upper(fine[i+1]);
+        float pad=support(q)+8.e-6f*fmaxf(1.f,fmaxf(fmaxf(fabsf(hi),fabsf(lo)),fmaxf(fabsf(end),fabsf(start))));
+        if(hi+pad<start||end+pad<lo)return false;
+    }
+    return true;
+}
+extern "C" __global__ void pairWeights1(Params q,const unsigned* fine){
+    if(overlap(q,fine))exchange<false,1>(q);
+}
+extern "C" __global__ void pairImpulses1(Params q,const unsigned* fine){
+    if(overlap(q,fine))exchange<true,1>(q);
 }
 extern "C" __global__ void pairWeights4(Params q){exchange<false,4>(q);}
 extern "C" __global__ void pairImpulses4(Params q){exchange<true,4>(q);}

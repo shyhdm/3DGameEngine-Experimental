@@ -24,10 +24,12 @@ def main():
             time.sleep(.1)
         else:
             raise RuntimeError("Previous scene was not restored")
+        density = mode in ("densewater","sparseoutside","sparsemix")
         profile = dict(scene="WaterSandTest", settings_base="current",
                        camera=dict(position=[5.2,5.5,8.1], yaw=-122.7, pitch=-23.4, fov=48),
                        pause_simulation=False, require_stable_image=False,
-                       warmup_frames=60, warmup_seconds=1, sample_frames=100, timeout_seconds=90,
+                       warmup_frames=20 if density else 60, warmup_seconds=.15 if density else 1,
+                       sample_frames=230 if density else 100, timeout_seconds=120 if density else 90,
                        particle_test=mode, variants=[dict(name=mode,settings=dict(ray_tracing=False))])
         path = args.output / (mode+".json")
         path.write_text(json.dumps(profile),encoding="utf8")
@@ -37,6 +39,21 @@ def main():
         result = json.loads((dest/"result.json").read_text("utf8"))["variants"][0]
         bodies = result["particles"]
         print(mode,bodies,flush=True)
+        if density:
+            trace=result["fluid_trace"]
+            assert trace[-1]["tick"]>=100 and trace[0]["support"]==1
+            assert 1<max(r["support"] for r in trace)<=3
+            assert max(r.get("peak",0) for r in trace)<80
+            assert sum(a["support"]!=b["support"] for a,b in zip(trace,trace[1:]))<=2
+            assert bodies["particles.fluid"]["count"]==299112
+            if mode=="densewater":assert len(bodies)==1
+            else:assert bodies["particles.solid"]["count"]==1500
+            for key,b in bodies.items():
+                assert b["speed"]<50,b
+                if mode=="sparseoutside" and key=="particles.solid":continue
+                assert all(v>=lo for v,lo in zip(b["low"],[-3.05,.15,-2.05])),b
+                assert all(v<=hi for v,hi in zip(b["high"],[3.05,3.69,2.05])),b
+            continue
         expected = {"thresholds":{"particles.fluid"},"water":{"particles.fluid"},"sand":{"particles.solid"}}.get(mode,{"particles.fluid","particles.solid"})
         assert set(bodies)==expected
         for key,b in bodies.items():

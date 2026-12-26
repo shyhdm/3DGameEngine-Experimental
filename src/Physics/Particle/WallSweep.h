@@ -74,6 +74,10 @@ public:
             switch(g.getType()){
             case PxGeometryType::eBOX:{
                 auto h=static_cast<const PxBoxGeometry&>(g).halfExtents;
+                // Box-only fast rejection. Round shapes use positive radius.
+                int axis=h.x<h.y?0:1;
+                if(h.z<h[axis])axis=2;
+                item.radius=-float(axis+1);item.length=h[axis];
                 for(int i=0;i<3;++i){
                     PxVec3 n(0.f);n[i]=1;
                     planes_.emplace_back(n,h[i]);planes_.emplace_back(-n,h[i]);

@@ -100,6 +100,15 @@ extern "C" __global__ void sweepWalls(const float4* previous,float4* positions,f
             }
             for(int k=0;k<steps;++k){
                 float3 to=k+1==steps?b:intermediate(a,endInStart,s.rotation,float(k+1)/steps);
+                // Test the thin slab for each angular segment independently.
+                // Keep the full clip for every possible crossing and edge.
+                float tag=__uint_as_float(r.z);
+                if(r.y==6&&tag<0){
+                    float limit=__uint_as_float(r.w)+skin+1.e-6f;
+                    float x=tag==-1?from.x:tag==-2?from.y:from.z;
+                    float y=tag==-1?to.x:tag==-2?to.y:to.z;
+                    if(fminf(x,y)>limit||fmaxf(x,y)<-limit){from=to;continue;}
+                }
                 Hit h={};
                 bool contact=r.y?clip(from,to,planes+r.x,r.y,skin,h):
                     rounded(from,to,__uint_as_float(r.z)+skin,__uint_as_float(r.w),h);
