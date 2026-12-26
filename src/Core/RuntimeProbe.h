@@ -202,6 +202,12 @@ class RuntimeProbe final {
  // Only read GPU diagnostics during a managed density regression.
  std::map<Object::Id,Transform> fillPoses_;
  Json fluidTrace_;
+ bool gasJet_=false;
+ Json jetStats(Scene& scene){
+  Object o("Jet probe");
+  o.particleGenerator=profile_.at("jet").at("solid").get<bool>()?"particles.solid":"particles.fluid";
+  return scene.particleGeneratorAction(o,"shotStats");
+ }
  std::uint64_t fillStart_=0,fillLast_=0;
  void recordFluid(Scene& scene){
   auto tick=scene.editorPhysicsWorld()->SimulationRevision();
@@ -230,6 +236,7 @@ class RuntimeProbe final {
  void restore(SceneManager& scenes){
   if(profile_.contains("particle_test")&&scenes.current()&&scenes.activationRevision()==activation_){
    auto& scene=*scenes.current();
+   if(gasJet_)scene.probeParticleButton(scene.physicsSettings(),false);
    if(auto* p=scene.editorPhysicsWorld();p&&p->particleManager)
       p->particleManager->clear(particles::Source::Probe);
    for(auto& [id,data]:particleBackup_)if(auto* o=scene.findObject(id)){
@@ -239,7 +246,7 @@ class RuntimeProbe final {
     if(auto it=fillPoses_.find(id);it!=fillPoses_.end())o->setTransform(it->second);
    }
   }
-  particleBackup_.clear();fillPoses_.clear();fluidTrace_=nullptr;
+  gasJet_=false;particleBackup_.clear();fillPoses_.clear();fluidTrace_=nullptr;
   CudaDiagnostics::reset();
   if(pressed_&&!released_&&(profile_.contains("cloth_drag")||profile_.contains("cloth_stack"))&&scenes.current()&&scenes.activationRevision()==activation_)
     scenes.current()->surfacePointer({}, {}, {},false,false);
@@ -480,7 +487,22 @@ public:
      fillStart_=fillLast_=scene.editorPhysicsWorld()->SimulationRevision();
      fluidTrace_=Json::array();
     }
-    if(mode=="gasboth"||mode=="gasswap"||mode=="gasfar"||mode=="gasverify"){
+    gasJet_=mode=="gasjet";
+    if(gasJet_){
+     fillStart_=fillLast_=scene.editorPhysicsWorld()->SimulationRevision();
+     fluidTrace_=Json::array();
+     scene.probeParticleButton(defaults,false);
+    }else if(mode=="waternear"||mode=="waterfar"){
+     auto* selected=scene.selectedObject();
+     float x=profile_.at("camera").at("position").at(0).get<float>();
+     auto& o=scene.createParticleGenerator("particles.fluid",{x,1.8f,mode=="waternear"?2.f:-2.f});
+     previewIds_.push_back(o.id());
+     scene.selectObject(selected);
+     particleBackup_[o.id()]=o.specialData;
+     auto pose=o.transform();pose.scale={2.21f,1.61f,.21f};o.setTransform(pose);
+     o.specialData["particleRadius"]=.1f;
+     scene.particleGeneratorAction(o,"generate");
+    }else if(mode=="gasboth"||mode=="gasswap"||mode=="gasfar"||mode=="gasverify"){
      auto* previous=scene.selectedObject();
      fillStart_=fillLast_=scene.editorPhysicsWorld()->SimulationRevision();
      fluidTrace_=Json::array();
@@ -690,6 +712,14 @@ public:
   Json config=variant.value("camera",profile_.at("camera"));
   if(variant.contains("camera_path")){const double t=ready_?std::min(1.,double(samples_.size())/std::max(1,profile_.at("sample_frames").get<int>()-1)):0.;config=probe::pathCamera(variant.at("camera_path"),t);}
   c->position={config["position"][0].get<float>(),config["position"][1].get<float>(),config["position"][2].get<float>()};c->yaw=config["yaw"].get<float>();c->pitch=config["pitch"].get<float>();c->fieldOfView=config["fov"].get<float>();c->reset();
+  if(gasJet_){
+   auto s=scene.physicsSettings();
+   auto& j=profile_.at("jet");
+   s.projectileKind=1;s.middleLaunch=true;s.particleType=j.at("solid").get<bool>()?1:0;
+   auto& jet=s.jets[s.particleType];
+   jet.particleRadius=j.at("radius").get<float>();jet.speed=20;jet.rate=150;jet.radius=.5f;
+   scene.probeParticleButton(s,scene.editorPhysicsWorld()->SimulationRevision()-fillStart_<90);
+  }
   if(!fillPoses_.empty()&&scene.editorPhysicsWorld()->SimulationRevision()-fillStart_>=60){
    for(auto& e:fillPoses_)if(auto* o=scene.findObject(e.first);o&&o->particleGenerator=="particles.solid"&&!o->specialRuntime)
     scene.particleGeneratorAction(*o,"generate");
@@ -822,15 +852,16 @@ public:
   width_=width;height_=height;if(!active_||!prepared_||appliedVariant_!=variant_)return;
   probe::require(scenes.current()&&scenes.current()->camera(),"Scene camera disappeared during probe");
   if(!fillPoses_.empty())recordFluid(*scenes.current());
-  else if(!particleBackup_.empty()&&profile_.at("scene")=="GasTest"){
+  else if(fluidTrace_.is_array()&&(gasJet_||!particleBackup_.empty())&&profile_.at("scene")=="GasTest"){
    auto& scene=*scenes.current();
    auto tick=scene.editorPhysicsWorld()->SimulationRevision();
    if(tick!=fillLast_&&(tick-fillStart_)%5==0&&tick-fillStart_<=120){
     fillLast_=tick;
     Json row={{"tick",tick-fillStart_}};
     for(auto& o:scene.objects())if(o->particleGenerator=="particles.gas"){
-     row["flow"]=scene.particleGeneratorAction(*o,profile_.at("particle_test")=="gasverify"?"gasParticleVerify":"gasParticleStats");break;
+     row["flow"]=scene.particleGeneratorAction(*o,(profile_.at("particle_test")=="gasverify"||(gasJet_&&profile_.at("jet").at("verify").get<bool>()))?"gasParticleVerify":"gasParticleStats");break;
     }
+    if(gasJet_)row["jet"]=jetStats(scene);
     for(auto& [id,data]:particleBackup_)if(auto* o=scene.findObject(id))
      row[o->particleGenerator]=scene.particleGeneratorAction(*o,"stats");
     fluidTrace_.push_back(std::move(row));
@@ -938,7 +969,8 @@ public:
   if(profile_.contains("particle_test")){
    auto& scene=*scenes.current();
    if(fluidTrace_.is_array())results_.back()["fluid_trace"]=fluidTrace_;
-   probe::require(!particleBackup_.empty(),"No generators in particle test");
+   if(gasJet_)results_.back()["jet"]=jetStats(scene);
+   else probe::require(!particleBackup_.empty(),"No generators in particle test");
    for(auto& [id,data]:particleBackup_)if(auto* o=scene.findObject(id))
     results_.back()["particles"][o->particleGenerator]=scene.particleGeneratorAction(*o,profile_.at("particle_test")=="shot"?"shotStats":"stats");
   }

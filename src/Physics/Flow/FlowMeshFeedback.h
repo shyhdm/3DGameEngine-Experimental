@@ -53,7 +53,7 @@ class FlowMeshFeedback {
     std::map<Key,Mesh> meshes_;
     std::vector<Probe> probes_;
     std::vector<Range> ranges_;
-    U triangles_=0;
+    U triangles_=0,direct_=0;
     std::vector<physx::PxBounds3> regions_;
     bool tracking_=false;
     NvFlowUint64 last_=0;
@@ -193,6 +193,20 @@ public:
     // emitter bounds. Keep tracking the grid even when all meshes are far.
     bool tracking()const{return tracking_;}
     void observe(const NvFlowSparseParams& grid){
+        // Exactly one CUDA sample owns each velocity texel on aligned
+        // grids. Different resolutions and deformables use the BVH gather.
+        direct_=0;
+        if(ranges_.size()==1&&ranges_[0].particles&&particles.kickCount&&triangles_==probes_.size()){
+            bool aligned=grid.levelCount>=2&&particles.kickCount<=65535u*128u;
+            for(U i=0;i<grid.layerCount&&aligned;++i){
+                auto& l=grid.layers[i];if(!l.numLocations)continue;
+                auto d=grid.levels[1].blockDimLessOne;
+                auto h=particles.spacing();
+                aligned=l.blockSizeWorld.x==h*(d.x+1)&&l.blockSizeWorld.y==h*(d.y+1)&&l.blockSizeWorld.z==h*(d.z+1);
+            }
+            if(aligned)direct_=U(particles.kickCount);
+            else tree(0,U(particles.kickCount));
+        }
         regions_.clear();
         if(!tracking_){particles.observe(grid);return;}
         for(U i=0;i<grid.layerCount;i++){
@@ -288,7 +302,7 @@ public:
     void finish(){
         if(!tracking_)regions_.clear();
         std::erase_if(meshes_,[](auto& pair){return !pair.second.seen;});
-        particles.organize();
+        particles.organize(probes_.empty());
         if(!particles.pending().empty()){
             ranges_.push_back({0,probes_.size(),particles.pending().size(),V(0.f),false,true});
             for(auto& c:particles.pending()){
@@ -299,10 +313,14 @@ public:
         if(probes_.empty())for(auto& s:slots_)
             std::erase_if(s.ranges,[](auto& r){return !r.particles;});
         triangles_=U(probes_.size());
-        for(auto& r:ranges_)if(!r.particles||particles.hasKick)tree(U(r.first),U(r.first+r.count));
+        for(auto& r:ranges_){
+            auto n=r.particles?particles.kickCount:r.count;
+            if(n&&(!r.particles||ranges_.size()>1))tree(U(r.first),U(r.first+n));
+        }
     }
-    U triangles()const{return triangles_;}
-    U records()const{return U(probes_.size());}
+    // The second word is zero only for the direct impulse pass.
+    U boundaryBegin()const{return direct_?direct_:triangles_;}
+    U boundaryEnd()const{return direct_?0:U(probes_.size());}
     bool active()const{return !probes_.empty();}
     void advance(float dt){
         if(!active()&&!particles.tracking())return;
@@ -379,7 +397,8 @@ public:
         NvFlowResource wall[]={resources[0],resources[1],resources[2],resources[4],resources[5]};
         const NvFlowDescriptorType wallTypes[]={eNvFlowDescriptorType_constantBuffer,eNvFlowDescriptorType_structuredBuffer,
             eNvFlowDescriptorType_rwTexture,eNvFlowDescriptorType_structuredBuffer,eNvFlowDescriptorType_structuredBuffer};
-        if(records()>triangles())dispatch(boundary_,FlowMeshBoundary,wallTypes,wall,NvFlowUint3{(vel.threadsPerBlock+127)/128,vel.numLocations,1});
+        if(direct_)dispatch(boundary_,FlowMeshBoundary,wallTypes,wall,NvFlowUint3{(direct_+127)/128,1,1});
+        else if(probes_.size()>triangles_)dispatch(boundary_,FlowMeshBoundary,wallTypes,wall,NvFlowUint3{(vel.threadsPerBlock+127)/128,vel.numLocations,1});
         for(auto& r:ranges_)if(r.fabric){
             auto& m=meshes_.at(r.key);
             if(m.hasReaction)std::fill(m.pending.begin(),m.pending.end(),V(0.f));

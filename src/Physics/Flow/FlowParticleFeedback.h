@@ -78,6 +78,10 @@ public:
             auto* g=b->gpu.get();
             if(!g||!g->Count()||!g->buffer()||!g->simulation())continue;
             auto box=g->simulation()->getWorldBounds(1.f);
+            // Pad by the particle extent and predicted travel before culling
+            // a whole population. Exact per-path clipping occurs on CUDA.
+            if(box.isValid()&&!box.isEmpty())
+                box.fattenFast(g->ActiveParticleRadius()+3.f*dt*std::max(100.f,b->pressure.speed));
             if(box.isValid()&&!box.isEmpty()&&std::none_of(zones_.begin(),zones_.end(),[&](auto& z){
                 return box.intersects(physx::PxBounds3(z.point.getXYZ(),z.value.getXYZ()));
             }))continue;
@@ -94,27 +98,36 @@ public:
     }
     float spacing()const{return h_;}
     const auto& pending()const{return pending_;}
-    bool hasKick=false;
+    size_t kickCount=0;
     void submitted(){
         submittedCells=pending_.size();reaction=0;
         // Sum of per-particle impulse magnitudes before trilinear deposition.
         for(auto& c:pending_)reaction+=c.value.w;
         pending_.clear();merged_=false;
     }
-    void organize(){
+    void organize(bool pointsOnly){
         // Consecutive substeps can feed one Flow submission. Merge their
         // reactions, then group nearby points into compact BVH leaves.
-        hasKick=false;
+        kickCount=0;
         if(pending_.empty())return;
-        hasKick=std::any_of(pending_.begin(),pending_.end(),[](auto& c){return c.value.w>0;});
+        bool hasKick=std::any_of(pending_.begin(),pending_.end(),[](auto& c){return c.value.w>0;});
         if(!hasKick&&!merged_)return;
-        std::sort(pending_.begin(),pending_.end(),less);
-        size_t used=0;
-        for(auto& c:pending_){
-            if(used&&pending_[used-1].point==c.point)pending_[used-1].value+=c.value;
-            else pending_[used++]=c;
+        if(merged_||!pointsOnly){
+            std::sort(pending_.begin(),pending_.end(),less);
+            size_t used=0;
+            for(auto& c:pending_){
+                if(used&&pending_[used-1].point==c.point)pending_[used-1].value+=c.value;
+                else pending_[used++]=c;
+            }
+            pending_.resize(used);
         }
-        pending_.resize(used);
+        size_t used=pending_.size();
+        // Prediction-only cells need a velocity read but no boundary work.
+        // Preserve spatial ordering among entries carrying an impulse.
+        for(size_t i=0;i<used;++i)if(pending_[i].value.w>0){
+            if(kickCount!=i)std::swap(pending_[i],pending_[kickCount]);
+            ++kickCount;
+        }
     }
 };
 }

@@ -895,6 +895,7 @@ uniform sampler2D sceneGiImage;
 uniform vec2 sceneGiViewport;
 uniform mat4 giViewMatrix;
 uniform bool hasSceneAo=false;
+uniform bool behindWater=false;
 uniform sampler2D sceneAoImage;
 uniform vec2 sceneAoViewport;
 uniform vec3 emissiveColor = vec3(1.0);
@@ -1651,6 +1652,10 @@ void StoreReflectionGeometry(vec3 n,vec3 position){
 void main()
 {
     gl_FragDepth=gl_FragCoord.z;
+    if(behindWater){
+        float front=texelFetch(sceneAoImage,ivec2(gl_FragCoord.xy),0).r;
+        if(front>0.0&&front<10000.0&&distance(i.worldPosition,cameraPosition)<=front)discard;
+    }
 #if defined(PASS_RAYINPUTS)
     #if !defined(PASS_AAINPUTS)
     if(raySceneRadius>0.0&&distance(i.worldPosition,cameraPosition)>raySceneRadius)discard;

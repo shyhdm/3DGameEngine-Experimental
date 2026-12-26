@@ -517,7 +517,32 @@ public:
         if(!probeLodDebug){
             // The native particle passes write only color 0. Keep blits out of the emission attachment.
             bloom_.emissionOutput(false);
-            const auto drawParticles=[&]{scene_.drawParticles(view,projection,skybox_.texture(direction),width,height,direction);};
+            std::function<void(unsigned)> behind;
+            if(!transparentDraws_.empty())behind=[&](unsigned front){
+                // AO is disabled for transparent surfaces. Reuse its shader
+                // sampler on a spare combined unit so transmission can use 26.
+                GLint active=0,previous=0;
+                glGetIntegerv(0x84E0,&active);
+                gl::ActiveTexture(gl::Texture0+32);
+                glGetIntegerv(GL_TEXTURE_BINDING_2D,&previous);
+                glBindTexture(GL_TEXTURE_2D,front);
+                gl::ActiveTexture(active);
+                material_.set("sceneAoImage",32);
+                material_.set("behindWater",true);
+                material_.set("particleBackground",true);
+                const auto restore=[&]{
+                    material_.set("behindWater",false);
+                    material_.set("particleBackground",false);
+                    material_.set("sceneAoImage",26);
+                    gl::ActiveTexture(gl::Texture0+32);
+                    glBindTexture(GL_TEXTURE_2D,previous);
+                    gl::ActiveTexture(active);
+                };
+                try{drawTransparent(viewProjection,width,height);}
+                catch(...){restore();throw;}
+                restore();
+            };
+            const auto drawParticles=[&]{scene_.drawParticles(view,projection,skybox_.texture(direction),width,height,direction,behind);};
             if(hdr&&scene_.hasDrawableParticles())bloom_.drawDisplayParticles(settings.background,drawParticles);
             else drawParticles();
             bloom_.emissionOutput(true);

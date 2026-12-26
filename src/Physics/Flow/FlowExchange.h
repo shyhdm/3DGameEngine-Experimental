@@ -99,7 +99,7 @@ public:
         // Flow stores density on the fine level and velocity on the coarse level.
         auto& api=flow_.Interface();auto* ctx=flow_.Context();
         const auto& vel=s.levels[1];
-        const Params p{vel,s.levels[0],s.layerCount,1.f-std::exp(-36.f*dt),{mesh.triangles(),mesh.records()}};
+        const Params p{vel,s.levels[0],s.layerCount,1.f-std::exp(-36.f*dt),{mesh.boundaryBegin(),mesh.boundaryEnd()}};
         const auto completed=api.getLastFrameCompleted(ctx);
         auto it=std::find_if(uploads_.begin(),uploads_.end(),[&](const auto& u){return u.frame<=completed;});
         auto& slot=it==uploads_.end()?uploads_.emplace_back():*it;

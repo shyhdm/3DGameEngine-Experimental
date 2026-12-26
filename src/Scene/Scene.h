@@ -404,6 +404,7 @@ public:
     virtual void configurePhysics(PhysicsSettings&) {}
     virtual bool hasSolverOverride()const{return false;}
     virtual PhysicsSettings physicsSettings()const{return {};}
+    virtual void probeParticleButton(const PhysicsSettings&,bool){}
     virtual std::string physicsLaunchStatus()const{return {};}
     virtual void loadTerrainWorld(const std::filesystem::path&,Object::Id=0){throw std::logic_error("Terrain streaming is unavailable in this scene.");}
     virtual void configureTerrain(Object& object,std::shared_ptr<const TerrainData> data,bool enabled){object.setTerrain(std::move(data),enabled);}
@@ -620,7 +621,7 @@ public:
     };
     virtual bool hasDrawableParticles(){return false;}
     virtual ParticleStats particleStats()const{return {};}
-    virtual void drawParticles(const glm::mat4&,const glm::mat4&,unsigned,int,int,glm::vec3){}
+    virtual void drawParticles(const glm::mat4&,const glm::mat4&,unsigned,int,int,glm::vec3,const std::function<void(unsigned)>& = {}){}
     virtual void render(float time,int width,int height) = 0;
 protected:
     // unique_ptr 保证增加、删除其他对象时，对象和组件地址仍然稳定。

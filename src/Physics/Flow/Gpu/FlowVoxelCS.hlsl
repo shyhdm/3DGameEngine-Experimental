@@ -186,6 +186,10 @@ void main(uint3 dispatchThreadID : SV_DispatchThreadID)
     uint2 pixel=dispatchThreadID.xy;
     if(any(pixel>=params.viewport.xy)) return;
     float4 background=sceneColor[pixel];
+    // The rear pass integrates [water, opaque]. The ordinary pass
+    // later integrates [camera, water] against the composited water color.
+    float nearWater=max(0.,-background.w);
+    if(nearWater>0.)background.w=1.;
     result[pixel]=background;
     float2 uv=(float2(pixel)+.5)/float2(params.viewport.xy);
     float3 origin=mul(float4(0,0,0,1),params.viewInverse).xyz;
@@ -206,6 +210,7 @@ void main(uint3 dispatchThreadID : SV_DispatchThreadID)
             float r2=dot(delta,delta);
             spill+=m.knots[1].w*(1.-smoothstep(1.,16.,r2))/(1.+r2);
         }
+        span.x=max(span.x,nearWater);
         if(span.x>=min(surface,span.y))continue;
         if(m.viewport.w<2){
             stop=min(stop,voxelHit(m,origin,direction,safeDirection,span.x,min(stop,span.y),opaque));

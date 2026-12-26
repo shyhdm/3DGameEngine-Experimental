@@ -52,13 +52,18 @@ inline Json pathCamera(const Json& points,double time){
 inline void validate(const Json& r){
  require(r.is_object(),"Request must be object");require(validId(r.at("id").get<std::string>()),"Invalid request id");require(r.at("session").is_string(),"Missing session");
  const auto command=r.at("command").get<std::string>();require(command=="run"||command=="cancel"||command=="inspect","Unsupported command");if(command!="run")return;
- const auto& p=r.at("profile");const std::set<std::string> fields={"scene","camera","settings","settings_base","objects","sample_frames","warmup_frames","warmup_seconds","timeout_seconds","variants","comparison","fixed_time","pause_simulation","require_stable_image","sample_luma","preview_prefab","temporary_prefabs","temporary_generator","surface_test","cloth_drag","cloth_throw","cloth_fold","cloth_stack","cloth_tuning","cloth_drop","placement_test","physics_mode","cuda_diagnostics","particle_test"};for(auto i=p.begin();i!=p.end();++i)require(fields.contains(i.key()),"Unsupported profile field");const auto scene=p.at("scene").get<std::string>();require(!scene.empty()&&scene.size()<128,"Invalid scene");camera(p.at("camera"));
+ const auto& p=r.at("profile");const std::set<std::string> fields={"scene","camera","settings","settings_base","objects","sample_frames","warmup_frames","warmup_seconds","timeout_seconds","variants","comparison","fixed_time","pause_simulation","require_stable_image","sample_luma","preview_prefab","temporary_prefabs","temporary_generator","surface_test","cloth_drag","cloth_throw","cloth_fold","cloth_stack","cloth_tuning","cloth_drop","placement_test","physics_mode","cuda_diagnostics","particle_test","jet"};for(auto i=p.begin();i!=p.end();++i)require(fields.contains(i.key()),"Unsupported profile field");const auto scene=p.at("scene").get<std::string>();require(!scene.empty()&&scene.size()<128,"Invalid scene");camera(p.at("camera"));
  require(p.at("sample_frames").is_number_integer(),"sample_frames must be integer");number(p.at("sample_frames"),16,3000);require(p.at("warmup_frames").is_number_integer(),"warmup_frames must be integer");number(p.at("warmup_frames"),8,3000);number(p.at("warmup_seconds"),.1,10);number(p.at("timeout_seconds"),2,180);
  if(p.contains("settings"))settings(p.at("settings"));if(p.contains("objects"))materials(p.at("objects"));
  if(p.contains("particle_test")){
     const auto& test=p.at("particle_test");
-    require(p.at("variants").size()==1&&!p.value("pause_simulation",true)&&
-        ((scene=="GasTest"&&(test=="gasboth"||test=="gasswap"||test=="gasfar"||test=="gasverify"))||(scene=="WaterSandTest"&&(test=="water"||test=="sand"||test=="mixed"||test=="points"||test=="spray"||test=="beach"||test=="placement"||test=="shot"||test=="thresholds"||test=="densewater"||test=="sparsemix"||test=="sparseoutside"))),"Invalid particle test");
+    if(test=="gasjet"){
+        const auto& j=p.at("jet");
+        require(j.is_object()&&j.size()==3&&j.at("solid").is_boolean()&&j.at("verify").is_boolean(),"Invalid jet");
+        number(j.at("radius"),.01,.25);
+    }
+    require(p.at("variants").size()==1&&p.value("pause_simulation",true)==(test=="waternear"||test=="waterfar")&&
+        ((scene=="GasTest"&&(test=="waternear"||test=="waterfar"||test=="gasjet"||test=="gasboth"||test=="gasswap"||test=="gasfar"||test=="gasverify"))||(scene=="WaterSandTest"&&(test=="water"||test=="sand"||test=="mixed"||test=="points"||test=="spray"||test=="beach"||test=="placement"||test=="shot"||test=="thresholds"||test=="densewater"||test=="sparsemix"||test=="sparseoutside"))),"Invalid particle test");
  }
  if(p.contains("physics_mode")){
     const auto mode=p.at("physics_mode").get<std::string>();

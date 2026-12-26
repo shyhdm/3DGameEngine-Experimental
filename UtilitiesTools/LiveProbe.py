@@ -120,7 +120,7 @@ def validate_objects(objects):
 
 def validate_profile(profile):
     if not isinstance(profile,dict):raise ValueError('Profile must be object')
-    fields={'scene','camera','settings','settings_base','objects','sample_frames','warmup_frames','warmup_seconds','timeout_seconds','variants','comparison','fixed_time','pause_simulation','require_stable_image','sample_luma','preview_prefab','temporary_prefabs','temporary_generator','surface_test','cloth_drag','cloth_throw','cloth_fold','cloth_stack','cloth_tuning','cloth_drop','placement_test','physics_mode','cuda_diagnostics','particle_test'}
+    fields={'scene','camera','settings','settings_base','objects','sample_frames','warmup_frames','warmup_seconds','timeout_seconds','variants','comparison','fixed_time','pause_simulation','require_stable_image','sample_luma','preview_prefab','temporary_prefabs','temporary_generator','surface_test','cloth_drag','cloth_throw','cloth_fold','cloth_stack','cloth_tuning','cloth_drop','placement_test','physics_mode','cuda_diagnostics','particle_test','jet'}
     if 'physics_mode' in profile:
         mode=profile['physics_mode']
         if (mode not in ('CPU_PGS','CPU_TGS','GPU_PGS','GPU_TGS')
@@ -178,8 +178,8 @@ def validate_profile(profile):
         for field in ('position','size'):
             validate_camera(dict(position=g[field],yaw=0,pitch=0,fov=60))
         if any(not 0<x<=1000 for x in g['size']):raise ValueError('Invalid generator size')
-    if 'particle_test' in profile and (profile.get('scene')!=('GasTest' if profile['particle_test'] in ('gasboth','gasswap','gasverify','gasfar') else 'WaterSandTest') or profile.get('pause_simulation',True)
-            or profile['particle_test'] not in ('water','sand','mixed','points','spray','beach','placement','shot','thresholds','densewater','sparsemix','sparseoutside','gasboth','gasswap','gasverify','gasfar') or len(profile['variants'])!=1):
+    if 'particle_test' in profile and (profile.get('scene')!=('GasTest' if profile['particle_test'] in ('gasboth','gasswap','gasverify','gasjet','waternear','waterfar','gasfar') else 'WaterSandTest') or profile.get('pause_simulation',True)!=(profile['particle_test'] in ('waternear','waterfar'))
+            or profile['particle_test'] not in ('water','sand','mixed','points','spray','beach','placement','shot','thresholds','densewater','sparsemix','sparseoutside','gasboth','gasswap','gasverify','gasjet','waternear','waterfar','gasfar') or len(profile['variants'])!=1):
         raise ValueError('Invalid particle test')
     cuda_test='cuda_diagnostics' in profile
     if cuda_test and (profile['cuda_diagnostics'] not in ('sync','sync_no_pairs','async','async_no_pairs')

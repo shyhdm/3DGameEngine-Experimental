@@ -127,6 +127,25 @@ public:
         passTimers_[Lighting].End(); passTimers_[Composite].Begin();
         GL::BindFramebuffer(0x8CA8, fbos_[2]); GL::FramebufferTexture2D(0x8CA8, 0x8CE0, GL_TEXTURE_2D, background, 0);
         GL::BindFramebuffer(0x8CA9, state.drawFbo); blit_(0, 0, width, height, 0, 0, width, height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+        // The screen keeps the unmodified lit opaque background. Only the
+        // texture used by refraction/reflection receives the rear layers.
+        if(camera.behindWater){
+            GL::BindFramebuffer(0x8D40,fbos_[0]);
+            Attach(background);
+            glViewport(0,0,width,height);
+            glEnable(GL_DEPTH_TEST);glDepthFunc(GL_LESS);glDepthMask(GL_FALSE);
+            for(unsigned i=0;i<7;++i){
+                GL::ActiveTexture(0x84C0+i);
+                glBindTexture(GL_TEXTURE_2D,state.tex[i]);
+                glBindTexture(0x8513,state.cube[i]);
+                glBindTexture(0x806F,state.volume[i]);
+            }
+            try{camera.behindWater(textures_[2]);}
+            catch(...){GL::BindFramebuffer(0x8D40,fbos_[0]);Attach(textures_[0]);throw;}
+            GL::BindFramebuffer(0x8D40,fbos_[0]);Attach(textures_[0]);
+            glDisable(GL_CULL_FACE);glDisable(GL_BLEND);glDisable(GL_SCISSOR_TEST);glDisable(0x8DB9);
+            for(unsigned i=0;i<7;++i)gl::BindSampler(i,0);
+        }
         glViewport(0, 0, width, height); GL::BindFramebuffer(0x8D40, state.drawFbo); glEnable(GL_DEPTH_TEST); glDepthMask(GL_TRUE); glDepthFunc(GL_LESS);
         shader_.UsePass("COMPOSITE"); Common(projection, view, radius, width, height);
         shader_.SetVector3("sceneBackgroundColor", glm::vec3(state.clearColor[0], state.clearColor[1], state.clearColor[2]));

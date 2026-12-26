@@ -180,6 +180,7 @@
     "AI Builder/Tests/TestTerrainTextures.py",
     "AI Builder/Tests/TestTextureFiltering.py",
     "AI Builder/Tests/TestTransparentInstancesLive.py",
+    "AI Builder/Tests/TestWaterLayersLive.py",
     "AI Builder/Tests/TestWaterSandLive.py",
     "AI Builder/Tests/TextureFilteringTests.h"
   ],

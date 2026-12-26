@@ -68,6 +68,10 @@ public:
         Scene::setPhysicsType(source,soft,node);
         for(const auto& object:objects_)object->forEachSoftBody([&](SoftBody& body){body.SetSimulationSettings(settings_.softIterations,settings_.softSelfCollision);});
     }
+    void probeParticleButton(const PhysicsSettings& s,bool down)override{
+        launcher_.particleButton(*this,s,down);
+        particles_.aim(*this,s,launcher_.firing(),particles::Source::Probe);
+    }
     std::string physicsLaunchStatus()const override{return launcher_.status();}
     bool hasSolverOverride()const override{return solverOverride_;}
     PhysicsSettings physicsSettings()const override {auto result=settings_;result.error=launcher_.error();return result;}
@@ -236,9 +240,15 @@ public:
     }
     bool hasDrawableParticles()override{return gas_.active()||particles_.populated(*this);}
     ParticleStats particleStats()const override{return particles_.stats;}
-    void drawParticles(const glm::mat4& view,const glm::mat4& projection,unsigned environment,int width,int height,glm::vec3 sun) override {
-        particles_.draw(*this,{view,projection,environment},width,height,sun);
-        gas_.draw(*this,{view,projection,environment},width,height);
+    void drawParticles(const glm::mat4& view,const glm::mat4& projection,unsigned environment,int width,int height,glm::vec3 sun,
+                       const std::function<void(unsigned)>& transparent = {}) override {
+        particles::Camera camera{view,projection,environment};
+        if(gas_.active()||transparent)camera.behindWater=[&](unsigned front){
+            gas_.draw(*this,camera,width,height,front);
+            if(transparent)transparent(front);
+        };
+        particles_.draw(*this,camera,width,height,sun);
+        gas_.draw(*this,camera,width,height);
     }
     void render(float,int width,int height) override {
         for(auto& terrain:terrainStreaming_)terrain->synchronize();

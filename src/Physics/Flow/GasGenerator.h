@@ -336,7 +336,7 @@ public:
         if(!requested&&startup_.valid()&&startup_.wait_for(std::chrono::seconds(0))==std::future_status::ready)
             startup_={};
     }
-    void draw(Scene& scene,const Camera& camera,int w,int h){
+    void draw(Scene& scene,const Camera& camera,int w,int h,unsigned waterFront=0){
         if(!active())return;
         std::vector<FlowSimulation*> layers;
         for(auto& obj:scene.objects())if(obj->particleGenerator==typeId&&obj->specialRuntime){
@@ -346,7 +346,7 @@ public:
         if(layers.empty())return;
         // Stable reduction order even when the editor reorders objects.
         std::sort(layers.begin(),layers.end(),[](auto* a,auto* b){return a->LayerId()<b->LayerId();});
-        try{device_.lock()->renderer->Draw(camera,w,h,layers.front(),layers);}
+        try{device_.lock()->renderer->Draw(camera,w,h,layers.front(),layers,waterFront);}
         catch(const std::exception& e){
             for(auto& obj:scene.objects())if(obj->particleGenerator==typeId&&obj->specialRuntime)runtime(*obj).fail(e);
         }

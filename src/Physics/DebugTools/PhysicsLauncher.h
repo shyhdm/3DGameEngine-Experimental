@@ -19,8 +19,7 @@ public:
         const bool down=input.mouseDown(GLFW_MOUSE_BUTTON_MIDDLE);
         if(!settings.middleLaunch){reset();return;}
         if(settings.projectileKind!=0){
-            firing_=down&&(!middleWasDown_||firing_)&&!scene.paused()&&settings.useGpu;
-            middleWasDown_=down;
+            particleButton(scene,settings,down);
             return;
         }
         if(down){
@@ -29,6 +28,10 @@ public:
                 fire(scene,settings);
             }
         } else firing_=false;
+        middleWasDown_=down;
+    }
+    void particleButton(Scene& scene,const PhysicsSettings& settings,bool down){
+        firing_=down&&(!middleWasDown_||firing_)&&!scene.paused()&&settings.useGpu;
         middleWasDown_=down;
     }
     bool firing()const noexcept{return firing_;}

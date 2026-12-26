@@ -30,6 +30,37 @@ float distance2(Probe t,float3 x){
 // One owner per velocity cell, including ghost copies. No scatter races at folds.
 [numthreads(128,1,1)]
 void main(uint3 id:SV_DispatchThreadID){
+    // Aligned particle-only domains have one writer per occupied cell.
+    // No full-grid traversal, no atomics. Update ghost copies as usual.
+    if(p.pad.y==0){
+        if(id.x>=p.pad.x)return;
+        Probe q=probes[id.x];
+        float3 size=float3(p.vel.blockDimLessOne+1);
+        uint copies=0;
+        for(uint j=0;j<p.layers;j++){
+            NvFlowSparseLayerParams l=layers[j];
+            if(!l.numLocations)continue;
+            int3 b=int3(floor(q.positionArea.xyz*l.blockSizeWorldInv));
+            if(NvFlowLocationToBlockIdx(table,p.vel,int4(b,l.layerAndLevel))!=~0u)copies++;
+        }
+        if(!copies)return;
+        for(uint k=0;k<p.layers;k++){
+            NvFlowSparseLayerParams l=layers[k];
+            if(!l.numLocations)continue;
+            float3 b=q.positionArea.xyz*l.blockSizeWorldInv;
+            int3 owner=int3(floor(b));
+            uint block=NvFlowLocationToBlockIdx(table,p.vel,int4(owner,l.layerAndLevel));
+            if(block==~0u)continue;
+            int3 cell=int3(floor(frac(b)*size));
+            int3 pos=NvFlowSingleVirtualToReal(table,p.vel,block,cell).xyz;
+            float4 current=field[pos];
+            float3 h=l.blockSizeWorld/size;
+            float3 dv=float3(q.a.w,q.b.w,q.c.w)/(copies*1.204f*h.x*h.y*h.z);
+            current.xyz+=dv*min(1.f,8.f/max(.001f,length(dv)));
+            NvFlowLocalWrite4f(field,table,p.vel,block,cell,current);
+        }
+        return;
+    }
     if(id.x>=p.vel.threadsPerBlock||id.y>=p.vel.numLocations)return;
     uint me=NvFlowGetLayerParamIdx(table,p.vel,id.y);
     int4 loc;

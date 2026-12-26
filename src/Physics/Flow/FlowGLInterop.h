@@ -60,7 +60,7 @@ public:
         if (hadResources) flow_.CollectUnusedResources();
     }
 
-    void Draw(const Camera& camera, int width, int height, FlowSimulation* simulation,std::span<FlowSimulation*> layers={})
+    void Draw(const Camera& camera, int width, int height, FlowSimulation* simulation,std::span<FlowSimulation*> layers={},GLuint waterFront=0)
     {
         if (width <= 0 || height <= 0) return;
         State state;
@@ -75,7 +75,10 @@ public:
         GL::ActiveTexture(0x84C1);
         glBindTexture(GL_TEXTURE_2D, slot.captureDepth);
         glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, width, height);
+        GL::ActiveTexture(0x84C2);
+        glBindTexture(GL_TEXTURE_2D,waterFront?waterFront:slot.captureDepth);
         GL::UseProgram(packProgram_);
+        GL::Uniform1i(GL::GetUniformLocation(packProgram_,"behindWater"),waterFront!=0);
         const bool volume=layers.empty()?simulation&&simulation->GetSettings().displayMode==0:
             std::any_of(layers.begin(),layers.end(),[](auto* p){return p->GetSettings().displayMode==0;});
         GL::Uniform1i(GL::GetUniformLocation(packProgram_,"volume"),volume);
@@ -142,8 +145,8 @@ private:
     };
     struct State
     {
-        GLint active, texture, texture1, textureBuffer, storage, bases[2], pack, unpack, program, vao, viewport[4];
-        GLint samplers[2]{};
+        GLint active, texture, texture1, texture2, textureBuffer, storage, bases[2], pack, unpack, program, vao, viewport[4];
+        GLint samplers[3]{};
         void(APIENTRY* bindSampler)(GLuint, GLuint) = nullptr;
         void(APIENTRY* getIndexed)(GLenum, GLuint, GLint*) = nullptr;
         void(APIENTRY* bindBase)(GLenum, GLuint, GLuint) = nullptr;
@@ -157,12 +160,13 @@ private:
             glGetIntegerv(0x84E0, &active); GL::ActiveTexture(0x84C0);
             glGetIntegerv(GL_TEXTURE_BINDING_2D, &texture);
             glGetIntegerv(0x8C2C, &textureBuffer);
-            GL::ActiveTexture(0x84C1); glGetIntegerv(GL_TEXTURE_BINDING_2D, &texture1); GL::ActiveTexture(0x84C0);
+            GL::ActiveTexture(0x84C1); glGetIntegerv(GL_TEXTURE_BINDING_2D, &texture1);
+            GL::ActiveTexture(0x84C2); glGetIntegerv(GL_TEXTURE_BINDING_2D,&texture2); GL::ActiveTexture(0x84C0);
             GL::LoadFunction(getIndexed, "glGetIntegeri_v"); GL::LoadFunction(bindBase, "glBindBufferBase");
             // Scene materials can leave mipmapped samplers bound. Our color/depth
             // copies only have level zero, so use their own nearest filters.
             GL::LoadFunction(bindSampler, "glBindSampler");
-            for(GLuint i=0;i<2;++i){
+            for(GLuint i=0;i<3;++i){
                 getIndexed(0x8919, i, &samplers[i]);
                 bindSampler(i, 0);
             }
@@ -181,10 +185,11 @@ private:
             for (size_t i = 0; i < pixel.size(); ++i) glPixelStorei(pixelNames[i], pixel[i]);
             glDepthMask(depthMask); glColorMask(colorMask[0], colorMask[1], colorMask[2], colorMask[3]);
             glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
-            for(GLuint i=0;i<2;++i)bindSampler(i, samplers[i]);
+            for(GLuint i=0;i<3;++i)bindSampler(i, samplers[i]);
             GL::UseProgram(program); GL::BindVertexArray(vao);
             GL::BindBuffer(PackBuffer, pack); GL::BindBuffer(UnpackBuffer, unpack);
             bindBase(0x90D2, 0, bases[0]); bindBase(0x90D2, 1, bases[1]); GL::BindBuffer(0x90D2, storage);
+            GL::ActiveTexture(0x84C2); glBindTexture(GL_TEXTURE_2D,texture2);
             GL::ActiveTexture(0x84C1); glBindTexture(GL_TEXTURE_2D, texture1);
             GL::ActiveTexture(0x84C0); glBindTexture(0x8C2A, textureBuffer);
             glBindTexture(GL_TEXTURE_2D, texture); GL::ActiveTexture(active);
@@ -199,7 +204,8 @@ private:
     {
         const char* source = R"GLSL(#version 430 core
 layout(local_size_x=8,local_size_y=8) in;
-uniform bool volume;
+uniform bool volume,behindWater;
+layout(binding=2) uniform sampler2D waterFront;
 
 layout(binding=0) uniform sampler2D sceneColor;
 layout(binding=1) uniform sampler2D sceneDepth;
@@ -211,6 +217,12 @@ void main() {
     int i=p.y*size.x+p.x;
     vec4 background=texelFetch(sceneColor,p,0);
     color[i]=background;
+    // Negative alpha is private to the RGBA32F bridge. The RGB display
+    // conversion is unchanged. Uncovered pixels can supply refracted rays.
+    if(behindWater){
+        vec4 water=texelFetch(waterFront,p,0);
+        if(water.r>0.0&&water.r<10000.0)color[i].a=-water.r;
+    }
     float z=texelFetch(sceneDepth,p,0).r;
     depth[i]=z;
     if(!volume)return;

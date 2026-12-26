@@ -303,13 +303,13 @@ public:
                 if(ctx->memcpyDtoH(x.data(),reinterpret_cast<CUdeviceptr>(g.buffer()->getPositionInvMasses()),x.size()*sizeof(x[0]))||
                    ctx->memcpyDtoH(v.data(),reinterpret_cast<CUdeviceptr>(g.buffer()->getVelocities()),v.size()*sizeof(v[0])))
                     throw std::runtime_error("Particle diagnostic readback failed");
-                glm::vec3 lo(1.e30f),hi(-1.e30f);double y=0;float speed=0;
+                glm::vec3 lo(1.e30f),hi(-1.e30f);double y=0,vy=0,vz=0;float speed=0;
                 for(size_t i=0;i<x.size();i++){
                     if(!x[i].isFinite()||!v[i].getXYZ().isFinite())throw std::runtime_error("Nonfinite particle");
                     glm::vec3 point{x[i].x,x[i].y,x[i].z};lo=glm::min(lo,point);hi=glm::max(hi,point);
-                    speed=std::max(speed,v[i].getXYZ().magnitude());y+=point.y;
+                    speed=std::max(speed,v[i].getXYZ().magnitude());y+=point.y;vy+=v[i].y;vz+=v[i].z;
                 }
-                Json stats={{"count",g.Count()},{"sand_scale",sand(o)?g.SandRenderScale():0.f},{"radius",g.ActiveParticleRadius()},{"low",{lo.x,lo.y,lo.z}},{"high",{hi.x,hi.y,hi.z}},{"mean_y",y/x.size()},{"speed",speed},{"render_ms",g.GetRenderGpuMs()}};
+                Json stats={{"count",g.Count()},{"sand_scale",sand(o)?g.SandRenderScale():0.f},{"radius",g.ActiveParticleRadius()},{"low",{lo.x,lo.y,lo.z}},{"high",{hi.x,hi.y,hi.z}},{"mean_y",y/x.size()},{"mean_vy",vy/x.size()},{"mean_vz",vz/x.size()},{"speed",speed},{"render_ms",g.GetRenderGpuMs()}};
                 if(!sand(o)){
                     const auto range=g.GetRenderParameters().colorRange;
                     stats["color_range"]={range.x,range.y};

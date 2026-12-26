@@ -16,13 +16,14 @@ private:
         CUdeviceptr bins,samples,zones,size;
         unsigned mask,nzones;
         float h,dt;
+        unsigned capacity;
     };
-    static_assert(sizeof(Cell)==32&&sizeof(Grid)==48);
+    static_assert(sizeof(Cell)==32&&sizeof(Grid)==56);
     physx::PxCudaContextManager& cuda_;
     CUmodule module_{};
     CUfunction bin_{},link_{},drag_{};
     CUdeviceptr storage_=0;
-    size_t capacity_=0;
+    size_t capacity_=0,previousCells_=0;
     static void check(physx::PxCUresult result,const char* name){
         CudaDiagnostics::check(result.value,name,0,"gas particles");
     }
@@ -48,47 +49,56 @@ public:
         if(!bin_)check(ctx->moduleGetFunction(&bin_,module_,"binGas"),"bind gas cells");
         if(!link_)check(ctx->moduleGetFunction(&link_,module_,"linkGas"),"bind gas wind");
         if(!drag_)check(ctx->moduleGetFunction(&drag_,module_,"dragGas"),"bind gas impulse");
-        unsigned slots=256;
-        while(slots<2*total)slots*=2;
-        size_t bytes=16+32ull*slots+sizeof(Cell)*(total+regions.size()+wind.size());
-        if(bytes>capacity_){
-            CUdeviceptr next{};
-            size_t reserve=bytes+bytes/4;
-            check(ctx->memAlloc(&next,reserve),"allocate gas cells");
-            if(storage_)ctx->memFree(storage_);
-            storage_=next;capacity_=reserve;
-        }
-        Grid q{storage_+16,storage_+16+32ull*slots,0,storage_,slots-1,unsigned(regions.size()),h,dt};
-        q.zones=q.samples+total*sizeof(Cell);
-        auto input=q.zones+regions.size()*sizeof(Cell);
-        check(ctx->memsetD32Async(storage_,0,4ull+8ull*slots,nullptr),"clear gas grid");
-        check(ctx->memcpyHtoD(q.zones,regions.data(),regions.size()*sizeof(Cell)),"upload gas regions");
-        auto run=[&](CUfunction f,unsigned n,void** args){
-            check(ctx->launchKernel(f,(n+127)/128,1,1,128,1,1,0,nullptr,args,nullptr,__FILE__,__LINE__),"gas grid pass");
-        };
-        for(auto b:batches){
-            unsigned n=b.buffer->getNbActiveParticles();
-            auto* p=b.buffer->getPositionInvMasses();
-            void* args[]={&q,&n,&p,&b.radius};
-            run(bin_,n,args);
-        }
-        if(!wind.empty()){
-            unsigned n=unsigned(wind.size());
-            check(ctx->memcpyHtoD(input,wind.data(),wind.size()*sizeof(Cell)),"upload gas wind");
-            void* args[]={&q,&n,&input};
-            run(link_,n,args);
+        Grid q{};
+        unsigned used=0;
+        size_t limit=std::max(total,previousCells_+previousCells_/4);
+        for(;;){
+            if(limit>0x20000000u)throw std::runtime_error("Gas cell capacity exceeded");
+            unsigned slots=256;
+            while(slots<2*limit)slots*=2;
+            size_t bytes=16+32ull*slots+sizeof(Cell)*(limit+regions.size()+wind.size());
+            if(bytes>capacity_){
+                CUdeviceptr next{};
+                size_t reserve=bytes+bytes/4;
+                check(ctx->memAlloc(&next,reserve),"allocate gas cells");
+                if(storage_)ctx->memFree(storage_);
+                storage_=next;capacity_=reserve;
+            }
+            q={storage_+16,storage_+16+32ull*slots,0,storage_,slots-1,unsigned(regions.size()),h,dt,unsigned(limit)};
+            q.zones=q.samples+limit*sizeof(Cell);
+            auto input=q.zones+regions.size()*sizeof(Cell);
+            check(ctx->memsetD32Async(storage_,0,4ull+8ull*slots,nullptr),"clear gas grid");
+            check(ctx->memcpyHtoD(q.zones,regions.data(),regions.size()*sizeof(Cell)),"upload gas regions");
+            auto run=[&](CUfunction f,unsigned n,void** args){
+                check(ctx->launchKernel(f,(n+127)/128,1,1,128,1,1,0,nullptr,args,nullptr,__FILE__,__LINE__),"gas grid pass");
+            };
             for(auto b:batches){
-                unsigned count=b.buffer->getNbActiveParticles();
+                unsigned n=b.buffer->getNbActiveParticles();
                 auto* p=b.buffer->getPositionInvMasses();
                 auto* v=b.buffer->getVelocities();
-                void* dragArgs[]={&q,&count,&p,&v,&b.radius};
-                run(drag_,count,dragArgs);
-                b.buffer->raiseFlags(physx::PxParticleBufferFlag::eUPDATE_VELOCITY);
+                void* args[]={&q,&n,&p,&b.radius,&v};
+                run(bin_,n,args);
             }
+            if(!wind.empty()){
+                unsigned n=unsigned(wind.size());
+                check(ctx->memcpyHtoD(input,wind.data(),wind.size()*sizeof(Cell)),"upload gas wind");
+                void* args[]={&q,&n,&input};
+                run(link_,n,args);
+                for(auto b:batches){
+                    unsigned count=b.buffer->getNbActiveParticles();
+                    auto* p=b.buffer->getPositionInvMasses();
+                    auto* v=b.buffer->getVelocities();
+                    void* dragArgs[]={&q,&count,&p,&v,&b.radius};
+                    run(drag_,count,dragArgs);
+                    b.buffer->raiseFlags(physx::PxParticleBufferFlag::eUPDATE_VELOCITY);
+                }
+            }
+            check(ctx->memcpyDtoH(&used,storage_,4),"read gas grid count");
+            if(used<=limit)break;
+            // No velocity stores on overflow. Retry with a larger sparse table.
+            limit*=2;
         }
-        unsigned used=0;
-        check(ctx->memcpyDtoH(&used,storage_,4),"read gas grid count");
-        if(used>total)throw std::runtime_error("Invalid gas cell count");
+        previousCells_=used;
         out.resize(used);
         if(used)check(ctx->memcpyDtoH(out.data(),q.samples,used*sizeof(Cell)),"read gas reactions");
     }
