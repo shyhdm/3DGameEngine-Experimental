@@ -1,5 +1,6 @@
 #pragma once
 #include "Scene/Scene.h"
+#include "Scene/WorldSettings.h"
 #include "Scene/SceneGroup.h"
 #include "Rendering/OpenGL.h"
 #include <array>
@@ -76,6 +77,7 @@ private:
 // Owns scenes; use on the window thread while its GL context is current.
 class SceneManager final {
 public:
+    WorldSettings worldSettings;
     SceneManager() = default;
     const std::shared_ptr<SceneRenderResources>& renderResources() const noexcept { return renderResources_; }
     ~SceneManager() { busy_=true; deactivate(); scenes_.clear(); }
@@ -201,6 +203,7 @@ public:
             if (beforeUpdate) beforeUpdate(*current_,deltaTime);
             const auto updateBegin=std::chrono::steady_clock::now();
             current_->updateAnimations(deltaTime);current_->update(deltaTime);
+            worldSettings.cleanup(*current_);
             updateMilliseconds_=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-updateBegin).count();
             if(!renderTimer_) renderTimer_=std::make_unique<detail::SceneGpuTimer>();
             renderTimer_->Begin();

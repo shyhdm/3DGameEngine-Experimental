@@ -112,7 +112,7 @@ public:
             mesh=Json::array({int(m.model),vector(m.color),vector(m.surface),material(m.material),m.modelLabel,reinterpret_cast<std::uintptr_t>(m.importedModel.get()),slots,m.groundSlab,m.terrainEnabled,m.terrainLodEnabled,m.terrainOwner,Json::array({m.terrainDimensions.x,m.terrainDimensions.y}),reinterpret_cast<std::uintptr_t>(m.terrain.get()),Json::array({m.animator.clip,m.animator.playing,m.animator.loop,m.animator.speed,m.animator.seek,m.animator.seekSerial})});}
         }
         if(buildKey&&o.meshRenderer){mesh.push_back(reinterpret_cast<std::uintptr_t>(o.meshRenderer->terrainDefinition.get()));mesh.push_back(o.meshRenderer->terrainLodStrength);}
-        if(o.camera){r.camera=*o.camera;const auto& c=*r.camera;camera=Json::array({vector(c.position),c.yaw,c.pitch,c.roll,c.fieldOfView,c.nearPlane,c.farPlane,c.moveSpeed,c.fastMultiplier,c.mouseSensitivity});}
+        if(o.camera){r.camera=*o.camera;const auto& c=*r.camera;camera=Json::array({vector(c.position),c.yaw,c.pitch,c.roll,c.fieldOfView,c.nearPlane,c.farPlane,c.moveSpeed,c.fastMultiplier,c.mouseSensitivity,c.debugGrid});}
         if(o.light){r.light=*o.light;const auto& l=*r.light;light=Json::array({l.azimuth,l.elevation,vector(l.color),l.intensity,l.angularDiameter});}
         Json point=nullptr,spot=nullptr;
         if(o.pointLight){r.pointLight=*o.pointLight;const auto& l=*r.pointLight;point=Json::array({vector(l.color),l.intensity,l.range,l.enabled,l.debugGrid,l.unlimitedRange,l.radius});}

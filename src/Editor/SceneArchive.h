@@ -61,7 +61,7 @@ public:
             if(!base||base->parentId()!=object.id())data.fixedBaseId=0;
         }
         if(data.camera&&object.camera.get()==scene.camera())if(const auto* source=scene.playerViewSourceCamera()){
-            const auto pose=*data.camera;data.camera=*source;data.camera->position=pose.position;data.camera->yaw=pose.yaw;data.camera->pitch=pose.pitch;data.camera->roll=pose.roll;
+            const auto pose=*data.camera;data.camera=*source;data.camera->position=pose.position;data.camera->yaw=pose.yaw;data.camera->pitch=pose.pitch;data.camera->roll=pose.roll;data.camera->debugGrid=pose.debugGrid;
         }
         return data;
     }

@@ -33,8 +33,8 @@ public:
         }
         if(!settings.error.empty()) ImGui::TextWrapped("%s",settings.error.c_str());
         ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x*EditorPresentation::number("presentation/PhysicsConfig/PushItemWidth/layout/width/1",.60f));
-        if(ImGui::TreeNode(EditorPresentation::label("presentation/PhysicsConfig/text/发射","发射").c_str())) {
-            ParameterReset::edit(settings.middleLaunch,defaults.middleLaunch,ImGui::Checkbox(EditorPresentation::label("presentation/PhysicsConfig/text/中键发射","中键发射").c_str(),&settings.middleLaunch));
+        ParameterReset::edit(settings.middleLaunch,defaults.middleLaunch,ImGui::Checkbox(EditorPresentation::label("presentation/PhysicsConfig/text/中键发射","中键发射").c_str(),&settings.middleLaunch));
+        if(settings.middleLaunch&&ImGui::TreeNodeEx(EditorPresentation::label("presentation/PhysicsConfig/text/发射参数","发射参数").c_str(),ImGuiTreeNodeFlags_DefaultOpen)) {
             ParameterReset::edit(settings.projectileKind,defaults.projectileKind,ImGui::Combo(EditorPresentation::label("presentation/PhysicsConfig/text/发射物","发射物").c_str(),&settings.projectileKind,"物体\0水体\0沙子\0"));
             if(settings.projectileKind!=0){
                 auto& jet=settings.jets[settings.projectileKind-1];

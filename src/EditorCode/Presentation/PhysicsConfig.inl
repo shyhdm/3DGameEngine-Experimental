@@ -13,7 +13,7 @@
 {"presentation/PhysicsConfig/SetNextItemWidth/layout/width/2",nullptr,float(40.f)},
 {"presentation/PhysicsConfig/text/中键发射","中键发射",0.f},
 {"presentation/PhysicsConfig/text/切换将重新加载当前场景并清除发射物；软体需要 GPU","切换将重新加载当前场景并清除发射物；软体需要 GPU",0.f},
-{"presentation/PhysicsConfig/text/发射","发射",0.f},
+{"presentation/PhysicsConfig/text/发射参数","发射参数",0.f},
 {"presentation/PhysicsConfig/text/发射大小","发射大小",0.f},
 {"presentation/PhysicsConfig/text/发射物","发射物",0.f},
 {"presentation/PhysicsConfig/text/控制新建软体的模拟网格精度","控制新建软体的模拟网格精度",0.f},

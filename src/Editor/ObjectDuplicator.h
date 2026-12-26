@@ -81,11 +81,48 @@ private:
             other->forEachSoftBody([&](SoftBody& soft){const auto b=soft.GetBounds();result|=glm::all(glm::lessThan(lo,b.second))&&glm::all(glm::greaterThan(hi,b.first));});
         }});});return result;
     }
+    // Probe only the detached copy. A floor normal must point up, unlike a wall or ceiling.
+    static constexpr float supportSlop=.001f;
+    static bool supported(Object& object,Scene& scene,glm::vec3 position){
+        moveTo(object,position-glm::vec3(0,2*supportSlop,0));
+        bool found=false;
+        each(object,[&](Object& item){
+            item.forEachCollisionBody([&](const RigidBody& incoming){
+                if(found)return;
+                const auto center=incoming.GetActor()->getWorldBounds(1.f).getCenter();
+                for(const auto& other:scene.objects()){
+                    other->forEachCollisionBody([&](const RigidBody& existing){
+                        // Reject a sliver of contact when the body center is past a platform edge.
+                        const auto base=existing.GetActor()->getWorldBounds(1.f);
+                        if(center.x<base.minimum.x||center.x>base.maximum.x||
+                           center.z<base.minimum.z||center.z>base.maximum.z)return;
+                        glm::vec3 correction;
+                        if(!found&&incoming.PlacementSeparation(existing,correction)
+                           &&correction.y>.7f*glm::length(correction))found=true;
+                    });
+                    if(found)return;
+                }
+            });
+        });
+        return found;
+    }
     static void separate(Object& object,Scene& scene){
         const auto origin=object.transform().position;const auto [lo,hi]=bounds(object);const auto size=glm::max(hi-lo,glm::vec3(.1f))+glm::vec3(.05f);
         // Search nearby positions before lifting above a crowded area. Keep the whole assembly together.
         const glm::vec2 directions[]={{1,0},{-1,0},{0,1},{0,-1},{1,1},{-1,1},{1,-1},{-1,-1}};
-        for(int ring=1;ring<=8;++ring)for(auto d:directions){moveTo(object,origin+glm::vec3(d.x*size.x*ring,0,d.y*size.z*ring));if(!overlaps(object,scene))return;}
+        const bool grounded=supported(object,scene,origin);
+        for(int ring=1;ring<=8;++ring)for(auto d:directions){
+            const auto candidate=origin+glm::vec3(d.x*size.x*ring,0,d.y*size.z*ring);
+            if(grounded&&!supported(object,scene,candidate))continue;
+            moveTo(object,candidate);
+            if(!overlaps(object,scene))return;
+            // A resting contact may penetrate slightly. Lift the entire copy and
+            // recheck every collider, including other shapes of the same support.
+            if(grounded){
+                moveTo(object,candidate+glm::vec3(0,supportSlop,0));
+                if(!overlaps(object,scene))return;
+            }
+        }
         for(int level=1;level<=32;++level){moveTo(object,origin+glm::vec3(0,size.y*level,0));if(!overlaps(object,scene))return;}
         throw std::runtime_error("附近没有可安全复制动态对象的位置");
     }

@@ -318,10 +318,11 @@ private:
     inline static std::size_t hierarchySelectedNode_=Scene::noNode;
     inline static ImGuiTextFilter hierarchyFilter_;
     inline static std::string hierarchyError_;
-    enum class CreateKind { None, PointLight, SpotLight, Player, BatchGenerator, Generator, Ground, Special };
+    enum class CreateKind { None, Camera, PointLight, SpotLight, Player, BatchGenerator, Generator, Ground, Special };
     struct CreateRequest {CreateKind kind=CreateKind::None;std::string typeId;};
     static Object* createHierarchyObject(Scene& scene,const CreateRequest& request) {
         const auto kind=request.kind;
+        if(kind==CreateKind::Camera)return &scene.createCamera();
         if(kind==CreateKind::Ground)return scene.spawnPrefab("Ground",{0,0,0},20.f,true);
         auto* camera=scene.camera();
         const auto position=camera?camera->position+camera->forward()*3.f:glm::vec3(0,2,0);
@@ -359,6 +360,7 @@ private:
         auto& kind=request.kind;
         if(beginCreateMenu(EditorPresentation::label("presentation/ObjectPanels/text/创建","创建"))) {
             if(ImGui::MenuItem("地面"))kind=CreateKind::Ground;
+            if(ImGui::MenuItem("相机"))kind=CreateKind::Camera;
             if(ImGui::MenuItem(EditorPresentation::label("presentation/ObjectPanels/text/点光源","点光源").c_str()))kind=CreateKind::PointLight;
             if(ImGui::MenuItem(EditorPresentation::label("presentation/ObjectPanels/text/聚光灯","聚光灯").c_str()))kind=CreateKind::SpotLight;
             if(ImGui::MenuItem("玩家控制器"))kind=CreateKind::Player;

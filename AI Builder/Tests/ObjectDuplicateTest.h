@@ -1,5 +1,6 @@
 #include "Core/Window.h"
 #include "Editor/ObjectDuplicator.h"
+#include "Editor/SceneArchive.h"
 #include "Editor/SceneObjectGizmos.h"
 #include "Imgui/PrefabPanel.h"
 #include "Imgui/ObjectPanels.h"
@@ -40,7 +41,7 @@ static void rightClickDefaults(){
  water.specialData["adhesion"]=.35f;water.specialData["viscosity"]=.23f;
  auto& io=ImGui::GetIO();
  EditorHistory edits;
- const auto click=[&](int row,auto draw){
+ const auto click=[&](int row,auto draw,int button=1,float x=40.f){
     ImVec2 origin{};float height=0;
     auto frame=[&]{
         ImGui::NewFrame();edits.beginFrame(&scene);
@@ -50,8 +51,8 @@ static void rightClickDefaults(){
         draw();
         ImGui::End();edits.endFrame();ImGui::Render();
     };
-    frame();io.AddMousePosEvent(origin.x+40,origin.y+(row+.4f)*height);frame();
-    io.AddMouseButtonEvent(1,true);frame();io.AddMouseButtonEvent(1,false);frame();
+    frame();io.AddMousePosEvent(origin.x+x,origin.y+(row+.4f)*height);frame();
+    io.AddMouseButtonEvent(button,true);frame();io.AddMouseButtonEvent(button,false);frame();
  };
  click(7,[&]{configure(*scene.findObject(id),nullptr,Section::Physics);});
  auto data=[&]()->auto&{return scene.findObject(id)->specialData;};
@@ -90,8 +91,26 @@ static void rightClickDefaults(){
  auto camera=[&]{CameraProperties::draw(scene,eye);};
  click(1,camera);
  require(eye.camera->position==SceneCamera{}.position&&eye.camera->fieldOfView==74,"Camera position reset");
- click(5,camera);
+ click(6,camera);
  require(eye.camera->fieldOfView==SceneCamera{}.fieldOfView,"Camera lens reset");
+ auto& second=scene.createCamera("Other");
+ auto inspectSecond=[&]{CameraProperties::draw(scene,second);};
+ const float gridX=ImGui::GetFrameHeight()+ImGui::GetStyle().ItemInnerSpacing.x+ImGui::CalcTextSize("设置为场景相机").x+ImGui::GetStyle().ItemSpacing.x+5;
+ click(4,inspectSecond,0,gridX);
+ require(second.camera->debugGrid&&!eye.camera->debugGrid&&scene.camera()==eye.camera.get(),"Camera grid did not toggle independently");
+ require(edits.undo()&&!second.camera->debugGrid&&edits.redo()&&second.camera->debugGrid,"Camera grid history");
+ click(4,inspectSecond,1,gridX);require(!second.camera->debugGrid,"Camera grid right-click reset");
+ std::cout<<"PASS camera grid same row, independent toggle, history and reset"<<std::endl;
+ require(scene.camera()==eye.camera.get(),"New camera stole focus");
+ click(4,inspectSecond,0);
+ require(scene.camera()==second.camera.get(),"Scene camera checkbox did not switch");
+ require(edits.undo()&&scene.camera()==eye.camera.get(),"Camera switch undo");
+ require(edits.redo()&&scene.camera()==second.camera.get(),"Camera switch redo");
+ click(4,inspectSecond,0);
+ require(scene.camera()==second.camera.get(),"Active camera was unchecked");
+ click(4,inspectSecond);
+ require(scene.camera()==eye.camera.get(),"Right-click restore first camera");
+ std::cout<<"PASS scene camera checkbox, exclusive selection, undo, redo and reset"<<std::endl;
  Prefab prefab;prefab.name=prefab.modelName="Cube";prefab.initializeParameters();
  auto& cube=scene.addObject(std::make_unique<Object>(prefab.instantiate(scene.physics,{1,2,3},{2,3,4})));
  const float mass=cube.body->GetProperties().mass;
@@ -117,7 +136,48 @@ static void rightClickDefaults(){
  std::cout<<"PASS parameter right-click defaults and undo/redo"<<std::endl;
 }
 
+static void gasDuplicate(const std::filesystem::path& file){
+ for(float x:{-1.3903147f,13.99f,13.f}){
+    DuplicateScene scene;
+    gas::install(scene);
+    std::ifstream input(file);
+    SceneArchive::restore(scene,nlohmann::json::parse(input),file.parent_path());
+    Prefab p;p.name=p.modelName="Cube";p.initializeParameters();
+    const glm::vec3 origin{x,1.034998894f,5.4832587f};
+    auto& source=scene.addObject(std::make_unique<Object>(p.instantiate(scene.physics,origin,glm::vec3(2.07f))));
+    Ui ui;ui.frame(scene);
+    std::vector<Object*> placed{&source};
+    for(int i=0;i<(x<0?4:1);++i){
+        scene.selectObject(&source);
+        const auto before=scene.objectCount();
+        ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl,true);ui.key(scene,ImGuiKey_D,true);
+        auto* copy=scene.selectedObject();
+        require(scene.objectCount()==before+1&&copy&&copy->body,"GasTest Ctrl+D failed");
+        const auto pos=copy->body->GetPosition();
+        std::cout<<"GasTest Ctrl+D "<<i<<" at "<<pos.x<<","<<pos.y<<","<<pos.z<<std::endl;
+        require(glm::length(pos-origin)<2.13f&&std::abs(pos.y-origin.y)<.002f,"Copy left first ring");
+        if(!i)require(x<0?pos.x>x+2:pos.x<x-2,"Wrong support or edge placement");
+        for(auto* other:placed){
+            glm::vec3 c;
+            require(!copy->body->PlacementSeparation(*other->body,c),"Copy overlaps another cube");
+        }
+        placed.push_back(copy);
+        ui.key(scene,ImGuiKey_D,false);ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl,false);ui.frame(scene);
+    }
+    auto& world=scene.physics.GetScene();
+    for(int i=0;i<180;++i){world.simulate(1.f/60);require(world.fetchResults(true),"PhysX step failed");}
+    for(auto* cube:placed){
+        auto pos=cube->body->GetPosition();
+        require(std::abs(pos.y-origin.y)<.01f&&std::abs(pos.z)<15&&std::abs(pos.x)<15,"Cube fell off GasTest platform");
+    }
+    std::cout<<"GasTest settled "<<placed.size()<<" cubes after 180 steps"<<std::endl;
+ }
+}
 int main(int argc,char** argv)try{
+ if(argc>=2&&std::string_view(argv[1])!="--defaults"){
+    const auto file=std::filesystem::path(argv[1]).parent_path().parent_path().parent_path()/"Scripts/Scene/Test/GasTest/data/scene.json";
+    gasDuplicate(file);
+ }
  // CUDA interop buffers must be released before their owning GL context.
  const bool testSoft=argc>2&&std::string_view(argv[2])=="--gpu-inspector";
  std::unique_ptr<Window> context;
@@ -367,6 +427,25 @@ int main(int argc,char** argv)try{
    SceneObjectGizmos::draw(world);const int n=draw->VtxBuffer.Size-before;ImGui::Render();return n;
   };
   const int empty=vertices();
+  auto& lens=world.createCamera("Lens");
+  require(hit()==&lens&&vertices()>empty,"Camera icon, frustum or nearest picking missing");
+  const auto checkCameraLines=[&](bool selected,bool enabled){
+   world.selectObject(selected?&lens:nullptr);lens.camera->debugGrid=enabled;
+   ImGui::NewFrame();auto* draw=ImGui::GetBackgroundDrawList();const int start=draw->VtxBuffer.Size;
+   SceneObjectGizmos::draw(world);
+   bool blue=false,yellow=false;
+   for(int i=start;i<draw->VtxBuffer.Size;++i){
+    const auto color=draw->VtxBuffer[i].col;
+    blue|=color==IM_COL32(160,210,250,170);yellow|=color==IM_COL32(255,235,145,220);
+   }
+   ImGui::Render();
+   require(blue!=yellow&&yellow==(selected&&enabled)&&hit()==&lens,"Camera direction cue or full frustum mismatch");
+  };
+  for(bool selected:{false,true})for(bool enabled:{false,true})checkCameraLines(selected,enabled);
+  std::cout<<"PASS camera direction and yellow frustum in all four states"<<std::endl;
+  lens.camera->debugGrid=true;world.setShowIcons(false);
+  require(!hit()&&vertices()==0,"Camera gizmo visibility toggle failed");
+  world.setShowIcons(true);world.destroyObject(lens.id());
   require(!root.isGroup()&&empty>0&&hit()==&root,"Empty icon or picking missing");
   auto& leaf=world.createObject("Leaf");leaf.meshRenderer=std::make_unique<MeshRenderer>();
   const auto leafId=leaf.id();auto state=EditorState::object(leaf,2,false);state.parentId=root.id();
@@ -421,6 +500,24 @@ int main(int argc,char** argv)try{
  require(groundBody.position==glm::vec3(0)&&groundBody.scale.x==20&&groundBody.scale.z==20&&groundBody.isStatic,"Wrong ground position, size or physics");
  std::cout<<"PASS: hierarchy Ground at origin, 20 x 20, static and selected.\n";
 
+ const auto createCamera=[&]{
+    frame({200,200},false);frame({200,200},true);require(frame({200,200},false),"Open camera context");
+    auto* menu=ImGui::GetCurrentContext()->OpenPopupStack[0].Window;
+    const ImVec2 item{menu->Pos.x+menu->WindowPadding.x+4,menu->Pos.y+menu->WindowPadding.y+ImGui::GetFontSize()*.5f};
+    for(int i=0;i<40;++i)frame(item,false);
+    require(ImGui::GetCurrentContext()->OpenPopupStack.Size>=2,"Camera submenu missing");
+    auto* list=ImGui::GetCurrentContext()->OpenPopupStack[1].Window;
+    const ImVec2 row{list->Pos.x+list->Size.x*.5f,list->Pos.y+list->WindowPadding.y+ImGui::GetFontSize()*1.5f+ImGui::GetStyle().ItemSpacing.y};
+    frame(row,false);io.AddMouseButtonEvent(0,true);frame(row,false);io.AddMouseButtonEvent(0,false);frame(row,false);
+    auto* next=empty.selectedObject();require(next&&next->camera,"Camera menu creation failed");return next;
+ };
+ auto* first=createCamera();require(empty.camera()==first->camera.get(),"First camera not active");
+ auto* next=createCamera();require(first!=next&&empty.camera()==first->camera.get(),"New camera replaced first");
+ require(empty.setActiveCamera(next->id()),"Switch camera");next->camera->fieldOfView=73;next->camera->debugGrid=true;
+ DuplicateScene restored;SceneArchive::restore(restored,SceneArchive::capture(empty));
+ require(restored.camera()&&restored.camera()->fieldOfView==73&&restored.camera()->debugGrid,"Scene camera archive restore");
+ empty.destroyObject(next->id());require(empty.camera()==first->camera.get(),"Missing fallback camera");
+ std::cout<<"PASS hierarchy camera creation, active camera archive and removal fallback"<<std::endl;
  if(ImGui::GetCurrentContext()->OpenPopupStack.Size)ImGui::ClosePopupToLevel(0,true);frame({20,38},false);frame({20,38},true);require(!frame({20,38},false),"Hierarchy menu intercepted the search field");
  if(ImGui::GetCurrentContext()->OpenPopupStack.Size)ImGui::ClosePopupToLevel(0,true);frame({450,200},false);frame({450,200},true);require(!frame({450,200},false),"Hierarchy context menu opened outside its panel");
  }

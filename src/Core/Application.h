@@ -140,7 +140,7 @@ public:
                 editorUiVisible=showEditorUi_&&!(probe_&&probe_->active());
                 debugPanel_.setDebugSceneName(scenes_.currentName());
                 if(editorUiVisible) {
-                    debugPanel_.draw(debuger_.fps(),debuger_.GetText(),imgui_,scenes_.current(),scenes_.currentName(),scenes_.activationRevision(),scenes_.renderResources()->environment.get(),scenes_.renderResources()->lighting);
+                    debugPanel_.draw(debuger_.fps(),debuger_.GetText(),imgui_,scenes_.worldSettings,scenes_.current(),scenes_.currentName(),scenes_.activationRevision(),scenes_.renderResources()->environment.get(),scenes_.renderResources()->lighting);
                     scenePanel_.draw(scenes_,documentDirty_);
                 }
                 if(!(probe_&&probe_->active())&&debugPanel_.showDebugInfo())

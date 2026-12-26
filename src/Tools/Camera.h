@@ -57,6 +57,7 @@ public:
     float moveSpeed=2.5f;
     float fastMultiplier=3.0f;
     float mouseSensitivity=0.12f;
+    bool debugGrid=false;
 
     void lookAt(const glm::vec3& target) override {
         const float distance=glm::length(target-position);

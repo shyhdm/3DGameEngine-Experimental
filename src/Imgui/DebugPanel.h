@@ -33,7 +33,7 @@ public:
         renderSceneIdentity_=scene.editorIdentity();
         renderLayers_.activate(scene.renderOverrides());
     }
-    void draw(double fps,const char* debugText,ImGuiSystem& imgui,Scene* scene=nullptr,const std::string& sceneName={},std::uint64_t activationRevision=0,const EnvironmentLighting* environment=nullptr,const std::shared_ptr<Shader>& lighting={}) {
+    void draw(double fps,const char* debugText,ImGuiSystem& imgui,WorldSettings& world,Scene* scene=nullptr,const std::string& sceneName={},std::uint64_t activationRevision=0,const EnvironmentLighting* environment=nullptr,const std::shared_ptr<Shader>& lighting={}) {
         if(scene)syncSceneRenderDefaults(*scene);
         if(scene&&namedScene_!=scene->editorIdentity()) {
             for(const auto& object:scene->objects()) {
@@ -55,7 +55,7 @@ public:
         const auto previousSolver=physicsSettings_.solver;
         const bool previousPomShadows=renderLayers_.effective.terrainPomShadows;
         drawPanel(fps,debugText,imgui,scene,sceneName);
-        settingsPanel_.draw(imgui,renderLayers_.effective,physicsSettings_,hardwareSupported,scene?scene->rayTracingStatus():std::string{},detectHardware);
+        settingsPanel_.draw(imgui,renderLayers_.effective,physicsSettings_,world,hardwareSupported,scene?scene->rayTracingStatus():std::string{},detectHardware);
         if(previousPomShadows!=renderLayers_.effective.terrainPomShadows)EditorHistory::record("render:terrain-pom-shadows",previousPomShadows,renderLayers_.effective.terrainPomShadows,[this](bool restored){renderLayers_.effective.terrainPomShadows=restored;});
         renderLayers_.commitEdits();
         if(scene&&scene->renderOverrides()!=renderLayers_.overrides)scene->setRenderOverrides(renderLayers_.overrides);

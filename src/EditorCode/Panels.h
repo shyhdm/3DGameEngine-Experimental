@@ -7,7 +7,7 @@ extern "C" __declspec(dllexport) bool EditorDraw(const char* panel,void* context
     if(!action)return false;
     const auto item=[&](const char* key){return action(context,key);};
     if(std::strcmp(panel,"camera")==0){
-        item("type");item("position");item("yaw");item("pitch");
+        item("type");item("position");item("yaw");item("pitch");item("sceneCamera");
         if(item("cameraGroup")){item("fov");item("speed");item("near");item("far");}
     }else if(std::strcmp(panel,"rigidPhysics")==0){
         if(item("physicsGroup")){
@@ -23,7 +23,7 @@ extern "C" __declspec(dllexport) bool EditorDraw(const char* panel,void* context
         item("type");item("enabled");item("debugGrid");item("position");item("rotation");
         if(item("lightGroup")){item("color");item("intensity");item("range");item("innerCone");item("outerCone");}
     }else if(std::strcmp(panel,"settings")==0){
-        item("editor");item("render");item("physics");
+        item("editor");item("render");item("physics");item("world");
     }else return false;
     return true;
 }

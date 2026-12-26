@@ -371,6 +371,19 @@ public:
     virtual bool releasePlayerCursor(){return false;}
     virtual bool playerMouseCaptured()const noexcept{return false;}
     virtual void handlePlayerInput(Input&,float,bool,bool){}
+    Object& createCamera(std::string name="Camera") {
+        auto value=std::make_unique<Object>(std::move(name));
+        value->camera=std::make_unique<SceneCamera>();
+        auto* current=camera();
+        if(current){
+            auto& next=*value->camera;
+            next.position=current->position+current->forward()*3.f;
+            next.yaw=current->yaw;next.pitch=current->pitch;next.roll=current->roll;
+        }
+        auto& created=addObject(std::move(value));
+        if(!current)setActiveCamera(created.id());
+        return created;
+    }
     Object& createPointLight(std::string name="PointLight",glm::vec3 position={0,2,0}) {
         auto value=std::make_unique<Object>(std::move(name));value->pointLight=std::make_unique<PointLight>();
         auto transform=value->transform();transform.position=position;value->setTransform(transform);

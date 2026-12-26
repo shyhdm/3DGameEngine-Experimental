@@ -1,6 +1,7 @@
 #pragma once
 #include "Core/EditorPresentation.h"
 #include "Imgui/Properties/PropertyWidgets.h"
+#include "Imgui/CheckboxFlow.h"
 #include "Scene/Scene.h"
 #include "Tools/Camera.h"
 #include <string_view>
@@ -17,6 +18,14 @@ public:
             const std::string_view key=raw;
             if(key=="type")readOnlyText("类型","相机");
             else if(key=="position"){auto value=camera.position;if(editVector("位置",value,.05f,defaults.position))EditorHistory::setCameraValue(scene,object,"position",&SceneCamera::position,value);}
+            else if(key=="sceneCamera"){
+                CheckboxFlow flags;
+                flags.next("设置为场景相机");sceneCamera(scene,object);
+                flags.next("调试网格");
+                bool grid=camera.debugGrid;
+                if(EditWidgets::parameter(grid,defaults.debugGrid,ImGui::Checkbox("调试网格",&grid)))
+                    EditorHistory::setCameraValue(scene,object,"debugGrid",&SceneCamera::debugGrid,grid);
+            }
             else if(key=="cameraGroup")return ImGui::CollapsingHeader(EditorPresentation::label("presentation/CameraProperties/text/相机参数","相机参数").c_str(),ImGuiTreeNodeFlags_DefaultOpen);
             else {
                 const auto edit=[&](const char* label,const char* id,float SceneCamera::* member,float lo,float hi,float step){float value=camera.*member;if(editFloat(label,value,defaults.*member,lo,hi,step))EditorHistory::setCameraValue(scene,object,id,member,value);};
@@ -29,23 +38,30 @@ public:
             }
             return true;
         };
-        if(EditorCode::panel("camera",action)){ImGui::PopID();return;}
-        readOnlyText("类型","相机");
-        auto position=camera.position;
-        if(editVector("位置",position,.05f,defaults.position)) EditorHistory::setCameraValue(scene,object,"position",&SceneCamera::position,position);
-        float yaw=camera.yaw,pitch=camera.pitch,fov=camera.fieldOfView;
-        if(editFloat("偏航（度）",yaw,defaults.yaw,-360,360,0.5f)) EditorHistory::setCameraValue(scene,object,"yaw",&SceneCamera::yaw,yaw);
-        if(editFloat("俯仰（度）",pitch,defaults.pitch,-89,89,0.5f)) EditorHistory::setCameraValue(scene,object,"pitch",&SceneCamera::pitch,pitch);
-        if(ImGui::CollapsingHeader(EditorPresentation::label("presentation/CameraProperties/text/相机参数","相机参数").c_str(),ImGuiTreeNodeFlags_DefaultOpen)){
-            if(editFloat("视野（度）",fov,defaults.fieldOfView,1,120,0.1f)) EditorHistory::setCameraValue(scene,object,"fieldOfView",&SceneCamera::fieldOfView,fov);
-            float moveSpeed=camera.moveSpeed;
-            if(editFloat("移动速度（米/秒）",moveSpeed,defaults.moveSpeed,0,10000,.1f)) EditorHistory::setCameraValue(scene,object,"moveSpeed",&SceneCamera::moveSpeed,moveSpeed);
-            float nearPlane=camera.nearPlane,farPlane=camera.farPlane;
-            if(editFloat("近裁剪",nearPlane,defaults.nearPlane,0.001f,camera.farPlane-0.001f)) EditorHistory::setCameraValue(scene,object,"nearPlane",&SceneCamera::nearPlane,nearPlane);
-            if(editFloat("远裁剪",farPlane,defaults.farPlane,camera.nearPlane+0.001f,1000000,1)) EditorHistory::setCameraValue(scene,object,"farPlane",&SceneCamera::farPlane,farPlane);
+        if(!EditorCode::panel("camera",action)){
+            action("type");action("position");action("yaw");action("pitch");action("sceneCamera");
+            if(action("cameraGroup")){action("fov");action("speed");action("near");action("far");}
         }
         ImGui::PopID();
     }
-
+private:
+    static void sceneCamera(Scene& scene,Object& object){
+        bool active=scene.camera()==object.camera.get();
+        ImGui::BeginDisabled(active);
+        const bool select=ImGui::Checkbox("设置为场景相机",&active);
+        ImGui::EndDisabled();
+        const bool reset=ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)&&ImGui::IsMouseClicked(ImGuiMouseButton_Right);
+        if(!select&&!reset)return;
+        auto target=object.id();
+        if(reset)for(const auto& item:scene.objects())if(item->camera){target=item->id();break;}
+        const auto previous=EditorState::selection(scene).activeCamera;
+        if(previous==target)return;
+        const auto apply=[&scene](Object::Id id){
+            if(scene.playerView())scene.setPlayerView(0);
+            scene.setActiveCamera(id);
+        };
+        apply(target);
+        EditorHistory::record("scene-camera",previous,target,apply,100,true);
+    }
 };
 } // namespace engine

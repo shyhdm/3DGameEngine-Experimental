@@ -70,11 +70,11 @@ int main(int argc,char** argv)try{
  engine::EditorCode::configure=[](void* owner,EditorField* value){static_cast<EditorCodeModule*>(owner)->configure(value);};
  struct Calls {std::vector<std::string> keys;};Calls calls;
  require(module.draw("camera",&calls,[](void* value,const char* key){static_cast<Calls*>(value)->keys.emplace_back(key);return true;}),"Camera layout missing");
- require(calls.keys.size()==9&&calls.keys[0]=="type"&&calls.keys.back()=="far","Camera panel dispatch differs");
+ require(calls.keys.size()==10&&calls.keys[4]=="sceneCamera"&&calls.keys[0]=="type"&&calls.keys.back()=="far","Camera panel dispatch differs");
 
  calls.keys.clear();
  require(module.draw("settings",&calls,[](void* value,const char* key){static_cast<Calls*>(value)->keys.emplace_back(key);return true;}),"Settings dispatch missing");
- require(calls.keys==std::vector<std::string>{"editor","render","physics"},"Settings sections changed default order");
+ require(calls.keys==std::vector<std::string>{"editor","render","physics","world"},"Settings sections changed default order");
  // Draw the actual hot-loaded panel against a runtime-owned ImGui context.
  // Both copies of ImGui must use the same allocator and current context.
  engine::EditorCode::draw=[](void* owner,const char* name,void* data,EditorPanelAction action){const bool result=static_cast<EditorCodeModule*>(owner)->draw(name,data,action);require(result,"Hot-loaded render panel entry was not handled");return result;};

@@ -4,13 +4,14 @@
 #include "Imgui/EditorConfig.h"
 #include "Imgui/RenderConfigBridge.h"
 #include "Imgui/PhysicsConfig.h"
+#include "Imgui/WorldConfig.h"
 #include <cfloat>
 #include <algorithm>
 
 namespace engine {
 class SettingsPanel final {
 public:
-    void draw(ImGuiSystem& imgui,RenderSettings& render,PhysicsSettings& physics,bool hardware=false,const std::string& rayStatus={},const std::function<bool()>& detectHardware={}) {
+    void draw(ImGuiSystem& imgui,RenderSettings& render,PhysicsSettings& physics,WorldSettings& world,bool hardware=false,const std::string& rayStatus={},const std::function<bool()>& detectHardware={}) {
         const auto* viewport=ImGui::GetMainViewport();
         const float scale=ImGui::GetStyle().FontScaleDpi;
         ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x,viewport->WorkPos.y+std::min(EditorPresentation::number("presentation/SettingsPanel/ImVec2/layout/y/1",248.f)*scale,viewport->WorkSize.y*EditorPresentation::number("presentation/SettingsPanel/ImVec2/layout/y/2",.5f))),ImGuiCond_FirstUseEver);
@@ -22,9 +23,10 @@ public:
                 if(std::strcmp(key,"editor")==0)EditorConfig::draw(imgui);
                 else if(std::strcmp(key,"render")==0)RenderConfig::draw(render,1.f,hardware,rayStatus,detectHardware);
                 else if(std::strcmp(key,"physics")==0)PhysicsConfig::draw(physics,render.wireframe);
+                else if(std::strcmp(key,"world")==0)WorldConfig::draw(world);
                 return true;
             };
-            if(!EditorCode::panel("settings",section)){section("editor");section("render");section("physics");}
+            if(!EditorCode::panel("settings",section)){section("editor");section("render");section("physics");section("world");}
         }
         ImGui::End();
     }

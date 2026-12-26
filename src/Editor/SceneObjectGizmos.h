@@ -12,7 +12,7 @@ public:
         if(!scene.showIcons()||!scene.toolsVisible()||!scene.camera()||size.x<=0||size.y<=0)return nullptr;
         const auto vp=scene.camera()->projection(size.x/size.y)*scene.camera()->view();
         Object* result=nullptr;float best=12*dpi,bestDepth=std::numeric_limits<float>::max();
-        for(const auto& object:scene.objects())if(hasIcon(*object)) {
+        for(const auto& object:scene.objects())if(hasIcon(*object)&&object->camera.get()!=scene.camera()) {
             glm::vec2 screen;if(!TranslationGizmo::project(vp,object->transform().position,size,screen))continue;
             const float distance=glm::length(screen-mouse),depth=glm::length(object->transform().position-scene.camera()->position);
             if(distance<best||(result&&std::abs(distance-best)<.01f&&depth<bestDepth)){result=object.get();best=distance;bestDepth=depth;}
@@ -28,6 +28,10 @@ public:
         auto* draw=ImGui::GetBackgroundDrawList();
         draw->PushClipRect(viewport->Pos,ImVec2(viewport->Pos.x+size.x,viewport->Pos.y+size.y),true);
         for(const auto& object:scene.objects()) {
+            if(object->camera){
+                if(object->camera.get()==scene.camera()||!scene.showIcons())continue;
+                debugCamera(*draw,vp,size,viewport->Pos,*object->camera,dpi,scene.isSelected(object->id()));
+            }
             const auto transform=object->transform();
             const auto* light=object->spotLight?static_cast<const PointLight*>(object->spotLight.get()):object->pointLight.get();
             if(object->boxDebugGizmo())debugGenerator(scene,*draw,vp,size,viewport->Pos,*object,dpi);
@@ -81,6 +85,33 @@ private:
         const auto screen=[&](glm::vec4 clip){const glm::vec2 ndc=glm::vec2(clip)/clip.w;return glm::vec2{(ndc.x+1)*size.x*.5f,(1-ndc.y)*size.y*.5f};};
         start=screen(first);end=screen(last);
         return std::isfinite(start.x)&&std::isfinite(start.y)&&std::isfinite(end.x)&&std::isfinite(end.y);
+    }
+    static void debugCamera(ImDrawList& draw,const glm::mat4& vp,glm::vec2 size,ImVec2 offset,
+                            const SceneCamera& camera,float dpi,bool selected){
+        const auto line=[&](glm::vec3 a,glm::vec3 b,ImU32 tint){
+            glm::vec2 p,q;
+            if(segment(vp,a,b,size,p,q))
+                draw.AddLine({offset.x+p.x,offset.y+p.y},{offset.x+q.x,offset.y+q.y},tint,1.25f*dpi);
+        };
+        const float slope=std::tan(glm::radians(std::clamp(camera.fieldOfView,1.f,120.f))*.5f);
+        const auto right=camera.right()*(slope*size.x/size.y),up=camera.up()*slope,forward=camera.forward();
+        const auto plane=[&](float depth){
+            const auto center=camera.position+forward*depth,x=right*depth,y=up*depth;
+            return std::array<glm::vec3,4>{center-x-y,center+x-y,center+x+y,center-x+y};
+        };
+        const auto front=plane(camera.nearPlane);
+        const auto frustum=[&](float depth,ImU32 tint){
+            const auto back=plane(depth);
+            for(int i=0;i<4;++i){
+                line(front[i],front[(i+1)%4],tint);
+                line(back[i],back[(i+1)%4],tint);
+                line(front[i],back[i],tint);
+            }
+        };
+        if(selected&&camera.debugGrid)
+            frustum(camera.farPlane,IM_COL32(255,235,145,220));
+        else
+            frustum(std::min(camera.farPlane,camera.nearPlane+1.f),IM_COL32(160,210,250,170));
     }
     static void debugGenerator(const Scene& scene,ImDrawList& draw,const glm::mat4& vp,glm::vec2 size,ImVec2 offset,const Object& object,float dpi) {
         if(const auto* type=scene.typeDefinition(object);type&&type->debugSphereRadius){
