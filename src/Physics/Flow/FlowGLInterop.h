@@ -85,7 +85,10 @@ public:
             // A local, unshadowed approximation for warm spill on visible surfaces.
             const float strength=(!simulation->IsSmoke()&&s.emitting)?
                 std::clamp(s.temperature*s.fuel*s.burnRate*.04f,0.f,1.f)*s.spill*s.fireBrightness/14.75f:0.f;
-            GL::Uniform4f(GL::GetUniformLocation(packProgram_,"source"),s.position[0],s.position[1]+s.radius*.6f,s.position[2],s.radius);
+            const auto& axis=s.emissionDirection;
+            const float offset=s.radius*.6f;
+            GL::Uniform4f(GL::GetUniformLocation(packProgram_,"source"),s.position[0]+axis.x*offset,
+                s.position[1]+axis.y*offset,s.position[2]+axis.z*offset,s.radius);
             GL::Uniform1f(GL::GetUniformLocation(packProgram_,"spill"),strength);
         }
         bindBase_(0x90D2, 0, slot.color.gl); bindBase_(0x90D2, 1, slot.depth.gl);

@@ -1116,10 +1116,9 @@
         ]
       },
       "particleGenerator": "particles.gas",
-      "specialBox": false,
+      "specialBox": true,
       "specialData": {
         "preset": "fire",
-        "hideBox": true,
         "emitting": true
       }
     },
@@ -1196,10 +1195,9 @@
         ]
       },
       "particleGenerator": "particles.gas",
-      "specialBox": false,
+      "specialBox": true,
       "specialData": {
         "preset": "smoke",
-        "hideBox": true,
         "emitting": true
       }
     }

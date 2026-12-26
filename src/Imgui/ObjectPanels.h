@@ -629,7 +629,10 @@ private:
         if(t.part)readOnlyText("所属对象",o.name.c_str());
         else readOnlyText("ID",std::to_string(o.id()).c_str());
 
-        if(t.extension)readOnlyText("类型",!o.particleGenerator.empty()?"生成器":"特有类型");
+        if(t.extension){
+            const auto* generator=t.scene.particleGeneratorType(o.particleGenerator);
+            readOnlyText("类型",generator?generator->name.c_str():(o.particleGenerator.empty()?"特有类型":"生成器"));
+        }
         else if(t.batch)readOnlyText("类型","批量生成器");
         else if(t.surface){
             readOnlyText("类型",o.specialData.at("surfaceBody").value("static",false)?"静态表面软体":"动态表面软体");

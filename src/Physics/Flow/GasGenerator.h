@@ -3,6 +3,7 @@
 #include "Editor/EditorHistory.h"
 #include "Imgui/EditWidgets.h"
 #include "FlowGLInterop.h"
+#include <glm/gtc/quaternion.hpp>
 #include <future>
 #include <utility>
 
@@ -22,7 +23,6 @@ struct Runtime final:ObjectRuntime {
     std::shared_ptr<Device> device;
     std::unique_ptr<FlowSimulation> grid;
     std::string error;
-    bool reset=false;
     void fail(const std::exception& e){
         error=e.what();
         grid.reset();
@@ -34,6 +34,9 @@ inline Runtime& runtime(Object& o){
     return static_cast<Runtime&>(*o.specialRuntime);
 }
 
+inline glm::vec3 emissionDirection(const Transform& pose){
+    return glm::normalize(glm::quat(glm::radians(pose.rotationDegrees))*glm::vec3(0,1,0));
+}
 enum class Section { Read,Physics,Material };
 inline Settings settings(Object& o,Section section=Section::Read){
     const bool mist=smoke(o);
@@ -56,7 +59,12 @@ inline Settings settings(Object& o,Section section=Section::Read){
         if(show&&ParameterReset::edit(v,initial,ImGui::DragFloat(label,&v,speed,lo,hi,"%.3f",ImGuiSliderFlags_AlwaysClamp)))store(name,v);
     };
     number("radius","发射半径",s.radius,.02f,.1f,5,physics);
-    number("upwardVelocity","上升速度",s.upwardVelocity,.05f,0,30,physics);
+    number("upwardVelocity","发射速度",s.upwardVelocity,.05f,0,30,physics);
+    if(physics&&ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+        ImGui::SetTooltip("沿生成器局部 +Y 轴发射。调整 X 或 Z 旋转改变朝向，离开发射区后仍受浮力影响。");
+    number("coupleRateVelocity","速度耦合强度",s.coupleRateVelocity,.1f,0,Settings::MaxVelocityCoupling,physics);
+    if(physics&&ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+        ImGui::SetTooltip("控制发射区内气体速度接近目标速度的快慢。设为 0 时不施加发射速度，浮力仍生效。");
     number("smoke","烟雾",s.smoke,.02f,0,5,physics);
     if(!mist){
         number("temperature","温度",s.temperature,.05f,0,10,physics);
@@ -71,6 +79,9 @@ inline Settings settings(Object& o,Section section=Section::Read){
     number("velocityDamping","速度阻尼",s.velocityDamping,.005f,0,.99f,physics);
     number("smokeDissipation","烟雾消散",s.smokeDissipation,.01f,0,5,physics);
     number("cellSize","体素大小",s.cellSize,.01f,.08f,1,physics);
+    if(material&&ParameterReset::edit(s.displayMode,0,ImGui::Combo("显示模式",&s.displayMode,"渲染\0体素\0"))){
+        EditorHistory::touch(&o);o.specialData["voxels"]=s.displayMode==1;
+    }
     number("detail","体积细节",s.detail,.01f,0,1,material);
     if(!mist)number("spill","火光照明",s.spill,.01f,0,3,material);
     number("shadowStrength","自阴影强度",s.shadowStrength,.01f,0,3,material);
@@ -127,29 +138,12 @@ inline Settings settings(Object& o,Section section=Section::Read){
 inline void panel(Scene&,Object& o){
     auto& data=o.specialData;
     int mode=smoke(o)?1:0;
-    if(ParameterReset::edit(mode,0,ImGui::Combo("预设",&mode,"火焰\0烟雾\0"))){
+    if(ParameterReset::edit(mode,0,ImGui::Combo("生成器预设",&mode,"火焰\0烟雾\0"))){
         EditorHistory::touch(&o);data["preset"]=key(mode==1);
-    }
-    int display=data.value("voxels",false)?1:0;
-    if(ParameterReset::edit(display,0,ImGui::Combo("显示模式",&display,"渲染\0体素\0"))){
-        EditorHistory::touch(&o);data["voxels"]=display==1;
     }
     bool emit=data.value("emitting",true);
     if(ParameterReset::edit(emit,true,ImGui::Checkbox("持续发射",&emit))){
         EditorHistory::touch(&o);data["emitting"]=emit;
-    }
-    bool hide=data.value("hideBox",false);
-    if(ParameterReset::edit(hide,false,ImGui::Checkbox("隐藏发射范围",&hide))){
-        EditorHistory::touch(&o);data["hideBox"]=hide;o.specialBox=!hide;
-    }
-    auto reset=[&]{
-        if(o.specialRuntime&&runtime(o).grid)runtime(o).reset=true;
-        else o.specialRuntime.reset();
-    };
-    if(ImGui::Button("重置模拟"))reset();
-    ImGui::SameLine();
-    if(ImGui::Button("恢复预设")){
-        EditorHistory::touch(&o);data.erase(key(mode==1));reset();
     }
     if(o.specialRuntime&&!runtime(o).grid&&runtime(o).error.empty())ImGui::TextUnformatted("正在初始化 NVIDIA Flow…");
     if(o.specialRuntime&&!runtime(o).error.empty())ImGui::TextWrapped("Flow: %s",runtime(o).error.c_str());
@@ -167,7 +161,11 @@ inline void install(Scene& scene){
         Transform pose;pose.position=p;o->setTransform(pose);
         return o;
     };
-    t.restore=[](Scene&,Object& o){o.specialBox=!o.specialData.value("hideBox",false);};
+    t.restore=[](Scene&,Object& o){
+        o.specialBox=true;
+        if(o.specialData.is_object())o.specialData.erase("hideBox");
+    };
+    t.debugEmissionDirection=[](const Object& o){return emissionDirection(o.transform());};
     t.debugSphereRadius=[](const Object& o){
         const bool mist=smoke(o);
         const auto it=o.specialData.find(key(mist));
@@ -233,7 +231,6 @@ public:
             requested=true;
             try{
                 if(!r.grid&&!prepare(r,smoke(*obj)))continue;
-                if(std::exchange(r.reset,false))r.grid->Reset();
                 auto s=settings(*obj);
                 if(auto* light=scene.light()){
                     const auto sun=-light->direction();
@@ -242,6 +239,8 @@ public:
                     s.sunColor={rgb.x,rgb.y,rgb.z};
                 }else s.sunColor={0,0,0};
                 const auto pose=obj->transform();
+                const auto axis=emissionDirection(pose);
+                s.emissionDirection={axis.x,axis.y,axis.z};
                 for(int i=0;i<3;++i)s.position[i]=pose.position[i];
                 // Flow uses a spherical world-space emitter. Enclose nonuniform scales.
                 s.radius=worldRadius(*obj,s.radius);

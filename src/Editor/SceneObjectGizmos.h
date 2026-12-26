@@ -85,6 +85,21 @@ private:
     static void debugGenerator(const Scene& scene,ImDrawList& draw,const glm::mat4& vp,glm::vec2 size,ImVec2 offset,const Object& object,float dpi) {
         if(const auto* type=scene.typeDefinition(object);type&&type->debugSphereRadius){
             const float radius=type->debugSphereRadius(object);
+            if(type->debugEmissionDirection){
+                const auto start=object.transform().position;
+                const auto tip=start+type->debugEmissionDirection(object)*(radius*1.45f);
+                glm::vec2 a,b;
+                if(segment(vp,start,tip,size,a,b)&&glm::length(b-a)>2.f*dpi){
+                    const auto dir=glm::normalize(b-a);
+                    const auto side=glm::vec2(-dir.y,dir.x);
+                    const auto len=std::min(11.f*dpi,glm::length(b-a)*.4f);
+                    const auto base=b-dir*len;
+                    const auto screen=[&](glm::vec2 p){return ImVec2(offset.x+p.x,offset.y+p.y);};
+                    constexpr auto color=IM_COL32(75,235,255,255);
+                    draw.AddLine(screen(a),screen(base),color,2.f*dpi);
+                    draw.AddTriangleFilled(screen(b),screen(base+side*len*.45f),screen(base-side*len*.45f),color);
+                }
+            }
             const auto origin=object.transform().position;
             for(int axis=0;axis<3;++axis){
                 auto point=[&](int i){

@@ -36,10 +36,6 @@ float3 fireColor(float heat)
     float3 high = lerp(float3(1,.92,.32),float3(1,1,.92),smoothstep(.7,1,heat));
     return lerp(low,high,smoothstep(.35,.78,heat));
 }
-// Smooth sparse atlas lookup, including the borders Flow maintains between bricks.
-float4 sampleField(float3 cell){
-    return NvFlowGlobalReadLinear4f(density,linearSampler,table,params.level,cell,int(params.viewport.z));
-}
 float4 thermal(float heat){
     float4 c=params.ramp[0];
     [unroll] for(uint i=1;i<6;i++){
@@ -120,8 +116,14 @@ void main(uint3 dispatchThreadID : SV_DispatchThreadID)
         if(smoke && surface<=min(min(farPoint.x,farPoint.y),farPoint.z) && sceneDepth[pixel]<1. && sun.y>0.){
             float3 receiver=origin+surface*direction;
             float optical=0;
-            [unroll] for(int k=0;k<8;k++)
-                optical+=max(0.,sampleField((receiver+sun*(.15+.35*k))/spacing).w);
+            NvFlowGlobalAccessor shadowCache;
+            NvFlowGlobalAccessorInit(shadowCache);
+            shadowCache.location.w=~int(params.viewport.z);
+            [unroll] for(int k=0;k<8;k++){
+                float3 cell=(receiver+sun*(.15+.35*k))/spacing;
+                optical+=max(0.,NvFlowGlobalAccessorReadLinear4f(density,linearSampler,table,
+                    params.level,cell,int(params.viewport.z),shadowCache).w);
+            }
             float visibility=exp(-optical*.35*params.smokeControls.y*params.sunColor.w);
             background.rgb*=lerp(1.,visibility,.52*saturate(dot(params.sunColor.rgb,float3(.21,.72,.07))));
         }
@@ -130,6 +132,12 @@ void main(uint3 dispatchThreadID : SV_DispatchThreadID)
         float drift=params.sunTime.w*(smoke?1.25:2.4);
         // Keep the nominal stride through empty space. Refine at sharp temperature
         // and density changes, then relax over adjacent samples. Bound added work.
+        // Cache the sparse mapping (including empty bricks), not the density.
+        // Keep every original integration interval and the exact sample coordinates.
+        NvFlowGlobalAccessor cache;
+        NvFlowGlobalAccessorInit(cache);
+        // The SDK initializes the location to zero, which is a valid first brick.
+        cache.location.w=~int(params.viewport.z);
         float t=entry;
         uint limit=uint(ceil(params.smokeControls.w*1.5))+1;
         for(uint i=0;i<limit && t<exit && transmission>.008;++i)
@@ -138,7 +146,8 @@ void main(uint3 dispatchThreadID : SV_DispatchThreadID)
             float3 pos=origin+direction*(t+ds*(.5+jitter));
             t+=ds;
             float3 cellPos=pos/spacing;
-            float4 v=sampleField(cellPos);
+            float4 v=NvFlowGlobalAccessorReadLinear4f(density,linearSampler,table,
+                params.level,cellPos,int(params.viewport.z),cache);
             float2 signal=float2(smoke?0.:v.x,saturate(v.w));
             float2 delta=abs(signal-previous);
             refinement=max(.45*refinement,smoothstep(.035,.32,max(delta.x,delta.y)));
@@ -148,7 +157,9 @@ void main(uint3 dispatchThreadID : SV_DispatchThreadID)
                 float frequency=min(smoke?2.7:3.65,.48/cellWidth);
                 float3 q=(pos-float3(0,drift,0))*frequency;
                 float3 offset=detailOffset(q,ds*frequency)*detail;
-                float4 fine=sampleField(cellPos+offset);
+                NvFlowGlobalAccessor localCache=cache;
+                float4 fine=NvFlowGlobalAccessorReadLinear4f(density,linearSampler,table,
+                    params.level,cellPos+offset,int(params.viewport.z),localCache);
                 v=lerp(v,fine,.85);
                 v.w*=max(.1,1.+.38*offset.x);
                 if(!smoke)v.x*=max(.5,1.+.16*offset.y);
@@ -160,7 +171,9 @@ void main(uint3 dispatchThreadID : SV_DispatchThreadID)
             if(smoke){
                 float3 ambient=float3(.055,.069,.095);
                 // Resolve near-field occlusion across one short step in the perturbed density.
-                float blocker=sampleField(cellPos+sun*1.8).w;
+                NvFlowGlobalAccessor lightCache=cache;
+                float blocker=NvFlowGlobalAccessorReadLinear4f(density,linearSampler,table,
+                    params.level,cellPos+sun*1.8,int(params.viewport.z),lightCache).w;
                 float local=exp(-max(0.,blocker-amount)*params.sunColor.w*params.smokeControls.y*.42);
                 radiance=smokeColor(amount)*params.smokeControls.z*(ambient+sunVisibility*local*phase*params.sunColor.rgb*float3(.87,.84,.78));
                 extinction=amount*params.smokeControls.y;

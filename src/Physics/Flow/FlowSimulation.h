@@ -21,7 +21,10 @@ public:
         bool emitting = true;
         float position[3] = { 0.0f, 0.32f, 0.0f };
         float radius = 0.8f;
-        float upwardVelocity = 2.0f;
+        float upwardVelocity = 2.0f; // Speed magnitude; keep the existing preset key.
+        static constexpr float MaxVelocityCoupling=120.f;
+        float coupleRateVelocity=30.f;
+        NvFlowFloat3 emissionDirection{0.f,1.f,0.f};
         float temperature = 3.750f;
         float fuel = 1.660f;
         float smoke = 1.350f;
@@ -31,7 +34,7 @@ public:
         float temperatureBuoyancy = 1.080f;
         float vorticityStrength = 1.700f;
         float velocityDamping = 0.205f;
-        float smokeDissipation = 0.880f;
+        float smokeDissipation = 5.0f;
         float smokePerBurn = 10.000f;
         float cellSize = 0.10f;
         float renderDensity = 3.200f;
@@ -116,7 +119,7 @@ public:
             value.temperature = value.fuel = value.burnRate = value.smokePerBurn = 0.0f;
             value.upwardVelocity = 4.0f;
             value.smoke = 4.0f;
-            value.smokeDissipation = 0.08f;
+            value.smokeDissipation = 0.55f;
             value.velocityDamping = 0.05f;
             value.renderDensity = 6.0f;
             value.fireBrightness = 0.8f;
@@ -470,13 +473,18 @@ private:
         };
         emitterParams_.radius = settings_.radius;
         emitterParams_.radiusIsWorldSpace = NV_FLOW_TRUE;
-        emitterParams_.velocity = { 0.0f, settings_.upwardVelocity, 0.0f };
+        const auto& axis=settings_.emissionDirection;
+        const float speed=settings_.upwardVelocity;
+        emitterParams_.velocity = { axis.x*speed,axis.y*speed,axis.z*speed };
         emitterParams_.velocityIsWorldSpace = NV_FLOW_TRUE;
         emitterParams_.temperature = smokeMode_ ? 0.0f : settings_.temperature;
         emitterParams_.fuel = smokeMode_ ? 0.0f : settings_.fuel;
         emitterParams_.burn = 0.0f;
         emitterParams_.smoke = settings_.smoke;
-        emitterParams_.coupleRateVelocity = 2.0f;
+        // The source rate is independent of orientation and target speed.
+        emitterParams_.coupleRateVelocity = std::isfinite(settings_.coupleRateVelocity)
+            ? std::clamp(settings_.coupleRateVelocity,0.f,Settings::MaxVelocityCoupling)
+            : Settings{}.coupleRateVelocity;
         emitterParams_.coupleRateTemperature = 2.0f;
         emitterParams_.coupleRateFuel = 2.0f;
         emitterParams_.coupleRateSmoke = 2.0f;

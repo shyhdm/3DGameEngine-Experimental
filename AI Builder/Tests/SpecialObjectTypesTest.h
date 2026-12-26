@@ -25,6 +25,42 @@ SpecialObjectType counterType(){
 int main()try{
     ImGui::CreateContext();auto& io=ImGui::GetIO();io.IniFilename=nullptr;io.DisplaySize={1200,900};io.DeltaTime=1.f/60;io.ConfigInputTrickleEventQueue=false;
     unsigned char* pixels;int w,h;io.Fonts->GetTexDataAsRGBA32(&pixels,&w,&h);
+    {
+        Fixture ranges;gas::install(ranges);
+        auto& eye=ranges.createObject("Camera");eye.camera=std::make_unique<SceneCamera>();
+        eye.camera->position={0,0,8};eye.camera->yaw=-90;eye.camera->pitch=0;
+        ranges.setActiveCamera(eye.id());ranges.setShowIcons(false);
+        for(auto preset:{"fire","smoke"}){
+            auto& emitter=ranges.createParticleGenerator(gas::typeId,glm::vec3(0));
+            require(emitter.boxDebugGizmo(),"New gas range hidden");
+            emitter.specialData["preset"]=preset;
+            auto pose=emitter.transform();
+            require(glm::length(gas::emissionDirection(pose)-glm::vec3(0,1,0))<1e-5f,"Default emission direction");
+            pose.rotationDegrees={90,0,0};
+            require(glm::length(gas::emissionDirection(pose)-glm::vec3(0,0,1))<1e-5f,"Forward emission");
+            pose.rotationDegrees={0,0,180};
+            require(glm::length(gas::emissionDirection(pose)-glm::vec3(0,-1,0))<1e-5f,"Downward emission");
+            pose.rotationDegrees={0,0,gas::smoke(emitter)?90.f:-90.f};
+            pose.scale={.75f,1.f,.5f};
+            emitter.setTransform(pose);
+            emitter.specialData["hideBox"]=true;emitter.specialBox=false;
+        }
+        auto oldArchive=SceneArchive::capture(ranges);
+        Fixture loaded;gas::install(loaded);SceneArchive::restore(loaded,oldArchive);
+        loaded.setShowIcons(false);loaded.selectObject(nullptr);
+        int found=0;
+        for(auto& obj:loaded.objects())if(obj->particleGenerator==gas::typeId){
+            require(obj->boxDebugGizmo()&&!obj->specialData.contains("hideBox"),"Legacy gas range hidden");
+            const auto axis=loaded.typeDefinition(*obj)->debugEmissionDirection(*obj);
+            require(glm::length(axis-glm::vec3(gas::smoke(*obj)?-1.f:1.f,0,0))<1e-5f,"Saved emission axis");
+            ++found;
+        }
+        require(found==2,"Missing gas emitters");
+        ImGui::NewFrame();SceneObjectGizmos::draw(loaded);
+        require(ImGui::GetBackgroundDrawList()->VtxBuffer.Size>=2*3*48*4,"Unselected gas wire spheres missing");
+        ImGui::Render();
+        std::cout<<"PASS unselected fire and smoke ranges after legacy restore\n";
+    }
     Prefab largePrefab;largePrefab.name="大钻石";largePrefab.modelName="Cube";largePrefab.initialScale={2,1.2f,2};largePrefab.material.transmission=1;largePrefab.material.dispersion=2;largePrefab.initializeParameters();
     auto smallPrefab=largePrefab;smallPrefab.name="小钻石";smallPrefab.initialScale={.9f,.65f,.9f};
     EditorState::restorePrefabCache({{largePrefab,smallPrefab},{}});
@@ -106,16 +142,22 @@ int main()try{
             require(menuScene.objectCount()==1&&o&&o->specialType.empty(),"Generator creation or selection failed");
             require(choice?o->particleGenerator==menuScene.particleGeneratorTypes()[choice-1].id:o->batchGenerator.has_value(),"Wrong generator");
             if(choice==3){
-                require(!gas::smoke(*o)&&gas::settings(*o).fuel>0,"Missing fire default");
+                require(!gas::smoke(*o)&&gas::settings(*o).fuel>0&&gas::settings(*o).smokeDissipation==5.f,"Missing fire default");
+                require(gas::settings(*o).coupleRateVelocity==30.f,"Default fire coupling");
+                o->specialData["fire"]["coupleRateVelocity"]=0.f;
                 o->specialData["fire"]["fuel"]=2.f;
                 o->specialData["preset"]="smoke";
-                require(gas::settings(*o).fuel==0&&gas::settings(*o).radius==1.6f,"Smoke preset");
+                require(gas::settings(*o).fuel==0&&gas::settings(*o).radius==1.6f&&gas::settings(*o).smokeDissipation==.55f,"Smoke preset");
+                require(gas::settings(*o).coupleRateVelocity==30.f,"Default smoke coupling");
+                o->specialData["smoke"]["coupleRateVelocity"]=124.f;
+                require(gas::settings(*o).coupleRateVelocity==120.f,"Smoke coupling bound");
+                o->specialData["smoke"]["coupleRateVelocity"]=15.f;
                 o->specialData["smoke"]["smoke"]=3.f;
                 const auto encoded=codec.encode(EditorState::object(*o,0,false));
                 auto decoded=codec.decode<EditorState::ObjectData>(encoded);
                 require(decoded.particleGenerator==gas::typeId&&decoded.specialData==o->specialData,"Gas archive");
                 o->specialData["preset"]="fire";
-                require(gas::settings(*o).fuel==2.f,"Lost fire overrides");
+                require(gas::settings(*o).fuel==2.f&&gas::settings(*o).coupleRateVelocity==0.f,"Lost fire overrides");
             }
             require(menuHistory.undo()&&menuScene.objectCount()==0&&menuHistory.redo()&&menuScene.objectCount()==1,"Generator undo/redo failed");
             require(menuHistory.undo()&&menuScene.objectCount()==0,"Expected empty Museum");

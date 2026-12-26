@@ -27,6 +27,7 @@ struct ObjectTypeDefinition {
     std::map<std::string,Action> actions;
     glm::vec3 defaultScale{1};
     std::function<float(const Object&)> debugSphereRadius;
+    std::function<glm::vec3(const Object&)> debugEmissionDirection;
 };
 struct SpecialObjectType : ObjectTypeDefinition {};
 struct ParticleGeneratorType : ObjectTypeDefinition {};

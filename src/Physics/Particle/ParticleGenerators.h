@@ -107,7 +107,7 @@ inline void configure(Object& o,LiquidGpu* g,Section section=Section::ApplyAll){
     if(section!=Section::Physics){
         if(edit){
             int mode=j.value("points",false)?1:0;
-            if(ImGui::Combo("渲染状态",&mode,"渲染\0粒子\0")){
+            if(ImGui::Combo("显示模式",&mode,"渲染\0粒子\0")){
                 EditorHistory::touch(&o);j["points"]=mode==1;
                 if(g)g->SetDisplayMode(mode);
             }

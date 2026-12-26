@@ -65,6 +65,76 @@ void exercise(){
         std::cout<<mode<<" changed="<<changed<<" frame="<<last<<std::endl;
         if(glGetError()||changed<50||changed>=480*360)throw std::runtime_error("No visible gas or GL error");
     }
+    // Turn a running plume at preset speed, without clearing the grid.
+    for(auto preset:{"fire","smoke"}){
+        auto pose=emitter.transform();
+        pose.position={0,2,0};pose.rotationDegrees={0,0,0};
+        emitter.setTransform(pose);
+        emitter.specialData["preset"]=preset;
+        emitter.specialData["voxels"]=false;
+
+        for(int i=0;i<90;++i)frame(1.f/60.f);
+        for(int sign:{1,-1}){
+            pose.rotationDegrees={0,0,-90.f*sign};
+            emitter.setTransform(pose);
+            double avg=0;
+            for(int i=1;i<=120;++i){
+                frame(1.f/60.f);
+                if(i<61)continue;
+                glReadPixels(0,0,480,360,GL_RGBA,GL_UNSIGNED_BYTE,pixels.data());
+                double moment=0,weight=0;
+                for(int y=135;y<325;y++)for(int x=0;x<480;x++){
+                    auto k=4*(480*y+x);
+                    int delta=std::abs(int(pixels[k])-51)+std::abs(int(pixels[k+1])-76)+std::abs(int(pixels[k+2])-102);
+                    if(delta>12){moment+=(x-239.5)*delta;weight+=delta;}
+                }
+                avg+=moment/std::max(1.,weight);
+            }
+            std::cout<<preset<<" sign "<<sign<<" mean "<<avg/60<<std::endl;
+            if(!std::isfinite(avg)||avg*sign/60<8.)throw std::runtime_error("Weak steering at default speed");
+        }
+    }
+    // The same control must reach Flow for every orientation, even at rest.
+    for(auto preset:{"fire","smoke"}){
+        emitter.specialData["preset"]=preset;
+        for(float angle:{0.f,-90.f,180.f}){
+            auto pose=emitter.transform();pose.rotationDegrees.z=angle;
+            emitter.setTransform(pose);
+            for(float speed:{0.f,10.f,30.f}){
+                emitter.specialData[preset]["upwardVelocity"]=speed;
+                emitter.specialData[preset]["coupleRateVelocity"]=15.f;
+                frame(1.f/60.f);
+                const auto& s=gas::runtime(emitter).grid->GetSettings();
+                if(s.coupleRateVelocity!=15.f||s.upwardVelocity!=speed)
+                    throw std::runtime_error("Velocity controls changed with orientation");
+            }
+        }
+        emitter.specialData[preset].erase("coupleRateVelocity");
+    }
+    // Also cover high-speed startup.
+    for(auto preset:{"fire","smoke"}){
+        for(int sign:{-1,1}){
+            auto pose=emitter.transform();
+            pose.position={0,2,0};pose.rotationDegrees={0,0,-90.f*sign};
+            emitter.setTransform(pose);
+            emitter.specialData["preset"]=preset;
+            emitter.specialData["voxels"]=false;
+            emitter.specialData[preset]["upwardVelocity"]=18.f;
+            emitter.specialData[preset]["radius"]=.8f;
+            gas::runtime(emitter).grid->Reset();
+            for(int i=0;i<30;++i)frame(1.f/60.f);
+            const auto axis=gas::runtime(emitter).grid->GetSettings().emissionDirection;
+            if(std::abs(axis.x-sign)>1e-5f)throw std::runtime_error("Wrong Flow velocity axis");
+            glReadPixels(0,0,480,360,GL_RGBA,GL_UNSIGNED_BYTE,pixels.data());
+            double moment=0,weight=0;
+            for(size_t i=0;i<pixels.size();i+=4){
+                int delta=std::abs(int(pixels[i])-51)+std::abs(int(pixels[i+1])-76)+std::abs(int(pixels[i+2])-102);
+                if(delta>12){moment+=(double(i/4%480)-239.5)*delta;weight+=delta;}
+            }
+            std::cout<<preset<<" sign="<<sign<<" horizontal centroid offset="<<moment/std::max(weight,1.)<<std::endl;
+            if(weight==0||sign*moment<weight*2.)throw std::runtime_error("Plume did not follow rotation");
+        }
+    }
     auto& other=scene.createParticleGenerator(gas::typeId,{2,1,0});
     for(int i=0;i<10;++i)frame(1.f/60.f);
     if(gas::runtime(other).device!=gas::runtime(emitter).device||gas::runtime(other).grid->IsSmoke())

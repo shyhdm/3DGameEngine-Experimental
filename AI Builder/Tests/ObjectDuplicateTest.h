@@ -4,6 +4,7 @@
 #include "Imgui/PrefabPanel.h"
 #include "Imgui/ObjectPanels.h"
 #include "Physics/Particle/ParticleGenerators.h"
+#include "Physics/Flow/GasGenerator.h"
 #include "Editor/EditorHistory.h"
 #include <iostream>
 using namespace engine;
@@ -270,20 +271,45 @@ int main(int argc,char** argv)try{
    emitter.specialData["waterRadius"]=.045f;
    const auto data=emitter.specialData;
    const char* titles[]={"生成器参数","物理参数","材质参数"};
-   const char* fields[]={"粒子半径","密度","渲染状态"};
+   const char* fields[]={"粒子半径","密度","显示模式"};
    for(int i=-1;i<3;++i){
     auto text=checkPanel(solid?"solid-ui.log":"fluid-ui.log",{"生成尺寸","生成器参数","物理参数","材质参数"},false,&emitter,i<0?nullptr:titles[i]);
+    require(text.find(solid?"{ 固体生成器 } 类型":"{ 流体生成器 } 类型")!=std::string::npos,"Particle type label");
     for(int k=0;k<3;++k)require((text.find(fields[k])!=std::string::npos)==(i!=k),fields[k]);
     for(auto removed:{"恢复模拟参数","恢复渲染参数","清空","隐藏线框","粒子显示","连续喷射","沙滩斜坡","可用","填充数量"})
      require(text.find(removed)==std::string::npos,removed);
     require((text.find("生成数量")!=std::string::npos)==(i!=0),"Preview outside generator section");
     if(i!=0)require(text.find("[ 生成 ]")<text.find("生成数量")&&text.find("生成数量")<text.find("粒子半径"),"Generator control order");
     if(i!=0)require(text.find(solid?"生成数量 1014\n":"生成数量 5324\n")!=std::string::npos,"Grid preview mismatch");
+    if(i!=2)require(text.find("材质参数")<text.find("显示模式")&&text.find("显示模式")<text.find(solid?"多边形渲染缩放":"深水颜色"),"Particle display mode order");
     require(!emitter.specialRuntime,"Preview allocated a particle runtime");
     require(data==emitter.specialData,"Folding changed generator settings");
    }
   }
   std::cout<<"PASS independent fluid and solid inspector sections\n";
+  gas::install(groups);
+  auto& gasEmitter=groups.createParticleGenerator(gas::typeId,glm::vec3(0));
+  gasEmitter.name="Emitter";
+  groups.selectObject(&gasEmitter);
+  for(auto preset:{"fire","smoke"}){
+   gasEmitter.specialData["preset"]=preset;
+   gasEmitter.specialData["voxels"]=true;
+   const auto beforeGas=gasEmitter.specialData;
+   for(auto folded:{"生成器参数","物理参数","材质参数"}){
+    auto text=checkPanel("gas-ui.log",{"生成器参数","物理参数","材质参数"},false,&gasEmitter,folded);
+    require(text.find("{ 气体生成器 } 类型")!=std::string::npos,"Gas type label after rename");
+    require((text.find("生成器预设")!=std::string::npos)==(std::string_view(folded)!="生成器参数"),"Gas preset section");
+    for(auto removed:{"隐藏发射范围","重置模拟","恢复预设"})require(text.find(removed)==std::string::npos,removed);
+    const auto speed=text.find("发射速度"),rate=text.find("速度耦合强度");
+    if(std::string_view(folded)=="物理参数")require(rate==std::string::npos,"Coupling outside physics section");
+    else require(speed<rate&&rate<text.find("材质参数"),"Gas velocity coupling order");
+    const auto pos=text.find("显示模式");
+    if(std::string_view(folded)=="材质参数")require(pos==std::string::npos,"Gas mode outside material");
+    else require(text.find("材质参数")<pos&&pos<text.find("体积细节")&&pos==text.rfind("显示模式"),"Gas display mode order");
+    require(beforeGas==gasEmitter.specialData,"Gas panel changed settings");
+   }
+  }
+  std::cout<<"PASS gas display mode in material section\n";
   SpecialObjectType type;type.name="Extension";type.id="test.extension";type.scaleLabel="Custom size";
   type.create=[](Scene&,glm::vec3){return std::make_unique<Object>("Extension");};
   type.drawParameters=[](Scene&,Object&){ImGui::TextUnformatted("Custom parameter");};
