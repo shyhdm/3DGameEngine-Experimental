@@ -27,7 +27,7 @@ extern "C" __global__ void advanceSurface(float4* x,float4* velocity,const unsig
     float* stats,int n,int step,int sheet,int squeeze,float dt,float volume0,float area0,
     float gx,float gy,float gz,float damping,float pressure,float stiffness,float sigma,float gasDensity,float linear,float loss,float launch,
     int anchor,float tx,float ty,float tz,float radius,float strength,float damper,float maxDelta,const float4* rest,float cx,float cy,float cz,
-    float dragCoeff,float liftCoeff,int aeroSide,float flutterGain,float cupGain,float lateralGain){
+    float dragCoeff,float liftCoeff,int aeroSide,float flutterGain,float cupGain,float lateralGain,int hasWind){
     // One block loops over the cloth. The velocity update reads only neighbours' positions.
     if(sheet>=2){
         const int lane=threadIdx.x;
@@ -62,6 +62,13 @@ extern "C" __global__ void advanceSurface(float4* x,float4* velocity,const unsig
             if(step&&norm>1.e-6f&&dot3(prev,change)<0.f)
                 u=u-change*(loss*fmaxf(0.f,dot3(v,change))/norm);
             if(sheet==2)u=drift*expf(-linear*dt)+(u-drift)*expf(-(linear+damping)*dt);
+            // One aerodynamic solve in the local air frame, including flutter.
+            // The final two float4 arrays are disjoint from recovery and wake state.
+            float4* winds=(float4*)(stats+24+28*n);
+            float4* impulses=winds+n;
+            const V air=hasWind?xyz(winds[j]):V{};
+            const V beforeAir=u;
+            u=u-air;
             // Each material point carries a convected wake mode. Its frequency
             // follows normal travel, not wall time. The recovery kernel owns
             // the first 24 floats per vertex, reserved separately below.
@@ -70,7 +77,7 @@ extern "C" __global__ void advanceSurface(float4* x,float4* velocity,const unsig
             if(aeroSide && dot3(u,u)<=.04f){
                 wake[0]*=.85f; wake[1]*=.85f;
             }
-            // Two-sided projected area in still air. Implicit drag and a bounded
+            // Two-sided projected area in the air frame. Implicit drag and a bounded
             // lift rotation cannot add kinetic energy, even for very light silk.
             const float speed2=dot3(u,u);
             if(speed2>1.e-4f&&(dragCoeff>0.f||liftCoeff>0.f)){
@@ -89,7 +96,7 @@ extern "C" __global__ void advanceSurface(float4* x,float4* velocity,const unsig
                     V turn=(dir*c-normal)*(liftCoeff*q*c);
                     float drag=dragCoeff*q*fabsf(c);
                     if(aeroSide && speed2>.04f){
-                        // Reduced-order flutter in still air. Sample the
+                        // Reduced-order flutter in relative flow. Sample the
                         // deformed chord. Opposite edges see different pressure
                         // as circulation develops and sheds across the span.
                         const int col=j%aeroSide,row=j/aeroSide;
@@ -160,6 +167,12 @@ extern "C" __global__ void advanceSurface(float4* x,float4* velocity,const unsig
                     // Rotate before implicit drag; lift cannot increase speed.
                     u=(dir+turn)*(speed*rsqrtf(1.f+dot3(turn,turn))/(1.f+drag));
                 }
+            }
+            u=u+air;
+            if(hasWind){
+                // Equal and opposite impulse in N s, excluding grip and material damping.
+                const V impulse=(beforeAir-u)*(1.f/x[j].w);
+                impulses[j]=make_float4(impulse.x,impulse.y,impulse.z,0.f);
             }
             if(anchor>=0){
                 const V d=xyz(rest[j])-xyz(rest[anchor]);

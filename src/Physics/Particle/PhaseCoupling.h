@@ -1,4 +1,5 @@
 #pragma once
+#include "ParticleTypes.h"
 #include "CouplingKernelPtx.h"
 #include "Diagnostics/CudaDiagnostics.h"
 #include <PxPhysicsAPI.h>
@@ -57,7 +58,7 @@ public:
             auto* p=b.buffer;
             if(!p||!seen.insert(p).second||!b.start||!p->getPositionInvMasses()||!p->getVelocities()||
                !p->getNbActiveParticles()||p->getNbActiveParticles()>p->getMaxParticles()||
-               p->getNbActiveParticles()>1000000u-n||!std::isfinite(b.gravityScale)||!std::isfinite(b.coefficient)||
+               p->getNbActiveParticles()>IndexCapacity-n||!std::isfinite(b.gravityScale)||!std::isfinite(b.coefficient)||
                !(b.radius>0&&std::isfinite(b.radius)))throw std::runtime_error("Invalid coupling batch");
             auto& g=groups[{b.radius,b.solid}];
             g.members.push_back(&b);

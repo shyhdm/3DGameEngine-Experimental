@@ -51,8 +51,17 @@
       "id": "settings-ui",
       "title": "渲染配置与编辑器面板",
       "keywords": [
-        "ImGui", "MouseTools", "右键恢复默认值", "ParameterReset",
-        "中键发射", "发射参数", "世界配置", "场景自动清理", "清理参数", "Y 轴最小值", "WorldSettings",
+        "ImGui",
+        "MouseTools",
+        "右键恢复默认值",
+        "ParameterReset",
+        "中键发射",
+        "发射参数",
+        "世界配置",
+        "场景自动清理",
+        "清理参数",
+        "Y 轴最小值",
+        "WorldSettings",
         "面板",
         "参数",
         "渲染标签",
@@ -102,7 +111,7 @@
       "cmake_options": [
         "ENGINE_BUILD_HOST_INPUT_TESTS"
       ],
-      "notes": "物理配置下的中键发射独立显示，勾选后显示发射参数折叠列表，隐藏时保留数值。SettingsDefaultsTest.h 验证显示与重置。Setting 的世界配置位于物理配置后。勾选场景自动清理才显示可折叠的清理参数列表，收起不影响清理。SceneManager 仅在模拟运行中检查世界坐标 Y，严格低于最小值（默认 -100 米）才通过 destroyObject 删除对象及其子对象。当前场景相机免于自动清理，越界祖先销毁前先脱离并保持视角。SettingsDefaultsTest.h 覆盖边界、开关、编辑暂停和层级删除。MouseTools、Setting、调试和性能参数通过 ParameterReset::edit 包裹控件，组件通过 EditWidgets 复用同一重置逻辑。新增项需传入类型匹配的默认值，转换和提交沿用左键编辑路径。右键只重置当前字段，双击工具图标保留原有整组重置；求解器或计算模式变化可能重建场景。ObjectDuplicateTest.h --defaults 包含 SettingsDefaultsTest.h 无窗口右键和渲染覆盖往返测试。光追参数中降噪、光照复用、粗糙反射复用与 RC 空间 LOD 编译期固定开启，旧场景布尔字段仅兼容读取，不再写入或提供诊断开关。TestRayEffectsPanel 验证 giSamples 在采样和反弹之间按模式切换间接光采样与回退采样、辐射级联参数子树及旧场景。统一渲染配置含渲染、光照、图形三个标签；RenderConfig 绘制在 EditorCode.dll，设置数据结构变化仍需要引擎更新；展示规则查找键保持稳定。 全局各向异性过滤由图形标签控制：关闭(1)/2/4/8/16，默认8，恢复默认包含此项；TextureFiltering按当前GL上下文能力钳制。地形数组与普通Texture绑定时更新已有GPU参数，GLB材质采样器缓存键包含过滤级别，保留最近点及非mipmap过滤语义；不重解码、不重新上传贴图。此项控制OpenGL纹理采样，不修改Vulkan硬件光追的独立采样实现。 全局“POM 阴影”勾选框仅在地形编辑选择绘制纹理时显示，位于纹理材质参数折叠区之后，折叠时仍可操作，RenderSettings默认关闭；DebugPanel通过RenderSettingsLayers将场景覆盖叠加到独立全局设置，离开后恢复全局；后续可手动切换，接入EditorHistory撤回/重做，图形恢复默认将其关闭。配置字段追加在结构尾部，面板settingsSize校验隔离不匹配模块。 图形标签的天空盒控件改为“无/天空”下拉，位于阴影距离（米）上方，仍映射原RenderSettings.skybox布尔值，保留已有展示查找键及恢复默认行为。 光照标签开启光追后，光追参数下方新增独立“光追效果”折叠组，保留玻璃焦散；焦散启用后显示原焦散参数折叠组。真实无窗口ImGui测试验证显示条件、顺序和子参数。",
+      "notes": "物理配置的精度下只设置全局粒子总数，当前总量在调试信息显示。中键粒子与新建生成器共享品种默认半径和物理、渲染预设，发射半径独立可调，不读取场景生成器。发射物分物体或粒子，粒子先选流体或固体，再从 ParticleTypes.h 过滤种类。物理配置下的中键发射独立显示，勾选后显示发射参数折叠列表，隐藏时保留数值。SettingsDefaultsTest.h 验证显示与重置。Setting 的世界配置位于物理配置后。勾选场景自动清理才显示可折叠的清理参数列表，收起不影响清理。SceneManager 仅在模拟运行中检查世界坐标 Y，严格低于最小值（默认 -100 米）才通过 destroyObject 删除对象及其子对象。当前场景相机免于自动清理，越界祖先销毁前先脱离并保持视角。SettingsDefaultsTest.h 覆盖边界、开关、编辑暂停和层级删除。MouseTools、Setting、调试和性能参数通过 ParameterReset::edit 包裹控件，组件通过 EditWidgets 复用同一重置逻辑。新增项需传入类型匹配的默认值，转换和提交沿用左键编辑路径。右键只重置当前字段，双击工具图标保留原有整组重置；求解器或计算模式变化可能重建场景。ObjectDuplicateTest.h --defaults 包含 SettingsDefaultsTest.h 无窗口右键和渲染覆盖往返测试。光追参数中降噪、光照复用、粗糙反射复用与 RC 空间 LOD 编译期固定开启，旧场景布尔字段仅兼容读取，不再写入或提供诊断开关。TestRayEffectsPanel 验证 giSamples 在采样和反弹之间按模式切换间接光采样与回退采样、辐射级联参数子树及旧场景。统一渲染配置含渲染、光照、图形三个标签；RenderConfig 绘制在 EditorCode.dll，设置数据结构变化仍需要引擎更新；展示规则查找键保持稳定。 全局各向异性过滤由图形标签控制：关闭(1)/2/4/8/16，默认8，恢复默认包含此项；TextureFiltering按当前GL上下文能力钳制。地形数组与普通Texture绑定时更新已有GPU参数，GLB材质采样器缓存键包含过滤级别，保留最近点及非mipmap过滤语义；不重解码、不重新上传贴图。此项控制OpenGL纹理采样，不修改Vulkan硬件光追的独立采样实现。 全局“POM 阴影”勾选框仅在地形编辑选择绘制纹理时显示，位于纹理材质参数折叠区之后，折叠时仍可操作，RenderSettings默认关闭；DebugPanel通过RenderSettingsLayers将场景覆盖叠加到独立全局设置，离开后恢复全局；后续可手动切换，接入EditorHistory撤回/重做，图形恢复默认将其关闭。配置字段追加在结构尾部，面板settingsSize校验隔离不匹配模块。 图形标签的天空盒控件改为“无/天空”下拉，位于阴影距离（米）上方，仍映射原RenderSettings.skybox布尔值，保留已有展示查找键及恢复默认行为。 光照标签开启光追后，光追参数下方新增独立“光追效果”折叠组，保留玻璃焦散；焦散启用后显示原焦散参数折叠组。真实无窗口ImGui测试验证显示条件、顺序和子参数。",
       "script_tests": [
         {
           "path": "AI Builder/Tests/TestRayEffectsPanel.py",
@@ -114,7 +123,17 @@
       "id": "raster",
       "title": "普通渲染、材质与资源",
       "keywords": [
-        "玻璃箱", "PolishedGlassPane", "GlassReceiverColor", "GlassGround", "GlassExitReflectance", "glassGroundFromWorld", "static_position", "glassFromWorld", "GlassNextExit", "orderGlassPanes", "particleBackground",
+        "玻璃箱",
+        "PolishedGlassPane",
+        "GlassReceiverColor",
+        "GlassGround",
+        "GlassExitReflectance",
+        "glassGroundFromWorld",
+        "static_position",
+        "glassFromWorld",
+        "GlassNextExit",
+        "orderGlassPanes",
+        "particleBackground",
         "紧凑模型合批",
         "PBR",
         "材质",
@@ -161,7 +180,10 @@
         "InstanceLayout",
         "InstanceMaterialBuffer",
         "pass_draws",
-        "TestPbrInstancesLive", "玻璃屏幕边缘", "粒子白边", "GlassScreenHit",
+        "TestPbrInstancesLive",
+        "玻璃屏幕边缘",
+        "粒子白边",
+        "GlassScreenHit",
         "Silk",
         "Cotton",
         "Denim",
@@ -294,9 +316,18 @@
       ],
       "notes": "GlassGround 在光栅透明阶段复用停用的 SSR 纹理单元 28，以面积最大的有贴图平面 Ground 的变换、材质和 UV 补足屏外交点。只覆盖非地形平面，其他缺失项仍用环境贴图。PolishedGlassPane 对每次出射按菲涅尔分配能量，四次出射后近似求和，保持吸收系数和 8 米上限。TestGlassOffscreenLive.py --pid PID --reference 外部路径追踪目录 --output 新目录 检查九机位的屏外地面误差。PolishedGlassPane 箱体玻璃专用着色，按光程控制厚边吸收和过滤，边缘沿用实际反射和透射，不叠加白色描边。GlassNextExit 对正交盒展开全反射并选择最早可出射面。GlassReceiverColor 沿屏幕投影方向搜索深度交点，反射与折射共享接收面过滤。粒子已合成时，玻璃正向透射只将屏幕边缘损失的权重交给原像素，避免地面覆盖水体。已有水粒子时用 TestGlassTankLive.py --angles waterLeft waterRight 对照两侧白边。TestGlassTankLive.py --block-center X Y Z 追加已有实心玻璃方块的近景、逆向和连续转角机位。用 TestGlassTankLive.py 检查正视、斜视和掠射角的顶边、底边及透射。透明立方体按物体空间求入射、出射与全反射，平面分离约束用于连续小组排序。光追透射图不含后绘制的 GPU 粒子，存在粒子时保留光追反射并使用场景颜色透射。TestGlassTankLive.py 在当前窗口检查箱内外机位，--mixed 搭配 --empty 对比同一相机下水沙可见性。四种局部布料材质由 SurfaceProgram 独立编译，场景和预览共用。migrateFabricShader 兼容旧材质，layers 复用原参数绑定。TestSpecialSurfacePreviewLive.py --cloth 在 ClothMaterials 验证四个程序及预览。泡泡预制件使用局部材质 material.bubble，通过 declaredEffects 选择独立 Bubble 程序和参数包；Bubble.glsl 共用预览与场景通道，保留 bubbleFlow 膜厚流动，按环境高光和薄膜通道差增强反射及虹彩，使用环境辐照度补光，无额外物理求解。紧凑模型三轴世界边长之和不超过 12 时放宽同材质分区限制，保留透明和遮罩边界。材质和纹理绑定仅在同一通道连续普通导入绘制间复用。缩放变化、材质切换和分区见 SceneInstanceBatchPlanTest。 SceneRenderer 是渲染调度入口；资源更新失败回退行为须用测试核验。 地形纹理：Assets/Textures/terrain 每材质一个 .tex（无损ZIP64）；TextureBundle 按目录读取并校验CRC，TerrainSurfaceLibrary 按 Lua 配置后台解码，TerrainSurfaceGpu 按已绘制权重加载共享 GPU 缓存，保留16位高度。TerrainPanel 绘制纹理支持16层权重、Shift擦除、法线贴图与POM（不改地形几何或碰撞）。TerrainData权重采用写时复制，LOD/流式采样和尺寸调整保留纹理；配置列表顺序是稳定层ID，只追加不要重排。GPU默认保留4K，可在Lua设gpu_resolution；POM仅近处计算。 POM凹凸幅度在地形工具中用米调节（0..2），实时写入当前纹理的heightMeters，无需重载或重新上传贴图；默认值来自Lua的height_meters。面板已去除POM说明提示及只读幅度文本。 纹理解码：颜色/法线直接RGBA8，粗糙度Gray8，AO/高度Gray16；原尺寸绕过缩放器。out/texture-cache/terrain 存储按源路径/ID/尺寸/修改时间/分辨率失效的已解码派生缓存，原.tex不改；缓存损坏/缺失自动回退PNG，原子发布。已在内存的材质不重复请求，同一窗口GPU缓存由SceneRenderResources持有，切换场景继续复用。选中纹理即后台预取；等待加载时不再显示“地形纹理后台加载中，请稍候再绘制”状态提示，仍等待纹理就绪再绘制。凹凸方式下拉已改为视差遮挡 (POM) 勾选框。 地形纹理使用全局可调各向异性过滤，默认8倍（扩展不支持回退三线性）；地形锚定米制坐标三角格网的随机UV保留原格网频率0.65、偏移种子、90度旋转和0.85..1.15缩放。针对六边形明暗块，8次方硬权重改为平方连续权重，混合围绕最粗mip均值并以1/sqrt(sum(w*w))补偿对比度；颜色各分支先转线性再混合，法线以表面梯度减均值、逆旋转并考虑缩放后混合重建。颜色/法线/粗糙度/AO/高度和POM共用变换与权重。该补偿为近似均值/方差处理，不是完整直方图保持；限幅、粗mip均值偏差和源样本相关性仍可能产生残余明暗/重影。RGBA8颜色mipmap仍为原生成方式。每类3次textureGrad加1次均值textureLod，不能承诺开销不变。原场景和多个纹理的视觉及POM需当前窗口复核，不能凭编译或画面差异断言宣布修复。高度与绘制权重共同参与归一化混合，背景以中性高度参与，不改变原始权重或几何；三邻域统一采样以维持归一化补偿，GPU开销须实测。 全局各向异性过滤由图形标签控制：关闭(1)/2/4/8/16，默认8，恢复默认包含此项；TextureFiltering按当前GL上下文能力钳制。地形数组与普通Texture绑定时更新已有GPU参数，GLB材质采样器缓存键包含过滤级别，保留最近点及非mipmap过滤语义；不重解码、不重新上传贴图。此项控制OpenGL纹理采样，不修改Vulkan硬件光追的独立采样实现。 Assets/Textures/terrain/*.tex 使用Git LFS管理；仓库记录指针，本地仍为完整纹理。克隆后须安装Git LFS并拉取对象，不能将LFS指针当作纹理包读取。 地形工具的绘制纹理分组在纹理下拉框下提供“纹理尺寸（米）”：每材质独立编辑tileMeters，范围0.1..1000米，值越大纹理细节越大；GPU逐帧上传尺寸元数据，同材质已绘制区域实时更新，颜色/法线/粗糙度/AO/高度采样同步，不重新解码或上传纹理。此控件是当前运行会话参数，不写回Lua；重启默认值仍来自TerrainTextures.lua。调整参数本身不重载场景，新增TerrainPanel控件源码仍属于引擎模块更新。 地形POM现在由交点深度生成沿视线向后的PDO，按同一高度混合权重与背景归一化；最终光栅主画面（包括光追照明开启时）及AAInputs应用，RayInputs仍保持BVH原始几何，保留原UV随机范围。主颜色、AODepth、GIInputs、ReflectionInputs、AAInputs共用交点位置，线性深度与深度缓冲一致；TAA前帧位置加入本帧表面偏移，视差变化仍可能需要更严格时序拒绝。AO改用普通材质和同一地形采样路径，不再借用Shadow材质；碰撞保持原几何。写gl_FragDepth可能影响早期深度剔除，需现场测量，不保证零开销。实际30..50米按距离平滑淡出（CPU阴影缓存保守范围仍30..80米）；POM关闭/幅度0保持原深度。 用户提供的Rocky Sand (vd4pbdt)打包为rocky_sand.tex：原9张4K JPG及JSON逐字节保留，maps映射Diffuse/nor_gl/Rough/AO/Displacement及4种辅助图；法线与现有GL素材的高度梯度极性一致，未翻转。Lua末尾追加稳定层ID14“碎石沙地”，tile_meters=2，height_meters=0.077，POM默认关闭；JSON的displacementScale单位未确定，仅保留，不直接用于米值。该素材授权未在所给元数据中说明，不属于既有CC0素材声明。TextureBundle容器与WIC解码支持JPEG，不能将测试限定为PNG；JPEG高度仍为源8位精度。配置库当前只初始化一次，新增条目在下次正常启动加载，不主动重启用户窗口。  地形绘制纹理使用跟随地面的米制坐标：由已有TerrainUV反算terrainMeters=(uv-0.5)*200，禁止再用绝对i.worldPosition.xz采样。普通地形复用terrainTextureScale，平移不改相位；流式地形复用统一根地形textureMatrix，分块/LOD不分别归零。尺寸参数仍以米控制，随机偏移、颜色/法线/AO/粗糙度/高度/POM共用坐标；切线方向由这些UV和世界位置导数重建，随地形旋转而变化。不改原纹理资源，不把纹理锁在世界原点。 低角度POM不再在约8.6度到2.9度之间淡出或关闭；正面view.z>0保持追踪，UV与PDO统一用max(view.z,0.01)限制极端切向放大。普通角度保留原8..24步，view.z<0.15逐渐增加最多40步，基础上限64步，并对命中区间二分4次；长UV跨度受限追加预算见terrain条目；低角度有额外GPU成本，需现场测量。POM不产生真实几何轮廓，地形侧边仍为原几何。 POM阴影投射现在与相机共用EvaluateTerrainSurface的高度场和交点混合，方向光沿平行光线、点/聚光沿光源光线写入虚拟表面深度；接收端直接使用PDO交点，不再沿光线抬回原平面，避免凹凸幅度增大时原平面遮黑嵌入物体。随机格网在各射线采样位置及最终交点重新求值，保留原种子/频率/偏移范围。阴影追踪最多24步、低角度细分；光照方向高度遮挡为有限步近似，不产生真实几何轮廓，碰撞及硬件光追BVH不变。阴影缓存键包含地形尺寸/幅度/POM开关、权重修订及纹理就绪/GPU上传计数，参数修改重建、静止时复用；点光各面复制同一元数据状态。大面积POM的阴影重建有额外GPU开销，不能按缓存命中帧推断更新峰值。 每层地形材质可独立调roughness_scale(0..2)、roughness_offset(-1..1)、normal_strength(0..4)，默认1/0/1保留原贴图；着色器先按层执行clamp(roughness*scale+offset,0.04,1)再混合。POM开启后自动按幅度和尺寸联动法线，关闭POM仅保留手动强度。同比分别放大尺寸与高度保持坡度，关闭POM只用手动法线强度，有效强度钳制0..16。幅度联动是对原法线坡度的近似缩放，不是从混合高度场重算法线。地形工具纹理下拉下面提供粗糙度倍率/偏移/法线强度及POM自动法线联动；同纹理在全场景共享参数，不是每笔画或每对象独立。不改原.tex、不重解码、不重新上传纹理，仅逐帧传uniform；运行中编辑不保存Lua。SceneBindings.set_terrain支持这些字段。Profiles/terrain-materials.json在当前窗口对照贴图/光滑/偏移/平法线/增强/高度联动及重复基线；效果、邻层独立、结束回滚和GPU上传计数需实际检查。 POM过滤及主画面/阴影的30..50米共用淡出锚点（CPU缓存保守范围30..80米）、过渡区缓存规则，详见terrain条目、EvaluateTerrainSurface与SceneRenderer.shadowStates；点光阴影面只跟踪本面可见的过渡物体。 主画面及AAInputs的POM/PDO不再因hasRayReflections开启而跳过，恢复光追开启时的球体/地形深度遮挡；RayInputs也采用PDO深度判断可见范围，但保留BVH原始位置，RaySurfaceValid仍按几何位置验证光追照明。此项只接通最终光栅可见性，不声明二次反射/间接光/光追阴影已追踪POM高度场。 各向同性GGX高光将Smith几何项的NdotV/NdotL因子先代数约消，再计算可见性；避免独立钳制4*NdotV*NdotL分母导致掠射角高光突降和地形黑色短条。各向异性分支保持原实现。TestGgxVisibility.py在无窗口Vulkan中抽取生产GgxSpecular，与高精度独立Smith参考核对120组粗糙度/入射角/掠射角含零边界；现场画面另用当前窗口验证。 实例合批保留原跨组重叠顺序规则，但同一次新成员尝试对每个已形成兼容组只计算一次完整材质/样式兼容性，避免对组内所有成员重复比较纹理映射和路径。计划记录参与重叠测试的对象矩阵和网格geometryRevision；不变时复用关系，变化只重测受影响的关系，所有检查通过才提交新基线，失败旧计划不被污染。CPU无窗口测试以原算法为参考覆盖1000交错材质对象、60次静态复用零重叠重测、随机移动/材质/镜像、遮挡物移入移出及不改矩阵的网格包围盒变化。 材质列表棋盘格后新增大理石格（material.marble.grid），使用Textures/MarbleGrid内颜色/弱法线/粗糙度PNG；normalScale=0.1、roughness=0.12，粗糙度贴图近白保留光滑反射。棋盘格及大理石格预设tiling=1×1，Ground按2米和4米覆盖；Ground及Museum通过材质继承，不另写缩放默认值。TestMuseumEnvironment验证Lua生产材质读取、顺序与贴图路径。 MaterialEditor在着色模型专属控件之后显示二维纹理缩放，范围0.001..10000，经典光照也可编辑。复用现有tiling字段和EditWidgets历史，倍率仍保存于tiling；普通/导入材质槽/预制件和多选均生效。纹理缩放与法线强度、金属度、粗糙度一致：切换材质整套恢复预设默认值；编辑后的当前值随场景保存，多选编辑统一应用。删除棋盘格渲染强制100倍率，栅格、光追、预览读取同一存档值。 纹理缩放属于材质预设参数，Materials.lua统一定义棋盘格2米及大理石格4米的重复尺寸；Ground不再覆盖tilingX/Y，Museum地面不再覆盖默认缩放。切换恢复材质预设完整默认值，场景保存仍可保存对象的当前编辑值。 非光追局部焦散仅在不透明受光阶段使用纹理单元 30，按模型和入射角混合两套钻石切面图，果冻用六面中心的形变顶点估计地面转角，按对象、网格和子部件跟踪相邻帧方向。在旋转坐标系中按表面实际范围和二阶矩计算尺寸与剪切，侧翻时不切换包围盒。回归检查绕 Y 轴 0° 与 40° 的方向、绕 X 轴 49° 与 50° 的尺寸和落地挤压，投影与气泡坐标独立。钻石和果冻共用动态实例缓冲和一次贴花绘制，离屏物体按投影体与视锥相交保留。复用 AO 全尺寸深度，无 AO 时只画深度，叠加 RGB 通量并乘算果冻透光率，硬件光追独立。钻石离地高度用模型顶点的最低世界 Y，不使用旋转包围盒角点。回归时验证大小钻石绕 X 倾斜 45° 贴地及只看到地面光斑的近景。主要面向水平接收面。光追保留原果冻解析式和玻璃光子路径。BuildLocalCaustics.h 用两个 OBJ 重建 4×4 线性 RGB 图集，TestLocalCaustics.py 检查通道和边界。 主场景和预制件面板共用 SpecialSurfaceRenderer 的切面缓存、背景采样、果冻坐标和厚度流程。LocalCaustics 使用预览模型名和子部件编号，无需创建模拟物体。保留独立预览相机、地面和背景。两种钻石和果冻在 PBR 模式复用场景平行光及环境贴图，照明变化触发重绘。 MaterialShading 解析材质声明和所选模板、原始材质槽或变体的有效扩展，MaterialPanels 分派独立编辑参数。保留旧场景、预制件、GLB 字段和混合扩展。MaterialParameters 分组绑定所有数值，避免绘制间残留。 StandardLighting.glsl 组合 Materials 下的独立着色模块和 *.params.glsl。Shader::readModules 仅支持一层本地引用，入口与依赖共用事务热重载。离线编译测试使用 MaterialShaderSource.lighting_source。 大小钻石仅在 Prefabs.lua 内共用局部 material.diamond，shader=\"Diamond\" 驱动面板、场景与预览。钻石不注册到公共 MaterialLibrary，按预制件默认模型提供本地恢复选项，混合多选不可用。色散玻璃仍为公共材质。非光追保留凸面及材质安全检查，光追延用原路径。 首次预览通过 PreviewIllumination 传入当前上下文的主场景照明程序。直接共享已链接程序。Shader::PreviewScope 和 LightingUniformState 仅对预览用到的通道保存和恢复 GL uniform、采样器和 CPU 缓存。热更新同步替换程序与默认值；无可共享程序时回退独立编译。特殊材质复用场景环境，固定工作室 IBL 按需加载。 SurfaceProgram 定义材质模块。Material::prepareSurface 选择类型化参数包，组合材质通过 visitLayers 与 MaterialPanels 共享层选择。Shader::useSurface 先查找已就绪的 PASS_SURFACE 程序，未就绪时通过 PASS_LIT 共用相同着色函数。预览复用同一套程序。辅助通道仍读取 SurfaceInputs。 Ground 及预览按缩放后的局部米数和 groundRepeatMeters 生成 UV，材质倍率独立。地形 LOD 保留原始坐标用于高度及阴影，用 terrainTiling 换算采样倍率。 SurfaceProgram::common 定义预热组合，SurfaceCompiler 在同一窗口的共享 WGL 上下文载入二进制，未命中时由无窗口的 EngineSurfaceCompiler 通过临时映射接收 GLSL 并返回二进制，工具不可用时退回进程内的工作线程，Shader::pollSurfaces 在帧边界安装。%LOCALAPPDATA%/3DGameEngine/GLSurfaceCache 按驱动及展开后的源码验证；驱动不支持二进制时编译源码，无法创建共享上下文时保留通用渲染。 Prefab::loadModel 按路径和文件版本共享只读模型，预览通过 ModelLibrary::beginPreview 跨预制件复用网格，优先淘汰较久未用的非当前网格。LiveProbe 的 preview_geometry 记录本次准备和绘制的解析与上传计数，TestSpecialSurfacePreviewLive.py --materials 检查海绵和钻石复用。 ProgramResources 在当前窗口共享 WGL 上下文编译普通图形和计算程序，按源码与驱动指纹缓存二进制，程序对象独立，首次依赖仍需等待。Application::warmPreviewPrograms 在初始场景准备时对已就绪的常用表面变体执行 64×64 HDR 预览试绘，主线程承担试绘时间，详见 program_cache.draw_warmup_ms。TextureResources 共享文件与内嵌贴图，Application 在 GL 上下文销毁前回收。 非光追透明实例化复用相同网格及渲染状态，保留深度顺序，只跨越投影不相交的同类组。逐物体捕获、软体和硬件光追保留原路径。TestTransparentInstancesLive.py --pid PID --output 外部新目录 检查混排大小钻石的 transparent_batch 与焦散计数。 Diamond 刚性实例的独立 VAO 以属性 9/14/15 传递基色、粗糙度、吸收色与距离、IOR、色散、名义厚度和缩放，实际光程仍由切面求交计算。Diamond 比较 diamondSharedKey，Surface 比较 surfaceSharedKey，Uniform 保留完整 renderEquivalent。变换和参数独立缓存。 TestTransparentInstancesLive.py --museum --pid PID --output 外部新目录 在现有 Museum 复测 900 颗随机小钻石的自动合批与清理。 TestPbrInstancesLive.py --pid PID --output 外部新目录 在现有 Museum 分别验证 1000 个随机 PBR Cube 和 Sphere。 标准刚性表面（含普通 Alpha 和新增 StandardLighting 层）共享 InstanceLayout::Surface，VAO 9/14/15 传递 RGB+粗糙度、自发光色+强度、金属度+高光参数+运动 ID。新着色层读取 albedo、emission、surfaceRoughness()、surfaceMetallic() 或已解析的 Surface，新增专用字段未绑定前保留在共享键中。阴影与 AO 深度无需传输颜色。自定义独立程序、逐对象捕获、软体和骨骼不自动套用该布局。 JellyGpuFrame 在 6×23×23 顶点的 GPU 软体缓冲尾部生成形变坐标和焦散参数。",
       "script_tests": [
-        {"path": "AI Builder/Tests/TestObjectDuplicate.py", "kind": "manual"},
-        {"path": "AI Builder/Tests/TestGlassTankLive.py", "kind": "manual"},
-        {"path": "AI Builder/Tests/TestGlassOffscreenLive.py", "kind": "manual"},
+        {
+          "path": "AI Builder/Tests/TestObjectDuplicate.py",
+          "kind": "manual"
+        },
+        {
+          "path": "AI Builder/Tests/TestGlassTankLive.py",
+          "kind": "manual"
+        },
+        {
+          "path": "AI Builder/Tests/TestGlassOffscreenLive.py",
+          "kind": "manual"
+        },
         {
           "path": "AI Builder/Tests/TestTextureFiltering.py",
           "kind": "manual"
@@ -1036,7 +1067,7 @@
       "cmake_options": [
         "ENGINE_BUILD_SOFTBODY_TESTS"
       ],
-      "notes": "场景 Lua 重载会重新初始化场景；不同于 UI DLL 热替换。 POMTest.lua 显式设置碎石沙地的纹理尺寸、POM高度、粗糙度倍率/偏移与法线强度，作为该场景加载默认值；球体位置与相机位置、yaw/pitch也在此设置，直接角度配置不再同时指定target。不修改全局纹理配置。 scene.set_pom_shadows(bool)设置本场景POM阴影加载默认值；POMTest.on_start显式开启，其他场景默认关闭；Application在场景激活时同步到编辑器渲染设置，不按每帧覆盖用户选择。 场景Lua顶部使用实际Lua赋值scene_group = \"Test\"或\"Standard\"声明归属，不使用注释标记。分类读取只解析顶部字面量赋值，不执行场景内容；支持单双引号、空白、分号和行末注释。未声明默认Test，未知值、重复声明和非字面量赋值报错；旧注释标记不再生效。LuaGameConfig加载分类并由SceneManager按注册名保存；面板按Standard/Test顺序显示可展开/收起分组，组内保留注册顺序、当前高亮和切换/重载行为。现有全部10个场景显式归入Test；元数据在注册阶段读取，修改归属后需模块重新初始化。 空场景分组只保留标题，不显示empty占位文字、不创建空子窗口、不预留额外空行；标题不提供右键创建入口，有内容时也不追加空白占位行。 ScenePanel场景行右键提供重命名/删除，删除必须确认，确认框支持主键盘Enter及数字键盘Enter确认、Esc取消；只在已显示且获焦的确认框响应，打开确认框的同一次Enter不透传删除，键盘焦点明确在取消按钮时Enter仍取消；场景面板正文全部空白区域右键可创建，包含子窗口背景、行下空白、分组内容范围内的左右内边距、底部边角及最后一组下方剩余区域；文件夹右键可直接创建，场景行和名称输入框排除。创建菜单仅响应明确分组区间：展开分组的标题下沿到下一分组标题上沿，末组到面板底部；收起分组没有创建区域，不按最近标题猜测归属，横向覆盖其全部空白与边角；Standard上方保留4逻辑像素紧凑留白，按DPI缩放，整个Standard标题上沿及标题高度范围内的边角均不提供创建菜单，创建必须位于第一个分组标题下方；不再依赖小块子窗口右键范围，名称框预填唯一新场景名称。SceneFileCatalog只编辑静态Game.lua的对应字符串/条目，保留其他字段和注释；重命名同步显示名、Lua文件名、注册路径及startup，删除同步移除注册项和文件，当前场景删除后选择剩余startup。创建生成当前组的scene_group与基础相机脚本并打开。支持中文UTF-8名称，拒绝重名、非法/保留文件名、越界/符号链接和共用文件的单独删除/重命名；配置及文件修改失败尝试回滚，写入时目录锁避免双客户端同时编辑。删除最后一个场景允许空startup/列表，界面仍可创建恢复；新建首场景成为startup。场景文件操作通过Application.syncSceneFiles与SceneManager.syncCatalog局部同步，不请求模块重载。重命名迁移注册键、当前名及待切换名，保留实例指针、激活修订、相机/物理/地形状态，替换未来工厂的脚本路径；StandardScene.relocateScript迁移现有监听而不执行on_start。新建登记并切到新场景；删除当前场景在下一帧切到剩余场景后移除旧实例，删空允许无当前场景并能重新创建恢复。Game.lua外部编辑也同步登记而非重载引擎；其他Lua继续既有场景/依赖/配置的局部监听处理。LiveFiles.accept只确认本次登记表写入，relocate只迁移重命名脚本监听，不吞掉无关脚本变化。源资产为权威编辑位置，运行目录只保存同步生成的副本。创建/重命名/删除的文件差异记录到EditorHistory共享时间线，独立条目且跨场景保留；场景切换只剔除绑定旧场景的普通编辑记录，不留下悬空场景引用。撤销/重做恢复精确Lua内容、名称、注册位置、startup与分组，并局部同步；外部修改过登记表或相关文件则拒绝覆盖且保留撤销游标，失败回滚本次文件变化。只记录受影响文件差异，不恢复无关场景文件。SceneFileCatalog构造时canonical解析配置父目录后保留文件名，使Windows下assets/Assets等不同大小写拼写统一，避免向注册表写入伪越界../路径；不解析配置文件本身，保留符号链接配置拒绝检查。隔离事务回归覆盖与实际构建定义一致的assets/Assets混合大小写入口下的新建、重命名和删除。无窗口回归在项目外临时目录执行，不对真实项目场景增删改。 TestScenePanelFiles使用生产ScenePanel、真实文件事务及CPU ImGui交互，场景注册以轻量适配器替代，覆盖右键、输入、取消、删除确认和分组创建；不创建引擎窗口。 重命名在场景行名称位置使用占满剩余宽度的行内输入框，新建在对应组追加整行预填输入框；点击其他位置失焦或Enter确认，Esc优先取消，名称输入框不显示悬浮操作提示；收起正在编辑的分组也确认输入。CPU ImGui回归通过点击图标列验证失焦确认。空或全空白输入取消，重命名保持原名，新建不创建；未改名称的重命名不操作文件。只有删除使用确认弹窗，重名等失败在组内提示并保留输入。 SceneCatalogLiveTest用生产SceneManager/LiveFiles及CPU场景/GL适配器验证重命名保留身份、状态与激活修订、工厂新路径、增删/删空恢复、监听迁移及外部修改仍生效；不创建引擎窗口。ScenePanelFilesTest覆盖三项文件操作完整撤销/重做链，并以真实鼠标事件验证文件夹创建菜单、单击仅选中及双击第二行切换、Standard顶部保留4逻辑像素留白且该留白左/中/右均无创建入口、分组内容边角/内边距/行下空白/剩余背景可创建以及归属正确，并覆盖单组及两组收起时原区域不响应菜单。TerrainSurfaceHistoryTest另验证持久文件记录跨clearScene、失败不移动游标及重做分支清理。 EditorHistory.record忽略前后相同的标量/枚举，DebugPanel只在POM阴影开关实际改变时记录，防止每帧空记录挤掉场景文件撤销及清除重做。TerrainSurfaceHistoryTest以真实临时场景文件重命名、新建和删除，在每项撤销和重做前各经过160帧同值记录，使用shortcuts的原生撤销/重做命令验证文件名及startup恢复。场景Lua名称允许用户重命名，实际路径以Game.lua为准，索引关联场景目录以避免文件名失效。 SceneScriptMirror在开发源目录与可执行文件旁assets/Scripts目录不同的情况下，启动及场景文件操作/撤销重做/登记同步后复制变化的Scene/*.lua和Game.lua，立即删除受管旧副本，不触发引擎重载；按内容比较保持未变副本时间戳。部署.scene-files.manifest只记录该同步器管理的相对场景路径；初次迁移认领旧部署Game.lua登记文件，并清理与当前源文件内容完全相同的旧重命名副本，未受管且内容不同的部署独有文件保留。校验相对路径及目标父目录，拒绝越界和符号链接；源与部署同目录时跳过。同步失败在场景面板显示警告，不吞掉源文件操作的撤销记录。SceneFileCatalogTest覆盖复制、新建/删除/重命名、撤销重做、中文、删空、同目录跳过、未变时间戳、旧副本迁移与未知文件保留及恶意清单拒绝。 SceneFileCatalog删除及重命名先复制回滚备份，再直接remove原Lua路径，不再把原Lua先rename到.tmp后只删临时名；确保Windows目录观察者收到原.lua的FILE_ACTION_REMOVED，并对新名称收到FILE_ACTION_ADDED，避免依赖扩展名过滤的IDE文件树遗留旧项。失败恢复文件及原始last_write_time，保留LiveFiles已有戳，避免失败操作触发场景重建。SceneFileCatalogTest使用真实ReadDirectoryChangesW验证重命名旧Lua移除/新Lua新增及删除Lua移除通知；此通知验证不等同于所有Visual Studio版本的UI即时刷新保证。 Museum归属Test，使用纯数据construction，无行为Lua；默认60米抛光黑石地面、展示台、静态大钻石和两盏聚光（Museum展品实例覆盖ior=2.417、dispersion=0.4，既有色散玻璃预设保持），数据及settings-overrides.json仅在自己的data目录内。Museum只覆盖天空盒启用与博物馆环境，光追、曝光、后期和其他设置全部继承全局，原有场景文件不改。 Museum地面、展台和钻石在spawn后显式set_static(true)；spawn第六参数仅控制碰撞，不表示静态。展示场景必须在未暂停物理时验证位置稳定，不能仅用暂停截图验证。 Museum地面使用Ground预制件，60米范围、顶部y=0，material.marble.grid贴图每4米重复（4×4格即约1米/格），颜色/弱法线/粗糙度配套；地面粗糙度基数0.12，粗糙度贴图接近白保持光滑。托盘使用标准材质暖白色，保留粗糙度0.085。 Museum的settings-overrides.json仅包含skybox=true和skyEnvironment=2，清除光追、泛光、镜头耀斑、体积光、曝光、环境强度、阴影距离等场景覆盖；TestMuseumEnvironment对完整RenderSettings比较，验证其他字段全部继承全局且不污染全局。 ScenePanel 以 Standard、Test 折叠文件夹和单列场景行展示。单击仅选中，双击打开场景或重载当前场景，浅蓝文件图标标记当前场景。新建数据目录为 Assets/Scripts/Scene/<组>/<场景>/data，重命名保留所在父目录，旧版 Lua 路径仍可加载。",
+      "notes": "scene.spawn_particles(\"water\",.05,{x,y,z,vx,vy,vz},来源编号) 支持 water、sand，速度三元组与来源编号可省略，也接受多行数组，返回实际新增数。场景 Lua 重载会重新初始化场景；不同于 UI DLL 热替换。 POMTest.lua 显式设置碎石沙地的纹理尺寸、POM高度、粗糙度倍率/偏移与法线强度，作为该场景加载默认值；球体位置与相机位置、yaw/pitch也在此设置，直接角度配置不再同时指定target。不修改全局纹理配置。 scene.set_pom_shadows(bool)设置本场景POM阴影加载默认值；POMTest.on_start显式开启，其他场景默认关闭；Application在场景激活时同步到编辑器渲染设置，不按每帧覆盖用户选择。 场景Lua顶部使用实际Lua赋值scene_group = \"Test\"或\"Standard\"声明归属，不使用注释标记。分类读取只解析顶部字面量赋值，不执行场景内容；支持单双引号、空白、分号和行末注释。未声明默认Test，未知值、重复声明和非字面量赋值报错；旧注释标记不再生效。LuaGameConfig加载分类并由SceneManager按注册名保存；面板按Standard/Test顺序显示可展开/收起分组，组内保留注册顺序、当前高亮和切换/重载行为。现有全部10个场景显式归入Test；元数据在注册阶段读取，修改归属后需模块重新初始化。 空场景分组只保留标题，不显示empty占位文字、不创建空子窗口、不预留额外空行；标题不提供右键创建入口，有内容时也不追加空白占位行。 ScenePanel场景行右键提供重命名/删除，删除必须确认，确认框支持主键盘Enter及数字键盘Enter确认、Esc取消；只在已显示且获焦的确认框响应，打开确认框的同一次Enter不透传删除，键盘焦点明确在取消按钮时Enter仍取消；场景面板正文全部空白区域右键可创建，包含子窗口背景、行下空白、分组内容范围内的左右内边距、底部边角及最后一组下方剩余区域；文件夹右键可直接创建，场景行和名称输入框排除。创建菜单仅响应明确分组区间：展开分组的标题下沿到下一分组标题上沿，末组到面板底部；收起分组没有创建区域，不按最近标题猜测归属，横向覆盖其全部空白与边角；Standard上方保留4逻辑像素紧凑留白，按DPI缩放，整个Standard标题上沿及标题高度范围内的边角均不提供创建菜单，创建必须位于第一个分组标题下方；不再依赖小块子窗口右键范围，名称框预填唯一新场景名称。SceneFileCatalog只编辑静态Game.lua的对应字符串/条目，保留其他字段和注释；重命名同步显示名、Lua文件名、注册路径及startup，删除同步移除注册项和文件，当前场景删除后选择剩余startup。创建生成当前组的scene_group与基础相机脚本并打开。支持中文UTF-8名称，拒绝重名、非法/保留文件名、越界/符号链接和共用文件的单独删除/重命名；配置及文件修改失败尝试回滚，写入时目录锁避免双客户端同时编辑。删除最后一个场景允许空startup/列表，界面仍可创建恢复；新建首场景成为startup。场景文件操作通过Application.syncSceneFiles与SceneManager.syncCatalog局部同步，不请求模块重载。重命名迁移注册键、当前名及待切换名，保留实例指针、激活修订、相机/物理/地形状态，替换未来工厂的脚本路径；StandardScene.relocateScript迁移现有监听而不执行on_start。新建登记并切到新场景；删除当前场景在下一帧切到剩余场景后移除旧实例，删空允许无当前场景并能重新创建恢复。Game.lua外部编辑也同步登记而非重载引擎；其他Lua继续既有场景/依赖/配置的局部监听处理。LiveFiles.accept只确认本次登记表写入，relocate只迁移重命名脚本监听，不吞掉无关脚本变化。源资产为权威编辑位置，运行目录只保存同步生成的副本。创建/重命名/删除的文件差异记录到EditorHistory共享时间线，独立条目且跨场景保留；场景切换只剔除绑定旧场景的普通编辑记录，不留下悬空场景引用。撤销/重做恢复精确Lua内容、名称、注册位置、startup与分组，并局部同步；外部修改过登记表或相关文件则拒绝覆盖且保留撤销游标，失败回滚本次文件变化。只记录受影响文件差异，不恢复无关场景文件。SceneFileCatalog构造时canonical解析配置父目录后保留文件名，使Windows下assets/Assets等不同大小写拼写统一，避免向注册表写入伪越界../路径；不解析配置文件本身，保留符号链接配置拒绝检查。隔离事务回归覆盖与实际构建定义一致的assets/Assets混合大小写入口下的新建、重命名和删除。无窗口回归在项目外临时目录执行，不对真实项目场景增删改。 TestScenePanelFiles使用生产ScenePanel、真实文件事务及CPU ImGui交互，场景注册以轻量适配器替代，覆盖右键、输入、取消、删除确认和分组创建；不创建引擎窗口。 重命名在场景行名称位置使用占满剩余宽度的行内输入框，新建在对应组追加整行预填输入框；点击其他位置失焦或Enter确认，Esc优先取消，名称输入框不显示悬浮操作提示；收起正在编辑的分组也确认输入。CPU ImGui回归通过点击图标列验证失焦确认。空或全空白输入取消，重命名保持原名，新建不创建；未改名称的重命名不操作文件。只有删除使用确认弹窗，重名等失败在组内提示并保留输入。 SceneCatalogLiveTest用生产SceneManager/LiveFiles及CPU场景/GL适配器验证重命名保留身份、状态与激活修订、工厂新路径、增删/删空恢复、监听迁移及外部修改仍生效；不创建引擎窗口。ScenePanelFilesTest覆盖三项文件操作完整撤销/重做链，并以真实鼠标事件验证文件夹创建菜单、单击仅选中及双击第二行切换、Standard顶部保留4逻辑像素留白且该留白左/中/右均无创建入口、分组内容边角/内边距/行下空白/剩余背景可创建以及归属正确，并覆盖单组及两组收起时原区域不响应菜单。TerrainSurfaceHistoryTest另验证持久文件记录跨clearScene、失败不移动游标及重做分支清理。 EditorHistory.record忽略前后相同的标量/枚举，DebugPanel只在POM阴影开关实际改变时记录，防止每帧空记录挤掉场景文件撤销及清除重做。TerrainSurfaceHistoryTest以真实临时场景文件重命名、新建和删除，在每项撤销和重做前各经过160帧同值记录，使用shortcuts的原生撤销/重做命令验证文件名及startup恢复。场景Lua名称允许用户重命名，实际路径以Game.lua为准，索引关联场景目录以避免文件名失效。 SceneScriptMirror在开发源目录与可执行文件旁assets/Scripts目录不同的情况下，启动及场景文件操作/撤销重做/登记同步后复制变化的Scene/*.lua和Game.lua，立即删除受管旧副本，不触发引擎重载；按内容比较保持未变副本时间戳。部署.scene-files.manifest只记录该同步器管理的相对场景路径；初次迁移认领旧部署Game.lua登记文件，并清理与当前源文件内容完全相同的旧重命名副本，未受管且内容不同的部署独有文件保留。校验相对路径及目标父目录，拒绝越界和符号链接；源与部署同目录时跳过。同步失败在场景面板显示警告，不吞掉源文件操作的撤销记录。SceneFileCatalogTest覆盖复制、新建/删除/重命名、撤销重做、中文、删空、同目录跳过、未变时间戳、旧副本迁移与未知文件保留及恶意清单拒绝。 SceneFileCatalog删除及重命名先复制回滚备份，再直接remove原Lua路径，不再把原Lua先rename到.tmp后只删临时名；确保Windows目录观察者收到原.lua的FILE_ACTION_REMOVED，并对新名称收到FILE_ACTION_ADDED，避免依赖扩展名过滤的IDE文件树遗留旧项。失败恢复文件及原始last_write_time，保留LiveFiles已有戳，避免失败操作触发场景重建。SceneFileCatalogTest使用真实ReadDirectoryChangesW验证重命名旧Lua移除/新Lua新增及删除Lua移除通知；此通知验证不等同于所有Visual Studio版本的UI即时刷新保证。 Museum归属Test，使用纯数据construction，无行为Lua；默认60米抛光黑石地面、展示台、静态大钻石和两盏聚光（Museum展品实例覆盖ior=2.417、dispersion=0.4，既有色散玻璃预设保持），数据及settings-overrides.json仅在自己的data目录内。Museum只覆盖天空盒启用与博物馆环境，光追、曝光、后期和其他设置全部继承全局，原有场景文件不改。 Museum地面、展台和钻石在spawn后显式set_static(true)；spawn第六参数仅控制碰撞，不表示静态。展示场景必须在未暂停物理时验证位置稳定，不能仅用暂停截图验证。 Museum地面使用Ground预制件，60米范围、顶部y=0，material.marble.grid贴图每4米重复（4×4格即约1米/格），颜色/弱法线/粗糙度配套；地面粗糙度基数0.12，粗糙度贴图接近白保持光滑。托盘使用标准材质暖白色，保留粗糙度0.085。 Museum的settings-overrides.json仅包含skybox=true和skyEnvironment=2，清除光追、泛光、镜头耀斑、体积光、曝光、环境强度、阴影距离等场景覆盖；TestMuseumEnvironment对完整RenderSettings比较，验证其他字段全部继承全局且不污染全局。 ScenePanel 以 Standard、Test 折叠文件夹和单列场景行展示。单击仅选中，双击打开场景或重载当前场景，浅蓝文件图标标记当前场景。新建数据目录为 Assets/Scripts/Scene/<组>/<场景>/data，重命名保留所在父目录，旧版 Lua 路径仍可加载。",
       "script_tests": [
         {
           "path": "AI Builder/Tests/TestSceneGroups.py",
@@ -1064,8 +1095,20 @@
         "ShellTransmission",
         "jellyRadiance",
         "engineShadingModel",
-        "fixedBaseId", "固定关节", "FixedJointGroup", "复合刚体", "makeCompound", "compoundShapes",
-        "右键恢复默认值", "EditWidgets::parameter", "resetRequested", "InspectorTarget", "属性面板", "组件", "同材质", "sharedChildren",
+        "fixedBaseId",
+        "固定关节",
+        "FixedJointGroup",
+        "复合刚体",
+        "makeCompound",
+        "compoundShapes",
+        "右键恢复默认值",
+        "EditWidgets::parameter",
+        "resetRequested",
+        "InspectorTarget",
+        "属性面板",
+        "组件",
+        "同材质",
+        "sharedChildren",
         "紧凑无边框右键菜单",
         "创建地面",
         "Ground",
@@ -1077,7 +1120,9 @@
         "预览",
         "gizmo",
         "Ctrl+D",
-        "设置为场景相机", "创建相机", "相机视锥",
+        "设置为场景相机",
+        "创建相机",
+        "相机视锥",
         "动态刚体复制支撑面避让",
         "复制对象",
         "duplicate",
@@ -1285,15 +1330,64 @@
       "keywords": [
         "水沙",
         "显示模式",
-        "流体生成器", "右键恢复默认值", "resetOnRightClick", "流体黏附", "DefaultFluidAdhesion", "largeBed", "compound", "largeFluid", "finewater", "measureGrainPressure", "granularSteps", "砂堆压缩", "单子步", "PrepareFluidStep", "stepchange", "延迟投砂", "润湿度", "wettability", "接触角", "Wetting", "wetContact",
+        "流体生成器",
+        "右键恢复默认值",
+        "resetOnRightClick",
+        "流体黏附",
+        "DefaultFluidAdhesion",
+        "largeBed",
+        "compound",
+        "largeFluid",
+        "finewater",
+        "measureGrainPressure",
+        "granularSteps",
+        "砂堆压缩",
+        "单子步",
+        "PrepareFluidStep",
+        "stepchange",
+        "延迟投砂",
+        "润湿度",
+        "wettability",
+        "接触角",
+        "Wetting",
+        "wetContact",
         "固体生成器",
         "沙粒",
-        "浅水阈值", "深水阈值", "ClampColorRange", "白水", "白水消失时间", "foamLifetime",
+        "浅水阈值",
+        "深水阈值",
+        "ClampColorRange",
+        "白水",
+        "白水消失时间",
+        "foamLifetime",
         "PBD",
         "WaterSandTest",
         "原项目渲染",
         "particle_test",
-        "生成撤销", "粒子重做", "粒子 CCD", "动态箱壁", "双向耦合", "多分辨率", "多生成器", "同相耦合", "particleRadius", "PhaseCoupling", "连续分桶", "粒子子步", "颗粒堆积塌缩", "生成砂粒卡顿", "reserveBins", "CUDA 700", "WallSweep", "SharedParticleSimulation", "粒子泛白", "drawDisplayParticles"
+        "生成撤销",
+        "粒子重做",
+        "粒子 CCD",
+        "动态箱壁",
+        "双向耦合",
+        "多分辨率",
+        "多生成器",
+        "同相耦合",
+        "particleRadius",
+        "PhaseCoupling",
+        "连续分桶",
+        "粒子子步",
+        "颗粒堆积塌缩",
+        "生成砂粒卡顿",
+        "reserveBins",
+        "CUDA 700",
+        "WallSweep",
+        "SharedParticleSimulation",
+        "粒子泛白",
+        "drawDisplayParticles",
+        "ParticleManager",
+        "中键粒子",
+        "全局粒子总数",
+        "spawn_particles",
+        "粒子种类"
       ],
       "entry": [
         "src/Physics/Particle/ParticleGenerators.h",
@@ -1377,7 +1471,10 @@
         "src/Physics/PhysicsWorld/PhysicsWorld.h",
         "src/Rendering/SceneRenderer.h",
         "src/Scene/Scene.h",
-        "src/Scene/StandardScene.h"
+        "src/Scene/StandardScene.h",
+        "src/Physics/Particle/ParticleManager.h",
+        "src/Physics/Particle/ParticleTypes.h",
+        "src/Scripting/SceneBindings.h"
       ],
       "test_files": [
         "AI Builder/Tests/FixedTankTest.h",
@@ -1386,28 +1483,51 @@
         "AI Builder/Tests/TestGlassOffscreenLive.py",
         "AI Builder/Tests/TestParticleColorLive.py",
         "AI Builder/Tests/TestParticleReferenceLive.py",
-        "AI Builder/Tests/TestWaterSandLive.py"
+        "AI Builder/Tests/TestWaterSandLive.py",
+        "AI Builder/Tests/ParticleManagerTest.h"
       ],
       "ctest": [],
       "cmake_options": [],
       "script_tests": [
-        {"path": "AI Builder/Tests/TestObjectDuplicate.py", "kind": "manual"},
-        {"path": "AI Builder/Tests/TestGlassTankLive.py", "kind": "manual"},
-        {"path": "AI Builder/Tests/TestGlassOffscreenLive.py", "kind": "manual"},
-        {"path": "AI Builder/Tests/TestParticleColorLive.py", "kind": "manual"},
-        {"path": "AI Builder/Tests/TestParticleReferenceLive.py", "kind": "manual"},
+        {
+          "path": "AI Builder/Tests/TestObjectDuplicate.py",
+          "kind": "manual"
+        },
+        {
+          "path": "AI Builder/Tests/TestGlassTankLive.py",
+          "kind": "manual"
+        },
+        {
+          "path": "AI Builder/Tests/TestGlassOffscreenLive.py",
+          "kind": "manual"
+        },
+        {
+          "path": "AI Builder/Tests/TestParticleColorLive.py",
+          "kind": "manual"
+        },
+        {
+          "path": "AI Builder/Tests/TestParticleReferenceLive.py",
+          "kind": "manual"
+        },
         {
           "path": "AI Builder/Tests/TestWaterSandLive.py",
           "kind": "manual"
         }
       ],
-      "notes": "材质、粒子生成器参数右键单项恢复当前材质或粒子预设，颜色右键重置，深水阈值恢复时同步约束浅水阈值。ObjectDuplicateTest.h 的 --defaults 无窗口模拟右键和撤销。材质参数仅暴露润湿度 wettability (0 到 1)，右键重置。负值继承材质 ID，玻璃 .933、金属 .711、木材 .289、石材 .544，其他 .5。接触角余弦为 2w-1。多槽刚体按节点使用首个匹配槽。粒子生成器在刚体扫掠后仅对流体执行 CUDA wetGrid 和 wetContact，按单个粒子缓冲区估计接触线的液体楔角并沿壁调整速度，不改变刚体或砂粒速度。ENGINE_TANK_CASE=wet 运行两组铺展对照，球冠角仅为轮廓近似。wetmix 对 50778 水和 127512 砂做 240 步穿板和爬壁回归。流体预制件和未指定 adhesion 的 WaterSandTest 共用 ParticleWorld::DefaultFluidAdhesion（0.07），显式值优先。输入值按 60 Hz 定义，SharedParticleSimulation::PrepareFluidStep 按 (dt / timeStep)² 换算流体的每子步黏附系数，保留生成器原值和壁面检测半径。流体预制件和未单独配置材质的 WaterSandTest 生成器共用 LiquidSurface::RenderParameters 默认值。流体材质浅水和深水阈值按 0.01 拖动，ClampColorRange 在面板和渲染端保持至少 0.001 间隔。TestWaterSandLive.py --modes thresholds 检查反转值修正。流体生成器材质参数 foamLifetime 控制新白水随机寿命上限（模拟秒，默认 5，0 停止生成），已有白水自然消失，随 specialData 存档。生成接入 EditorHistory 独立撤销与重做，历史只记录本次生成涉及的生成器 ID。撤销直接删除本批粒子，重做重新生成，重新生成只替换当前生成器。普通属性撤销保留运行时。TestObjectDuplicate.py --particle-tank 覆盖首次生成、重新生成和独立半径历史。开启原生粒子预测 CCD。按独立刚体的模拟形状和局部位姿做 GPU 扫掠，支持盒、平面、球、胶囊和凸包。对静态与动态形状都生效，无封闭或关节条件。大角度旋转按最短四元数弧分段检测。修改 WallSweepKernel.h 后用 UtilitiesTools/BuildWallSweep.py 更新 PTX（CUDA 12.8 使用 MSVC 14.44）。共享粒子缓冲区增删或网格重建后重新提交位置、速度与相位。TestObjectDuplicate.py --particle-tank 在独立 GPU 世界加载 WaterSandTest 的存档和求解器配置，逐步检查开顶、拆侧壁和封闭状态下的抓手、旋转、翻滚及撞击，首次出口和双向穿板分别计数，流出后继续检查。另测板与地面夹压时沿接触面滑动、独立板旋转 120 度、移动顶盖和 CUDA/GL 上传。设置 ENGINE_TANK_CASE=99 并追加 --memcheck 可隔离检查生命周期。流体与固体生成器分别显示生成器参数、物理参数、材质参数三个独立折叠列表。HDR 模式下 BloomEffect::drawDisplayParticles 共享场景深度，在显示空间绘制沙、水和白水，再只对改色像素反解 sRGB 与 Reinhard。玻璃随后读取 HDR。TestParticleColorLive.py 在 WaterSandTest 空闲窗口对照 Bloom 和镜头光晕开关。玻璃箱通过 fixedBaseId 指定底板。TestObjectDuplicate.py --fixed-tank 运行 CPU/GPU PGS 动态跌落、静态切换与拆卸测试。流体、固体与气体通过 Scene::particleGeneratorTypes 单独注册，统一从层级右键的创建 → 生成器创建，不在预制件面板展示。存档用 particleGenerator，旧版 specialType 中的两个粒子生成器在读取时迁移。暂停采集可用 preview_prefab 的 scale 和 rotation 指定临时 Cube 变换，用 objects.static_position 暂移静态刚体，结束时恢复。TestGlassTankLive.py 测试透明箱多视角、粒子和光追合成。从 Opengl_Physx 接入 PBD、水面重建、白水、沙粒遮蔽与光照。生成按钮按有向框重新填充当前生成器，生成器参数中的粒子半径控制下次生成，生成数量复用 PreviewCount，材质参数切换渲染或粒子。删除生成器释放其粒子。调试面板中键发射支持水体与沙子，按物理步追加粒子。每个生成器独立编辑半径，点击生成后只替换该批次，预检包括其他全部生成器。只保存生成器声明，粒子在运行时创建。每个生成器独立持有 particleRadius 和粒子缓冲区。ParticleWorld 按类型和实际半径复用 PhysX PBD 系统，保持同类型同半径的原生交互，合计 100 万上限。旧 waterRadius 按原 0.6 比例读取。PhaseCoupling 在 fetch 后、刚体扫掠与清理前执行。不同网格按半径降序构建运动扩展哈希，较细网格每粒子用 4 或 8 个线程查询较粗网格。粗网格按桶计数并通过前缀和打包到连续区间，紧凑区域用直接寻址，稀疏区域用哈希。长轨迹最多分 16 段索引，按整段最近时刻去重。所有网格对先累计权重再交换冲量，细侧分组归约，单步邻居缓存共享扩展页，容量耗尽时完整重查，最后统一写回。StandardScene 默认 60Hz 单子步，预览不触发升档。活跃流体合计至少 131072 粒时，直径不超过 0.05 的流体在密集高速下落或压缩时启用 2 子步，直径小于 0.035 或局部峰值达到 56 时可升至 3 子步，持续稀疏 24 步后解除。ENGINE_TANK_CASE=finewater 覆盖 339150 粒纯水冲击和重新生成。WallSweep::measure 用 CUDA 统计每个受测缓冲区的速度峰值、1.98 倍直径网格的最大和粒子加权平均占用，按物理修订号去重。至少 32768 粒固体被判定存在密集高速撞击或压缩风险才启用额外子步，平缓稀疏 24 步后解除；阈值是 WaterSandTest 经验值。小批细砂单独模拟时仅在撞击风险期间增加接触位置迭代，结束时通过瞬时无形状刚体使 PhysX GPU 更新缓存预算。静态水砂混合的额外砂步使用临时同 CUDA 上下文 PxScene 镜像静态模拟形状，逐步扫掠，在外层统一双向耦合，砂粒的额外步数按流体步数折算，水体按自身风险确定步长。动态刚体需要原生反作用力时，按较高需求同步子步。复合刚体与密集水砂共同求解时，按共同子步分配颗粒位置迭代（最多 16），预算下降时清除 PhysX 的高迭代缓存。开口回归用 ParticleTrace 追踪被清理的粒子。ENGINE_TANK_CASE=compound 验证 473358 粒的静动态切换、撞击和压缩；玩家、软体和表面组件仍固定单步。ENGINE_TANK_CASE=stepchange 验证延迟投砂、纯水单步、稀疏释放与小批量回退。ENGINE_TANK_CASE=deep 检查纯砂和水砂堆积、粒子计数与穿板。ENGINE_TANK_CASE=large 单独运行 30 万与 100 万粒子各 240 步的封闭水砂压力测试，逐步检查数量、有限值、速度、箱体边界和 PhysX 错误。GPU 世界在 PhysicsWorld.h 创建场景时预留 4194304 条粒子接触记录，避免百万粒子同时接触多个形状时耗尽 SDK 默认容量。不同半径的流体使用接触与黏性，固体使用接触与库仑摩擦。按粒径比混合接触、孔隙率阻力和近似静水浮力，成对交换冲量，不求解跨相完整压力场。修改 CouplingKernel.h 后用 UtilitiesTools/BuildCoupling.py 生成 PTX。ENGINE_TANK_CASE=multi 运行两流体两固体四粒径同场测试，检查 12 个方向的冲量、全局动量平衡和网格合并、拆分与删除。ENGINE_TANK_CASE=ratios 运行七组缩小填充范围的独立半径、双向驱动与整批动量检查，取消变量后运行全套。WaterSandTest 用六面透明玻璃和 PGS。玻璃箱为独立空父对象，六面为静态刚体子对象，生成器独立。Scene::setEditorTransform 为对象组的物理子对象同步编辑变换，加载存档时不重复应用。particleLightBox 定义焦散范围，originalSky 选择原项目天空反射，默认沙粒多边形缩放 1.82。TestParticleReferenceLive.py 核对原项目 PBD 材料默认参数、粒子着色器和棋盘纹理，不依赖独立对照场景。TestWaterSandLive.py 使用已打开窗口验证粒子数据和截帧，执行前保存场景。"
+      "notes": "材质、粒子生成器参数右键单项恢复当前材质或粒子预设，颜色右键重置，深水阈值恢复时同步约束浅水阈值。ObjectDuplicateTest.h 的 --defaults 无窗口模拟右键和撤销。材质参数仅暴露润湿度 wettability (0 到 1)，右键重置。负值继承材质 ID，玻璃 .933、金属 .711、木材 .289、石材 .544，其他 .5。接触角余弦为 2w-1。多槽刚体按节点使用首个匹配槽。粒子生成器在刚体扫掠后仅对流体执行 CUDA wetGrid 和 wetContact，按单个粒子缓冲区估计接触线的液体楔角并沿壁调整速度，不改变刚体或砂粒速度。ENGINE_TANK_CASE=wet 运行两组铺展对照，球冠角仅为轮廓近似。wetmix 对 50778 水和 127512 砂做 240 步穿板和爬壁回归。流体预制件和未指定 adhesion 的 WaterSandTest 共用 ParticleWorld::DefaultFluidAdhesion（0.07），显式值优先。输入值按 60 Hz 定义，LiquidGpu::PrepareFluidStep 按 (dt / timeStep)² 换算流体的每子步黏附系数，保留生成器原值和壁面检测半径。流体预制件和未单独配置材质的 WaterSandTest 生成器共用 LiquidSurface::RenderParameters 默认值。流体材质浅水和深水阈值按 0.01 拖动，ClampColorRange 在面板和渲染端保持至少 0.001 间隔。TestWaterSandLive.py --modes thresholds 检查反转值修正。流体生成器材质参数 foamLifetime 控制新白水随机寿命上限（模拟秒，默认 5，0 停止生成），已有白水自然消失，随 specialData 存档。生成接入 EditorHistory 独立撤销与重做，历史只记录本次生成涉及的生成器 ID。撤销直接删除本批粒子，重做重新生成，重新生成只替换当前生成器。普通属性撤销保留运行时。TestObjectDuplicate.py --particle-tank 覆盖首次生成、重新生成和独立半径历史。开启原生粒子预测 CCD。按独立刚体的模拟形状和局部位姿做 GPU 扫掠，支持盒、平面、球、胶囊和凸包。对静态与动态形状都生效，无封闭或关节条件。大角度旋转按最短四元数弧分段检测。修改 WallSweepKernel.h 后用 UtilitiesTools/BuildWallSweep.py 更新 PTX（CUDA 12.8 使用 MSVC 14.44）。共享粒子缓冲区增删或网格重建后重新提交位置、速度与相位。TestObjectDuplicate.py --particle-tank 在独立 GPU 世界加载 WaterSandTest 的存档和求解器配置，逐步检查开顶、拆侧壁和封闭状态下的抓手、旋转、翻滚及撞击，首次出口和双向穿板分别计数，流出后继续检查。另测板与地面夹压时沿接触面滑动、独立板旋转 120 度、移动顶盖和 CUDA/GL 上传。设置 ENGINE_TANK_CASE=99 并追加 --memcheck 可隔离检查生命周期。流体与固体生成器分别显示生成器参数、物理参数、材质参数三个独立折叠列表。HDR 模式下 BloomEffect::drawDisplayParticles 共享场景深度，在显示空间绘制沙、水和白水，再只对改色像素反解 sRGB 与 Reinhard。玻璃随后读取 HDR。TestParticleColorLive.py 在 WaterSandTest 空闲窗口对照 Bloom 和镜头光晕开关。玻璃箱通过 fixedBaseId 指定底板。TestObjectDuplicate.py --fixed-tank 运行 CPU/GPU PGS 动态跌落、静态切换与拆卸测试。流体、固体与气体通过 Scene::particleGeneratorTypes 单独注册，统一从层级右键的创建 → 生成器创建，不在预制件面板展示。存档用 particleGenerator，旧版 specialType 中的两个粒子生成器在读取时迁移。暂停采集可用 preview_prefab 的 scale 和 rotation 指定临时 Cube 变换，用 objects.static_position 暂移静态刚体，结束时恢复。TestGlassTankLive.py 测试透明箱多视角、粒子和光追合成。从 Opengl_Physx 接入 PBD、水面重建、白水、沙粒遮蔽与光照。生成按钮按有向框重新填充当前生成器，生成器参数中的粒子半径控制下次生成，生成数量复用 PreviewCount，材质参数切换渲染或粒子。PhysicsWorld 持有 ParticleManager，生成器按对象 ID 替换批次，删除生成器后粒子继续模拟，物理参数在生成时生效。中键独立按种类和粒径追加，代码支持单个或批量位置速度。统一计数，默认 100 万，调低后保留存量。PhysX 按类型与半径复用 PBD 网格，独立相位材质。GL 与 PhysX 缓冲同步分档扩容。CUDA 网格链接使用 23 位索引和两个 4 位时间字段，修改后用 BuildCoupling.py 更新 PTX。TestObjectDuplicate.py --particle-manager 检查共用预算、删除来源、扩容、Lua、跨越旧索引边界并输出 DXGI 与 GL 占用。旧 waterRadius 按原 0.6 比例读取。PhaseCoupling 在 fetch 后、刚体扫掠与清理前执行。不同网格按半径降序构建运动扩展哈希，较细网格每粒子用 4 或 8 个线程查询较粗网格。粗网格按桶计数并通过前缀和打包到连续区间，紧凑区域用直接寻址，稀疏区域用哈希。长轨迹最多分 16 段索引，按整段最近时刻去重。所有网格对先累计权重再交换冲量，细侧分组归约，单步邻居缓存共享扩展页，容量耗尽时完整重查，最后统一写回。StandardScene 默认 60Hz 单子步，预览不触发升档。活跃流体合计至少 131072 粒时，直径不超过 0.05 的流体在密集高速下落或压缩时启用 2 子步，直径小于 0.035 或局部峰值达到 56 时可升至 3 子步，持续稀疏 24 步后解除。ENGINE_TANK_CASE=finewater 覆盖 339150 粒纯水冲击和重新生成。WallSweep::measure 用 CUDA 统计每个受测缓冲区的速度峰值、1.98 倍直径网格的最大和粒子加权平均占用，按物理修订号去重。至少 32768 粒固体被判定存在密集高速撞击或压缩风险才启用额外子步，平缓稀疏 24 步后解除；阈值是 WaterSandTest 经验值。小批细砂单独模拟时仅在撞击风险期间增加接触位置迭代，结束时通过瞬时无形状刚体使 PhysX GPU 更新缓存预算。静态水砂混合的额外砂步使用临时同 CUDA 上下文 PxScene 镜像静态模拟形状，逐步扫掠，在外层统一双向耦合，砂粒的额外步数按流体步数折算，水体按自身风险确定步长。动态刚体需要原生反作用力时，按较高需求同步子步。复合刚体与密集水砂共同求解时，按共同子步分配颗粒位置迭代（最多 16），预算下降时清除 PhysX 的高迭代缓存。开口回归用 ParticleTrace 追踪被清理的粒子。ENGINE_TANK_CASE=compound 验证 473358 粒的静动态切换、撞击和压缩；玩家、软体和表面组件仍固定单步。ENGINE_TANK_CASE=stepchange 验证延迟投砂、纯水单步、稀疏释放与小批量回退。ENGINE_TANK_CASE=deep 检查纯砂和水砂堆积、粒子计数与穿板。ENGINE_TANK_CASE=large 单独运行 30 万与 100 万粒子各 240 步的封闭水砂压力测试，逐步检查数量、有限值、速度、箱体边界和 PhysX 错误。GPU 世界在 PhysicsWorld.h 创建场景时预留 4194304 条粒子接触记录，避免百万粒子同时接触多个形状时耗尽 SDK 默认容量。不同半径的流体使用接触与黏性，固体使用接触与库仑摩擦。按粒径比混合接触、孔隙率阻力和近似静水浮力，成对交换冲量，不求解跨相完整压力场。修改 CouplingKernel.h 后用 UtilitiesTools/BuildCoupling.py 生成 PTX。ENGINE_TANK_CASE=multi 运行两流体两固体四粒径同场测试，检查 12 个方向的冲量、全局动量平衡和网格合并、拆分与删除。ENGINE_TANK_CASE=ratios 运行七组缩小填充范围的独立半径、双向驱动与整批动量检查，取消变量后运行全套。WaterSandTest 用六面透明玻璃和 PGS。玻璃箱为独立空父对象，六面为静态刚体子对象，生成器独立。Scene::setEditorTransform 为对象组的物理子对象同步编辑变换，加载存档时不重复应用。particleLightBox 定义焦散范围，originalSky 选择原项目天空反射，默认沙粒多边形缩放 1.82。TestParticleReferenceLive.py 核对原项目 PBD 材料默认参数、粒子着色器和棋盘纹理，不依赖独立对照场景。TestWaterSandLive.py 使用已打开窗口验证粒子数据和截帧，执行前保存场景。"
     },
     {
       "id": "physics",
       "title": "物理、刚体、软体与铰链",
       "keywords": [
-        "airFlutter", "airCupping", "airLateral", "clothThickness", "bendDamping",
+        "气体软体双向交互",
+        "布料气动力",
+        "变形网格阻流",
+        "airFlutter",
+        "airCupping",
+        "airLateral",
+        "clothThickness",
+        "bendDamping",
         "collision_roundtrip",
         "rigidCollision",
         "PhysX",
@@ -1432,12 +1552,17 @@
         "surface_test",
         "表面软体拖拽",
         "surfacePointer",
-        "pivot_error"
+        "pivot_error",
+        "相对风速",
+        "布料反向冲量"
       ],
       "entry": [
         "src/Physics/PhysicsWorld/PhysicsWorld.h"
       ],
       "related": [
+        "src/Physics/Flow/FlowMeshFeedback.h",
+        "src/Physics/Flow/Gpu/FlowMesh.hlsl",
+        "src/Physics/Flow/Gpu/FlowMesh.hlsl.h",
         "src/Physics/SoftBody/SoftContactRecovery.h",
         "src/Imgui/PhysicsConfig.h",
         "src/Scene/Scene.h",
@@ -1473,6 +1598,7 @@
         "src/Core/RuntimeProbe.h"
       ],
       "test_files": [
+        "AI Builder/Tests/GasMeshTest.h",
         "AI Builder/Tests/TestCollisionRoundTripLive.py",
         "AI Builder/Tests/SoftBodyPortTest.h",
         "AI Builder/Tests/SoftBodyBatchCacheTest.h",
@@ -1494,7 +1620,8 @@
         "AI Builder/Tests/TestSoftTerrainCollision.py",
         "AI Builder/Tests/PhysicsLaunchInputTest.h",
         "AI Builder/Tests/TestPhysicsLaunchInput.py",
-        "AI Builder/Tests/TestSurfacePhysicsLive.py"
+        "AI Builder/Tests/TestSurfacePhysicsLive.py",
+        "AI Builder/Tests/GasClothAirTest.h"
       ],
       "ctest": [
         "Physics.SoftBody",
@@ -1509,7 +1636,7 @@
       "cmake_options": [
         "ENGINE_BUILD_SOFTBODY_TESTS"
       ],
-      "notes": "CudaDiagnostics 记录 CUDA 错误码、内核及缓冲区映射失败到 runtime-probe/<pid>/cuda-errors.log。separateSheets 仅在布面包围盒相交后检测真实三角形交叉，依据上一步分离方向限幅修正，不使用泡泡闭合体积判据。抓取布料时 recoverCloth 用局部邻点位移处理顽固折叠，limitGripStretch 仅限制异常拉长的网格边，cloth_fold 用于快速拖拽回归。ClothParameterEditor 在实例和预制件中共用织物属性和空气动力学分组。厚度显示毫米、内部米，弯曲阻尼直接绑定 PhysX。airFlutter、airCupping、airLateral 默认倍率为 1。修改 SurfaceKernel.h 后必须重建 SurfaceKernelPtx.h。TestClothDropLive.py --controls 在 ClothMaterials 用临时对象检查五项设置。物理配置仅提供 PGS、TGS，CPU 与 GPU 全局默认 TGS；自碰撞位于碰撞网格正下方。显式 PGS 不请求多次布料碰撞对更新。更换实际求解器将重建场景。TestPhysicsSolverLive.py --pid PID --output 新目录 通过 physics_mode 对照 Default 八箱堆叠、SoftPenetrationTest 末态碰撞顶点和 ClothMaterials 六组布料交叉；后两种只允许 GPU。刚体转体积软体时 captureCollision 保存原始局部碰撞配置，切回时恢复，旧档无配置时沿用单凸包。TestCollisionRoundTripLive.py --pid 当前PID --output 外部新目录 可在 Default 回归。TestSoftMaterialsLive.py 读取 SoftMaterials 暂停及运行两份现场报告，检查材质槽、软体参数及落地。软体物理材质预设（橡胶、果冻（硬度 0.006）、普通海绵和记忆海绵（硬度 0.03、泊松比 0.10、弹性阻尼分别为 0.10 和 0.50））按硬度、泊松比、弹性阻尼识别，其他组合显示自定义；TestSoftTerrainCollision.py --rebound 对 GPU 方块做压缩释放测试。软体测试可能依赖 CUDA/PhysX GPU；切换物理 CPU/GPU 模式会重建物理场景。 地形完整分块保留HeightField；CPU裁剪区域用基础渲染采样的紧凑三角网格保持非均匀边缘格子；GPU裁剪区域按非均匀边格和128格上限拆为精确高度场，供GPU软体碰撞，不随视觉LOD重建。颜色/纹理无高度或范围变化时保留现有形状。 地形接触修改/刚体CCD标记仅用于非软体接触，GPU FEM不走CPU接触修改，否则软体无地形求解响应。软体启用预测CCD以改善高速碰撞。PhysicsLauncher接受启用后/焦点恢复时新发生的首个中键点击，仍屏蔽UI点击和从UI拖出的持续按住；地形编辑模式空闲时允许中键发射，实际笔刷笔划和预制件放置仍阻挡。SoftTerrainCollisionTest无需GL/窗口，在真实GPU PhysX中验证高度场、裁剪边界射线、1300米高程、20/100米每秒冲击及持续6秒落地；PhysicsLaunchInputTest使用输入事件替身和CPU场景计数验证真实发射器路由，不代表现场GPU渲染验证。 StandardScene软体生命周期与刚体一致，仅清理非有限坐标；移除旧调试用p.y<-30和世界原点半径100米的自动销毁，避免TerrainDemo约1300米高程及大型/负坐标世界刚生成软体即被删除。长帧短点击改动已按用户要求撤回，不将其作为本次现场问题原因。 SurfaceContactRecovery 在 PhysX 求解完成后、提交渲染前处理持续深穿透的封闭表面。候选持续 4 步后用变形三角网格的内部区间确认重叠，仅对活动端局部修正。验证时从相交状态观察是否恢复分离，允许瞬间相交。体积软体沿用 SoftBody。表面软体通过 Prefabs.lua 的 Surface 预制件接入 GPU PxDeformableSurface，泡泡有双界面张力、隐式压差、体积约束、浮力与静止空气阻力，另有 ClothMaterials 场景，参数面板只保留控件和对应标签，不插入常驻说明文字。布料实例以 surfaceBody.sourcePrefab 记录原始渲染材质来源，预览及单选、多选复用原预制件独有选项，旧数据回退到材质 ID 或物理预设。四种 cloth 预制件使用自由下落的开放三角网格与独立材质。布料使用 ClothPreset.segments 分材质物理网格，支持计算着色器时采用至少 61×61 的二次 B 样条渲染网格，旧版薄膜、泡泡与体积软体不进入该分支。TestClothMaterialsLive.py --pid 当前PID --output 新目录对比静止与落布，采样结束后读取形变。重力取自物理场景。surface_test 可选 gasDensity（内部气体密度 kg/m³，默认 1.204，影响浮力与惯性，neutral_density 报告初始体积下的悬浮密度）、tension、linearDamping、collisionLoss、filmStiffness（kPa）、damping、launch（初速度），返回落地后最高点和上行速度。材质按实例复用独占槽位，GPU 以动量变化估算碰撞耗散，报告含休眠、传输、首秒高度与接地时间。Default 运行 TestSurfacePhysicsLive.py --pid 当前PID --output 新目录，验证临时 surface_test 对象回弹、落地、水平减速与清理。 SurfaceKernel.h 通过 BuildSurfaceKernel.py 在 CUDA 12.8 配套的 VS x64 开发环境中生成内嵌 PTX。SurfaceBody 在 GPU 上预计算速度，CUDA 事件控制下一物理步，SoftGpuBuffer 直传渲染。深穿透恢复按需读取碰撞网格。 表面软体使用世界空间网格和动态包围盒中心，创建姿态与运行时位置分离。拾取仅对射线候选读取顶点；泡泡与旧薄膜保留局部弹簧。布料在 PhysX PxDeformableSurface 上使用 SurfaceKernel.h 的 GPU 空气阻力、升力、尾流和局部兜风压力，拖拽与松手时保留尾流。SurfaceBody 管理鼠标弹簧、碰撞耗散、穿透恢复与静止衰减。修改 CUDA 后使用 BuildSurfaceKernel.py 重建 PTX。TestClothMaterialsLive.py 使用 --drag、--throw、--fold、--stack 验证拖动、甩出、折叠和堆叠，拖动会改变现场布料位置。clothFields 共享空气阻力系数、升力系数、面密度、动摩擦、厚度、泊松比、弯曲刚度和弯曲阻尼；材质面板保留原生线性阻尼、形变阻尼和杨氏模量。TestClothDropLive.py --pid PID --output 新目录 使用 cloth_drop 从 6 米水平释放四块临时布料，另用 --timing 输出独立计时，轨迹回读帧不计性能。布料网格边长最多 40 段。修改泡泡或旧薄膜内核后用 BuildSurfaceKernel.py 同步 PTX。TestClothMaterialsLive.py 检查网格和物理参数。仅 ClothMaterials 在场景目录 physics.json 显式设置 clothPairUpdates（1 至 12），GPU TGS 下给布料设置每步碰撞对更新次数，未配置或 0 不覆盖更新次数。该参数不再决定求解器。TestClothMaterialsLive.py --stack 检查四块自由叠放布料的六组配对，cloth_stack=timing 跳过过程几何回读，cloth_tuning 仅用于临时叠放测试。泡泡面板按类型、物理类型、模型、禁止多选、静态、位置、旋转、三轴缩放、物理参数与材质参数布局。泡泡实例和预制件预览中的物理参数、材质参数默认展开，可手动折叠。动态实例保留挤压测试。静态固定形变顶点，释放时恢复原始逆质量。平移旋转复用原生对象，缩放重建静止网格后迁移形变与速度。",
+      "notes": "GasTest 丝绸面密度对照用 TestBatchGenerator.py --gas-cloth-air。动态布料按三角形采样 Flow 速度，SurfaceKernel 在局部空气参考系只计算一次气动力，独立于抓取。顶点反向冲量通过三线性权重回写，异步延迟、稀疏边缘与网格限幅使全局动量交换近似。修改设备代码需同步生成 PTX 和 SPIR-V。GasTest 变形网格气动力用 TestBatchGenerator.py --gas-mesh，固定和自由体积、封闭表面与棉布，比较上方烟雾亮度、位移及每步耗时。CudaDiagnostics 记录 CUDA 错误码、内核及缓冲区映射失败到 runtime-probe/<pid>/cuda-errors.log。separateSheets 仅在布面包围盒相交后检测真实三角形交叉，依据上一步分离方向限幅修正，不使用泡泡闭合体积判据。抓取布料时 recoverCloth 用局部邻点位移处理顽固折叠，limitGripStretch 仅限制异常拉长的网格边，cloth_fold 用于快速拖拽回归。ClothParameterEditor 在实例和预制件中共用织物属性和空气动力学分组。厚度显示毫米、内部米，弯曲阻尼直接绑定 PhysX。airFlutter、airCupping、airLateral 默认倍率为 1。修改 SurfaceKernel.h 后必须重建 SurfaceKernelPtx.h。TestClothDropLive.py --controls 在 ClothMaterials 用临时对象检查五项设置。物理配置仅提供 PGS、TGS，CPU 与 GPU 全局默认 TGS；自碰撞位于碰撞网格正下方。显式 PGS 不请求多次布料碰撞对更新。更换实际求解器将重建场景。TestPhysicsSolverLive.py --pid PID --output 新目录 通过 physics_mode 对照 Default 八箱堆叠、SoftPenetrationTest 末态碰撞顶点和 ClothMaterials 六组布料交叉；后两种只允许 GPU。刚体转体积软体时 captureCollision 保存原始局部碰撞配置，切回时恢复，旧档无配置时沿用单凸包。TestCollisionRoundTripLive.py --pid 当前PID --output 外部新目录 可在 Default 回归。TestSoftMaterialsLive.py 读取 SoftMaterials 暂停及运行两份现场报告，检查材质槽、软体参数及落地。软体物理材质预设（橡胶、果冻（硬度 0.006）、普通海绵和记忆海绵（硬度 0.03、泊松比 0.10、弹性阻尼分别为 0.10 和 0.50））按硬度、泊松比、弹性阻尼识别，其他组合显示自定义；TestSoftTerrainCollision.py --rebound 对 GPU 方块做压缩释放测试。软体测试可能依赖 CUDA/PhysX GPU；切换物理 CPU/GPU 模式会重建物理场景。 地形完整分块保留HeightField；CPU裁剪区域用基础渲染采样的紧凑三角网格保持非均匀边缘格子；GPU裁剪区域按非均匀边格和128格上限拆为精确高度场，供GPU软体碰撞，不随视觉LOD重建。颜色/纹理无高度或范围变化时保留现有形状。 地形接触修改/刚体CCD标记仅用于非软体接触，GPU FEM不走CPU接触修改，否则软体无地形求解响应。软体启用预测CCD以改善高速碰撞。PhysicsLauncher接受启用后/焦点恢复时新发生的首个中键点击，仍屏蔽UI点击和从UI拖出的持续按住；地形编辑模式空闲时允许中键发射，实际笔刷笔划和预制件放置仍阻挡。SoftTerrainCollisionTest无需GL/窗口，在真实GPU PhysX中验证高度场、裁剪边界射线、1300米高程、20/100米每秒冲击及持续6秒落地；PhysicsLaunchInputTest使用输入事件替身和CPU场景计数验证真实发射器路由，不代表现场GPU渲染验证。 StandardScene软体生命周期与刚体一致，仅清理非有限坐标；移除旧调试用p.y<-30和世界原点半径100米的自动销毁，避免TerrainDemo约1300米高程及大型/负坐标世界刚生成软体即被删除。长帧短点击改动已按用户要求撤回，不将其作为本次现场问题原因。 SurfaceContactRecovery 在 PhysX 求解完成后、提交渲染前处理持续深穿透的封闭表面。候选持续 4 步后用变形三角网格的内部区间确认重叠，仅对活动端局部修正。验证时从相交状态观察是否恢复分离，允许瞬间相交。体积软体沿用 SoftBody。表面软体通过 Prefabs.lua 的 Surface 预制件接入 GPU PxDeformableSurface，泡泡有双界面张力、隐式压差、体积约束、浮力与静止空气阻力，另有 ClothMaterials 场景，参数面板只保留控件和对应标签，不插入常驻说明文字。布料实例以 surfaceBody.sourcePrefab 记录原始渲染材质来源，预览及单选、多选复用原预制件独有选项，旧数据回退到材质 ID 或物理预设。四种 cloth 预制件使用自由下落的开放三角网格与独立材质。布料使用 ClothPreset.segments 分材质物理网格，支持计算着色器时采用至少 61×61 的二次 B 样条渲染网格，旧版薄膜、泡泡与体积软体不进入该分支。TestClothMaterialsLive.py --pid 当前PID --output 新目录对比静止与落布，采样结束后读取形变。重力取自物理场景。surface_test 可选 gasDensity（内部气体密度 kg/m³，默认 1.204，影响浮力与惯性，neutral_density 报告初始体积下的悬浮密度）、tension、linearDamping、collisionLoss、filmStiffness（kPa）、damping、launch（初速度），返回落地后最高点和上行速度。材质按实例复用独占槽位，GPU 以动量变化估算碰撞耗散，报告含休眠、传输、首秒高度与接地时间。Default 运行 TestSurfacePhysicsLive.py --pid 当前PID --output 新目录，验证临时 surface_test 对象回弹、落地、水平减速与清理。 SurfaceKernel.h 通过 BuildSurfaceKernel.py 在 CUDA 12.8 配套的 VS x64 开发环境中生成内嵌 PTX。SurfaceBody 在 GPU 上预计算速度，CUDA 事件控制下一物理步，SoftGpuBuffer 直传渲染。深穿透恢复按需读取碰撞网格。 表面软体使用世界空间网格和动态包围盒中心，创建姿态与运行时位置分离。拾取仅对射线候选读取顶点；泡泡与旧薄膜保留局部弹簧。布料在 PhysX PxDeformableSurface 上使用 SurfaceKernel.h 的 GPU 空气阻力、升力、尾流和局部兜风压力，拖拽与松手时保留尾流。SurfaceBody 管理鼠标弹簧、碰撞耗散、穿透恢复与静止衰减。修改 CUDA 后使用 BuildSurfaceKernel.py 重建 PTX。TestClothMaterialsLive.py 使用 --drag、--throw、--fold、--stack 验证拖动、甩出、折叠和堆叠，拖动会改变现场布料位置。clothFields 共享空气阻力系数、升力系数、面密度、动摩擦、厚度、泊松比、弯曲刚度和弯曲阻尼；材质面板保留原生线性阻尼、形变阻尼和杨氏模量。TestClothDropLive.py --pid PID --output 新目录 使用 cloth_drop 从 6 米水平释放四块临时布料，另用 --timing 输出独立计时，轨迹回读帧不计性能。布料网格边长最多 40 段。修改泡泡或旧薄膜内核后用 BuildSurfaceKernel.py 同步 PTX。TestClothMaterialsLive.py 检查网格和物理参数。仅 ClothMaterials 在场景目录 physics.json 显式设置 clothPairUpdates（1 至 12），GPU TGS 下给布料设置每步碰撞对更新次数，未配置或 0 不覆盖更新次数。该参数不再决定求解器。TestClothMaterialsLive.py --stack 检查四块自由叠放布料的六组配对，cloth_stack=timing 跳过过程几何回读，cloth_tuning 仅用于临时叠放测试。泡泡面板按类型、物理类型、模型、禁止多选、静态、位置、旋转、三轴缩放、物理参数与材质参数布局。泡泡实例和预制件预览中的物理参数、材质参数默认展开，可手动折叠。动态实例保留挤压测试。静态固定形变顶点，释放时恢复原始逆质量。平移旋转复用原生对象，缩放重建静止网格后迁移形变与速度。",
       "script_tests": [
         {
           "path": "AI Builder/Tests/TestCollisionRoundTripLive.py",
@@ -1978,6 +2105,9 @@
       "id": "batch-generator",
       "title": "层级生成器菜单、批量生成器和 NVIDIA Flow 气体",
       "keywords": [
+        "气体软体双向交互",
+        "布料气动力",
+        "变形网格阻流",
         "批量生成器",
         "生成物数量",
         "生成尺寸",
@@ -2008,7 +2138,9 @@
         "气体测试",
         "火焰对照",
         "流体生成器",
-        "固体生成器"
+        "固体生成器",
+        "相对风速",
+        "布料反向冲量"
       ],
       "entry": [
         "src/Editor/BatchGenerator.h",
@@ -2017,6 +2149,11 @@
         "src/Physics/Flow/GasGenerator.h"
       ],
       "related": [
+        "src/Physics/Flow/FlowMeshFeedback.h",
+        "src/Physics/Flow/Gpu/FlowMesh.hlsl",
+        "src/Physics/Flow/Gpu/FlowMesh.hlsl.h",
+        "src/Physics/SoftBody/SoftBody.h",
+        "src/Physics/SoftBody/SurfaceBody.h",
         "src/Scene/Components.h",
         "src/Scene/Object.h",
         "src/Scene/Scene.h",
@@ -2050,6 +2187,7 @@
         "src/Imgui/PrefabPanel.h"
       ],
       "test_files": [
+        "AI Builder/Tests/GasMeshTest.h",
         "AI Builder/Tests/BatchGeneratorTest.h",
         "AI Builder/Tests/SpecialObjectTypesTest.h",
         "AI Builder/Tests/GasVolumeTest.h",
@@ -2058,7 +2196,8 @@
         "AI Builder/Tests/GasParity.h",
         "AI Builder/Tests/TestGasLive.py",
         "AI Builder/Tests/TestGasParity.py",
-        "AI Builder/Tests/TestBatchGenerator.py"
+        "AI Builder/Tests/TestBatchGenerator.py",
+        "AI Builder/Tests/GasClothAirTest.h"
       ],
       "ctest": [],
       "cmake_options": [],
@@ -2076,7 +2215,7 @@
           "kind": "manual"
         }
       ],
-      "notes": "属性面板类型显示生成器注册名。气体生成器参数只提供生成器预设和持续发射，物理参数烟雾消散（smokeDissipation）默认火焰 5.0、烟雾 0.55，气体发射球形范围随编辑器工具常显，无需选中，恢复时清除旧 hideBox。SpecialObjectTypesTest.h 验证旧存档和未选中绘制。气体、流体、固体生成器的显示模式统一放在材质参数首行，气体仍使用 voxels，流体和固体使用 points。ObjectDuplicateTest.h 检查控件顺序及分组折叠。气体体积渲染使用 Flow 原生求解、offscreen 阴影和自定义 Vulkan 体积积分。按相对温度色表发光，烟雾使用主光照射、消光和短程接收阴影，BuildFlowVolume.py 生成 32×32 void-and-cluster 蓝噪声，屏幕锁定抖动、三维哈希噪声、温度和密度变化驱动的自适应步进（最多约 1.5 倍名义步数）及高温核心消光仅影响渲染。使用 NvFlowGlobalAccessor 缓存主采样、细节和阴影的稀疏块映射，保留原采样位置与积分顺序，不混合历史画面。CPU 与 HLSL 的 blueNoise 常量布局需同步。GL 侧线性解码和显示变换，Vulkan 侧按层累加可调近场火光近似，无遮挡追踪。修改 FlowVoxelCS.hlsl 后用 python UtilitiesTools/BuildFlowVolume.py 从 Vulkan SDK DXC 重建 SPIR-V。TestGasParity.py 480 帧中后 240 帧切换为烟雾，比较网格而非要求新旧画面相同。GasTest 在 Test 组紧随 WaterSandTest。30×30 地面，相机 (0,6,16)，火焰 (-5,0.32,0) 和烟雾 (5,0.32,0) 同时发射。对照测试单独提取火焰并恢复原始相机与发射点。TestGasParity.py --build-dir 已构建的Release目录 --output 工程外专用目录，可指定 --original 原项目目录 --sdk Flow目录。用两个独立 Vulkan 设备隔离测试，外部副本插入只读网格统计，使用同一物理场景，比较暂停、挡板增删、发射开关、体素模式及对齐相机前后的像素。控制组使用纯色背景，不含主场景后处理。FlowGLInterop 暂时解绑材质遗留的 0/1 单元采样器，以免没有 mip 链的场景颜色与深度被读成黑色，绘制结束恢复。TestGasLive.py --pid PID --output 新目录 在当前窗口检查泛光与光晕全关、仅泛光和仅光晕的画面。首次启动等待 Flow 加载后再测。层级右键 → 创建 → 生成器包含批量、流体、固体和气体。气体使用 particles.gas，共用 Vulkan 设备与 GL 互操作缓冲，同场景共用一个后台加载的 NvFlowGrid（8192 个块），每个生成器拥有稳定层号和独立的模拟、发射、阴影、渲染参数。按帧批量提交，FlowExchange 按实际模拟时长和相对速度，以示踪量估算有效质量，双向交换动量，并在相邻六面按闭合速度平方施加有界的局部压力冲量。未统一求解全局压力，不跨层传输燃料或温度。GasGenerator 对各层按稳定层号提交并一次合成，FlowVoxelRenderer 使用动态介质缓冲，FlowVoxelCS 沿同一射线分段累加各层消光和发光，最近调试体素截断光线。只穿过单层的射线直接积分，省略逐采样点的层遍历。单层与双层使用常量缓冲内联材质，双层重叠采用固定索引和独立稀疏块缓存。更多层按区间缩小遍历范围。CPU 仅对确定分离的层跳过气体间交换，刚体反馈独立执行。TestBatchGenerator.py --gas-profile 启用 Flow Vulkan 时间戳，写入工程外 flow-gpu.csv，测试六组工况及三层与混合显示。计时含 GPU 调度干扰，不能将 CPU 提交时间作为纯求解时间。TestBatchGenerator.py --gas-volume 在隔离 GPU 进程检查反序绘制、分层偏转和异分辨率。修改 FlowExchange.hlsl 后执行 UtilitiesTools/BuildFlowExchange.py。TestBatchGenerator.py --gas-cross 加载 GasTest 临时交叉喷射，验证双向偏转、不同体素尺寸与删除。火焰和烟雾切换清空对应层，分别保存参数。球形发射按缩放最大分量乘以半径，沿世界变换的局部 +Y 轴发射，发射速度沿用 upwardVelocity 键，青色箭头标注发射方向，浮力仍按世界坐标。物理参数中的速度耦合强度（coupleRateVelocity）按预设单独保存，火焰与烟雾默认均为30，范围0至120，不随发射方向或速度变化。GasLifecycleTest.h 验证默认速度运行中转向及高速启动。支持体积和体素、刚体及体积软体碰撞代理。FlowRigidFeedback 在 Flow 求解后按碰撞形状采样来流，投影面积和法向相对速度估算合力及力矩，异步回读，在 StandardScene 的 PhysX 子步前验证存活对象并施力。排除静态、运动学和非场景刚体，模拟力有上限，并非严格守恒。修改 FlowRigid.hlsl 后执行 UtilitiesTools/BuildFlowExchange.py。TestBatchGenerator.py --gas-rigid 在隔离 GPU 进程对照 GasTest 无障碍、不同质量、运动学及单源重力工况。TestBatchGenerator.py --special-types 检查四项创建、历史、预设及存档。--gas 在独立 GL 上下文验证后台初始化、火焰和烟雾体积与体素像素、暂停、共享设备与删除。层级右键创建批量生成器：无网格/碰撞的场景对象，绿色旋转长方体线框和四格图标。Transform.scale为全长生成尺寸，属性保持通用位置/旋转并将缩放显示为生成尺寸。生成器参数首行生成按钮，其后预制件精确名称和数量；缺失显示预制件不存在并禁用生成。以预制件初始缩放及完整可见子部件变换后的局部包围盒计算保守三维规则网格容量，数量按容量限制，不宣称任意形状最优装箱。均匀分配单批对象，校正偏心模型原点，随生成框旋转；复用Prefab实例化和物理类型逻辑，不改变预制件大小，每次点击追加独立可撤销/重做的一批，保持生成器选中，失败回滚该批已建对象。仅保证同一批包围盒互不重叠，连续点击独立生成可占用相同位置，不扫描其他场景对象。EditorState及SceneArchive保存组件，旧场景缺失该字段时按无组件读取；增量保存指纹包含预制件名/数量。无窗口CPU PhysX/ImGui回归覆盖容量、偏心多部件、旋转、连续生成、撤销重做、复制、增量缓存和旧格式兼容；不另启引擎窗口。 生成器接入SceneInteraction的移动/旋转/缩放资格，缩放只改变范围不改变已生成实例；预制件包围盒按不可变资源身份/初始缩放缓存，避免属性面板每帧扫描大型网格。 新建生成器默认全长尺寸为X=5.9、Y=2.9、Z=4.2米，仅影响新建入口，不覆盖已有/归档/复制对象的尺寸。 数量上限仅通过生成物数量控件的动态范围限制，不另显示最多可生成数量；预制件不存在提示紧随生成物预制件输入框，位于数量控件之前。 生成物数量拖动速度为0.1（原1的十分之一），保留整数累积、直接输入和动态容量范围限制。 批量布局新增混合预制件池接口，使用所有来源的边界包络保守排布，每个实例按自身中心对齐；生成工具接受可选逐实例配置回调并在失败时回滚整批。不含任何场景/独有类型判断。场景独有对象接口和Museum业务见scene-special-objects。"
+      "notes": "GasTest 丝绸面密度对照用 TestBatchGenerator.py --gas-cloth-air。动态布料按三角形采样 Flow 速度，SurfaceKernel 在局部空气参考系只计算一次气动力，独立于抓取。顶点反向冲量通过三线性权重回写，异步延迟、稀疏边缘与网格限幅使全局动量交换近似。修改设备代码需同步生成 PTX 和 SPIR-V。GasTest 变形网格气动力用 TestBatchGenerator.py --gas-mesh，固定和自由体积、封闭表面与棉布，比较上方烟雾亮度、位移及每步耗时。FlowMeshFeedback 按 PhysX 碰撞四面体映射和表面三角形收集变形几何，非布料软体使用 FlowMesh.hlsl 动压投影阻力、升力，固定布料保留最近三角形速度边界。Vulkan 异步回读，CUDA 主机镜像回写速度，非严格动量守恒，不能保证亚体素不透气。修改后用 BuildFlowExchange.py 生成 SPIR-V。属性面板类型显示生成器注册名。气体生成器参数只提供生成器预设和持续发射，物理参数烟雾消散（smokeDissipation）默认火焰 5.0、烟雾 0.55，气体发射球形范围随编辑器工具常显，无需选中，恢复时清除旧 hideBox。SpecialObjectTypesTest.h 验证旧存档和未选中绘制。气体、流体、固体生成器的显示模式统一放在材质参数首行，气体仍使用 voxels，流体和固体使用 points。ObjectDuplicateTest.h 检查控件顺序及分组折叠。气体体积渲染使用 Flow 原生求解、offscreen 阴影和自定义 Vulkan 体积积分。按相对温度色表发光，烟雾使用主光照射、消光和短程接收阴影，BuildFlowVolume.py 生成 32×32 void-and-cluster 蓝噪声，屏幕锁定抖动、三维哈希噪声、温度和密度变化驱动的自适应步进（最多约 1.5 倍名义步数）及高温核心消光仅影响渲染。使用 NvFlowGlobalAccessor 缓存主采样、细节和阴影的稀疏块映射，保留原采样位置与积分顺序，不混合历史画面。CPU 与 HLSL 的 blueNoise 常量布局需同步。GL 侧线性解码和显示变换，Vulkan 侧按层累加可调近场火光近似，无遮挡追踪。修改 FlowVoxelCS.hlsl 后用 python UtilitiesTools/BuildFlowVolume.py 从 Vulkan SDK DXC 重建 SPIR-V。TestGasParity.py 480 帧中后 240 帧切换为烟雾，比较网格而非要求新旧画面相同。GasTest 在 Test 组紧随 WaterSandTest。30×30 地面，相机 (0,6,16)，火焰 (-5,0.32,0) 和烟雾 (5,0.32,0) 同时发射。对照测试单独提取火焰并恢复原始相机与发射点。TestGasParity.py --build-dir 已构建的Release目录 --output 工程外专用目录，可指定 --original 原项目目录 --sdk Flow目录。用两个独立 Vulkan 设备隔离测试，外部副本插入只读网格统计，使用同一物理场景，比较暂停、挡板增删、发射开关、体素模式及对齐相机前后的像素。控制组使用纯色背景，不含主场景后处理。FlowGLInterop 暂时解绑材质遗留的 0/1 单元采样器，以免没有 mip 链的场景颜色与深度被读成黑色，绘制结束恢复。TestGasLive.py --pid PID --output 新目录 在当前窗口检查泛光与光晕全关、仅泛光和仅光晕的画面。首次启动等待 Flow 加载后再测。层级右键 → 创建 → 生成器包含批量、流体、固体和气体。气体使用 particles.gas，共用 Vulkan 设备与 GL 互操作缓冲，同场景共用一个后台加载的 NvFlowGrid（8192 个块），每个生成器拥有稳定层号和独立的模拟、发射、阴影、渲染参数。按帧批量提交，FlowExchange 按实际模拟时长和相对速度，以示踪量估算有效质量，双向交换动量，并在相邻六面按闭合速度平方施加有界的局部压力冲量。未统一求解全局压力，不跨层传输燃料或温度。GasGenerator 对各层按稳定层号提交并一次合成，FlowVoxelRenderer 使用动态介质缓冲，FlowVoxelCS 沿同一射线分段累加各层消光和发光，最近调试体素截断光线。只穿过单层的射线直接积分，省略逐采样点的层遍历。单层与双层使用常量缓冲内联材质，双层重叠采用固定索引和独立稀疏块缓存。更多层按区间缩小遍历范围。CPU 仅对确定分离的层跳过气体间交换，刚体反馈独立执行。TestBatchGenerator.py --gas-profile 启用 Flow Vulkan 时间戳，写入工程外 flow-gpu.csv，测试六组工况及三层与混合显示。计时含 GPU 调度干扰，不能将 CPU 提交时间作为纯求解时间。TestBatchGenerator.py --gas-volume 在隔离 GPU 进程检查反序绘制、分层偏转和异分辨率。修改 FlowExchange.hlsl 后执行 UtilitiesTools/BuildFlowExchange.py。TestBatchGenerator.py --gas-cross 加载 GasTest 临时交叉喷射，验证双向偏转、不同体素尺寸与删除。火焰和烟雾切换清空对应层，分别保存参数。球形发射按缩放最大分量乘以半径，沿世界变换的局部 +Y 轴发射，发射速度沿用 upwardVelocity 键，青色箭头标注发射方向，浮力仍按世界坐标。物理参数中的速度耦合强度（coupleRateVelocity）按预设单独保存，火焰与烟雾默认均为30，范围0至120，不随发射方向或速度变化。GasLifecycleTest.h 验证默认速度运行中转向及高速启动。支持体积和体素、刚体碰撞以及变形网格气动力。FlowRigidFeedback 在 Flow 求解后按碰撞形状采样来流，投影面积和法向相对速度估算合力及力矩，异步回读，在 StandardScene 的 PhysX 子步前验证存活对象并施力。排除静态、运动学和非场景刚体，模拟力有上限，并非严格守恒。修改 FlowRigid.hlsl 后执行 UtilitiesTools/BuildFlowExchange.py。TestBatchGenerator.py --gas-rigid 在隔离 GPU 进程对照 GasTest 无障碍、不同质量、运动学及单源重力工况。TestBatchGenerator.py --special-types 检查四项创建、历史、预设及存档。--gas 在独立 GL 上下文验证后台初始化、火焰和烟雾体积与体素像素、暂停、共享设备与删除。层级右键创建批量生成器：无网格/碰撞的场景对象，绿色旋转长方体线框和四格图标。Transform.scale为全长生成尺寸，属性保持通用位置/旋转并将缩放显示为生成尺寸。生成器参数首行生成按钮，其后预制件精确名称和数量；缺失显示预制件不存在并禁用生成。以预制件初始缩放及完整可见子部件变换后的局部包围盒计算保守三维规则网格容量，数量按容量限制，不宣称任意形状最优装箱。均匀分配单批对象，校正偏心模型原点，随生成框旋转；复用Prefab实例化和物理类型逻辑，不改变预制件大小，每次点击追加独立可撤销/重做的一批，保持生成器选中，失败回滚该批已建对象。仅保证同一批包围盒互不重叠，连续点击独立生成可占用相同位置，不扫描其他场景对象。EditorState及SceneArchive保存组件，旧场景缺失该字段时按无组件读取；增量保存指纹包含预制件名/数量。无窗口CPU PhysX/ImGui回归覆盖容量、偏心多部件、旋转、连续生成、撤销重做、复制、增量缓存和旧格式兼容；不另启引擎窗口。 生成器接入SceneInteraction的移动/旋转/缩放资格，缩放只改变范围不改变已生成实例；预制件包围盒按不可变资源身份/初始缩放缓存，避免属性面板每帧扫描大型网格。 新建生成器默认全长尺寸为X=5.9、Y=2.9、Z=4.2米，仅影响新建入口，不覆盖已有/归档/复制对象的尺寸。 数量上限仅通过生成物数量控件的动态范围限制，不另显示最多可生成数量；预制件不存在提示紧随生成物预制件输入框，位于数量控件之前。 生成物数量拖动速度为0.1（原1的十分之一），保留整数累积、直接输入和动态容量范围限制。 批量布局新增混合预制件池接口，使用所有来源的边界包络保守排布，每个实例按自身中心对齐；生成工具接受可选逐实例配置回调并在失败时回滚整批。不含任何场景/独有类型判断。场景独有对象接口和Museum业务见scene-special-objects。"
     },
     {
       "id": "scene-special-objects",

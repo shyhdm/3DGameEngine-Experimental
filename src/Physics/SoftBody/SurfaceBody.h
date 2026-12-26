@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include "Physics/PhysicsWorld/PhysicsWorld.h"
 #include "Rendering/Mesh.h"
 #include "Physics/SoftBody/SoftGpuBuffer.h"
@@ -433,7 +434,7 @@ public:
             PxScopedCudaLock lock(*cuda_);
             auto* ctx=cuda_->getCudaContext();
             // Persistent samples plus five float3 and three int arrays for recoverCloth.
-            std::vector<float> zero(24+(cloth_?26*n:sheet_?3*n:0));
+            std::vector<float> zero(24+(cloth_?36*n:sheet_?3*n:0));
             CudaDiagnostics::check(ctx->moduleLoadDataEx(&gpu_.module,surfacePtx,0,nullptr,nullptr).value,"moduleLoadDataEx");
             CudaDiagnostics::check(ctx->moduleGetFunction(&gpu_.kernel,gpu_.module,"advanceSurface").value,"moduleGetFunction advanceSurface");
             if(cloth_)CudaDiagnostics::check(ctx->moduleGetFunction(&gpu_.separate,gpu_.module,"separateSheets").value,"moduleGetFunction separateSheets");
@@ -452,6 +453,39 @@ public:
     }
     bool matches(const glm::mat4& pose,bool sheet)const{return sheet_==sheet&&pose_==pose;}
     float neutralDensity()const{return initial_>0.f?1.204f-.012f*restArea_/initial_:0.f;}
+private:
+    inline static std::atomic_uint64_t flowSerial_{0};
+    const std::uint64_t flowId_=2*(++flowSerial_)+1;
+public:
+    std::uint64_t flowId()const{return flowId_;}
+    auto& flowActor(){return *actor_;}
+    const auto& flowFaces()const{return ids_;}
+    unsigned flowCount()const{return unsigned(points_.size());}
+    float flowDrag()const{return cloth_?fabric_.airDrag:1.f;}
+    float flowLift()const{return cloth_?fabric_.airLift:1.f;}
+private:
+    bool pendingWind_=false, freshReaction_=false;
+    CUdeviceptr windBuffer()const{return gpu_.metrics+(24+28*points_.size())*sizeof(float);}
+public:
+    CUdeviceptr takeReaction(){
+        if(!freshReaction_)return 0;
+        freshReaction_=false;
+        return windBuffer()+points_.size()*sizeof(Node);
+    }
+    void setWind(const std::vector<Node>* samples){
+        pendingWind_=samples&&samples->size()==points_.size()&&!fixed_&&cloth_;
+        if(!pendingWind_)return;
+        {
+            physx::PxScopedCudaLock lock(*cuda_);
+            CudaDiagnostics::check(cuda_->getCudaContext()->memcpyHtoD(windBuffer(),samples->data(),samples->size()*sizeof(Node)).value,"cloth air upload");
+        }
+        if(actor_->isSleeping()){quietSteps_=0;actor_->setWakeCounter(.4f);}
+    }
+    void wakeFromFlow(){
+        quietSteps_=0;skip_=false;
+        actor_->markDirty(physx::PxDeformableSurfaceDataFlag::eVELOCITY);
+        actor_->setWakeCounter(.4f);
+    }
     bool fixed()const{return fixed_;}
     void setFixed(bool value){
         if(value==fixed_)return;
@@ -471,7 +505,7 @@ public:
         }
         actor_->markDirty(physx::PxDeformableSurfaceDataFlag::ePOSITION_INVMASS);
         actor_->markDirty(physx::PxDeformableSurfaceDataFlag::eVELOCITY);
-        fixed_=value;quietSteps_=0;endDrag();squeeze_=0;queued_=skip_=false;
+        pendingWind_=freshReaction_=false;fixed_=value;quietSteps_=0;endDrag();squeeze_=0;queued_=skip_=false;
         actor_->setWakeCounter(.4f);
     }
     void tuneClothForProbe(unsigned iterations,unsigned substeps,bool noLoss){
@@ -486,6 +520,7 @@ public:
     // after the completion event. Poll once per frame, never spin or drain.
     void prepare(const Json& config){
         if(queued_)return;
+        freshReaction_=false;
         if(fixed_){queued_=skip_=true;return;}
         float damping=std::clamp(config.value("damping",1.4f),0.f,8.f);
         float pressure=std::clamp(config.value("pressure",1.f),0.f,6.f);
@@ -499,7 +534,7 @@ public:
         // Buoyancy and added mass already account for the reduced net acceleration.
         auto g=state_->scene->getGravity();
         const std::array<float,11> inputs{damping,pressure,stiffness,sigma,g.x,g.y,g.z,linear,loss,young,gasDensity};
-        const bool external=dragging()||(!cloth_&&!g.isZero());
+        const bool external=pendingWind_||dragging()||(!cloth_&&!g.isZero());
         const bool changed=inputs!=last_;
         last_=inputs;
         skip_=(!sheet_||cloth_)&&!changed&&!external&&!squeeze_&&actor_->isSleeping();
@@ -542,10 +577,12 @@ public:
         auto* rest=actor_->getRestPositionBufferD();
         V goal=drag_.target+centerOffset_;
         int aeroSide=cloth_&&!referenceAir_?int(clothSegments+1):0;
+        int hasWind=pendingWind_?1:0;
+        freshReaction_=pendingWind_;pendingWind_=false;
         void* args[]={&positions,&velocities,&gpu_.ring,&gpu_.metrics,&n,&tick,&sheet,&squeeze,
             &dt,&initial_,&restArea_,&g.x,&g.y,&g.z,&damping,&pressure,&stiffness,&sigma,&gasDensity,&linear,&loss,&launch_,
             &drag_.anchor,&drag_.target.x,&drag_.target.y,&drag_.target.z,&drag_.radius,&drag_.strength,&drag_.damping,&maxDelta_,&rest,&goal.x,&goal.y,&goal.z,&fabric_.airDrag,&fabric_.airLift,&aeroSide,
-            &fabric_.flutter,&fabric_.cupping,&fabric_.lateral};
+            &fabric_.flutter,&fabric_.cupping,&fabric_.lateral,&hasWind};
         physx::PxScopedCudaLock lock(*cuda_);auto* ctx=cuda_->getCudaContext();
         CudaDiagnostics::launch(ctx,CudaDiagnostics::Advance,gpu_.kernel,args,n);
         CudaDiagnostics::check(ctx->eventRecord(gpu_.finished,nullptr).value,"cuEventRecord advanceSurface");

@@ -1,5 +1,6 @@
 #pragma once
 #include "Scene/Scene.h"
+#include "Physics/Particle/ParticleManager.h"
 #include "Scene/Prefab.h"
 #include "Scripting/LuaPaths.h"
 #include "Editor/SceneDataFiles.h"
@@ -21,6 +22,7 @@ public:
         lua_newtable(L);
         bind(L,"data_file",guarded<dataFile>);
         bind(L,"spawn",guarded<spawn,true>);
+        bind(L,"spawn_particles",guarded<spawnParticles>);
         bind(L,"spawn_soft",guarded<spawnSoft,true>);
         bind(L,"convert_to_soft",guarded<convertToSoft,true>);
         bind(L,"set_terrain",guarded<setTerrain,true>);
@@ -91,6 +93,39 @@ private:
     static int setPomShadows(lua_State* L) {
         luaL_checktype(L,1,LUA_TBOOLEAN);scene(L).setTerrainPomShadowsDefault(lua_toboolean(L,1)!=0);
         lua_pushboolean(L,true);return 1;
+    }
+    // scene.spawn_particles("water", radius, {{x,y,z,vx,vy,vz}, ...}, optionalSourceId)
+    // A flat tuple is a single seed. No table or object is added to the hierarchy.
+    static int spawnParticles(lua_State* L){
+        auto* physics=scene(L).editorPhysicsWorld();
+        if(!physics||!physics->UsesGpu())throw std::runtime_error("Particle emission requires GPU physics");
+        const std::string_view id=luaL_checkstring(L,1);
+        const particles::MaterialType* type=nullptr;
+        for(auto& m:particles::materials)if(id==m.id)type=&m;
+        if(!type)throw std::invalid_argument("Unknown particle species");
+        const float radius=float(luaL_checknumber(L,2));
+        luaL_checktype(L,3,LUA_TTABLE);
+        const auto owner=luaL_optinteger(L,4,0);
+        if(owner<0)throw std::invalid_argument("Invalid particle source");
+        auto& manager=particles::ParticleManager::get(*physics);
+        lua_rawgeti(L,3,1);bool batch=lua_istable(L,-1);lua_pop(L,1);
+        const auto count=std::min<size_t>(manager.remaining(),batch?lua_rawlen(L,3):1);
+        std::vector<particles::Seed> seeds;seeds.reserve(count);
+        for(size_t i=0;i<count;i++){
+            if(batch)lua_rawgeti(L,3,i+1);else lua_pushvalue(L,3);
+            if(!lua_istable(L,-1))throw std::invalid_argument("Expected particle tuple");
+            auto len=lua_rawlen(L,-1);
+            if(len!=3&&len!=6)throw std::invalid_argument("Expected x,y,z and optional vx,vy,vz");
+            float v[6]{};
+            for(int j=0;j<int(len);j++){
+                lua_rawgeti(L,-1,j+1);
+                if(!lua_isnumber(L,-1))throw std::invalid_argument("Expected numeric particle coordinate");
+                v[j]=float(lua_tonumber(L,-1));lua_pop(L,1);
+            }
+            lua_pop(L,1);
+            seeds.push_back({{v[0],v[1],v[2]},{v[3],v[4],v[5]}});
+        }
+        lua_pushinteger(L,manager.append(type->species,radius,seeds,owner));return 1;
     }
     static int spawn(lua_State* L) {
         const char* name=luaL_checkstring(L,1);

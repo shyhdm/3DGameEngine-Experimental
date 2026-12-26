@@ -24,8 +24,8 @@ namespace engine::particles {
 class LiquidGpu
 {
     friend struct ParticleTrace;
+    float adhesionScale_=1.f;
 public:
-    static constexpr unsigned MaxParticles = ParticleWorld::ParticleLimit;
     static constexpr float WaterDensity = 3.f;
     static constexpr float SandDensity = 16.f;
     static constexpr float MinDensity = .001f, MaxDensity = 100000.f;
@@ -81,7 +81,12 @@ public:
         ApplySandSimulationParameters();
     }
     void PrepareFluidStep(float dt) {
-        if(sharedSystem_)sharedSystem_->PrepareFluidStep(dt);
+        if(!material_||granular_)return;
+        const float ratio=dt/float(PhysicsDefaults::timeStep);
+        if(adhesionScale_!=ratio*ratio){
+            adhesionScale_=ratio*ratio;
+            material_->setAdhesion(parameters_.adhesion*adhesionScale_);
+        }
     }
     const Parameters& GetParameters() const { return parameters_; }
     void SetParameters(Parameters value)
@@ -101,7 +106,7 @@ public:
         material_->setViscosity(value.viscosity); material_->setDamping(value.damping);
         material_->setSurfaceTension(value.surfaceTension); material_->setCohesion(value.cohesion);
         material_->setVorticityConfinement(value.vorticity); material_->setFriction(value.friction);
-        sharedSystem_->SetFluidAdhesion(value.adhesion); material_->setAdhesionRadiusScale(2.0f); material_->setGravityScale(value.gravityScale);
+        material_->setAdhesion(value.adhesion*adhesionScale_); material_->setAdhesionRadiusScale(2.0f); material_->setGravityScale(value.gravityScale);
         UpdateSharedOffsets();
     }
     glm::vec3 position{ 0,5.55f,0 }, size{ 8.40f,4.50f,9.30f };
@@ -169,8 +174,8 @@ public:
     physx::PxParticleBuffer* buffer()const{return particles_;}
     unsigned int Count() const { return count_; }
     // Reset replaces this owner's particles, so its current count is reusable.
-    unsigned GenerationCapacity() const { return MaxParticles - (world_.TotalParticleCount() - count_); }
-    unsigned RemainingEmissionCapacity() const { return MaxParticles - world_.TotalParticleCount(); }
+    unsigned GenerationCapacity() const { return world_.remaining(count_); }
+    unsigned RemainingEmissionCapacity() const { return world_.remaining(); }
     unsigned int Capacity() const { return particles_ ? particles_->getMaxParticles() : 0; }
     // Keep the global owner and settings; empty particle storage is released.
     void ClearForSceneChange()
@@ -298,7 +303,7 @@ public:
         using namespace physx;
         const auto count = custom ? unsigned(custom->size()) : RequestedCount(); if (!count || count > GenerationCapacity())throw std::runtime_error("Particle generation exceeds the shared water/sand limit");
         const float spacing = 2.f * particleRadius;
-        const bool reuse = particles_ && count <= particles_->getMaxParticles() && particleRadius == simulationRadius_;
+        const bool reuse = particles_ && AllocationCapacity(count)==Capacity() && particleRadius == simulationRadius_;
         if (!reuse)ClearParticles();
         PxVec4* positions = nullptr; PxVec4* velocities = nullptr; PxU32* phases = nullptr;
         try {
@@ -331,8 +336,7 @@ public:
             }
             if(!reuse){
                 sharedSystem_->AttachBuffer(particles_); bufferAttached_ = true;
-                GL::BindBuffer(GL::ArrayBuffer, vbo_); GL::BufferData(GL::ArrayBuffer, (2 * MaxParticles * sizeof(PxVec4) + (granular_ ? MaxParticles * sizeof(unsigned) : 0)), nullptr, 0x88E8); GL::BindBuffer(GL::ArrayBuffer, 0);
-                { PxScopedCudaLock lock(cuda_); Check(reg_(&resource_, vbo_, 2)); }
+                AllocateRenderBuffer(Capacity());
             }
             // Load/JIT the cleanup kernel during reset, not during a simulation frame.
             if (!cleanup_) cleanup_ = std::make_unique<LiquidParticleCleanup>(cuda_);
@@ -350,11 +354,12 @@ public:
         PX_EXT_PINNED_MEMORY_FREE(cuda_, positions); PX_EXT_PINNED_MEMORY_FREE(cuda_, velocities); PX_EXT_PINNED_MEMORY_FREE(cuda_, phases);
     }
     // Append only the new particles; existing simulated positions and velocities are retained.
-    unsigned Emit(glm::vec3 origin, glm::vec3 direction, float speed, float radius, unsigned requested, float duration)
+    unsigned Emit(glm::vec3 origin, glm::vec3 direction, float speed, float radius, unsigned requested, float duration, std::span<const Seed> seeds={})
     {
         using namespace physx;
         const unsigned amount = std::min(requested, RemainingEmissionCapacity());
         if (!amount) return 0;
+        if(!seeds.empty()&&amount>seeds.size())throw std::invalid_argument("Incomplete particle batch");
         if (!std::isfinite(speed) || !std::isfinite(radius) || !std::isfinite(duration) ||
             !std::isfinite(glm::dot(origin, origin)) || !std::isfinite(glm::dot(direction, direction)) ||
             glm::dot(direction, direction) < .0001f || speed < 0 || radius <= 0 || duration < 0) return 0;
@@ -365,10 +370,7 @@ public:
         if (!particles_) {
             particles_ = world_.GetPhysics().createParticleBuffer(AllocationCapacity(amount), &cuda_);
             if (!particles_) throw std::runtime_error("Cannot allocate emission buffer");
-            GL::BindBuffer(GL::ArrayBuffer, vbo_);
-            GL::BufferData(GL::ArrayBuffer, (2 * MaxParticles * sizeof(PxVec4) + (granular_ ? MaxParticles * sizeof(unsigned) : 0)), nullptr, 0x88E8);
-            GL::BindBuffer(GL::ArrayBuffer, 0);
-            { PxScopedCudaLock lock(cuda_); Check(reg_(&resource_, vbo_, 2)); }
+            try{AllocateRenderBuffer(Capacity());}catch(...){ClearParticles();throw;}
             simulationRadius_ = particleRadius;
             if (!cleanup_) cleanup_ = std::make_unique<LiquidParticleCleanup>(cuda_);
             cleanup_->Prepare(particles_->getMaxParticles());
@@ -382,6 +384,13 @@ public:
         const float diameter = 2.f * simulationRadius_;
         const float inverseMass = 1.0f / (density_ * diameter * diameter * diameter);
         for (unsigned i = 0; i < amount; ++i) {
+            if(!seeds.empty()){
+                auto& s=seeds[i];
+                emissionPositions_[i]={s.position.x,s.position.y,s.position.z,inverseMass};
+                emissionVelocities_[i]={s.velocity.x,s.velocity.y,s.velocity.z,0};
+                emissionPhases_[i]=phase_;
+                continue;
+            }
             const double sequence = double(emittedSequence_++);
             const float radial = radius * std::sqrt(float(std::fmod(sequence * .7548776662466927 + .5, 1.0)));
             const float angle = float(std::fmod(sequence * .5698402909980532, 1.0)) * 6.28318530718f;
@@ -417,7 +426,7 @@ public:
             Check(map_(1, &resource_, nullptr));
             auto mapEnd = std::chrono::steady_clock::now();
             copyTimer_.Begin(driver_);
-            try { CUdeviceptr dst = 0; size_t bytes = 0; Check(pointer_(&dst, &bytes, resource_)); if (bytes < 2 * count_ * sizeof(physx::PxVec4))throw std::runtime_error("Liquid GL buffer too small"); Check(cuda_.getCudaContext()->memcpyDtoDAsync(dst, reinterpret_cast<CUdeviceptr>(particles_->getPositionInvMasses()), count_ * sizeof(physx::PxVec4), nullptr)); Check(cuda_.getCudaContext()->memcpyDtoDAsync(dst + count_ * sizeof(physx::PxVec4), reinterpret_cast<CUdeviceptr>(particles_->getVelocities()), count_ * sizeof(physx::PxVec4), nullptr)); if (granular_) { if (bytes < 2 * MaxParticles * sizeof(physx::PxVec4) + count_ * sizeof(unsigned)) throw std::runtime_error("Sand ID GL buffer too small"); Check(cuda_.getCudaContext()->memcpyDtoDAsync(dst + 2 * MaxParticles * sizeof(physx::PxVec4), cleanup_->Ids(), count_ * sizeof(unsigned), nullptr)); } }
+            try { CUdeviceptr dst = 0; size_t bytes = 0; Check(pointer_(&dst, &bytes, resource_)); if (bytes < 2 * count_ * sizeof(physx::PxVec4))throw std::runtime_error("Liquid GL buffer too small"); Check(cuda_.getCudaContext()->memcpyDtoDAsync(dst, reinterpret_cast<CUdeviceptr>(particles_->getPositionInvMasses()), count_ * sizeof(physx::PxVec4), nullptr)); Check(cuda_.getCudaContext()->memcpyDtoDAsync(dst + count_ * sizeof(physx::PxVec4), reinterpret_cast<CUdeviceptr>(particles_->getVelocities()), count_ * sizeof(physx::PxVec4), nullptr)); if (granular_) { if (bytes < 2ull * Capacity() * sizeof(physx::PxVec4) + count_ * sizeof(unsigned)) throw std::runtime_error("Sand ID GL buffer too small"); Check(cuda_.getCudaContext()->memcpyDtoDAsync(dst + 2ull * Capacity() * sizeof(physx::PxVec4), cleanup_->Ids(), count_ * sizeof(unsigned), nullptr)); } }
             catch (...) { copyTimer_.End(); unmap_(1, &resource_, nullptr); throw; }
             copyTimer_.End();
             auto unmapStart = std::chrono::steady_clock::now();
@@ -432,7 +441,7 @@ public:
         renderTimer_.Begin();
         if (granular_ && displayMode_ == 0) {
             if (!sandRenderer_) sandRenderer_ = std::make_unique<SandRenderer>();
-            sandRenderer_->Draw(vbo_, 2 * MaxParticles * sizeof(physx::PxVec4), count_, renderRadius_ * sandRenderScale_, camera, width, height, sandParameters_);
+            sandRenderer_->Draw(vbo_, 2ull * Capacity() * sizeof(physx::PxVec4), count_, renderRadius_ * sandRenderScale_, camera, width, height, sandParameters_);
             renderTimer_.End(); return;
         }
         if (!granular_ && displayMode_ == 0 && count_) { if (!surface_)surface_ = std::make_unique<LiquidSurface>(); surface_->SetRenderParameters(renderParameters_); surface_->Draw(vbo_, count_, 2.f * simulationRadius_, camera, width, height, world_.GetSimulationRevision(), parameters_.gravityScale, containerEnabled_ ? containerPosition_ - containerSize_ * .5f : lightLow_, containerEnabled_ ? containerPosition_ + containerSize_ * .5f : lightHigh_); }
@@ -467,9 +476,33 @@ public:
 
 private:
     // Capacity, unlike the user-visible limit, grows only when particles need it.
-    static unsigned AllocationCapacity(unsigned required)
+    void AllocateRenderBuffer(unsigned n){
+        // Register a fresh buffer before retiring the old one. Draw repopulates
+        // positions, velocities and sand IDs from the authoritative CUDA arrays.
+        GLuint next=0;void* mapped=nullptr;
+        GL::GenBuffers(1,&next);
+        GL::BindBuffer(GL::ArrayBuffer,next);
+        const size_t bytes=size_t(n)*(2*sizeof(physx::PxVec4)+(granular_?sizeof(unsigned):0));
+        GL::BufferData(GL::ArrayBuffer,bytes,nullptr,0x88E8);
+        GL::BindBuffer(GL::ArrayBuffer,0);
+        try{
+            if(resource_)glFinish();
+            physx::PxScopedCudaLock lock(cuda_);
+            Check(reg_(&mapped,next,2));
+            if(resource_)Check(unregister_(resource_));
+        }catch(...){
+            if(mapped){physx::PxScopedCudaLock lock(cuda_);unregister_(mapped);}
+            GL::DeleteBuffers(1,&next);throw;
+        }
+        resource_=mapped;
+        Configure(vao_,next);
+        GL::DeleteBuffers(1,&vbo_);vbo_=next;
+        revision_=std::numeric_limits<unsigned long long>::max();
+    }
+    unsigned AllocationCapacity(unsigned required)const
     {
-        unsigned capacity = 4096;
+        const unsigned MaxParticles=world_.limit();
+        unsigned capacity=std::min(4096u,MaxParticles);
         while (capacity < required && capacity < MaxParticles)
             capacity = std::min(MaxParticles, capacity * 2);
         return capacity;
@@ -483,13 +516,14 @@ private:
         if (!next) throw std::runtime_error("Cannot grow particle buffer");
         try {
             cleanup_->Prepare(capacity);
-            PxScopedCudaLock lock(cuda_);
+            { PxScopedCudaLock lock(cuda_);
             auto* context = cuda_.getCudaContext();
             Check(context->streamSynchronize(nullptr));
             Check(context->memcpyDtoDAsync(reinterpret_cast<CUdeviceptr>(next->getPositionInvMasses()), reinterpret_cast<CUdeviceptr>(particles_->getPositionInvMasses()), size_t(count_) * sizeof(PxVec4), nullptr));
             Check(context->memcpyDtoDAsync(reinterpret_cast<CUdeviceptr>(next->getVelocities()), reinterpret_cast<CUdeviceptr>(particles_->getVelocities()), size_t(count_) * sizeof(PxVec4), nullptr));
             Check(context->memcpyDtoDAsync(reinterpret_cast<CUdeviceptr>(next->getPhases()), reinterpret_cast<CUdeviceptr>(particles_->getPhases()), size_t(count_) * sizeof(PxU32), nullptr));
-            Check(context->streamSynchronize(nullptr));
+            Check(context->streamSynchronize(nullptr)); }
+            AllocateRenderBuffer(capacity);
         }
         catch (...) {
             { PxScopedCudaLock lock(cuda_); cuda_.getCudaContext()->streamSynchronize(nullptr); }
@@ -526,17 +560,17 @@ private:
         const float activeSpacing = 2.f * ActiveParticleRadius();
         if (granular_) {
             const auto& p = sandSimulationParameters_;
-            sharedSystem_->Configure({activeSpacing,p.adhesion,p.particleAdhesionScale,p.adhesionRadiusScale});
+            sharedSystem_->Configure(material_,{activeSpacing,p.adhesion,p.particleAdhesionScale,p.adhesionRadiusScale});
         }
-        else sharedSystem_->Configure({activeSpacing,parameters_.adhesion,1.f,2.f});
+        else sharedSystem_->Configure(material_,{activeSpacing,parameters_.adhesion,1.f,2.f});
     }
     void EnsureSystem()
     {
         if (system_) return;
         sharedSystem_ = world_.AcquireParticleSimulation(granular_,particleRadius);
         system_ = sharedSystem_->System();
-        material_ = sharedSystem_->Material();
-        phase_ = sharedSystem_->Phase();
+        auto slot=sharedSystem_->acquirePhase();
+        material_=slot.material;phase_=slot.phase;adhesionScale_=1.f;
         SetParameters(parameters_);
         ApplySandSimulationParameters();
         UpdateSharedOffsets();
@@ -545,6 +579,7 @@ private:
     {
         if (system_ && particles_ && bufferAttached_) sharedSystem_->DetachBuffer(particles_);
         bufferAttached_ = false;
+        if(sharedSystem_&&material_)sharedSystem_->releasePhase(material_);
         system_ = nullptr; material_ = nullptr;
         sharedSystem_.reset();
     }

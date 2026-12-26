@@ -88,8 +88,8 @@ template<bool write> __device__ void binSegments(Params q){
                 atomicExch(q.status+1,2u);
                 return;
             }
-            // Particle indices fit in 20 bits. Four bits per time field.
-            int ref=i|(part<<20)|((count-1)<<24);
+            // Particle indices fit in 23 bits. Four bits per time field.
+            int ref=i|(part<<23)|((count-1)<<27);
             q.links[slot]=make_int4(k.x,k.y,k.z,ref);
         }
     }
@@ -317,7 +317,7 @@ template<bool apply,int lanes> __device__ void exchange(Params q){
             for(int slot=range.x;slot<range.y;++slot){
                 int4 link=q.links[slot];
                 if(link.x==x&&link.y==y&&link.z==z)
-                    visit(link.w&0xfffff,(link.w>>20)&15,1+(link.w>>24));
+                    visit(link.w&0x7fffff,(link.w>>23)&15,1+(link.w>>27));
             }
         }
     }

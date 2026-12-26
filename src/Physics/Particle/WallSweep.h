@@ -1,4 +1,5 @@
 #pragma once
+#include "ParticleTypes.h"
 #include "Physics/PhysicsWorld/PhysicsWorld.h"
 #include "WallSweepKernelPtx.h"
 #include <extensions/PxCudaHelpersExt.h>
@@ -140,7 +141,7 @@ public:
     StepSample measure(physx::PxParticleBuffer& b,float diameter){
         const unsigned n=b.getNbActiveParticles();
         if(!n)return {};
-        if(n>b.getMaxParticles()||n>1000000u||!(diameter>0))throw std::runtime_error("Invalid step sample");
+        if(n>b.getMaxParticles()||n>IndexCapacity||!(diameter>0))throw std::runtime_error("Invalid step sample");
         physx::PxScopedCudaLock lock(cuda);
         auto* ctx=cuda.getCudaContext();
         if(!module)check(ctx->moduleLoadDataEx(&module,wallSweepPtx,0,nullptr,nullptr),"load step probe");

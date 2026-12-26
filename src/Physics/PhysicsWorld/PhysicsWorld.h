@@ -1,5 +1,6 @@
 #pragma once
 #include <chrono>
+#include "Physics/Particle/ParticleTypes.h"
 #include <functional>
 #include "Physics/PhysicsWorld/PhysicsDefaults.h"
 #include "Physics/RigidBody/CollisionLibrary.h"
@@ -38,8 +39,14 @@ struct PhysicsSettings {
     // Global settings shared by every scene; resolution applies to new soft bodies.
     unsigned softIterations=8,softResolution=4;
     bool softSelfCollision=false;
-    struct ParticleJet {float speed=20,rate=5000,radius=.5f;};
-    ParticleJet jets[2];
+    int particleLimit=particles::DefaultLimit;
+    struct ParticleJet {
+        float speed=20,rate=5000,radius=.5f;
+        particles::Species species=particles::Species::Water;
+        float particleRadius=particles::defaultMaterial(false).radius;
+    };
+    ParticleJet jets[2]={{},{20,5000,.5f,particles::Species::Sand,particles::defaultMaterial(true).radius}};
+    int particleType=0;
     int projectileKind=0;
     int projectile=0,projectileType=0; // Object model and rigid/soft type.
     float launchSpeed=20.0f,launchSize=1.0f,launchMass=10.0f;
@@ -306,5 +313,9 @@ class SoftBody;
     std::shared_ptr<physics_detail::WorldState> state_;
     static constexpr double step_=PhysicsDefaults::timeStep;
     double accumulator_=0;
+public:
+    // Declared after state_ so all particle resources detach before PhysX teardown.
+    std::shared_ptr<particles::ParticleManager> particleManager;
+    unsigned particleLimit=particles::DefaultLimit;
 };
 } // namespace engine

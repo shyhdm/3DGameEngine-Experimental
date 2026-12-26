@@ -332,7 +332,7 @@ public:
         }
 
         for(auto* layer:layers)layer->simulateParams_.forceClear=NV_FLOW_FALSE;
-        if((layers.size()>1||g.exchange.rigid.active())&&safeDeltaTime>0){
+        if((layers.size()>1||g.exchange.rigid.active()||g.exchange.mesh.tracking())&&safeDeltaTime>0){
             NvFlowGridRenderData data{};
             loader.gridInterface.getRenderData(flowContext_.Context(),g.grid_,&data);
             g.exchange.run(data);

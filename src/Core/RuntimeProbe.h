@@ -1,6 +1,7 @@
 #pragma once
 #include "Diagnostics/CudaDiagnostics.h"
 #include "Core/RuntimeProbeProtocol.h"
+#include "Physics/Particle/ParticleManager.h"
 #include "Physics/SoftBody/SoftContactRecovery.h"
 #include "Editor/SceneArchiveCodec.h"
 #include "Rendering/Preview/PrefabPreviewRenderer.h"
@@ -206,7 +207,11 @@ class RuntimeProbe final {
  void restore(SceneManager& scenes){
   if(profile_.contains("particle_test")&&scenes.current()&&scenes.activationRevision()==activation_){
    auto& scene=*scenes.current();
+   if(auto* p=scene.editorPhysicsWorld();p&&p->particleManager)
+      p->particleManager->clear(particles::Source::Probe);
    for(auto& [id,data]:particleBackup_)if(auto* o=scene.findObject(id)){
+    if(auto* physics=scene.editorPhysicsWorld();physics&&physics->particleManager)
+        physics->particleManager->clear(particles::Source::Generator,id);
     o->specialRuntime.reset();o->specialData=data;
    }
   }
@@ -459,6 +464,7 @@ public:
        pose.position={0,obj->particleGenerator=="particles.solid"?2.5f:1.f,0};
        pose.rotationDegrees={12,31,4};pose.scale={2.3f,.95f,1.55f};obj->setTransform(pose);
        particleBackup_[obj->id()]=obj->specialData;
+       obj->specialData["particleRadius"]=obj->particleGenerator=="particles.fluid"?.045f:.075f;
        const auto first=scene.particleGeneratorAction(*obj,"generate");
        probe::require(scene.particleGeneratorAction(*obj,"generate")==first,"Regeneration changed count");
        if(obj->particleGenerator=="particles.solid"){
@@ -476,9 +482,10 @@ public:
         previewIds_.push_back(extra.id());
         scene.particleGeneratorAction(extra,"generate");
         std::weak_ptr<ObjectRuntime> owned=extra.specialRuntime;
-        scene.destroyObject(extra.id());
+        auto extraId=extra.id();scene.destroyObject(extraId);
         previewIds_.pop_back();
-        probe::require(owned.expired(),"Deleted generator retained its population");
+        probe::require(!owned.expired(),"Deletion discarded simulated particles");
+        scene.editorPhysicsWorld()->particleManager->clear(particles::Source::Generator,extraId);
         probe::require(scene.particleGeneratorAction(*obj,"stats").at("count")==first,"Deletion changed another population");
        }
       }
@@ -859,7 +866,7 @@ public:
    auto& scene=*scenes.current();
    probe::require(!particleBackup_.empty(),"No generators in particle test");
    for(auto& [id,data]:particleBackup_)if(auto* o=scene.findObject(id))
-    results_.back()["particles"][o->particleGenerator]=scene.particleGeneratorAction(*o,"stats");
+    results_.back()["particles"][o->particleGenerator]=scene.particleGeneratorAction(*o,profile_.at("particle_test")=="shot"?"shotStats":"stats");
   }
   const auto readbacks=SoftBody::readbackStats();
   if(profile_.contains("placement_test")){

@@ -233,10 +233,27 @@ public:
             auto& rigid=d->domain->exchange.rigid;
             bindBodies(scene,world,rigid);
             rigid.apply(dt);
+            auto& mesh=d->domain->exchange.mesh;
+            auto* cuda=world.getCudaContextManager();
+            if(!mesh.active()||!cuda)return;
+            mesh.advance(dt);
+            for(auto& o:scene.objects()){
+                o->forEachSoftBody([&](SoftBody& b){
+                    auto& a=b.GetActor();
+                    if(!b.IsStatic()&&a.getScene()==&world&&mesh.apply(b.flowId(),*cuda,a.getSimVelocityBufferD(),dt)){
+                        a.markDirty(physx::PxDeformableVolumeDataFlag::eSIM_VELOCITY);
+                        a.setWakeCounter(.4f);
+                    }
+                });
+                if(auto* b=o->surfaceBody.get();b&&!b->fixed()&&b->flowActor().getScene()==&world){
+                    if(b->cloth())b->setWind(mesh.wind(b->flowId()));
+                    else if(mesh.apply(b->flowId(),*cuda,b->flowActor().getVelocityBufferD(),dt))b->wakeFromFlow();
+                }
+            }
         }
     }
     void update(Scene& scene,physx::PxScene& world,float dt){
-        std::vector<physx::PxRigidActor*> proxies;
+
         std::vector<FlowSimulation*> layers;
         bool requested=false;
         float largestCell=0;
@@ -272,10 +289,25 @@ public:
             auto& rigid=device_.lock()->domain->exchange.rigid;
             bindBodies(scene,world,rigid);
             if(!(dt>0)||!rigid.active())rigid.invalidate();
+            auto& mesh=device_.lock()->domain->exchange.mesh;
+            mesh.begin();
             if(dt>0){
-                for(auto& item:scene.objects())item->forEachSoftBody([&](SoftBody& b){proxies.push_back(b.GetFlowCollider());});
-                grid.SyncRigidBodies(world,proxies,largestCell);
+                if(auto* cuda=world.getCudaContextManager())for(auto& item:scene.objects()){
+                    item->forEachSoftBody([&](SoftBody& b){
+                        auto& a=b.GetActor();
+                        if(a.getScene()==&world&&mesh.overlapsGas(a.getWorldBounds(),layers))mesh.add(b.flowId(),*cuda,a.getSimPositionInvMassBufferD(),
+                            a.getSimVelocityBufferD(),a.getSimulationMesh()->getNbVertices(),nullptr,&a,b.IsStatic(),1,1);
+                    });
+                    if(auto* b=item->surfaceBody.get();b&&b->flowActor().getScene()==&world){
+                        auto& a=b->flowActor();
+                        if(!mesh.overlapsGas(a.getWorldBounds(),layers))continue;
+                        mesh.add(b->flowId(),*cuda,a.getPositionInvMassBufferD(),a.getVelocityBufferD(),
+                            b->flowCount(),&b->flowFaces(),nullptr,b->fixed(),b->flowDrag(),b->flowLift(),b->cloth()!=nullptr,b->takeReaction());
+                    }
+                }
+                grid.SyncRigidBodies(world,{},largestCell);
             }
+            mesh.finish();
             std::sort(layers.begin(),layers.end(),[](auto* a,auto* b){return a->LayerId()<b->LayerId();});
             layers.front()->UpdateLayers(dt,layers);
         }catch(const std::exception& e){

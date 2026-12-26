@@ -1,6 +1,7 @@
 #pragma once
 #include "FlowContext.h"
 #include "FlowRigidFeedback.h"
+#include "FlowMeshFeedback.h"
 #include "Gpu/FlowExchange.hlsl.h"
 #include <algorithm>
 #include <cmath>
@@ -51,7 +52,8 @@ class FlowExchange final {
     }
 public:
     FlowRigidFeedback rigid;
-    explicit FlowExchange(FlowContext& flow):flow_(flow),rigid(flow){}
+    FlowMeshFeedback mesh;
+    explicit FlowExchange(FlowContext& flow):flow_(flow),rigid(flow),mesh(flow){}
     ~FlowExchange(){
         auto& api=flow_.Interface();auto* ctx=flow_.Context();
         for(auto& slot:uploads_){
@@ -86,17 +88,18 @@ public:
     }
     void run(const NvFlowGridRenderData& data){
         const auto& s=data.sparseParams;
-        if(!s.layerCount||(s.layerCount<2&&!rigid.active())||s.levelCount<2||!s.levels[1].numLocations||
+        mesh.observe(s);
+        if(!s.layerCount||(s.layerCount<2&&!rigid.active()&&!mesh.active())||s.levelCount<2||!s.levels[1].numLocations||
            !data.velocityTexture||!data.densityTexture||!data.sparseBuffer)return;
         // All layers use the same Flow clock. Render frames may contain zero steps.
         const float dt=s.layers[0].deltaTime;
         if(!(dt>0))return;
         const bool exchange=mayInteract(s);
-        if(!exchange&&!rigid.active())return;
+        if(!exchange&&!rigid.active()&&!mesh.active())return;
         // Flow stores density on the fine level and velocity on the coarse level.
         auto& api=flow_.Interface();auto* ctx=flow_.Context();
         const auto& vel=s.levels[1];
-        const Params p{vel,s.levels[0],s.layerCount,1.f-std::exp(-36.f*dt),{}};
+        const Params p{vel,s.levels[0],s.layerCount,1.f-std::exp(-36.f*dt),{mesh.triangles(),mesh.records()}};
         const auto completed=api.getLastFrameCompleted(ctx);
         auto it=std::find_if(uploads_.begin(),uploads_.end(),[&](const auto& u){return u.frame<=completed;});
         auto& slot=it==uploads_.end()?uploads_.emplace_back():*it;
@@ -150,6 +153,9 @@ public:
             write[0]=read[0];write[1]=read[1];write[2]=read[5];write[3]=read[2];
             dispatch(apply_,FlowExchangeApply,outputs,write,groups,"Flow inter-layer velocity commit");
         }
+        mesh.submit(vel,common,[&](auto& pipe,const auto& code,const auto& types,auto& bindings,NvFlowUint3 dim){
+            dispatch(pipe,code,types,bindings,dim,"Flow deformable pressure and lift");
+        });
         rigid.submit(s,common,[&](auto& pipe,const auto& code,const auto& types,auto& bindings,NvFlowUint3 dim){
             dispatch(pipe,code,types,bindings,dim,"Flow rigid surface pressure");
         });

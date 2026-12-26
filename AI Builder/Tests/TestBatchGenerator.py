@@ -1,5 +1,5 @@
 """Compile and run batch generator packing/creation/history/serialization with CPU PhysX and CPU ImGui.
-Use --gas-profile to record GPU stages, --gas-volume for unified gas rendering and pressure coupling, --gas-rigid for Flow/PhysX, --gas-cross for gas interaction or --gas for isolated Flow GPU lifecycle checks with a private GL context.
+Use --gas-cloth-air for silk density and relative velocity, --gas-mesh for deformable coupling, --gas-profile to record GPU stages, --gas-volume for unified gas rendering and pressure coupling, --gas-rigid for Flow/PhysX, --gas-cross for gas interaction or --gas for isolated Flow GPU lifecycle checks with a private GL context.
 Requires an MSVC x64 developer shell and an existing Release Ninja engine build.
 Artifacts must be outside the project; does not configure or build the engine.
 """
@@ -18,10 +18,13 @@ def main():
     modes.add_argument('--special-types',action='store_true')
     modes.add_argument('--gas',action='store_true')
     modes.add_argument('--gas-cross',action='store_true')
+    modes.add_argument('--gas-cloth-air',action='store_true')
+    modes.add_argument('--gas-mesh',action='store_true')
     modes.add_argument('--gas-rigid',action='store_true')
     modes.add_argument('--gas-volume',action='store_true')
     modes.add_argument('--gas-profile',action='store_true')
     args=parser.parse_args()
+    args.gas_rigid=args.gas_rigid or args.gas_mesh or args.gas_cloth_air
     args.gas_volume=args.gas_volume or args.gas_profile
     gas=args.gas or args.gas_cross or args.gas_rigid or args.gas_volume
     build=args.build_dir.resolve();out=args.output.resolve()
@@ -39,6 +42,8 @@ def main():
         source=ROOT/'AI Builder/Tests/GasLifecycleTest.h'
         if args.gas_cross or args.gas_rigid or args.gas_volume:
             source=ROOT/'AI Builder/Tests'/('GasRigidTest.h' if args.gas_rigid else 'GasInteractionTest.h')
+            if args.gas_cloth_air:source=ROOT/'AI Builder/Tests/GasClothAirTest.h'
+            elif args.gas_mesh:source=ROOT/'AI Builder/Tests/GasMeshTest.h'
             if args.gas_volume:
                 source=ROOT/'AI Builder/Tests/GasVolumeTest.h'
                 flag=out/'profile.flag'

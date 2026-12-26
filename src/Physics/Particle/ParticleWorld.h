@@ -97,7 +97,11 @@ public:
         GL::Load();
     }
     ~ParticleWorld(){clearBoundaries();if(material_)material_->release();}
-    static constexpr unsigned ParticleLimit=1000000;
+    unsigned limit()const{return std::clamp(world_.particleLimit,1u,IndexCapacity);}
+    unsigned remaining(unsigned replaced=0)const{
+        unsigned used=TotalParticleCount()-replaced;
+        return used<limit()?limit()-used:0;
+    }
     physx::PxPhysics& GetPhysics(){return world_.GetPhysics();}
     physx::PxScene& GetScene(){return world_.GetScene();}
     physx::PxCudaContextManager* GetCuda(){return GetScene().getCudaContextManager();}
@@ -113,7 +117,7 @@ public:
         std::erase_if(grids_,[](const auto& item){return item.second.expired();});
         auto& weak=grids_[{solid,radius}];
         auto s=weak.lock();
-        if(!s)weak=s=std::make_shared<SharedParticleSimulation>(GetPhysics(),GetScene(),*GetCuda(),solid,
+        if(!s)weak=s=std::make_shared<SharedParticleSimulation>(GetPhysics(),solid&&split_?grains_->GetScene():GetScene(),*GetCuda(),solid,
             SharedParticleSimulation::Configuration{2*radius,solid?0.f:DefaultFluidAdhesion});
         return s;
     }
@@ -163,6 +167,12 @@ public:
     void couple(const std::vector<PhaseCoupling::Batch>& batches,float dt){
         if(!coupling_)coupling_=std::make_unique<PhaseCoupling>(*GetCuda());
         coupling_->solve(batches,dt,GetScene().getGravity());
+    }
+    void releaseIdleStorage(){
+        if(counts_.empty()){
+            coupling_.reset();
+            if(split_)granularSteps(1);
+        }
     }
     unsigned TotalParticleCount()const{
         unsigned total=0;

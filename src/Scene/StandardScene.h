@@ -90,7 +90,19 @@ public:
         const auto valid=[](float value,float previous,float low,float high){
             return std::isfinite(value)?std::clamp(value,low,high):previous;
         };
-        settings.projectileKind=std::clamp(settings.projectileKind,0,2);
+        settings.particleLimit=std::clamp(settings.particleLimit,1,int(particles::IndexCapacity));
+        physics_->particleLimit=unsigned(settings.particleLimit);
+        settings.projectileKind=std::clamp(settings.projectileKind,0,1);
+        settings.particleType=std::clamp(settings.particleType,0,1);
+        for(int i=0;i<2;++i){
+            auto& jet=settings.jets[i];
+            auto* material=particles::findMaterial(jet.species);
+            if(!material||material->solid!=bool(i))jet.species=particles::defaultMaterial(i!=0).species;
+            jet.particleRadius=valid(jet.particleRadius,settings_.jets[i].particleRadius,.01f,.25f);
+            jet.rate=valid(jet.rate,settings_.jets[i].rate,1,1000000);
+            jet.radius=valid(jet.radius,settings_.jets[i].radius,.1f,5);
+            jet.speed=valid(jet.speed,settings_.jets[i].speed,0,100);
+        }
         settings.launchSpeed=valid(settings.launchSpeed,settings_.launchSpeed,0,100);
         settings.launchSize=valid(settings.launchSize,settings_.launchSize,.1f,10);
         settings.launchMass=valid(settings.launchMass,settings_.launchMass,.01f,10000);
@@ -533,6 +545,7 @@ private:
         softContactRecovery_.clear();
         surfaceRecovery_.clear();
         onExit();
+        physics_->particleManager.reset();
         // 只保留两个默认对象；脚本额外创建的相机和灯光也随内容一起清理。
         std::erase_if(objects_,[this](const auto& object){
             return object->body||object->softBody||(object->id()!=defaultCamera_&&object->id()!=defaultLight_);

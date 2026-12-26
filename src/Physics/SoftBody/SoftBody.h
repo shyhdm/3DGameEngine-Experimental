@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include "Physics/PhysicsWorld/PhysicsWorld.h"
 #include "Physics/SoftBody/SoftGpuBuffer.h"
 #include "Physics/RigidBody/RigidBody.h"
@@ -68,7 +69,6 @@ public:
             mesh_->setGeometryRefresh([this]{RefreshCpuGeometry();},[this]{Sync();});
             world.GetScene().addActor(*actor_);birthRevision_=simulationRevision_=state_->revision;cpuRevision_=gpuRevision_=renderRevision_;
             UpdateBounds();
-            const auto [low,high]=GetBounds();flowCenterOffset_=(low+high)*.5f-position;
             referenceCenter_=(center_-position)/scale_;poseRevision_=state_->revision;
             releaseEditMirrors();
         }catch(...){release();throw;}
@@ -100,19 +100,6 @@ public:
     }
     void SetCollisionFamily(std::uint64_t family){auto f=actor_->getShape()->getSimulationFilterData();f.word0=static_cast<physx::PxU32>(family);f.word1=static_cast<physx::PxU32>(family>>32);f.word2=1;setRecoveryFilter(f);}
     ModelType GetModelType()const{return type_;}
-    // Preserve the source's lazy Flow collision proxy, separate from the FEM actor.
-    physx::PxRigidActor* GetFlowCollider(){
-        using namespace physx;
-        const auto [low,high]=GetBounds();const auto p=(low+high)*.5f-flowCenterOffset_;
-        if(!flowCollider_){
-            physics_detail::Owner<PxRigidStatic> proxy(physics_detail::Require(state_->context->physics->createRigidStatic(PxTransform(PxVec3(p.x,p.y,p.z)))));
-            flowMaterial_.reset(physics_detail::Require(state_->context->physics->createMaterial(.6f,.5f,.15f)));
-            const BodyShape shapes[]={BodyShape::Box,BodyShape::Plane,BodyShape::Sphere,BodyShape::Cylinder,BodyShape::Cone,BodyShape::Capsule,BodyShape::Torus,BodyShape::TriangularPrism};
-            state_->collisions->Attach(*proxy,shapes[static_cast<unsigned>(type_)],glm::vec3(scale_),*flowMaterial_);
-            flowCollider_=std::move(proxy);
-        }
-        flowCollider_->setGlobalPose(PxTransform(PxVec3(p.x,p.y,p.z)));return flowCollider_.get();
-    }
     const std::vector<Vertex>& GetVertices()const{const_cast<SoftBody*>(this)->RefreshCpuGeometry();return vertices_;}
     const std::vector<std::uint32_t>& GetIndices()const{return indices_;}
     glm::vec3 GetPosition()const{
@@ -160,6 +147,11 @@ public:
         if(!std::isfinite(value)||value<0)throw std::invalid_argument("Invalid soft-body elasticity damping.");
         material_->setElasticityDamping(value);actor_->setWakeCounter(.4f);
     }
+private:
+    inline static std::atomic_uint64_t flowSerial_{0};
+    const std::uint64_t flowId_=2*(++flowSerial_);
+public:
+    std::uint64_t flowId()const{return flowId_;}
     bool IsStatic()const noexcept{return static_;}
     void SetStatic(bool value){
         if(value==static_)return;
@@ -290,7 +282,7 @@ public:
         soft_detail::transform(*actor_,pxMatrix(linear),physx::PxVec3(0),{ratio.x,ratio.y,ratio.z},simulation_,velocity_,collision_,rest_);
         std::copy(value.simulation.begin(),value.simulation.end(),simulation_);std::copy(value.velocity.begin(),value.velocity.end(),velocity_);
         std::copy(value.collision.begin(),value.collision.end(),collision_);std::copy(value.rest.begin(),value.rest.end(),rest_);
-        poseRevision_=value.fitPose?std::numeric_limits<std::uint64_t>::max():state_->revision;rotation_=value.rotation;scale_=value.scale;mass_=value.mass;SetMaterial(value.stiffness,value.poisson);SetLinearDamping(value.linearDamping);SetDynamicFriction(value.dynamicFriction);SetElasticityDamping(value.elasticityDamping);centerAnchors_=value.centerAnchors;configureStatic(value.isStatic);upload();if(scene)scene->addActor(*actor_);rebuildCenterAttachment();actor_->setWakeCounter(.4f);flowCollider_.reset();
+        poseRevision_=value.fitPose?std::numeric_limits<std::uint64_t>::max():state_->revision;rotation_=value.rotation;scale_=value.scale;mass_=value.mass;SetMaterial(value.stiffness,value.poisson);SetLinearDamping(value.linearDamping);SetDynamicFriction(value.dynamicFriction);SetElasticityDamping(value.elasticityDamping);centerAnchors_=value.centerAnchors;configureStatic(value.isStatic);upload();if(scene)scene->addActor(*actor_);rebuildCenterAttachment();actor_->setWakeCounter(.4f);
     }
     void SetTransform(glm::vec3 position,glm::vec3 rotation,glm::vec3 scale){
         if(!finite(position)||!finite(rotation)||!finite(scale)||glm::any(glm::lessThan(scale,glm::vec3(.001f)))||glm::any(glm::greaterThan(scale,glm::vec3(10000.f))))
@@ -309,7 +301,7 @@ public:
         soft_detail::transform(*actor_,pxMatrix(linear),{offset.x,offset.y,offset.z},{ratio.x,ratio.y,ratio.z},simulation_,velocity_,collision_,rest_);
         // Preserve material stiffness and density; mass follows the rest-volume ratio.
         poseRevision_=state_->revision;rotation_=rotation;scale_=scale;mass_=static_cast<float>(scaledMass);material_->setYoungsModulus(baseStiffness_*100000.f);
-        physx::PxDeformableVolumeExt::setMass(*actor_,mass_,50,simulation_);if(static_)selectCenterAnchors();upload();if(scene)scene->addActor(*actor_);rebuildCenterAttachment();actor_->setWakeCounter(.4f);flowCollider_.reset();
+        physx::PxDeformableVolumeExt::setMass(*actor_,mass_,50,simulation_);if(static_)selectCenterAnchors();upload();if(scene)scene->addActor(*actor_);rebuildCenterAttachment();actor_->setWakeCounter(.4f);
     }
 
     void SetVelocity(glm::vec3 value){
@@ -515,9 +507,7 @@ private:
     physx::PxDeformableVolumeMaterial* material_=nullptr;
     physics_detail::Owner<physx::PxDeformableVolumeMesh> cookedMesh_;
     physics_detail::Owner<physx::PxDeformableVolume> actor_;
-    physics_detail::Owner<physx::PxMaterial> flowMaterial_;
-    physics_detail::Owner<physx::PxRigidStatic> flowCollider_;
-    glm::vec3 flowCenterOffset_{0},referenceCenter_{0};
+    glm::vec3 referenceCenter_{0};
     std::uint64_t poseRevision_=0;
     physx::PxVec4* dragPositions = nullptr;
     physx::PxRigidDynamic* dragAnchor = nullptr;
@@ -664,7 +654,7 @@ private:
     void release()noexcept{
         if(rigidReplacement_)rigidReplacement_->actorChange={};rigidReplacement_=nullptr;
         if(contactRecoveryMask_)contactRecoveryMask_->active=false;contactRecoveryMask_.reset();
-        clearCenterAttachment();for(auto& link:assemblyLinks_)for(auto& endpoint:link->body)if(endpoint==this)endpoint=nullptr;assemblyLinks_.clear();StopDrag();flowCollider_.reset();flowMaterial_.reset();partMeshes_.clear();gpu_.reset();mesh_.reset();actor_.reset();cookedMesh_.reset();
+        clearCenterAttachment();for(auto& link:assemblyLinks_)for(auto& endpoint:link->body)if(endpoint==this)endpoint=nullptr;assemblyLinks_.clear();StopDrag();partMeshes_.clear();gpu_.reset();mesh_.reset();actor_.reset();cookedMesh_.reset();
         if(dragPositions)PX_EXT_PINNED_MEMORY_FREE(*cuda_,dragPositions);dragPositions=nullptr;
         for(auto* p:{simulation_,velocity_,collision_,rest_})if(p)PX_EXT_PINNED_MEMORY_FREE(*cuda_,p);
         simulation_=velocity_=collision_=rest_=nullptr;state_->returnSoftMaterial(material_);material_=nullptr;

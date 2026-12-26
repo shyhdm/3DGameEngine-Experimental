@@ -1,5 +1,6 @@
 #pragma once
 #include <PxPhysicsAPI.h>
+#include "ParticleTypes.h"
 #include "Physics/PhysicsWorld/PhysicsDefaults.h"
 #include <algorithm>
 #include <array>
@@ -9,12 +10,12 @@
 namespace engine::particles {
 
 
-// One PBD actor per (phase, physical radius). Each generator owns a separate buffer.
+// One PBD actor per (phase, physical radius). Each population has a separate buffer and phase.
 // Owners must detach their buffers before releasing their shared reference.
 class SharedParticleSimulation {
 public:
-    static constexpr float DefaultWaterRadius = .1f;
-    static constexpr float DefaultSandRadius = 1.f / 6.f;
+    static constexpr float DefaultWaterRadius = defaultMaterial(false).radius;
+    static constexpr float DefaultSandRadius = defaultMaterial(true).radius;
     struct Configuration {
         float spacing, adhesion = 0, adhesionScale = 1, adhesionRadius = 2;
     };
@@ -28,7 +29,7 @@ public:
     }
     ~SharedParticleSimulation() {
         if (system_) system_->release();
-        if (material_) material_->release();
+        for(auto& p:phases_)p.material->release();
     }
     SharedParticleSimulation(const SharedParticleSimulation&) = delete;
     SharedParticleSimulation& operator=(const SharedParticleSimulation&) = delete;
@@ -55,39 +56,39 @@ public:
         }
     }
 
-    physx::PxPBDMaterial* Material() {
-        if (!material_) {
-            material_ = physics_.createPBDMaterial(solid_ ? .6f : .05f, .05f, 0, solid_ ? 0.f : 1.f, solid_ ? 0.f : .5f, 0, 0, 0, 0);
-            if (!material_) throw std::runtime_error("Cannot create particle phase material");
-            auto flags = physx::PxParticlePhaseFlags(physx::PxParticlePhaseFlag::eParticlePhaseSelfCollide);
-            if (!solid_) flags |= physx::PxParticlePhaseFlag::eParticlePhaseFluid;
-            phase_ = system_->createPhase(material_, flags);
-        }
-        return material_;
+    // Retain phase slots for reuse. PhysX phases cannot be removed individually.
+    struct PhaseSlot {
+        physx::PxPBDMaterial* material;
+        unsigned phase;
+        Configuration offsets;
+        bool used;
+    };
+    PhaseSlot acquirePhase(){
+        for(auto& p:phases_)if(!p.used){p.used=true;return p;}
+        auto* m=physics_.createPBDMaterial(solid_?.6f:.05f,.05f,0,solid_?0.f:1.f,solid_?0.f:.5f,0,0,0,0);
+        if(!m)throw std::runtime_error("Cannot create particle phase material");
+        auto flags=physx::PxParticlePhaseFlags(physx::PxParticlePhaseFlag::eParticlePhaseSelfCollide);
+        if(!solid_)flags|=physx::PxParticlePhaseFlag::eParticlePhaseFluid;
+        phases_.push_back({m,system_->createPhase(m,flags),config_,true});
+        return phases_.back();
     }
-    unsigned Phase() { Material(); return phase_; }
-    // The GPU rigid contact limit in PhysX particleAdhesionImpulseBound
-    // is proportional to adhesion / dt. For a fixed interval there are
-    // also 1/dt solves. Convert the 60 Hz material input to the per-solve
-    // bound, preserving the authored coefficient and the contact offsets.
-    void SetFluidAdhesion(float value) {
-        if(solid_)return;
-        fluidAdhesion_=value;
-        if(material_)material_->setAdhesion(value*adhesionTimeScale_);
+    void releasePhase(physx::PxPBDMaterial* m){
+        for(auto& p:phases_)if(p.material==m)p.used=false;
+        updateOffsets();
     }
-    void PrepareFluidStep(float dt) {
-        if(solid_)return;
-        const float ratio=dt/float(PhysicsDefaults::timeStep);
-        const float scale=ratio*ratio;
-        if(scale==adhesionTimeScale_)return;
-        adhesionTimeScale_=scale;
-        SetFluidAdhesion(fluidAdhesion_);
-    }
-    void Configure(Configuration config) {
-        config_ = config;
-        ApplyOffsets();
+    void Configure(physx::PxPBDMaterial* m,Configuration config){
+        for(auto& p:phases_)if(p.material==m)p.offsets=config;
+        updateOffsets();
     }
 private:
+    void updateOffsets(){
+        // Contact range belongs to the shared grid, so cover every active phase.
+        float range=0;
+        for(auto& p:phases_)if(p.used&&p.offsets.adhesion>0&&p.offsets.adhesionScale>0)
+            range=std::max(range,p.offsets.adhesionRadius);
+        config_={config_.spacing,range>0?1.f:0.f,1.f,range};
+        ApplyOffsets();
+    }
     void ApplyOffsets() {
         const float radius = config_.spacing * .5f;
         // Fluid density kernel support is independent of granular spacing.
@@ -122,10 +123,9 @@ private:
     physx::PxPhysics& physics_;
     physx::PxPBDParticleSystem* system_ = nullptr;
     bool solid_;
-    float fluidAdhesion_=0,adhesionTimeScale_=1;
+    std::vector<PhaseSlot> phases_;
     Configuration config_;
-    physx::PxPBDMaterial* material_=nullptr;
-    unsigned phase_=0;
+
     std::vector<physx::PxParticleBuffer*> buffers_;
 };
 

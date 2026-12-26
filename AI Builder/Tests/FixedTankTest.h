@@ -677,11 +677,18 @@ static void multiEmitter(const std::filesystem::path& path){
     }
     check(peak<50&&residual<1.e-3*total,"Unstable four-emitter step");
     std::cout<<"PASS four emitters steps=180 peak="<<peak<<" netError="<<residual/total<<" pairError="<<worst<<std::endl;
+    auto& manager=ParticleManager::get(scene.world);
+    unsigned expected=4;
     for(int k:{1,3}){
-        scene.destroyObject(objects[k]->id());
+        auto id=objects[k]->id();
+        auto before=manager.count(),removed=gpu[k]->Count();
+        scene.destroyObject(id);
+        check(manager.count()==before&&systems()==expected,"Deletion removed live particles");
         simulate();generators.afterStep(scene);
+        manager.clear(Source::Generator,id);
+        --expected;
+        check(systems()==expected&&manager.count()==before-removed,"Explicit population clear failed");
     }
-    check(systems()==2,"Stale system after deletion");
     std::cout<<"PASS grid join, split and deletion"<<std::endl;
 }
 
