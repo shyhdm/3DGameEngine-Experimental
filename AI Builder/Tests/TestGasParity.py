@@ -45,6 +45,8 @@ def main():
         return {result[0],int(l.numLocations),l.locationMin.x,l.locationMin.y,l.locationMin.z,l.locationMax.x,l.locationMax.y,l.locationMax.z};
     }
 '''
+        if dest==out/'Physics/Flow':
+            hook=hook.replace('grid_,&d','domain_->grid_,&d').replace('colliders_.','domain_->colliders_.')
         assert code.count('    NvFlowUint64 LastSubmittedFrame()')==1
         h.write_text(code.replace('    NvFlowUint64 LastSubmittedFrame()',hook+'    NvFlowUint64 LastSubmittedFrame()'),encoding='utf8')
     for h in (out/'reference').glob('*.h'):

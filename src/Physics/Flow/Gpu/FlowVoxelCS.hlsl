@@ -1,20 +1,22 @@
 #include "NvFlowShader.hlsli"
-struct FlowVoxelParams
-{
-    float4x4 viewInverse;
-    float4x4 projectionInverse;
-    float4 minimum;
-    float4 maximum;
-    float4 cellSize;
+struct Medium {
+    float4 minimum,maximum,cellSize;
     uint4 viewport;
-    NvFlowSparseLevelParams level;
     float4 smokeColors[3];
     float4 smokeControls;
     float4 sunTime;
     float4 ramp[6];
     float4 knots[2];
-    float4 sunColor;
+    float4 sunColor,source;
+};
+struct FlowVoxelParams
+{
+    float4x4 viewInverse;
+    float4x4 projectionInverse;
+    uint4 viewport;
+    NvFlowSparseLevelParams level;
     uint4 blueNoise[64];
+    Medium hot[2];
 };
 [[vk::binding(0,0)]] ConstantBuffer<FlowVoxelParams> params;
 [[vk::binding(1,0)]] StructuredBuffer<uint> table;
@@ -24,6 +26,11 @@ struct FlowVoxelParams
 [[vk::binding(5,0)]] RWTexture2D<float4> result;
 
 [[vk::binding(6,0)]] SamplerState linearSampler;
+[[vk::binding(7,0)]] StructuredBuffer<Medium> media;
+Medium layerAt(uint i){
+    if(params.viewport.z<=2)return params.hot[i];
+    return media[i];
+}
 float3 worldPoint(float2 uv, float depth)
 {
     float4 p = mul(float4(2.0 * uv.x - 1.0, 1.0 - 2.0 * uv.y, depth, 1.0), params.projectionInverse);
@@ -36,11 +43,11 @@ float3 fireColor(float heat)
     float3 high = lerp(float3(1,.92,.32),float3(1,1,.92),smoothstep(.7,1,heat));
     return lerp(low,high,smoothstep(.35,.78,heat));
 }
-float4 thermal(float heat){
-    float4 c=params.ramp[0];
+float4 thermal(Medium m,float heat){
+    float4 c=m.ramp[0];
     [unroll] for(uint i=1;i<6;i++){
-        float low=params.knots[(i-1)/4][(i-1)%4],high=params.knots[i/4][i%4];
-        c=lerp(c,params.ramp[i],smoothstep(low,high,heat));
+        float low=m.knots[(i-1)/4][(i-1)%4],high=m.knots[i/4][i%4];
+        c=lerp(c,m.ramp[i],smoothstep(low,high,heat));
     }
     return c;
 }
@@ -75,10 +82,103 @@ float3 detailOffset(float3 q,float footprint)
     float3 b=noise3D(r*2.17+.55*a);
     return 1.4*a+.64*b*(1.-smoothstep(.32,.85,footprint*2.17));
 }
-float3 smokeColor(float amount)
+float3 smokeColor(Medium m,float amount)
 {
-    float t=saturate(amount/params.smokeControls.x)*2;
-    return t<1?lerp(params.smokeColors[0].xyz,params.smokeColors[1].xyz,t):lerp(params.smokeColors[1].xyz,params.smokeColors[2].xyz,t-1);
+    float t=saturate(amount/m.smokeControls.x)*2;
+    return t<1?lerp(m.smokeColors[0].xyz,m.smokeColors[1].xyz,t):lerp(m.smokeColors[1].xyz,m.smokeColors[2].xyz,t-1);
+}
+
+float2 intersectMedium(Medium m,float3 origin,float3 safeDirection){
+    float3 first=(m.minimum.xyz-origin)/safeDirection;
+    float3 second=(m.maximum.xyz-origin)/safeDirection;
+    float3 nearPoint=min(first,second),farPoint=max(first,second);
+    float entry=max(max(nearPoint.x,nearPoint.y),max(nearPoint.z,0));
+    float exit=min(min(farPoint.x,farPoint.y),farPoint.z);
+    return float2(entry,exit);
+}
+// Voxel debugging uses the closest occupied cell as the opaque ray endpoint.
+float voxelHit(Medium m,float3 origin,float3 direction,float3 safeDirection,float entry,float exit,inout float3 shade){
+    float3 spacing=m.cellSize.xyz;
+    int3 cell=int3(floor((origin+direction*(entry+min(spacing.x,min(spacing.y,spacing.z))*1e-4))/spacing));
+    int3 advance=int3(sign(direction));
+    float3 interval=abs(spacing/safeDirection);
+    float3 nextHit=((float3(cell)+step(0.0,direction))*spacing-origin)/safeDirection;
+    if(abs(direction.x)<1e-8) nextHit.x=interval.x=1e30;
+    if(abs(direction.y)<1e-8) nextHit.y=interval.y=1e30;
+    if(abs(direction.z)<1e-8) nextHit.z=interval.z=1e30;
+    float3 normal=-direction;
+    uint limit=uint(dot(ceil((m.maximum.xyz-m.minimum.xyz)/spacing),float3(1,1,1)))+6;
+    for(uint i=0;i<limit && entry<exit;++i)
+    {
+        float boundary=min(nextHit.x,min(nextHit.y,nextHit.z));
+        int4 real=NvFlowGlobalVirtualToReal(table,params.level,int4(cell,int(m.viewport.z)));
+        float4 value=real.w!=0?density.Load(int4(real.xyz,0)):float4(0,0,0,0);
+        if(min(boundary,exit)>entry+1e-7 && (value.w>.02 || value.x>.10))
+        {
+            float heat=1-exp(-max(value.x,0)*.35);
+            float3 color=lerp(float3(.22,.22,.22),fireColor(heat),smoothstep(0,.25,heat));
+            if(m.viewport.w==1) color=smokeColor(m,value.w)*m.smokeControls.z;
+            float lighting=.55+.45*max(dot(normal,normalize(float3(.4,.8,.6))),0);
+            shade=color*lighting;
+            return entry;
+        }
+        entry=boundary;
+        if(nextHit.x<=boundary) {cell.x+=advance.x;nextHit.x+=interval.x;normal=float3(-advance.x,0,0);}
+        if(nextHit.y<=boundary) {cell.y+=advance.y;nextHit.y+=interval.y;normal=float3(0,-advance.y,0);}
+        if(nextHit.z<=boundary) {cell.z+=advance.z;nextHit.z+=interval.z;normal=float3(0,0,-advance.z);}
+    }
+    return 1e30;
+}
+
+// Return emission per unit length and extinction, before applying Beer-Lambert.
+float4 sampleMedium(Medium m,float3 pos,float3 direction,float ds,inout float2 signal,inout NvFlowGlobalAccessor cache){
+    float3 spacing=m.cellSize.xyz;
+    float cellWidth=min(spacing.x,min(spacing.y,spacing.z));
+    bool smoke=m.viewport.w==3;
+    float3 sun=normalize(m.sunTime.xyz);
+    float phase=.80+.45*pow(saturate(dot(direction,sun)),4.);
+    float detail=m.knots[1].z;
+    float drift=m.sunTime.w*(smoke?1.25:2.4);
+    float3 cellPos=pos/spacing;
+    float4 v=NvFlowGlobalAccessorReadLinear4f(density,linearSampler,table,
+        params.level,cellPos,int(m.viewport.z),cache);
+    signal+=float2(smoke?0.:v.x,saturate(v.w));
+    [branch] if(v.w<.0001)return 0;
+    if(detail>0){
+        float frequency=min(smoke?2.7:3.65,.48/cellWidth);
+        float3 q=(pos-float3(0,drift,0))*frequency;
+        float3 offset=detailOffset(q,ds*frequency)*detail;
+        NvFlowGlobalAccessor detailCache=cache;
+        float4 fine=NvFlowGlobalAccessorReadLinear4f(density,linearSampler,table,
+            params.level,cellPos+offset,int(m.viewport.z),detailCache);
+        v=lerp(v,fine,.85);
+        v.w*=max(.1,1.+.38*offset.x);
+        if(!smoke)v.x*=max(.5,1.+.16*offset.y);
+    }
+    float amount=max(v.w,0.);
+    float sunVisibility=saturate(v.z);
+    float3 radiance;
+    float extinction;
+    if(smoke){
+        float3 ambient=float3(.055,.069,.095);
+        // Resolve near-field occlusion across one short step in the perturbed density.
+        NvFlowGlobalAccessor lightCache=cache;
+        float blocker=NvFlowGlobalAccessorReadLinear4f(density,linearSampler,table,
+            params.level,cellPos+sun*1.8,int(m.viewport.z),lightCache).w;
+        float local=exp(-max(0.,blocker-amount)*m.sunColor.w*m.smokeControls.y*.42);
+        radiance=smokeColor(m,amount)*m.smokeControls.z*(ambient+sunVisibility*local*phase*m.sunColor.rgb*float3(.87,.84,.78));
+        extinction=amount*m.smokeControls.y;
+    }else{
+        float4 c=thermal(m,v.x);
+        float hot=smoothstep(.12,.65,v.x);
+        radiance=c.rgb*(m.smokeControls.z/14.75)*lerp(.12+.6*sunVisibility,1.,hot);
+        // Increase optical depth inside hot, dense regions only. Preserve
+        // the thin boundary and the material opacity control.
+        float core=hot*smoothstep(.08,.85,amount);
+        float soot=amount/(1.+.16*amount);
+        extinction=soot*c.a*m.smokeControls.y*(1.3+1.7*core);
+    }
+    return float4(extinction*radiance,extinction);
 }
 [numthreads(8,8,1)]
 void main(uint3 dispatchThreadID : SV_DispatchThreadID)
@@ -92,135 +192,133 @@ void main(uint3 dispatchThreadID : SV_DispatchThreadID)
     float3 direction=normalize(worldPoint(uv,1)-origin);
     float3 safeDirection=float3(abs(direction.x)<1e-8?1e-8:direction.x,
         abs(direction.y)<1e-8?1e-8:direction.y,abs(direction.z)<1e-8?1e-8:direction.z);
-    float3 first=(params.minimum.xyz-origin)/safeDirection;
-    float3 second=(params.maximum.xyz-origin)/safeDirection;
-    float3 nearPoint=min(first,second),farPoint=max(first,second);
-    float entry=max(max(nearPoint.x,nearPoint.y),max(nearPoint.z,0));
-    float exit=min(min(farPoint.x,farPoint.y),farPoint.z);
     float surface=max(dot(worldPoint(uv,sceneDepth[pixel])-origin,direction),0);
-    exit=min(exit,surface);
-    if(exit<=entry) return;
-    float3 spacing=params.cellSize.xyz;
-    if(params.viewport.w>=2)
-    {
-        bool smoke=params.viewport.w==3;
-        float distance=exit-entry;
-        float cellWidth=min(spacing.x,min(spacing.y,spacing.z));
-        float base=max(cellWidth*.65,distance/params.smokeControls.w);
-        float jitter=rayPhase(pixel)*.74;
-        float refinement=0;
-        float2 previous=0;
-        float transmission=1;float3 accumulated=0;
-        float3 sun=normalize(params.sunTime.xyz);
+    float stop=surface,start=1e30,end=0;
+    uint count=params.viewport.z;
+    uint budget=0,intersections=0,solo=0;
+    float3 opaque=background.rgb;
+    float spill=0;
+    for(uint j=0;j<count;++j){
+        Medium m=layerAt(j);
+        float2 span=intersectMedium(m,origin,safeDirection);
+        if(m.knots[1].w>0&&sceneDepth[pixel]<1.){
+            float3 delta=(origin+surface*direction-m.source.xyz)/m.source.w;
+            float r2=dot(delta,delta);
+            spill+=m.knots[1].w*(1.-smoothstep(1.,16.,r2))/(1.+r2);
+        }
+        if(span.x>=min(surface,span.y))continue;
+        if(m.viewport.w<2){
+            stop=min(stop,voxelHit(m,origin,direction,safeDirection,span.x,min(stop,span.y),opaque));
+            continue;
+        }
+        ++intersections;solo=j;
+        start=min(start,span.x);
+        end=max(end,min(surface,span.y));
+        budget+=uint(ceil(1.5*m.smokeControls.w))+3;
+        float3 spacing=m.cellSize.xyz;
+        bool smoke=m.viewport.w==3;
+        float3 sun=normalize(m.sunTime.xyz);
         // Short receiver shadow only where scene depth intersects the volume.
-        if(smoke && surface<=min(min(farPoint.x,farPoint.y),farPoint.z) && sceneDepth[pixel]<1. && sun.y>0.){
+        if(smoke && surface<=span.y && sceneDepth[pixel]<1. && sun.y>0.){
             float3 receiver=origin+surface*direction;
             float optical=0;
             NvFlowGlobalAccessor shadowCache;
             NvFlowGlobalAccessorInit(shadowCache);
-            shadowCache.location.w=~int(params.viewport.z);
+            shadowCache.location.w=~int(m.viewport.z);
             [unroll] for(int k=0;k<8;k++){
                 float3 cell=(receiver+sun*(.15+.35*k))/spacing;
                 optical+=max(0.,NvFlowGlobalAccessorReadLinear4f(density,linearSampler,table,
-                    params.level,cell,int(params.viewport.z),shadowCache).w);
+                    params.level,cell,int(m.viewport.z),shadowCache).w);
             }
-            float visibility=exp(-optical*.35*params.smokeControls.y*params.sunColor.w);
-            background.rgb*=lerp(1.,visibility,.52*saturate(dot(params.sunColor.rgb,float3(.21,.72,.07))));
+            float visibility=exp(-optical*.35*m.smokeControls.y*m.sunColor.w);
+            background.rgb*=lerp(1.,visibility,.52*saturate(dot(m.sunColor.rgb,float3(.21,.72,.07))));
         }
-        float phase=.80+.45*pow(saturate(dot(direction,sun)),4.);
-        float detail=params.knots[1].z;
-        float drift=params.sunTime.w*(smoke?1.25:2.4);
-        // Keep the nominal stride through empty space. Refine at sharp temperature
-        // and density changes, then relax over adjacent samples. Bound added work.
-        // Cache the sparse mapping (including empty bricks), not the density.
-        // Keep every original integration interval and the exact sample coordinates.
-        NvFlowGlobalAccessor cache;
-        NvFlowGlobalAccessorInit(cache);
-        // The SDK initializes the location to zero, which is a valid first brick.
-        cache.location.w=~int(params.viewport.z);
-        float t=entry;
-        uint limit=uint(ceil(params.smokeControls.w*1.5))+1;
-        for(uint i=0;i<limit && t<exit && transmission>.008;++i)
-        {
-            float ds=min(base/(1.+.5*refinement),exit-t);
+    }
+    if(stop<surface)background.rgb=opaque;
+    else background.rgb*=1.+float3(3.2,.65,.08)*spill;
+    end=min(stop,end);
+    float transmission=1,t=start;
+    float3 accumulated=0;
+    float jitter=rayPhase(pixel)*.74;
+    float refinement=0;
+    float2 previous=0;
+    // Keep two hot brick mappings per ray. Additional media can evict
+    // either mapping safely because the key includes the packed layer id.
+    NvFlowGlobalAccessor even,odd;
+    NvFlowGlobalAccessorInit(even);NvFlowGlobalAccessorInit(odd);
+    even.location.w=odd.location.w=-1;
+    // A ray crossing a single volume need not walk the layer list at
+    // every sample. Keep exactly the same intervals and optical model.
+    if(intersections==1&&start<end){
+        Medium m=layerAt(solo);
+        float width=min(m.cellSize.x,min(m.cellSize.y,m.cellSize.z));
+        float base=max(.65*width,(end-start)/m.smokeControls.w);
+        while(t<end&&transmission>.008&&budget>0){
+            --budget;
+            float ds=min(base/(1.+.5*refinement),end-t);
             float3 pos=origin+direction*(t+ds*(.5+jitter));
-            t+=ds;
-            float3 cellPos=pos/spacing;
-            float4 v=NvFlowGlobalAccessorReadLinear4f(density,linearSampler,table,
-                params.level,cellPos,int(params.viewport.z),cache);
-            float2 signal=float2(smoke?0.:v.x,saturate(v.w));
+            float2 signal=0;
+            float4 sum=sampleMedium(m,pos,direction,ds,signal,even);
             float2 delta=abs(signal-previous);
             refinement=max(.45*refinement,smoothstep(.035,.32,max(delta.x,delta.y)));
             previous=signal;
-            if(v.w<.0001)continue;
-            if(detail>0){
-                float frequency=min(smoke?2.7:3.65,.48/cellWidth);
-                float3 q=(pos-float3(0,drift,0))*frequency;
-                float3 offset=detailOffset(q,ds*frequency)*detail;
-                NvFlowGlobalAccessor localCache=cache;
-                float4 fine=NvFlowGlobalAccessorReadLinear4f(density,linearSampler,table,
-                    params.level,cellPos+offset,int(params.viewport.z),localCache);
-                v=lerp(v,fine,.85);
-                v.w*=max(.1,1.+.38*offset.x);
-                if(!smoke)v.x*=max(.5,1.+.16*offset.y);
-            }
-            float amount=max(v.w,0.);
-            float sunVisibility=saturate(v.z);
-            float3 radiance;
-            float extinction;
-            if(smoke){
-                float3 ambient=float3(.055,.069,.095);
-                // Resolve near-field occlusion across one short step in the perturbed density.
-                NvFlowGlobalAccessor lightCache=cache;
-                float blocker=NvFlowGlobalAccessorReadLinear4f(density,linearSampler,table,
-                    params.level,cellPos+sun*1.8,int(params.viewport.z),lightCache).w;
-                float local=exp(-max(0.,blocker-amount)*params.sunColor.w*params.smokeControls.y*.42);
-                radiance=smokeColor(amount)*params.smokeControls.z*(ambient+sunVisibility*local*phase*params.sunColor.rgb*float3(.87,.84,.78));
-                extinction=amount*params.smokeControls.y;
-            }else{
-                float4 c=thermal(v.x);
-                float hot=smoothstep(.12,.65,v.x);
-                radiance=c.rgb*(params.smokeControls.z/14.75)*lerp(.12+.6*sunVisibility,1.,hot);
-                // Increase optical depth inside hot, dense regions only. Preserve
-                // the thin boundary and the material opacity control.
-                float core=hot*smoothstep(.08,.85,amount);
-                float soot=amount/(1.+.16*amount);
-                extinction=soot*c.a*params.smokeControls.y*(1.3+1.7*core);
-            }
-            float alpha=1-exp(-extinction*ds);
-            accumulated+=transmission*alpha*radiance;
-            transmission*=1-alpha;
+            float alpha=1.-exp(-sum.w*ds);
+            accumulated+=transmission*alpha*sum.rgb/max(1e-10,sum.w);
+            transmission*=1.-alpha;
+            t+=ds;
         }
-        result[pixel]=float4(accumulated+transmission*background.xyz,background.w);
+        result[pixel]=float4(accumulated+transmission*background.rgb,background.w);
         return;
     }
-
-    int3 cell=int3(floor((origin+direction*(entry+min(spacing.x,min(spacing.y,spacing.z))*1e-4))/spacing));
-    int3 advance=int3(sign(direction));
-    float3 interval=abs(spacing/safeDirection);
-    float3 nextHit=((float3(cell)+step(0.0,direction))*spacing-origin)/safeDirection;
-    if(abs(direction.x)<1e-8) nextHit.x=interval.x=1e30;
-    if(abs(direction.y)<1e-8) nextHit.y=interval.y=1e30;
-    if(abs(direction.z)<1e-8) nextHit.z=interval.z=1e30;
-    float3 normal=-direction;
-    uint limit=uint(dot(ceil((params.maximum.xyz-params.minimum.xyz)/spacing),float3(1,1,1)))+6;
-    for(uint i=0;i<limit && entry<exit;++i)
-    {
-        float boundary=min(nextHit.x,min(nextHit.y,nextHit.z));
-        int4 real=NvFlowGlobalVirtualToReal(table,params.level,int4(cell,int(params.viewport.z)));
-        float4 value=real.w!=0?density.Load(int4(real.xyz,0)):float4(0,0,0,0);
-        if(min(boundary,exit)>entry+1e-7 && (value.w>.02 || value.x>.10))
-        {
-            float heat=1-exp(-max(value.x,0)*.35);
-            float3 color=lerp(float3(.22,.22,.22),fireColor(heat),smoothstep(0,.25,heat));
-            if(params.viewport.w==1) color=smokeColor(value.w)*params.smokeControls.z;
-            float lighting=.55+.45*max(dot(normal,normalize(float3(.4,.8,.6))),0);
-            result[pixel]=float4(color*lighting,1);
-            return;
+    // Split only at layer boundaries. Skip gaps, use the finest requested
+    // stride among the media actually present in this segment.
+    for(uint segment=0;segment<2*count+1&&t<end&&transmission>.008;++segment){
+        float boundary=end,base=1e30;
+        uint first=count,last=0;
+        for(uint j=0;j<count;++j){
+            Medium m=layerAt(j);
+            if(m.viewport.w<2)continue;
+            float2 span=intersectMedium(m,origin,safeDirection);
+            span.y=min(span.y,stop);
+            if(span.y<=t||span.y<=span.x)continue;
+            if(span.x>t){boundary=min(boundary,span.x);continue;}
+            first=min(first,j);last=j+1;
+            boundary=min(boundary,span.y);
+            float cell=min(m.cellSize.x,min(m.cellSize.y,m.cellSize.z));
+            base=min(base,max(.65*cell,(span.y-span.x)/m.smokeControls.w));
         }
-        entry=boundary;
-        if(nextHit.x<=boundary) {cell.x+=advance.x;nextHit.x+=interval.x;normal=float3(-advance.x,0,0);}
-        if(nextHit.y<=boundary) {cell.y+=advance.y;nextHit.y+=interval.y;normal=float3(0,-advance.y,0);}
-        if(nextHit.z<=boundary) {cell.z+=advance.z;nextHit.z+=interval.z;normal=float3(0,0,-advance.z);}
+        if(base>=1e29){t=boundary;continue;}
+        while(t<boundary&&transmission>.008&&budget>0){
+            --budget;
+            float ds=min(base/(1.+.5*refinement),boundary-t);
+            float3 pos=origin+direction*(t+ds*(.5+jitter));
+            float4 sum=0;
+            float2 signal=0;
+            // No dynamic material indexing or cache ping-pong on the hot path.
+            [branch] if(count==2){
+                if(all(pos>=params.hot[0].minimum.xyz)&&all(pos<=params.hot[0].maximum.xyz))
+                    sum=sampleMedium(params.hot[0],pos,direction,ds,signal,even);
+                if(all(pos>=params.hot[1].minimum.xyz)&&all(pos<=params.hot[1].maximum.xyz))
+                    sum+=sampleMedium(params.hot[1],pos,direction,ds,signal,odd);
+            }else{
+                for(uint j=first;j<last;++j){
+                    Medium m=layerAt(j);
+                    if(m.viewport.w<2||any(pos<m.minimum.xyz)||any(pos>m.maximum.xyz))continue;
+                    NvFlowGlobalAccessor cache;
+                    if(j&1)cache=odd;else cache=even;
+                    sum+=sampleMedium(m,pos,direction,ds,signal,cache);
+                    if(j&1)odd=cache;else even=cache;
+                }
+            }
+            float2 delta=abs(signal-previous);
+            refinement=max(.45*refinement,smoothstep(.035,.32,max(delta.x,delta.y)));
+            previous=signal;
+            float alpha=1.-exp(-sum.w*ds);
+            accumulated+=transmission*alpha*sum.rgb/max(1e-10,sum.w);
+            transmission*=1.-alpha;
+            t+=ds;
+        }
+        t=boundary;
     }
+    result[pixel]=float4(accumulated+transmission*background.rgb,background.w);
 }

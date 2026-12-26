@@ -184,6 +184,7 @@ public:
         if(!paused())prepareSurfaces();
         const auto revision=physics_->SimulationRevision();
         physics_->Update(paused()?0.f:dt,[this,&surfaces](float step){
+            gas_.applyRigidForces(*this,physics_->GetScene(),step);
             particles_.step(*this,step);
             for(auto* surface:surfaces)surface->submit();
             for(const auto& object:objects_)if(object->player)object->player->simulate(step);

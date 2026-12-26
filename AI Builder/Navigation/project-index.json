@@ -1992,6 +1992,14 @@
         "火焰",
         "烟雾",
         "NVIDIA Flow",
+        "气流推力",
+        "刚体气体双向交互",
+        "局部压力耦合",
+        "气体重叠性能",
+        "Flow GPU 时间戳",
+        "统一体积光线步进",
+        "共享稀疏网格",
+        "多发射器",
         "自阴影强度",
         "体积细节",
         "火光照明",
@@ -2021,7 +2029,15 @@
         "src/Editor/SceneInteraction.h",
         "src/Physics/Flow/FlowContext.h",
         "src/Physics/Flow/FlowGLInterop.h",
+        "src/Physics/Flow/Gpu/FlowExchange.hlsl",
+        "src/Physics/Flow/Gpu/FlowExchange.hlsl.h",
+        "src/Physics/Flow/FlowExchange.h",
+        "UtilitiesTools/BuildFlowExchange.py",
+        "AI Builder/Tests/GasInteractionTest.h",
         "src/Physics/Flow/FlowSimulation.h",
+        "src/Physics/Flow/Gpu/FlowRigid.hlsl",
+        "src/Physics/Flow/Gpu/FlowRigid.hlsl.h",
+        "src/Physics/Flow/FlowRigidFeedback.h",
         "src/Physics/Flow/FlowRigidColliders.h",
         "src/Physics/Flow/FlowVoxelRenderer.h",
         "src/Physics/Flow/Gpu/FlowVoxelCS.hlsl",
@@ -2036,6 +2052,8 @@
       "test_files": [
         "AI Builder/Tests/BatchGeneratorTest.h",
         "AI Builder/Tests/SpecialObjectTypesTest.h",
+        "AI Builder/Tests/GasVolumeTest.h",
+        "AI Builder/Tests/GasRigidTest.h",
         "AI Builder/Tests/GasLifecycleTest.h",
         "AI Builder/Tests/GasParity.h",
         "AI Builder/Tests/TestGasLive.py",
@@ -2058,7 +2076,7 @@
           "kind": "manual"
         }
       ],
-      "notes": "属性面板类型显示生成器注册名。气体生成器参数只提供生成器预设和持续发射，物理参数烟雾消散（smokeDissipation）默认火焰 5.0、烟雾 0.55，气体发射球形范围随编辑器工具常显，无需选中，恢复时清除旧 hideBox。SpecialObjectTypesTest.h 验证旧存档和未选中绘制。气体、流体、固体生成器的显示模式统一放在材质参数首行，气体仍使用 voxels，流体和固体使用 points。ObjectDuplicateTest.h 检查控件顺序及分组折叠。气体体积渲染使用 Flow 原生求解、offscreen 阴影和自定义 Vulkan 体积积分。按相对温度色表发光，烟雾使用主光照射、消光和短程接收阴影，BuildFlowVolume.py 生成 32×32 void-and-cluster 蓝噪声，屏幕锁定抖动、三维哈希噪声、温度和密度变化驱动的自适应步进（最多约 1.5 倍名义步数）及高温核心消光仅影响渲染。使用 NvFlowGlobalAccessor 缓存主采样、细节和阴影的稀疏块映射，保留原采样位置与积分顺序，不混合历史画面。CPU 与 HLSL 的 blueNoise 常量布局需同步。GL 侧线性合成和可调近场火光近似，无遮挡追踪。修改 FlowVoxelCS.hlsl 后用 python UtilitiesTools/BuildFlowVolume.py 从 Vulkan SDK DXC 重建 SPIR-V。TestGasParity.py 480 帧中后 240 帧切换为烟雾，比较网格而非要求新旧画面相同。GasTest 在 Test 组紧随 WaterSandTest。30×30 地面，相机 (0,6,16)，火焰 (-5,0.32,0) 和烟雾 (5,0.32,0) 同时发射。对照测试单独提取火焰并恢复原始相机与发射点。TestGasParity.py --build-dir 已构建的Release目录 --output 工程外专用目录，可指定 --original 原项目目录 --sdk Flow目录。用两个独立 Vulkan 设备隔离测试，外部副本插入只读网格统计，使用同一物理场景，比较暂停、挡板增删、发射开关、体素模式及对齐相机前后的像素。控制组使用纯色背景，不含主场景后处理。FlowGLInterop 暂时解绑材质遗留的 0/1 单元采样器，以免没有 mip 链的场景颜色与深度被读成黑色，绘制结束恢复。TestGasLive.py --pid PID --output 新目录 在当前窗口检查泛光与光晕全关、仅泛光和仅光晕的画面。首次启动等待 Flow 加载后再测。层级右键 → 创建 → 生成器包含批量、流体、固体和气体。气体使用 particles.gas，共用 Vulkan 设备与 GL 互操作缓冲，每对象单独一个 Flow 网格，首次网格后台加载。火焰和烟雾切换清空模拟，分别保存参数。球形发射按缩放最大分量乘以半径，沿世界变换的局部 +Y 轴发射，发射速度沿用 upwardVelocity 键，青色箭头标注发射方向，浮力仍按世界坐标。物理参数中的速度耦合强度（coupleRateVelocity）按预设单独保存，火焰与烟雾默认均为30，范围0至120，不随发射方向或速度变化。GasLifecycleTest.h 验证默认速度运行中转向及高速启动。支持体积和体素、刚体及体积软体碰撞代理。TestBatchGenerator.py --special-types 检查四项创建、历史、预设及存档。--gas 在独立 GL 上下文验证后台初始化、火焰和烟雾体积与体素像素、暂停、共享设备与删除。层级右键创建批量生成器：无网格/碰撞的场景对象，绿色旋转长方体线框和四格图标。Transform.scale为全长生成尺寸，属性保持通用位置/旋转并将缩放显示为生成尺寸。生成器参数首行生成按钮，其后预制件精确名称和数量；缺失显示预制件不存在并禁用生成。以预制件初始缩放及完整可见子部件变换后的局部包围盒计算保守三维规则网格容量，数量按容量限制，不宣称任意形状最优装箱。均匀分配单批对象，校正偏心模型原点，随生成框旋转；复用Prefab实例化和物理类型逻辑，不改变预制件大小，每次点击追加独立可撤销/重做的一批，保持生成器选中，失败回滚该批已建对象。仅保证同一批包围盒互不重叠，连续点击独立生成可占用相同位置，不扫描其他场景对象。EditorState及SceneArchive保存组件，旧场景缺失该字段时按无组件读取；增量保存指纹包含预制件名/数量。无窗口CPU PhysX/ImGui回归覆盖容量、偏心多部件、旋转、连续生成、撤销重做、复制、增量缓存和旧格式兼容；不另启引擎窗口。 生成器接入SceneInteraction的移动/旋转/缩放资格，缩放只改变范围不改变已生成实例；预制件包围盒按不可变资源身份/初始缩放缓存，避免属性面板每帧扫描大型网格。 新建生成器默认全长尺寸为X=5.9、Y=2.9、Z=4.2米，仅影响新建入口，不覆盖已有/归档/复制对象的尺寸。 数量上限仅通过生成物数量控件的动态范围限制，不另显示最多可生成数量；预制件不存在提示紧随生成物预制件输入框，位于数量控件之前。 生成物数量拖动速度为0.1（原1的十分之一），保留整数累积、直接输入和动态容量范围限制。 批量布局新增混合预制件池接口，使用所有来源的边界包络保守排布，每个实例按自身中心对齐；生成工具接受可选逐实例配置回调并在失败时回滚整批。不含任何场景/独有类型判断。场景独有对象接口和Museum业务见scene-special-objects。"
+      "notes": "属性面板类型显示生成器注册名。气体生成器参数只提供生成器预设和持续发射，物理参数烟雾消散（smokeDissipation）默认火焰 5.0、烟雾 0.55，气体发射球形范围随编辑器工具常显，无需选中，恢复时清除旧 hideBox。SpecialObjectTypesTest.h 验证旧存档和未选中绘制。气体、流体、固体生成器的显示模式统一放在材质参数首行，气体仍使用 voxels，流体和固体使用 points。ObjectDuplicateTest.h 检查控件顺序及分组折叠。气体体积渲染使用 Flow 原生求解、offscreen 阴影和自定义 Vulkan 体积积分。按相对温度色表发光，烟雾使用主光照射、消光和短程接收阴影，BuildFlowVolume.py 生成 32×32 void-and-cluster 蓝噪声，屏幕锁定抖动、三维哈希噪声、温度和密度变化驱动的自适应步进（最多约 1.5 倍名义步数）及高温核心消光仅影响渲染。使用 NvFlowGlobalAccessor 缓存主采样、细节和阴影的稀疏块映射，保留原采样位置与积分顺序，不混合历史画面。CPU 与 HLSL 的 blueNoise 常量布局需同步。GL 侧线性解码和显示变换，Vulkan 侧按层累加可调近场火光近似，无遮挡追踪。修改 FlowVoxelCS.hlsl 后用 python UtilitiesTools/BuildFlowVolume.py 从 Vulkan SDK DXC 重建 SPIR-V。TestGasParity.py 480 帧中后 240 帧切换为烟雾，比较网格而非要求新旧画面相同。GasTest 在 Test 组紧随 WaterSandTest。30×30 地面，相机 (0,6,16)，火焰 (-5,0.32,0) 和烟雾 (5,0.32,0) 同时发射。对照测试单独提取火焰并恢复原始相机与发射点。TestGasParity.py --build-dir 已构建的Release目录 --output 工程外专用目录，可指定 --original 原项目目录 --sdk Flow目录。用两个独立 Vulkan 设备隔离测试，外部副本插入只读网格统计，使用同一物理场景，比较暂停、挡板增删、发射开关、体素模式及对齐相机前后的像素。控制组使用纯色背景，不含主场景后处理。FlowGLInterop 暂时解绑材质遗留的 0/1 单元采样器，以免没有 mip 链的场景颜色与深度被读成黑色，绘制结束恢复。TestGasLive.py --pid PID --output 新目录 在当前窗口检查泛光与光晕全关、仅泛光和仅光晕的画面。首次启动等待 Flow 加载后再测。层级右键 → 创建 → 生成器包含批量、流体、固体和气体。气体使用 particles.gas，共用 Vulkan 设备与 GL 互操作缓冲，同场景共用一个后台加载的 NvFlowGrid（8192 个块），每个生成器拥有稳定层号和独立的模拟、发射、阴影、渲染参数。按帧批量提交，FlowExchange 按实际模拟时长和相对速度，以示踪量估算有效质量，双向交换动量，并在相邻六面按闭合速度平方施加有界的局部压力冲量。未统一求解全局压力，不跨层传输燃料或温度。GasGenerator 对各层按稳定层号提交并一次合成，FlowVoxelRenderer 使用动态介质缓冲，FlowVoxelCS 沿同一射线分段累加各层消光和发光，最近调试体素截断光线。只穿过单层的射线直接积分，省略逐采样点的层遍历。单层与双层使用常量缓冲内联材质，双层重叠采用固定索引和独立稀疏块缓存。更多层按区间缩小遍历范围。CPU 仅对确定分离的层跳过气体间交换，刚体反馈独立执行。TestBatchGenerator.py --gas-profile 启用 Flow Vulkan 时间戳，写入工程外 flow-gpu.csv，测试六组工况及三层与混合显示。计时含 GPU 调度干扰，不能将 CPU 提交时间作为纯求解时间。TestBatchGenerator.py --gas-volume 在隔离 GPU 进程检查反序绘制、分层偏转和异分辨率。修改 FlowExchange.hlsl 后执行 UtilitiesTools/BuildFlowExchange.py。TestBatchGenerator.py --gas-cross 加载 GasTest 临时交叉喷射，验证双向偏转、不同体素尺寸与删除。火焰和烟雾切换清空对应层，分别保存参数。球形发射按缩放最大分量乘以半径，沿世界变换的局部 +Y 轴发射，发射速度沿用 upwardVelocity 键，青色箭头标注发射方向，浮力仍按世界坐标。物理参数中的速度耦合强度（coupleRateVelocity）按预设单独保存，火焰与烟雾默认均为30，范围0至120，不随发射方向或速度变化。GasLifecycleTest.h 验证默认速度运行中转向及高速启动。支持体积和体素、刚体及体积软体碰撞代理。FlowRigidFeedback 在 Flow 求解后按碰撞形状采样来流，投影面积和法向相对速度估算合力及力矩，异步回读，在 StandardScene 的 PhysX 子步前验证存活对象并施力。排除静态、运动学和非场景刚体，模拟力有上限，并非严格守恒。修改 FlowRigid.hlsl 后执行 UtilitiesTools/BuildFlowExchange.py。TestBatchGenerator.py --gas-rigid 在隔离 GPU 进程对照 GasTest 无障碍、不同质量、运动学及单源重力工况。TestBatchGenerator.py --special-types 检查四项创建、历史、预设及存档。--gas 在独立 GL 上下文验证后台初始化、火焰和烟雾体积与体素像素、暂停、共享设备与删除。层级右键创建批量生成器：无网格/碰撞的场景对象，绿色旋转长方体线框和四格图标。Transform.scale为全长生成尺寸，属性保持通用位置/旋转并将缩放显示为生成尺寸。生成器参数首行生成按钮，其后预制件精确名称和数量；缺失显示预制件不存在并禁用生成。以预制件初始缩放及完整可见子部件变换后的局部包围盒计算保守三维规则网格容量，数量按容量限制，不宣称任意形状最优装箱。均匀分配单批对象，校正偏心模型原点，随生成框旋转；复用Prefab实例化和物理类型逻辑，不改变预制件大小，每次点击追加独立可撤销/重做的一批，保持生成器选中，失败回滚该批已建对象。仅保证同一批包围盒互不重叠，连续点击独立生成可占用相同位置，不扫描其他场景对象。EditorState及SceneArchive保存组件，旧场景缺失该字段时按无组件读取；增量保存指纹包含预制件名/数量。无窗口CPU PhysX/ImGui回归覆盖容量、偏心多部件、旋转、连续生成、撤销重做、复制、增量缓存和旧格式兼容；不另启引擎窗口。 生成器接入SceneInteraction的移动/旋转/缩放资格，缩放只改变范围不改变已生成实例；预制件包围盒按不可变资源身份/初始缩放缓存，避免属性面板每帧扫描大型网格。 新建生成器默认全长尺寸为X=5.9、Y=2.9、Z=4.2米，仅影响新建入口，不覆盖已有/归档/复制对象的尺寸。 数量上限仅通过生成物数量控件的动态范围限制，不另显示最多可生成数量；预制件不存在提示紧随生成物预制件输入框，位于数量控件之前。 生成物数量拖动速度为0.1（原1的十分之一），保留整数累积、直接输入和动态容量范围限制。 批量布局新增混合预制件池接口，使用所有来源的边界包络保守排布，每个实例按自身中心对齐；生成工具接受可选逐实例配置回调并在失败时回滚整批。不含任何场景/独有类型判断。场景独有对象接口和Museum业务见scene-special-objects。"
     },
     {
       "id": "scene-special-objects",

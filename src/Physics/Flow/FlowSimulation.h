@@ -1,6 +1,8 @@
 #pragma once
 
 #include "FlowContext.h"
+#include "FlowExchange.h"
+#include <span>
 #include "FlowVoxelRenderer.h"
 #include "FlowRigidColliders.h"
 #include <algorithm>
@@ -84,15 +86,87 @@ public:
         }
     };
 
-    explicit FlowSimulation(FlowContext& flowContext)
-        : flowContext_(flowContext), voxelRenderer_(flowContext)
-    {
-        // Allocate the simulation grid only when its scene becomes active.
-    }
+    // Per-scene native sparse allocator, solver, clock and collider snapshot.
+    // Layers own parameters only. Removing any one emitter leaves the others running.
+    struct SharedGrid {
+        FlowContext& flowContext_;
+        FlowExchange exchange;
+        FlowRigidColliders colliders_;
+        NvFlowGrid* grid_=nullptr;
+        NvFlowGridParams* gridParams_=nullptr;
+        NvFlowUint64 version_=1,offscreenVersion=0,lastSubmittedFrame_=0;
+        double absoluteSimTime_=0;
+        int nextLayer=0;
+        bool forceClearNextFrame_=true;
+        std::array<std::vector<NvFlowUint8*>,4> channels;
+        explicit SharedGrid(FlowContext& ctx):flowContext_(ctx),exchange(ctx){}
+        ~SharedGrid(){Shutdown();}
+        SharedGrid(const SharedGrid&)=delete;
+        SharedGrid& operator=(const SharedGrid&)=delete;
+        void Initialize()
+        {
+            auto& loader = flowContext_.Loader();
+            NvFlowContext* context = flowContext_.Context();
+            if (!context)
+            {
+                throw std::runtime_error("NVIDIA Flow context is unavailable.");
+            }
 
-    ~FlowSimulation()
+            NvFlowGridDesc gridDesc = NvFlowGridDesc_default;
+            gridDesc.maxLocations = 8192u;
+
+            grid_ = loader.gridInterface.createGrid(
+                &flowContext_.Interface(),
+                context,
+                loader.opList_orig,
+                loader.extOpList_orig,
+                &gridDesc
+            );
+            if (!grid_)
+            {
+                throw std::runtime_error("NVIDIA Flow failed to create a simulation grid.");
+            }
+
+            gridParams_ = loader.gridParamsInterface.createGridParams();
+            if (!gridParams_)
+            {
+                Shutdown();
+                throw std::runtime_error("NVIDIA Flow failed to create grid parameters.");
+            }
+
+        }
+        void Shutdown() noexcept
+        {
+            if (!grid_ && !gridParams_) return;
+            auto& loader = flowContext_.Loader();
+            if (flowContext_.DeviceQueue() && loader.deviceInterface.waitIdle)
+            {
+                loader.deviceInterface.waitIdle(flowContext_.DeviceQueue());
+            }
+
+            if (grid_ && loader.gridInterface.destroyGrid)
+            {
+                loader.gridInterface.destroyGrid(flowContext_.Context(), grid_);
+                grid_ = nullptr;
+            }
+
+            if (gridParams_ && loader.gridParamsInterface.destroyGridParams)
+            {
+                loader.gridParamsInterface.destroyGridParams(gridParams_);
+                gridParams_ = nullptr;
+            }
+            flowContext_.CollectUnusedResources();
+        }
+
+    };
+    explicit FlowSimulation(FlowContext& flowContext,std::shared_ptr<SharedGrid> shared={})
+        : flowContext_(flowContext),voxelRenderer_(flowContext),
+          domain_(shared?std::move(shared):std::make_shared<SharedGrid>(flowContext))
     {
-        Shutdown();
+        if(domain_->nextLayer>=0x1000000)throw std::runtime_error("Flow layer id space exhausted");
+        const int layer=domain_->nextLayer++;
+        simulateParams_.layer=emitterParams_.layer=renderParams_.layer=offscreenParams_.layer=layer;
+        simulateParams_.luid=emitterParams_.luid=renderParams_.luid=offscreenParams_.luid=NvFlowUint64(layer)+1;
     }
 
     FlowSimulation(const FlowSimulation&) = delete;
@@ -158,54 +232,55 @@ public:
 
     void Reset()
     {
-        // A force-clear only erases density; rebuilding also releases grid storage.
-        Shutdown();
-        colliders_.Reset();
-        absoluteSimTime_ = 0.0;
-        forceClearNextFrame_ = true;
+        // Clear only this emitter, not the other plumes in the scene.
+        simulateParams_.forceClear=NV_FLOW_TRUE;
+        if(sceneActive_&&!domain_->grid_)domain_->Initialize();
         latestReadback_ = {};
         latestReadback_.generation = ++generation_;
         minimumReadbackFrame_ = std::numeric_limits<NvFlowUint64>::max();
-        lastSubmittedFrame_ = 0;
-        if (sceneActive_) Initialize();
     }
 
-    void SyncRigidBodies(physx::PxScene& scene, const std::vector<physx::PxRigidActor*>& proxies = {}) { colliders_.Update(scene, settings_.cellSize, proxies); }
-
-    void Update(float deltaTime, bool = false)
+    void SyncRigidBodies(physx::PxScene& scene,const std::vector<physx::PxRigidActor*>& proxies={},float cellSize=0){
+        domain_->colliders_.Update(scene,cellSize>0?cellSize:settings_.cellSize,proxies);
+    }
+    void Update(float dt,bool=false){
+        FlowSimulation* single=this;
+        UpdateLayers(dt,{&single,1});
+    }
+    void UpdateLayers(float deltaTime,std::span<FlowSimulation*> layers)
     {
-        if (!sceneActive_ || !grid_ || !gridParams_)
-        {
-            return;
-        }
-
+        if(layers.empty()||!domain_->grid_||!domain_->gridParams_)return;
+        auto& g=*domain_;
         const float safeDeltaTime = std::clamp(
             std::isfinite(deltaTime) ? deltaTime : 0.0f,
             0.0f,
             1.0f / 15.0f
         );
-        if (safeDeltaTime <= 0.0f && !forceClearNextFrame_) return;
-        simulateParams_.nanoVdbExport.enabled = NV_FLOW_FALSE;
-        simulateParams_.nanoVdbExport.readbackEnabled = NV_FLOW_FALSE;
-        simulateParams_.simulateWhenPaused = NV_FLOW_FALSE;
-        ApplySettings();
-        absoluteSimTime_ += static_cast<double>(safeDeltaTime);
-        ++version_;
-
-        parameterPointers_ = { reinterpret_cast<NvFlowUint8*>(&simulateParams_),
-            reinterpret_cast<NvFlowUint8*>(&emitterParams_), reinterpret_cast<NvFlowUint8*>(&renderParams_),
-            reinterpret_cast<NvFlowUint8*>(&offscreenParams_) };
+        if(safeDeltaTime<=0&&!g.forceClearNextFrame_)return;
+        auto& channels=g.channels;
+        for(auto& v:channels)v.clear();
+        for(auto* layer:layers){
+            if(layer->domain_!=domain_)throw std::logic_error("Incompatible Flow layer");
+            layer->ApplySettings();
+            channels[0].push_back(reinterpret_cast<NvFlowUint8*>(&layer->simulateParams_));
+            channels[1].push_back(reinterpret_cast<NvFlowUint8*>(&layer->emitterParams_));
+            channels[2].push_back(reinterpret_cast<NvFlowUint8*>(&layer->renderParams_));
+            channels[3].push_back(reinterpret_cast<NvFlowUint8*>(&layer->offscreenParams_));
+        }
+        g.absoluteSimTime_+=safeDeltaTime;
+        ++g.version_;
+        const auto count=NvFlowUint64(layers.size());
         typeSnapshots_ = { {
-            {version_, &NvFlowGridSimulateLayerParams_NvFlowReflectDataType, &parameterPointers_[0], 1u},
-            {version_, &NvFlowGridEmitterSphereParams_NvFlowReflectDataType, &parameterPointers_[1], 1u},
-            {version_, &NvFlowGridRenderLayerParams_NvFlowReflectDataType, &parameterPointers_[2], 1u},
-            {version_, &NvFlowGridOffscreenLayerParams_NvFlowReflectDataType, &parameterPointers_[3], 1u},
-            {version_, &NvFlowGridEmitterBoxParams_NvFlowReflectDataType, colliders_.Data(), colliders_.Count()}
+            {g.version_, &NvFlowGridSimulateLayerParams_NvFlowReflectDataType, channels[0].data(), count},
+            {g.version_, &NvFlowGridEmitterSphereParams_NvFlowReflectDataType, channels[1].data(), count},
+            {g.version_, &NvFlowGridRenderLayerParams_NvFlowReflectDataType, channels[2].data(), count},
+            {g.version_, &NvFlowGridOffscreenLayerParams_NvFlowReflectDataType, channels[3].data(), count},
+            {g.version_, &NvFlowGridEmitterBoxParams_NvFlowReflectDataType, g.colliders_.Data(), g.colliders_.Count()}
         } };
 
         NvFlowDatabaseSnapshot databaseSnapshot =
         {
-            version_,
+            g.version_,
             typeSnapshots_.data(),
             5u
         };
@@ -213,40 +288,40 @@ public:
         NvFlowGridParamsDescSnapshot commitSnapshot =
         {
             databaseSnapshot,
-            absoluteSimTime_,
+            g.absoluteSimTime_,
             safeDeltaTime,
-            static_cast<NvFlowBool32>(forceClearNextFrame_ ? NV_FLOW_TRUE : NV_FLOW_FALSE),
+            static_cast<NvFlowBool32>(g.forceClearNextFrame_ ? NV_FLOW_TRUE : NV_FLOW_FALSE),
             nullptr,
             0u
         };
 
         auto& loader = flowContext_.Loader();
-        loader.gridParamsInterface.commitParams(gridParams_, &commitSnapshot);
+        loader.gridParamsInterface.commitParams(g.gridParams_, &commitSnapshot);
 
         NvFlowGridParamsSnapshot* paramsSnapshot =
             loader.gridParamsInterface.getParamsSnapshot(
-                gridParams_,
-                absoluteSimTime_,
+                g.gridParams_,
+                g.absoluteSimTime_,
                 0u
             );
 
         NvFlowGridParamsDesc paramsDesc{};
         if (paramsSnapshot &&
             loader.gridParamsInterface.mapParamsDesc(
-                gridParams_,
+                g.gridParams_,
                 paramsSnapshot,
                 &paramsDesc
             ))
         {
             loader.gridInterface.simulate(
                 flowContext_.Context(),
-                grid_,
+                g.grid_,
                 &paramsDesc,
-                forceClearNextFrame_ ? NV_FLOW_TRUE : NV_FLOW_FALSE
+                g.forceClearNextFrame_ ? NV_FLOW_TRUE : NV_FLOW_FALSE
             );
 
             loader.gridParamsInterface.unmapParamsDesc(
-                gridParams_,
+                g.gridParams_,
                 paramsSnapshot
             );
         }
@@ -256,7 +331,13 @@ public:
             throw std::runtime_error("NVIDIA Flow could not map the simulation parameters.");
         }
 
-        forceClearNextFrame_ = false;
+        for(auto* layer:layers)layer->simulateParams_.forceClear=NV_FLOW_FALSE;
+        if((layers.size()>1||g.exchange.rigid.active())&&safeDeltaTime>0){
+            NvFlowGridRenderData data{};
+            loader.gridInterface.getRenderData(flowContext_.Context(),g.grid_,&data);
+            g.exchange.run(data);
+        }
+        g.forceClearNextFrame_ = false;
 
         NvFlowUint64 flushedFrame = 0u;
         const int deviceReset = loader.deviceInterface.flush(
@@ -269,12 +350,12 @@ public:
         {
             throw std::runtime_error("NVIDIA Flow Vulkan device was reset.");
         }
-        lastSubmittedFrame_ = flushedFrame;
+        g.lastSubmittedFrame_ = flushedFrame;
 
     }
     NvFlowUint64 LastSubmittedFrame() const
     {
-        return lastSubmittedFrame_;
+        return domain_->lastSubmittedFrame_;
     }
 
     const Readback& LatestReadback() const
@@ -282,80 +363,54 @@ public:
         return latestReadback_;
     }
 
+    int LayerId()const{return simulateParams_.layer;}
     NvFlowTextureTransient* RenderNative(const NvFlowFloat4x4& view, const NvFlowFloat4x4& projection,
-        NvFlowUint width, NvFlowUint height, NvFlowTextureTransient* depth, NvFlowTextureTransient* color)
+        NvFlowUint width, NvFlowUint height, NvFlowTextureTransient* depth, NvFlowTextureTransient* color,
+        std::span<FlowSimulation*> layers={})
     {
-        if (!sceneActive_ || !grid_ || absoluteSimTime_ <= 0.0) return color;
-        ApplySettings();
-        auto& loader = flowContext_.Loader();
-        if (settings_.displayMode == 1)
-        {
-            NvFlowGridRenderData data{};
-            loader.gridInterface.getRenderData(flowContext_.Context(), grid_, &data);
-            return voxelRenderer_.Draw(data, view, projection, width, height, depth, color,
-                smokeMode_, false, settings_.smokeColors, settings_.smokeColorDensity,
-                settings_.smokeOpacity, settings_.renderDensity, settings_.fireBrightness, settings_.raySteps);
+        if(!sceneActive_||!domain_->grid_||domain_->absoluteSimTime_<=0.)return color;
+        FlowSimulation* single=this;
+        if(layers.empty())layers={&single,1};
+        bool volume=false;
+        for(auto* layer:layers){
+            if(layer->domain_!=domain_)throw std::logic_error("Mixed Flow domains");
+            layer->ApplySettings();
+            volume|=layer->settings_.displayMode==0;
         }
-        auto* snapshot = loader.gridParamsInterface.getParamsSnapshot(gridParams_, absoluteSimTime_, 0u);
-        NvFlowGridParamsDesc params{};
-        if (!snapshot || !loader.gridParamsInterface.mapParamsDesc(gridParams_, snapshot, &params))
-            throw std::runtime_error("Flow native render parameters unavailable");
-        loader.gridInterface.offscreen(flowContext_.Context(), grid_, &params);
+        auto& loader=flowContext_.Loader();
+        if(volume&&domain_->offscreenVersion!=domain_->version_){
+            auto* snapshot=loader.gridParamsInterface.getParamsSnapshot(domain_->gridParams_,domain_->absoluteSimTime_,0u);
+            NvFlowGridParamsDesc params{};
+            if(!snapshot||!loader.gridParamsInterface.mapParamsDesc(domain_->gridParams_,snapshot,&params))
+                throw std::runtime_error("Flow native render parameters unavailable");
+            loader.gridInterface.offscreen(flowContext_.Context(),domain_->grid_,&params);
+            loader.gridParamsInterface.unmapParamsDesc(domain_->gridParams_,snapshot);
+            domain_->offscreenVersion=domain_->version_;
+        }
         NvFlowGridRenderData data{};
-        loader.gridInterface.getRenderData(flowContext_.Context(), grid_, &data);
-        loader.gridParamsInterface.unmapParamsDesc(gridParams_, snapshot);
+        loader.gridInterface.getRenderData(flowContext_.Context(),domain_->grid_,&data);
+        voxelRenderer_.Begin();
+        for(auto* layer:layers)layer->AppendLayer(voxelRenderer_,data);
+        return voxelRenderer_.Draw(data,view,projection,width,height,depth,color,volume);
+    }
+private:
+    void AppendLayer(FlowVoxelRenderer& renderer,const NvFlowGridRenderData& data){
         FlowVoxelRenderer::Volume volume{};
-        volume.sunTime={settings_.sunDirection.x,settings_.sunDirection.y,settings_.sunDirection.z,float(absoluteSimTime_)};
+        volume.sunTime={settings_.sunDirection.x,settings_.sunDirection.y,settings_.sunDirection.z,float(domain_->absoluteSimTime_)};
         for(size_t i=0;i<6;++i){
             volume.ramp[i]=colormapRgba_[i];
             volume.knots[i/4][i%4]=settings_.colormapPositions[i]*settings_.colormapMaxTemperature;
         }
         volume.knots[1][2]=settings_.detail;
         volume.sunColor={settings_.sunColor.x,settings_.sunColor.y,settings_.sunColor.z,settings_.shadowStrength};
-        return voxelRenderer_.Draw(data,view,projection,width,height,depth,color,smokeMode_,true,
-            settings_.smokeColors,settings_.smokeColorDensity,settings_.smokeOpacity,
-            settings_.renderDensity,settings_.fireBrightness,settings_.raySteps,&volume);
-    }
-
-private:
-    void Initialize()
-    {
-        auto& loader = flowContext_.Loader();
-        NvFlowContext* context = flowContext_.Context();
-        if (!context)
-        {
-            throw std::runtime_error("NVIDIA Flow context is unavailable.");
-        }
-
-        NvFlowGridDesc gridDesc = NvFlowGridDesc_default;
-        gridDesc.maxLocations = 8192u;
-
-        grid_ = loader.gridInterface.createGrid(
-            &flowContext_.Interface(),
-            context,
-            loader.opList_orig,
-            loader.extOpList_orig,
-            &gridDesc
-        );
-        if (!grid_)
-        {
-            throw std::runtime_error("NVIDIA Flow failed to create a simulation grid.");
-        }
-
-        gridParams_ = loader.gridParamsInterface.createGridParams();
-        if (!gridParams_)
-        {
-            Shutdown();
-            throw std::runtime_error("NVIDIA Flow failed to create grid parameters.");
-        }
-
-        simulateParams_ = NvFlowGridSimulateLayerParams_default;
-        emitterParams_ = NvFlowEmitterSphereParams_default;
-
-        simulateParams_.nanoVdbExport.enabled = NV_FLOW_FALSE;
-        simulateParams_.nanoVdbExport.readbackEnabled = NV_FLOW_FALSE;
-        simulateParams_.nanoVdbExport.temperatureEnabled = NV_FLOW_TRUE;
-        ApplySettings();
+        const auto& s=settings_;
+        const auto axis=s.emissionDirection;
+        const float offset=s.radius*.6f;
+        volume.source={s.position[0]+axis.x*offset,s.position[1]+axis.y*offset,s.position[2]+axis.z*offset,s.radius};
+        volume.knots[1][3]=!smokeMode_&&s.emitting&&s.displayMode==0?
+            std::clamp(s.temperature*s.fuel*s.burnRate*.04f,0.f,1.f)*s.spill*s.fireBrightness/14.75f:0.f;
+        renderer.Append(data,smokeMode_,s.displayMode==0,s.smokeColors,s.smokeColorDensity,
+            s.smokeOpacity,s.renderDensity,s.fireBrightness,s.raySteps,volume,LayerId());
     }
 
     void ApplySettings()
@@ -464,6 +519,9 @@ private:
         simulateParams_.physicsCollisionEnabled = NV_FLOW_TRUE;
         simulateParams_.advection.gravity = { 0.0f, -50.0f, 0.0f };
         simulateParams_.densityCellSize = settings_.cellSize;
+        simulateParams_.nanoVdbExport.enabled=NV_FLOW_FALSE;
+        simulateParams_.nanoVdbExport.readbackEnabled=NV_FLOW_FALSE;
+        simulateParams_.simulateWhenPaused=NV_FLOW_FALSE;
         emitterParams_.enabled = settings_.emitting ? NV_FLOW_TRUE : NV_FLOW_FALSE;
         emitterParams_.position =
         {
@@ -490,54 +548,22 @@ private:
         emitterParams_.coupleRateSmoke = 2.0f;
     }
 
-    void Shutdown() noexcept
-    {
-        if (!grid_ && !gridParams_) return;
-        auto& loader = flowContext_.Loader();
-        if (flowContext_.DeviceQueue() && loader.deviceInterface.waitIdle)
-        {
-            loader.deviceInterface.waitIdle(flowContext_.DeviceQueue());
-        }
-
-        voxelRenderer_.ReleaseResources();
-
-        if (grid_ && loader.gridInterface.destroyGrid)
-        {
-            loader.gridInterface.destroyGrid(flowContext_.Context(), grid_);
-            grid_ = nullptr;
-        }
-
-        if (gridParams_ && loader.gridParamsInterface.destroyGridParams)
-        {
-            loader.gridParamsInterface.destroyGridParams(gridParams_);
-            gridParams_ = nullptr;
-        }
-        flowContext_.CollectUnusedResources();
-    }
-
     FlowContext& flowContext_;
     FlowVoxelRenderer voxelRenderer_;
     std::array<float, 6> smokeColorPositions_{};
     bool smokeMode_ = false, smokeSettingsSaved_ = false;
     Settings fireSettings_, smokeSettings_;
-    FlowRigidColliders colliders_;
+    std::shared_ptr<SharedGrid> domain_;
     Settings settings_{};
     std::array<NvFlowFloat4, 6> colormapRgba_{};
-    std::array<NvFlowUint8*, 4> parameterPointers_{};
     std::array<NvFlowDatabaseTypeSnapshot, 5> typeSnapshots_{};
-    NvFlowGrid* grid_ = nullptr;
-    NvFlowGridParams* gridParams_ = nullptr;
     NvFlowGridOffscreenLayerParams offscreenParams_ = NvFlowGridOffscreenLayerParams_default;
     NvFlowGridRenderLayerParams renderParams_ = NvFlowGridRenderLayerParams_default;
     NvFlowGridSimulateLayerParams simulateParams_ = NvFlowGridSimulateLayerParams_default;
     NvFlowGridEmitterSphereParams emitterParams_ = NvFlowEmitterSphereParams_default;
-    NvFlowUint64 version_ = 1u;
-    NvFlowUint64 lastSubmittedFrame_ = 0u;
     Readback latestReadback_{};
-    double absoluteSimTime_ = 0.0;
     NvFlowUint64 generation_ = 0u;
     NvFlowUint64 minimumReadbackFrame_ = 0u;
     bool sceneActive_ = false;
-    bool forceClearNextFrame_ = true;
 };
 } // namespace engine::gas

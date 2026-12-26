@@ -60,7 +60,7 @@ public:
         if (hadResources) flow_.CollectUnusedResources();
     }
 
-    void Draw(const Camera& camera, int width, int height, FlowSimulation* simulation)
+    void Draw(const Camera& camera, int width, int height, FlowSimulation* simulation,std::span<FlowSimulation*> layers={})
     {
         if (width <= 0 || height <= 0) return;
         State state;
@@ -76,21 +76,9 @@ public:
         glBindTexture(GL_TEXTURE_2D, slot.captureDepth);
         glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, width, height);
         GL::UseProgram(packProgram_);
-        const bool volume=simulation&&simulation->GetSettings().displayMode==0;
+        const bool volume=layers.empty()?simulation&&simulation->GetSettings().displayMode==0:
+            std::any_of(layers.begin(),layers.end(),[](auto* p){return p->GetSettings().displayMode==0;});
         GL::Uniform1i(GL::GetUniformLocation(packProgram_,"volume"),volume);
-        if(volume){
-            const auto& s=simulation->GetSettings();
-            const auto inverse=glm::inverse(camera.GetProjectionMatrix(float(width)/height)*camera.GetViewMatrix());
-            GL::UniformMatrix4fv(GL::GetUniformLocation(packProgram_,"inverseVP"),1,GL_FALSE,glm::value_ptr(inverse));
-            // A local, unshadowed approximation for warm spill on visible surfaces.
-            const float strength=(!simulation->IsSmoke()&&s.emitting)?
-                std::clamp(s.temperature*s.fuel*s.burnRate*.04f,0.f,1.f)*s.spill*s.fireBrightness/14.75f:0.f;
-            const auto& axis=s.emissionDirection;
-            const float offset=s.radius*.6f;
-            GL::Uniform4f(GL::GetUniformLocation(packProgram_,"source"),s.position[0]+axis.x*offset,
-                s.position[1]+axis.y*offset,s.position[2]+axis.z*offset,s.radius);
-            GL::Uniform1f(GL::GetUniformLocation(packProgram_,"spill"),strength);
-        }
         bindBase_(0x90D2, 0, slot.color.gl); bindBase_(0x90D2, 1, slot.depth.gl);
         dispatch_((width + 7) / 8, (height + 7) / 8, 1);
         barrier_(0x2000);
@@ -114,7 +102,7 @@ public:
             static_assert(sizeof(flowView) == sizeof(view));
             std::memcpy(&flowView, &view, sizeof(view));
             std::memcpy(&flowProjection, &projection, sizeof(projection));
-            result = simulation->RenderNative(flowView, flowProjection, width, height, depth, color);
+            result = simulation->RenderNative(flowView, flowProjection, width, height, depth, color,layers);
         }
         NvFlowPassCopyTextureToBufferParams copy{};
         copy.bufferRowPitch = width * 16; copy.bufferDepthPitch = width * height * 16;
@@ -212,9 +200,7 @@ private:
         const char* source = R"GLSL(#version 430 core
 layout(local_size_x=8,local_size_y=8) in;
 uniform bool volume;
-uniform mat4 inverseVP;
-uniform vec4 source;
-uniform float spill;
+
 layout(binding=0) uniform sampler2D sceneColor;
 layout(binding=1) uniform sampler2D sceneDepth;
 layout(std430,binding=0) writeonly buffer Color { vec4 color[]; };
@@ -233,13 +219,6 @@ void main() {
     vec3 linear=mix(c/12.92,pow((c+.055)/1.055,vec3(2.4)),greaterThan(c,vec3(.04045)));
     vec3 excess=max(linear-.65,vec3(0));
     linear=min(linear,vec3(.65))+excess/(1.0-excess/.351);
-    if(spill>0 && z<1.0){
-        vec4 world=inverseVP*vec4((vec2(p)+.5)/vec2(size)*2.-1.,z*2.-1.,1.);
-        vec3 delta=(world.xyz/world.w-source.xyz)/source.w;
-        float r2=dot(delta,delta);
-        float light=spill*(1.-smoothstep(1.,16.,r2))/(1.+r2);
-        linear+=linear*vec3(3.2,.65,.08)*light;
-    }
     color[i].rgb=linear;
 }
 )GLSL";

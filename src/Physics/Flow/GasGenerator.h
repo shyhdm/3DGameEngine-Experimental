@@ -14,9 +14,10 @@ inline constexpr char typeId[]="particles.gas";
 inline bool smoke(const Object& o){return o.specialData.value("preset","fire")=="smoke";}
 inline const char* key(bool mist){return mist?"smoke":"fire";}
 
-// Each object owns its grid, while the scene shares the Vulkan device and presentation buffers.
+// One Flow grid per scene. Each object retains an independent simulation/render layer.
 struct Device {
     FlowContext context;
+    std::shared_ptr<FlowSimulation::SharedGrid> domain=std::make_shared<FlowSimulation::SharedGrid>(context);
     std::unique_ptr<FlowGLInterop> renderer;
 };
 struct Runtime final:ObjectRuntime {
@@ -194,13 +195,13 @@ class Generators {
     // device until the first grid is ready. It never touches GL or scene objects.
     struct Startup {
         std::shared_ptr<Device> device=std::make_shared<Device>();
-        std::unique_ptr<FlowSimulation> grid=std::make_unique<FlowSimulation>(device->context);
+        std::unique_ptr<FlowSimulation> grid=std::make_unique<FlowSimulation>(device->context,device->domain);
     };
     std::future<Startup> startup_;
     bool prepare(Runtime& r,bool mist){
         if(auto d=device_.lock()){
             r.device=std::move(d);
-            r.grid=std::make_unique<FlowSimulation>(r.device->context);
+            r.grid=std::make_unique<FlowSimulation>(r.device->context,r.device->domain);
             return true;
         }
         if(!startup_.valid()){
@@ -221,9 +222,24 @@ class Generators {
     }
 public:
     bool active()const{return !device_.expired();}
+    static void bindBodies(Scene& scene,physx::PxScene& world,FlowRigidFeedback& rigid){
+        rigid.begin();
+        for(auto& o:scene.objects())o->forEachCollisionBody([&](RigidBody& b){
+            if(b.GetActor()&&b.GetActor()==b.simulationActor())rigid.add(o->id(),b.GetActor(),world);
+        });
+    }
+    void applyRigidForces(Scene& scene,physx::PxScene& world,float dt){
+        if(auto d=device_.lock()){
+            auto& rigid=d->domain->exchange.rigid;
+            bindBodies(scene,world,rigid);
+            rigid.apply(dt);
+        }
+    }
     void update(Scene& scene,physx::PxScene& world,float dt){
         std::vector<physx::PxRigidActor*> proxies;
-        bool collected=false,requested=false;
+        std::vector<FlowSimulation*> layers;
+        bool requested=false;
+        float largestCell=0;
         for(auto& obj:scene.objects()){
             if(obj->particleGenerator!=typeId)continue;
             auto& r=runtime(*obj);
@@ -247,15 +263,23 @@ public:
                 r.grid->SetSmoke(smoke(*obj));
                 r.grid->GetSettings()=s;
                 r.grid->SetSceneActive(true);
-                if(dt>0){
-                    if(!collected){
-                        for(auto& item:scene.objects())item->forEachSoftBody([&](SoftBody& b){proxies.push_back(b.GetFlowCollider());});
-                        collected=true;
-                    }
-                    r.grid->SyncRigidBodies(world,proxies);
-                }
-                r.grid->Update(dt);
+                largestCell=std::max(largestCell,s.cellSize);
+                layers.push_back(r.grid.get());
             }catch(const std::exception& e){r.fail(e);}
+        }
+        if(!layers.empty())try{
+            auto& grid=*layers.front();
+            auto& rigid=device_.lock()->domain->exchange.rigid;
+            bindBodies(scene,world,rigid);
+            if(!(dt>0)||!rigid.active())rigid.invalidate();
+            if(dt>0){
+                for(auto& item:scene.objects())item->forEachSoftBody([&](SoftBody& b){proxies.push_back(b.GetFlowCollider());});
+                grid.SyncRigidBodies(world,proxies,largestCell);
+            }
+            std::sort(layers.begin(),layers.end(),[](auto* a,auto* b){return a->LayerId()<b->LayerId();});
+            layers.front()->UpdateLayers(dt,layers);
+        }catch(const std::exception& e){
+            for(auto& o:scene.objects())if(o->particleGenerator==typeId&&o->specialRuntime)runtime(*o).fail(e);
         }
         // Discard completed work if the user deleted the emitter while it was loading.
         if(!requested&&startup_.valid()&&startup_.wait_for(std::chrono::seconds(0))==std::future_status::ready)
@@ -263,10 +287,17 @@ public:
     }
     void draw(Scene& scene,const Camera& camera,int w,int h){
         if(!active())return;
+        std::vector<FlowSimulation*> layers;
         for(auto& obj:scene.objects())if(obj->particleGenerator==typeId&&obj->specialRuntime){
             auto& r=runtime(*obj);
-            if(r.grid)try{r.device->renderer->Draw(camera,w,h,r.grid.get());}
-            catch(const std::exception& e){r.fail(e);}
+            if(r.grid)layers.push_back(r.grid.get());
+        }
+        if(layers.empty())return;
+        // Stable reduction order even when the editor reorders objects.
+        std::sort(layers.begin(),layers.end(),[](auto* a,auto* b){return a->LayerId()<b->LayerId();});
+        try{device_.lock()->renderer->Draw(camera,w,h,layers.front(),layers);}
+        catch(const std::exception& e){
+            for(auto& obj:scene.objects())if(obj->particleGenerator==typeId&&obj->specialRuntime)runtime(*obj).fail(e);
         }
     }
 };
