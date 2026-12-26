@@ -417,7 +417,7 @@ public:
         UpdateSimulationMembership();
         return amount;
     }
-    void Draw(const Camera& camera, int width, int height)
+    void Draw(const Camera& camera, int width, int height, bool forcePoints=false)
     {
         if (!count_ || width <= 0 || height <= 0)return;
         if (count_ && revision_ != world_.GetSimulationRevision()) {
@@ -438,16 +438,17 @@ public:
             unmapCpuMs_ = uploadSamples_ ? unmapCpuMs_ * .9 + unmapMs * .1 : unmapMs;
             ++uploadSamples_; revision_ = world_.GetSimulationRevision();
         }
+        const int drawMode=forcePoints?1:displayMode_;
         renderTimer_.Begin();
-        if (granular_ && displayMode_ == 0) {
+        if (granular_ && drawMode == 0) {
             if (!sandRenderer_) sandRenderer_ = std::make_unique<SandRenderer>();
             sandRenderer_->Draw(vbo_, 2ull * Capacity() * sizeof(physx::PxVec4), count_, renderRadius_ * sandRenderScale_, camera, width, height, sandParameters_);
             renderTimer_.End(); return;
         }
-        if (!granular_ && displayMode_ == 0 && count_) { if (!surface_)surface_ = std::make_unique<LiquidSurface>(); surface_->SetRenderParameters(renderParameters_); surface_->Draw(vbo_, count_, 2.f * simulationRadius_, camera, width, height, world_.GetSimulationRevision(), parameters_.gravityScale, containerEnabled_ ? containerPosition_ - containerSize_ * .5f : lightLow_, containerEnabled_ ? containerPosition_ + containerSize_ * .5f : lightHigh_); }
+        if (!granular_ && drawMode == 0 && count_) { if (!surface_)surface_ = std::make_unique<LiquidSurface>(); surface_->SetRenderParameters(renderParameters_); surface_->Draw(vbo_, count_, 2.f * simulationRadius_, camera, width, height, world_.GetSimulationRevision(), parameters_.gravityScale, containerEnabled_ ? containerPosition_ - containerSize_ * .5f : lightLow_, containerEnabled_ ? containerPosition_ + containerSize_ * .5f : lightHigh_); }
         shader_.Use(); shader_.SetMatrix4("view", camera.GetViewMatrix()); shader_.SetMatrix4("projection", camera.GetProjectionMatrix(float(width) / height));
-        shader_.SetVector3("sunDirection", SceneLight::Direction()); shader_.SetFloat("granular", granular_ ? 1.0f : 0.0f); shader_.SetFloat("sandRender", granular_ && displayMode_ == 0 ? 1.0f : 0.0f); shader_.SetFloat("radius", renderRadius_); shader_.SetFloat("sandShapeScale", sandRenderScale_); shader_.SetFloat("viewportHeight", float(height)); shader_.SetFloat("region", 0);
-        const bool pointSize = glIsEnabled(0x8642) != 0; glEnable(0x8642); GL::BindVertexArray(vao_); if (granular_ || displayMode_ == 1)glDrawArrays(GL_POINTS, 0, count_); if (!pointSize)glDisable(0x8642);
+        shader_.SetVector3("sunDirection", SceneLight::Direction()); shader_.SetFloat("granular", granular_ ? 1.0f : 0.0f); shader_.SetFloat("sandRender", granular_ && drawMode == 0 ? 1.0f : 0.0f); shader_.SetFloat("radius", renderRadius_); shader_.SetFloat("sandShapeScale", sandRenderScale_); shader_.SetFloat("viewportHeight", float(height)); shader_.SetFloat("region", 0);
+        const bool pointSize = glIsEnabled(0x8642) != 0; glEnable(0x8642); GL::BindVertexArray(vao_); if (granular_ || drawMode == 1)glDrawArrays(GL_POINTS, 0, count_); if (!pointSize)glDisable(0x8642);
         renderTimer_.End();
         GL::BindVertexArray(0); GL::BindBuffer(GL::ArrayBuffer, 0);
     }

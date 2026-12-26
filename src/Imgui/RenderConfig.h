@@ -25,8 +25,11 @@ private:
     inline static const RenderSettings initial{};
     static void drawRendering(RenderSettings& settings,float maximumLineWidth){
         ImGui::PushID("Rendering");ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x*.6f);
-        int mode=settings.wireframe?1:0;
-        if(ParameterReset::edit(mode,int(initial.wireframe),ImGui::Combo(EditorPresentation::label("presentation/RenderConfig/text/显示模式","显示模式").c_str(),&mode,"渲染\0线框\0"))) settings.wireframe=mode==1;
+        int mode=settings.wireframe?1:settings.particleVoxels?2:0;
+        if(ParameterReset::edit(mode,int(initial.wireframe),ImGui::Combo(EditorPresentation::label("presentation/RenderConfig/text/显示模式","显示模式").c_str(),&mode,"渲染\0线框\0粒子体素\0"))){
+            settings.wireframe=mode==1;
+            settings.particleVoxels=mode==2;
+        }
         ParameterReset::edit(settings.depthTest,initial.depthTest,ImGui::Checkbox(EditorPresentation::label("presentation/RenderConfig/text/深度测试","深度测试").c_str(),&settings.depthTest));
         ParameterReset::edit(settings.depthWrite,initial.depthWrite,ImGui::Checkbox(EditorPresentation::label("presentation/RenderConfig/text/深度写入","深度写入").c_str(),&settings.depthWrite));
         ParameterReset::edit(settings.cullBackFaces,initial.cullBackFaces,ImGui::Checkbox(EditorPresentation::label("presentation/RenderConfig/text/背面剔除","背面剔除").c_str(),&settings.cullBackFaces));
@@ -40,7 +43,7 @@ private:
         ParameterReset::edit(settings.background,initial.background,ImGui::ColorEdit3(EditorPresentation::label("presentation/RenderConfig/text/背景颜色","背景颜色").c_str(),&settings.background.x,ImGuiColorEditFlags_NoInputs|ImGuiColorEditFlags_NoOptions));
         ImGui::EndDisabled();
         if(ImGui::Button("恢复默认")){
-            RenderSettings defaults;settings.wireframe=defaults.wireframe;settings.depthTest=defaults.depthTest;settings.depthWrite=defaults.depthWrite;settings.cullBackFaces=defaults.cullBackFaces;settings.lineWidth=defaults.lineWidth;settings.background=defaults.background;
+            RenderSettings defaults;settings.wireframe=defaults.wireframe;settings.particleVoxels=defaults.particleVoxels;settings.depthTest=defaults.depthTest;settings.depthWrite=defaults.depthWrite;settings.cullBackFaces=defaults.cullBackFaces;settings.lineWidth=defaults.lineWidth;settings.background=defaults.background;
         }
         ImGui::PopItemWidth();ImGui::PopID();
     }

@@ -115,6 +115,7 @@ struct RenderSettings {
     float lineWidth=1.0f;
     glm::vec3 background{0.10f,0.16f,0.24f};
     bool terrainPomShadows=false;
+    bool particleVoxels=false;
     bool operator==(const RenderSettings&)const=default;
 };
 }

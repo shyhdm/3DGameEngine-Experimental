@@ -83,7 +83,17 @@ public:
     bool terrainPomShadowsDefault() const { return renderOverrides_.value("terrainPomShadows",false); }
     const nlohmann::json& renderOverrides()const noexcept{return renderOverrides_;}
     void setRenderOverrides(const nlohmann::json& patch){RenderSettingsCodec::validate(patch);renderOverrides_=patch;}
-    void setRenderSettings(const RenderSettings& settings) noexcept { renderSettings_=settings; }
+    void setRenderSettings(const RenderSettings& settings) {
+        // Broadcast on transitions only. Individual material edits remain possible.
+        const bool sync=!settings.wireframe &&
+            (settings.particleVoxels!=renderSettings_.particleVoxels || renderSettings_.wireframe);
+        if(sync)for(auto& o:objects_){
+            if(o->particleGenerator.empty())continue;
+            if(auto* type=particleGeneratorType(o->particleGenerator);type&&type->setDisplayMode)
+                type->setDisplayMode(*o,settings.particleVoxels);
+        }
+        renderSettings_=settings;
+    }
     [[nodiscard]] const RenderSettings& renderSettings() const noexcept { return renderSettings_; }
     void setDebugOptions(bool wireframe,bool paused) noexcept { wireframe_=wireframe; paused_=paused; }
     [[nodiscard]] bool wireframe() const noexcept { return wireframe_; }
@@ -325,6 +335,8 @@ public:
         auto object=create(*this,position);
         if(!object)throw std::runtime_error("Particle generator factory returned no object");
         object->particleGenerator=typeId;
+        if(renderSettings_.particleVoxels)
+            if(auto* def=particleGeneratorType(typeId);def&&def->setDisplayMode)def->setDisplayMode(*object,true);
         return addObject(std::move(object));
     }
     const ObjectTypeDefinition* typeDefinition(const Object& object)const noexcept{

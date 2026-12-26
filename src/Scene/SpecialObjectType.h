@@ -31,6 +31,8 @@ struct ObjectTypeDefinition {
 };
 struct SpecialObjectType : ObjectTypeDefinition {};
 struct ParticleGeneratorType : ObjectTypeDefinition {
+    // A global view change also updates the editable material selection.
+    std::function<void(Object&,bool)> setDisplayMode;
     // Only for actual scene deletion, not property edits or preview teardown.
     std::function<void(Scene&,const Object&)> onDestroy;
 };

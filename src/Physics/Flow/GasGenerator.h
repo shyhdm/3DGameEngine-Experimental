@@ -198,6 +198,10 @@ inline void install(Scene& scene){
         return Json{{"impulse",p.reaction},{"wind",p.sampledWind},{"cells",p.submittedCells},
                     {"checks",p.checks},{"max_change",p.maxChange}};
     };
+    t.setDisplayMode=[](Object& o,bool voxels){
+        if(voxels)o.specialData["voxels"]=true;
+        else o.specialData.erase("voxels");
+    };
     t.drawParameters=panel;
     t.parameterSections={
         {"物理参数",[](Scene&,Object& o){settings(o,Section::Physics);}},
@@ -341,7 +345,11 @@ public:
         std::vector<FlowSimulation*> layers;
         for(auto& obj:scene.objects())if(obj->particleGenerator==typeId&&obj->specialRuntime){
             auto& r=runtime(*obj);
-            if(r.grid)layers.push_back(r.grid.get());
+            if(r.grid){
+                // Draw also runs while the simulation is paused.
+                r.grid->GetSettings().displayMode=obj->specialData.value("voxels",false)?1:0;
+                layers.push_back(r.grid.get());
+            }
         }
         if(layers.empty())return;
         // Stable reduction order even when the editor reorders objects.

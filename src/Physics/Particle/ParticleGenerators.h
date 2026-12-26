@@ -276,6 +276,11 @@ public:
                 if(auto* manager=current(scene);manager&&o.id())
                     manager->clear(Source::Generator,o.id());
             };
+            t.setDisplayMode=[](Object& o,bool points){
+                if(points)o.specialData["points"]=true;
+                else o.specialData.erase("points");
+                if(o.specialRuntime)if(auto& gpu=runtime(o).gpu)gpu->SetDisplayMode(points?1:0);
+            };
             t.drawParameters=[this](Scene& s,Object& o){panel(s,o);};
             t.parameterSections={
                 {"物理参数",physicsPanel},
@@ -630,15 +635,17 @@ public:
                 if(!sky_)sky_=SkyEnvironment::Shared();
                 particleView.environment=sky_->Texture();
             }
-            g.Draw(particleView,w,h);
+            // Launcher and code populations have no owning material panel.
+            const bool forcePoints=r.source!=Source::Generator&&scene.renderSettings().particleVoxels;
+            g.Draw(particleView,w,h,forcePoints);
             if(reference&&r.debugTank&&scene.toolsVisible())
                 g.DrawDebugBounds(view,w,h,room_!="beach");
             (solid?stats.sand:stats.water)+=g.Count();
             if(g.HasRenderTiming())(solid?stats.sandMs:stats.waterMs)+=g.GetRenderGpuMs();
-            if(g.HasSandPassTiming()){
+            if(!forcePoints&&g.HasSandPassTiming()){
                 stats.sandReady=true;stats.depth+=g.SandDepthMs();stats.shade+=g.SandShadeMs();
             }
-            if(g.HasWaterPassTiming()){
+            if(!forcePoints&&g.HasWaterPassTiming()){
                 stats.waterReady=true;
                 for(int k=0;k<LiquidSurface::TimingCount;++k)stats.passes[k]+=g.WaterPassMs(LiquidSurface::TimingPass(k));
             }

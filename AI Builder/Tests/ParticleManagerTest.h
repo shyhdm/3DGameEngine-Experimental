@@ -94,6 +94,21 @@ int main(int argc,char** argv)try{
     check(initial==45552&&pool.remaining()==1000000-initial,"default quota");
     auto* water=runtime(*a[0]).gpu.get();
     auto* sandGpu=runtime(*a[1]).gpu.get();
+    auto view=scene.renderSettings();
+    view.particleVoxels=true;
+    scene.setRenderSettings(view);
+    check(water->DisplayMode()==1&&sandGpu->DisplayMode()==1&&
+        a[0]->specialData.value("points",false)&&a[1]->specialData.value("points",false),"global particle view");
+    auto& added=scene.createParticleGenerator("particles.fluid",{0,3,0});
+    check(added.specialData.value("points",false),"new generator display");
+    a[0]->specialData["points"]=false;configure(*a[0],water);
+    scene.setRenderSettings(view);
+    check(water->DisplayMode()==0&&sandGpu->DisplayMode()==1,"local display overwritten");
+    view.particleVoxels=false;
+    scene.setRenderSettings(view);
+    check(!added.specialData.value("points",false)&&!a[1]->specialData.value("points",false)&&
+        water->DisplayMode()==0&&sandGpu->DisplayMode()==0&&pool.count()==initial,"global render reset");
+    scene.destroyObject(added.id());
     if(!scene.camera())scene.createCamera();
     auto objects=scene.objectCount();
     scene.selectObject(a[0]);
