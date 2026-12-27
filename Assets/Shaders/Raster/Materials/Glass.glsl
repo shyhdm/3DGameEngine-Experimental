@@ -86,19 +86,15 @@ vec3 GlassGround(vec3 origin,vec3 direction,float rough,float travel,vec3 fallba
 
 // Follow the projected ray, including rays moving back towards the camera.
 // Both entry reflections and internal returns must agree with visible depth.
-vec4 GlassScreenHit(vec3 origin,vec3 ray,float rough,float bias,float blur,float retainScene,out float edgeLoss)
+vec4 GlassScreenHit(vec3 origin,vec3 ray,float rough,float bias,float blur,float retainScene)
 {
-    edgeLoss=0.0;
     vec4 p=transmissionViewProjection*vec4(origin,1);
     vec4 v=transmissionViewProjection*vec4(ray,0);
     if(p.w<=.001)return vec4(0);
     vec3 start=p.xyz/p.w*.5+.5;
     vec2 margin=min(start.xy,1.0-start.xy)*transmissionViewport;
     float visibility=smoothstep(0.0,48.0,min(margin.x,margin.y));
-    // The colour buffer includes particles that are absent from opaque
-    // depth. Keep border confidence separate from geometric rejection.
     float border=visibility;
-    edgeLoss=retainScene*(1.0-border);
     if(visibility<=0.0)return vec4(0);
     vec3 stepDir=.5*(v.xyz-v.w*(p.xyz/p.w));
     vec3 limit=(mix(vec3(0),vec3(1),step(vec3(0),stepDir))-start);
@@ -135,7 +131,6 @@ vec4 GlassScreenHit(vec3 origin,vec3 ray,float rough,float bias,float blur,float
         float slope=max(abs(zx-center),abs(zy-center))/max(1.0-center,1e-6);
         float error=abs(q.z-center)/max(1.0-center,1e-6);
         border*=GlassCoverage(q.xy);
-        edgeLoss=retainScene*(1.0-border);
         float weight=visibility*(1.0-smoothstep(.004,.025,error))*
                      (1.0-smoothstep(.018,.075,slope));
         float s=endS*hi;
@@ -150,7 +145,7 @@ vec4 GlassScreenHit(vec3 origin,vec3 ray,float rough,float bias,float blur,float
         float lod=max(GlassLod(rough),max(blur,log2(footprint)));
         // Only a low-confidence geometric hit needs extra blur when
         // forward transmission can fall back to the composited pixel.
-        lod=max(lod,3.0*(1.0-weight*(border+edgeLoss)));
+        lod=max(lod,3.0*(1.0-weight*mix(border,1.0,retainScene)));
         vec3 scene=InverseDisplay(textureLod(sceneColor,q.xy,lod).rgb);
         return vec4(scene,weight*border);
     }
@@ -159,15 +154,15 @@ vec4 GlassScreenHit(vec3 origin,vec3 ray,float rough,float bias,float blur,float
 
 vec3 GlassReceiverColor(vec3 origin,vec3 ray,float rough,vec3 fallback,float bias,float blur,float travel,float retainScene)
 {
-    float edgeLoss;
-    vec4 hit=GlassScreenHit(origin,ray,rough,bias,blur,retainScene,edgeLoss);
+    vec4 hit=GlassScreenHit(origin,ray,rough,bias,blur,retainScene);
     if(hit.a>.999)return hit.rgb;
-    // Only the lost screen coverage uses the original pixel. Unresolved
-    // geometry, reflections and turned rays keep the analytic receiver.
-    float groundWeight=max(0.0,1.0-hit.a-edgeLoss);
-    vec3 result=hit.rgb*hit.a+fallback*edgeLoss;
-    if(groundWeight>0.0)result+=GlassGround(origin,ray,rough,travel,fallback)*groundWeight;
-    return result;
+    // Near-parallel exits already have a valid composite at the entry pixel.
+    // Opaque depth cannot represent intervening gas or other transparent layers.
+    // Fade failed and grazing hits back to that composite, including at the horizon.
+    vec3 miss=fallback;
+    if(retainScene<1.0)
+        miss=mix(GlassGround(origin,ray,rough,travel,fallback),fallback,retainScene);
+    return mix(miss,hit.rgb,hit.a);
 }
 
 vec3 GlassReflection(vec3 ray,float rough,vec3 probe)

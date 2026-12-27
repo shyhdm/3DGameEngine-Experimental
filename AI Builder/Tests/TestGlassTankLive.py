@@ -19,6 +19,11 @@ views=dict(front=(0,2,9),corner=(5,3,7),low=(-5,1,7),above=(4,7,4),top=(.1,9,.3)
 # Opt in with --angles waterLeft waterRight on a populated tank.
 # Aim through a pane at grazing incidence, with water at the frame edge.
 water_edges={"waterLeft":((-1.9,.91,3.2),-49,-6),"waterRight":((1.6,1.1,3.45),-128,-10)}
+# Optional views with the same live water and Flow layers on both passes.
+# A strip of flat Ground colour must not replace the flame at the horizon.
+water_edges.update(horizonFire=((4.755372524,2.97212696,-4.89236307),124.97975,-3.84),
+                   horizonReverse=((3.053471,2.727656,6.678952),-107.3402,-4.44),
+                   horizonLevel=((0,2,8),-90,0))
 block={}
 if args.block_center:
     cx,cy,cz=args.block_center
