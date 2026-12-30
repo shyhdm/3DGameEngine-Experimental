@@ -380,6 +380,7 @@ public:
                 else localCaustics_.diamond(d,-direction);
             }
         }
+        material_.clearTexture("diamondTree");
         material_.set("diamondCount",0);
         material_.set("terrainViewProjection",viewProjection);
         auto fogSettings=settings.volumetricFog;fogSettings.enabled=fogSettings.enabled&&!settings.wireframe&&!probeLodDebug;

@@ -10,7 +10,10 @@
 #include <deque>
 
 namespace engine::fracture {
-struct Piece {std::shared_ptr<ModelData> mesh;glm::vec3 center{};float volume=0;};
+struct Face {unsigned slot;int cut;};
+struct Piece {
+    std::vector<Face> faces;
+    std::shared_ptr<ModelData> mesh;glm::vec3 center{};float volume=0;};
 struct Asset {
     std::vector<Piece> pieces;
     std::vector<BlastEdge> edges;
@@ -34,6 +37,7 @@ struct Asset {
             if(!seen[i]||end>data.outputLimit||end<=first||(end-first)%3)throw std::runtime_error("Disconnected Blast asset");
             Piece p;p.mesh=std::make_shared<ModelData>();
             glm::dvec3 sum(0);double volume=0;
+            std::map<unsigned,double> exteriorArea;
             for(auto j=first;j<end;j++){
                 const auto& v=data.points[j];Vertex a;
                 a.position={v.x,v.y,v.z};a.texCoord={v.u,v.v};a.normal={v.nx,v.ny,v.nz};
@@ -45,25 +49,33 @@ struct Asset {
                     glm::dvec3 x=tri[0].position,y=tri[1].position,z=tri[2].position;
                     double dv=glm::dot(x,glm::cross(y,z))/6.;volume+=dv;sum+=(x+y+z)*(dv/4.);
                     auto normal=glm::cross(y-x,z-x);
+                    auto& face=p.faces.emplace_back(Face{data.slots[j/3],data.cuts[j/3]});
+                    if(face.slot!=UINT32_MAX)exteriorArea[face.slot]+=glm::length(normal);
                     if(glm::length(normal)>1.e-12)for(int k=0;k<3;k++)
                         if(!(glm::length(tri[k].normal)>.1f))tri[k].normal=glm::vec3(glm::normalize(normal));
                 }
             }
             if(!std::isfinite(volume)||std::abs(volume)<1.e-10)throw std::runtime_error("Degenerate Blast piece");
             p.volume=float(std::abs(volume));p.center=glm::vec3(sum/volume);
+            // Cuts have UVs but no authored material. Use the dominant outer
+            // surface of the cell, consistently across later splits.
+            unsigned dominant=0;double area=-1;
+            for(auto [slot,size]:exteriorArea)if(size>area){area=size;dominant=slot;}
+            for(auto& face:p.faces)if(face.slot==UINT32_MAX)face.slot=dominant;
             pieces.push_back(std::move(p));
         }
         ready=true;
     }
 };
 
-// The combined render mesh has coincident interior faces. It must never
-// be passed through the manifold cutter a second time.
+// Keep the original closed cells for collisions and subsequent splits.
+// The visible surface alone omits interfaces within a connected group.
 struct Fragment {
     std::shared_ptr<Asset> asset;
     std::vector<unsigned> nodes;
     glm::vec3 origin;
     unsigned generation;
+    std::vector<unsigned> slotIds;
     std::shared_ptr<Asset> subset()const{
         auto part=std::make_shared<Asset>();
         std::vector<unsigned> index(asset->pieces.size(),UINT32_MAX);
@@ -114,6 +126,17 @@ class Cache {
         if(!mapping||GetLastError()==ERROR_ALREADY_EXISTS)throw std::runtime_error("Blast mapping failed");
         data=static_cast<BlastPacket*>(MapViewOfFile(mapping,FILE_MAP_ALL_ACCESS,0,0,sizeof(BlastPacket)));
         if(!data)throw std::runtime_error("Blast mapping unavailable");
+        // Imported primitives are flattened in draw order (including mirrored nodes).
+        // Only carry indices through the cache, never instance material overrides.
+        size_t face=0;
+        for(unsigned i=0;i<source->parts.size();++i){
+            auto& mesh=source->parts[i].mesh;
+            auto count=mesh?(mesh->indices.empty()?mesh->vertices.size():mesh->indices.size()):0;
+            if(count%3||face+count/3>source->indices.size()/3)throw std::runtime_error("Invalid Blast material range");
+            std::fill_n(data->slots+face,count/3,i);face+=count/3;
+        }
+        if(!source->parts.empty()&&face!=source->indices.size()/3)throw std::runtime_error("Incomplete Blast material ranges");
+        if(!face)std::fill_n(data->slots,source->indices.size()/3,0u);
         data->count=0;
         for(auto i:source->indices){
             auto& v=source->vertices.at(i);

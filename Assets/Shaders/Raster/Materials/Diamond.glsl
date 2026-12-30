@@ -40,6 +40,35 @@ vec3 diamondExit(vec3 exitPoint,vec3 ray,vec3 L)
     vec3 receiver=InverseDisplay(textureLod(sceneColor,uv,0.0).rgb);
     return mix(env,receiver,.64*smoothstep(0.0,.055,border));
 }
+// Negative diamondCount stores the texel count of a fractured shell.
+uniform sampler2D diamondTree;
+vec4 gemFetch(int i){return texelFetch(diamondTree,ivec2(i&511,i>>9),0);}
+float gemExitTriangle(vec3 origin,vec3 d,out vec3 normal){
+    vec3 inv=mix(vec3(-1),vec3(1),greaterThanEqual(d,vec3(0)))/max(abs(d),vec3(1e-15));
+    float best=1e30;
+    normal=vec3(0);
+    for(int i=0;i< -diamondCount;){
+        vec4 lo=gemFetch(i),hi=gemFetch(i+1);
+        vec3 a=(lo.xyz-origin)*inv,b=(hi.xyz-origin)*inv;
+        vec3 nearT=min(a,b),farT=max(a,b);
+        float front=max(0.0,max(nearT.x,max(nearT.y,nearT.z)));
+        float back=min(best,min(farT.x,min(farT.y,farT.z)));
+        if(front>back+1e-6){i=int(lo.w);continue;}
+        i+=2;
+        for(int j=0;j<int(hi.w);++j,i+=3){
+            vec3 q=origin-gemFetch(i).xyz,e=gemFetch(i+1).xyz,f=gemFetch(i+2).xyz;
+            vec3 n=cross(e,f);
+            float denom=dot(n,d);
+            if(denom<=1e-14)continue;
+            float t=-dot(n,q)/denom;
+            if(t<=1e-6||t>=best)continue;
+            vec3 k=cross(q,d);
+            vec2 uv=vec2(-dot(k,f),dot(k,e))/denom;
+            if(min(uv.x,uv.y)>=-1e-5&&uv.x+uv.y<=1.00001){best=t;normal=n;}
+        }
+    }
+    return best;
+}
 float diamondPath(vec3 N,vec3 V,vec3 L,int channel,float eta)
 {
     vec3 ray=refract(-V,N,1.0/eta);
@@ -49,6 +78,12 @@ float diamondPath(vec3 N,vec3 V,vec3 L,int channel,float eta)
     float travel=0.0;
     for(int bounce=0;bounce<8;++bounce){
         vec3 d=mat3(worldToGem)*ray;
+        float best;
+        vec3 exitNormal;
+        if(diamondCount<0){
+            best=gemExitTriangle(origin,d,exitNormal);
+            if(best>=1e29)break;
+        }else{
         // Only positive exit distances can win. On internal reflection
         // dot(ray, previousNormal) is negative, so the previous face drops
         // out naturally. Process the tail separately (73 or 25 facets).
@@ -74,11 +109,13 @@ float diamondPath(vec3 N,vec3 V,vec3 L,int channel,float eta)
             if(gap>0.0&&invT>invBest){invBest=invT;hit=face;}
         }
         if(invBest<=0.0)break;
-        float best=1.0/invBest;
+        best=1.0/invBest;
+        exitNormal=diamondPlanes[hit].xyz;
+        }
         travel+=best;
         world+=ray*best;
         origin+=d*best;
-        vec3 inward=-normalize(transpose(mat3(worldToGem))*diamondPlanes[hit].xyz);
+        vec3 inward=-normalize(transpose(mat3(worldToGem))*exitNormal);
         vec3 outgoing=refract(ray,inward,eta);
         if(dot(outgoing,outgoing)>.00001){
             float f0=(eta-1.0)/(eta+1.0);

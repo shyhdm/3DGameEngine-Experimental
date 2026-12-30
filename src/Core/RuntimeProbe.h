@@ -323,7 +323,22 @@ class RuntimeProbe final {
   if(!ready)++textureFrames_;
   return ready;
  }
- void resetPhase(){textureStart_=textureReady_={};textureFrames_=0;waitFramePeak_=pumpPeak_=0;warmFrames_=stableFrames_=0;thumbnail_.clear();lumaTrace_=Json::array();samples_.clear();captured_=ready_=false;skipSample_=true;phaseStart_=Clock::now();}
+ bool freezeImpact_=false;
+ static Json fractureSurface(const Object& obj){
+    Json data;
+    if(!obj.meshRenderer)return data;
+    const auto& r=*obj.meshRenderer;
+    data["id"]=r.material.id;data["gem"]=r.material.diamond;data["transmission"]=r.material.transmission;
+    data["slots"]=Json::array();
+    for(const auto& slot:r.materialSlots)data["slots"].push_back({slot.material.id,slot.material.texture.filename().string(),
+        slot.material.normalTexture.filename().string(),slot.material.roughnessTexture.filename().string()});
+    if(const auto& m=r.importedModel){
+        data["triangles"]=m->indices.size()/3;
+        for(const auto& part:m->parts)data["parts"].push_back(part.mesh->indices.size()/3);
+    }
+    return data;
+ }
+ void resetPhase(){freezeImpact_=false;textureStart_=textureReady_={};textureFrames_=0;waitFramePeak_=pumpPeak_=0;warmFrames_=stableFrames_=0;thumbnail_.clear();lumaTrace_=Json::array();samples_.clear();captured_=ready_=false;skipSample_=true;phaseStart_=Clock::now();}
  static Json stats(const std::vector<double>& data){if(data.empty())return nullptr;auto sorted=data;std::sort(sorted.begin(),sorted.end());double sum=0;for(double v:sorted)sum+=v;return{{"count",sorted.size()},{"mean_ms",sum/sorted.size()},{"p95_ms",sorted[std::size_t(std::ceil(sorted.size()*.95))-1]},{"max_ms",sorted.back()}};}
  static void patchSettings(RenderSettings& out,const Json& values){
   for(auto i=values.begin();i!=values.end();++i){const auto& k=i.key();const auto& v=i.value();
@@ -461,7 +476,7 @@ class RuntimeProbe final {
 public:
  float frameDelta(float value)const{return active_&&profile_.value("pause_simulation",true)?0.f:value;}
  float renderTime(float value)const{return active_&&!profile_.value("fixed_time",Json(0)).is_null()?profile_.value("fixed_time",Json(0)).get<float>():value;}
- bool paused()const{return active_&&profile_.value("pause_simulation",true);}
+ bool paused()const{return active_&&(profile_.value("pause_simulation",true)||freezeImpact_);}
  void afterOverlay(int width,int height){if(active_)announced_=true;if(active_&&prepared_&&!overlayCaptured_&&!ready_){saveImage(run_/"takeover.ppm",width,height);overlayCaptured_=true;}}
  explicit RuntimeProbe(const fs& base){
 #ifdef _WIN32
@@ -722,8 +737,31 @@ public:
     auto vec=[](const Json& v){return glm::vec3(v[0].get<float>(),v[1].get<float>(),v[2].get<float>());};
     auto pos=vec(t.at("position")),velocity=vec(t.at("velocity"));
     auto previous=scene.selectionItems();
-    auto* target=scene.spawnPrefab(t.at("target").get<std::string>(),pos,1.f,true);
+    auto surface=t.value("surface",std::string{});
+    auto* target=scene.spawnPrefab(surface=="diamond"?std::string("大钻石"):t.at("target").get<std::string>(),pos,1.f,true);
     probe::require(target&&target->body,"Missing test target");previewIds_.push_back(target->id());
+    if(surface=="glass"||surface=="multi"){
+        auto& r=*target->meshRenderer;
+        if(surface=="glass"){
+            auto* glass=MaterialLibrary::find("material.glass.clear");probe::require(glass,"Missing glass material");
+            r.material=glass->settings;r.color=glass->color;r.surface=glass->surface;
+        }else{
+            auto data=std::make_shared<ModelData>(ModelBuilder::Create(ModelType::Box));
+            auto indices=std::move(data->indices);data->indices.clear();
+            for(auto id:{"material.checkerboard","material.marble.grid"}){
+                auto* mat=MaterialLibrary::find(id);probe::require(mat,"Missing test texture");
+                auto part=std::make_shared<ModelData>();part->vertices=data->vertices;
+                for(size_t i=data->parts.size()*6;i<indices.size();i+=12)
+                    for(size_t j=i;j<i+6&&j<indices.size();++j)part->indices.push_back(indices[j]);
+                data->indices.insert(data->indices.end(),part->indices.begin(),part->indices.end());
+                auto& draw=data->parts.emplace_back();draw.mesh=part;draw.material=mat->settings;
+                r.materialSlots.push_back({mat->settings,data->parts.size()==1?glm::vec3(.2f,.65f,1.f):glm::vec3(1.f,.4f,.12f),mat->surface});
+            }
+            auto& node=data->nodes.emplace_back();node.name="Two materials";node.mesh=std::make_shared<ModelData>();
+            node.mesh->vertices=data->vertices;node.mesh->indices=data->indices;
+            r.model=ModelType::Imported;r.importedModel=data;
+        }
+    }
     if(t.contains("material_id")&&target->meshRenderer)
         target->meshRenderer->material.id=t.at("material_id").get<std::string>();
     if(grabTest())grabSelection_=previous;
@@ -964,6 +1002,7 @@ public:
     if(tick!=impactLast_){
         impactLast_=tick;
         const auto& test=profile_.at("blast_test");
+        if(test.contains("freeze_step")&&tick-impactStart_>=test.at("freeze_step").get<unsigned>())freezeImpact_=true;
         if(impactLog_.size()<test.value("shots",1u)&&tick-impactStart_>=impactLog_.size()*38){
             // Reuse the same physical projectile. Track the largest remaining body after a split.
             auto* shot=scene.findObject(previewIds_[1]);
@@ -1157,6 +1196,7 @@ public:
      if(o->id()==target&&o->assembly){
          for(auto& part:o->assembly->parts())item["parts"].push_back(part.name);
      }
+     if(profile_.at("blast_test").contains("surface"))item["surface"]=fractureSurface(*o);
      if(o->id()==target)report["target"]=item;
      else if(o->fractureOrigin==target)report["pieces"].push_back(item);
      else report["shot"]=item;
@@ -1170,8 +1210,10 @@ public:
            for(auto& obj:scene.objects())if(obj->id()==target||obj->fractureOrigin==target){
                auto it=scene.fractureStates.find(obj->id());
                auto* actor=it==scene.fractureStates.end()?nullptr:it->second.actor;
-               items[std::to_string(obj->id())]={scene.physicalType(*obj),
+               auto& entry=items[std::to_string(obj->id())];
+               entry={scene.physicalType(*obj),
                    obj->assembly?obj->assembly->parts().size():0,actor?NvBlastActorGetGraphNodeCount(actor,nullptr):0};
+               if(profile_.at("blast_test").contains("surface"))entry.push_back(fractureSurface(*obj));
            }
            return items;
        };

@@ -1,4 +1,5 @@
 #pragma once
+#include <set>
 namespace engine {
 inline void Scene::choosePhysics(Object& o,int type,std::size_t node){
 #ifdef ENGINE_BLAST
@@ -217,12 +218,48 @@ inline void Scene::splitBody(Object& o,const fracture::Asset& asset,const fractu
         for(auto i:group){auto& part=asset.pieces.at(i);volume+=part.volume;center+=part.center*part.volume;}
         center/=volume;
         auto model=std::make_shared<ModelData>();auto hulls=std::make_shared<ConvexDecomposition::Hulls>();
+        const auto& source=*o.meshRenderer;
+        const bool slots=source.importedModel&&!source.importedModel->parts.empty();
+        std::map<unsigned,std::shared_ptr<ModelData>> surfaces;
+        // Blast labels both sides of a Voronoi interface with opposite signed IDs.
+        std::set<int> cuts;
+        for(auto i:group)for(auto& f:asset.pieces[i].faces)if(f.cut)cuts.insert(f.cut);
         for(auto i:group){
-            auto& hull=hulls->emplace_back();auto& part=*asset.pieces.at(i).mesh;
-            for(auto v:part.vertices){
-                v.position-=center;hull.push_back(v.position);
-                model->indices.push_back(unsigned(model->vertices.size()));model->vertices.push_back(v);
+            auto& hull=hulls->emplace_back();auto& piece=asset.pieces.at(i);
+            auto& vertices=piece.mesh->vertices;
+            hull.reserve(vertices.size());
+            for(const auto& v:vertices)hull.push_back(v.position-center);
+            for(size_t j=0;j<piece.faces.size();++j){
+                auto f=piece.faces[j];
+                if(f.cut&&cuts.contains(-f.cut))continue;
+                auto& target=surfaces[f.slot];
+                if(!target)target=slots?std::make_shared<ModelData>():model;
+                for(size_t k=0;k<3;++k){
+                    auto v=vertices[3*j+k];v.position-=center;
+                    target->indices.push_back(unsigned(target->vertices.size()));target->vertices.push_back(v);
+                }
             }
+        }
+        std::vector<unsigned> slotIds;
+        std::vector<MaterialSlot> materials;
+        if(slots){
+            for(auto& [key,surface]:surfaces){
+                size_t index=key;
+                if(state.fragment&&!state.fragment->slotIds.empty()){
+                    const auto& ids=state.fragment->slotIds;
+                    index=std::find(ids.begin(),ids.end(),key)-ids.begin();
+                }
+                const auto& part=source.importedModel->parts.at(index);
+                auto slot=index<source.materialSlots.size()?source.materialSlots[index]:MaterialSlot{part.material,part.color,source.surface};
+                slotIds.push_back(key);materials.push_back(slot);
+                auto& draw=model->parts.emplace_back();draw.mesh=surface;draw.color=slot.color;
+                draw.material=slot.material;draw.variants=part.variants;
+                auto base=unsigned(model->vertices.size());
+                model->vertices.insert(model->vertices.end(),surface->vertices.begin(),surface->vertices.end());
+                for(auto id:surface->indices)model->indices.push_back(base+id);
+            }
+            auto& node=model->nodes.emplace_back();node.name=o.name;node.mesh=std::make_shared<ModelData>();
+            node.mesh->vertices=model->vertices;node.mesh->indices=model->indices;
         }
         RigidBodyDesc desc;desc.shape=BodyShape::ConvexMesh;desc.rotation=q;desc.size=p.scale;
         desc.position=p.position+q*((center-state.origin)*p.scale);
@@ -230,7 +267,8 @@ inline void Scene::splitBody(Object& o,const fracture::Asset& asset,const fractu
         desc.generation.mode=CollisionMode::Authored;desc.generatedHulls=hulls;
         auto obj=std::make_unique<Object>(*editorPhysicsWorld(),desc,ModelType::Imported,o.meshRenderer->color,o.name+" · "+std::to_string(group.front()+1));
         auto& mesh=*obj->meshRenderer;mesh.material=o.meshRenderer->material;mesh.surface=o.meshRenderer->surface;
-        mesh.importedModel=model;
+        mesh.importedModel=model;mesh.materialSlots=std::move(materials);
+        mesh.modelLabel=source.modelLabel;
         auto& rb=*obj->body;
         if(!p.isStatic)rb.SetMass(p.mass*(volume/total));
         rb.SetDamping(p.linearDamping,p.angularDamping);
@@ -247,7 +285,7 @@ inline void Scene::splitBody(Object& o,const fracture::Asset& asset,const fractu
             next.family=state.family;next.actor=actors.at(debris.size());
             next.origin=center;next.generation=state.generation+1;
             mesh.fractureSource=std::make_shared<fracture::Fragment>(
-                fracture::Fragment{state.asset,group,center,next.generation});
+                fracture::Fragment{state.asset,group,center,next.generation,std::move(slotIds)});
             next.fragment=mesh.fractureSource;
             obj->specialData["fracture"]["body"]=true;
         }

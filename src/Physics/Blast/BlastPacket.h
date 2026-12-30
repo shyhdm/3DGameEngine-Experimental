@@ -10,6 +10,9 @@ struct BlastPacket {
     uint32_t count,parts,edges,ends[33];
     BlastEdge links[512];
     BlastPoint points[outputLimit];
+    // Input and output use triangle order. The cooker compacts degenerate faces.
+    uint32_t slots[outputLimit/3];
+    int32_t cuts[outputLimit/3];
 };
 #ifdef BLAST_COOKER
 using Vertex=BlastPoint;

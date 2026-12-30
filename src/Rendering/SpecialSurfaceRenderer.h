@@ -1,5 +1,6 @@
 #pragma once
 #include "Rendering/MaterialShading.h"
+#include "Rendering/FractureOptics.h"
 #include "Rendering/Effects/JellyGpuFrame.h"
 #include "Rendering/SceneInstanceBatches.h"
 #include "Rendering/MaterialLibrary.h"
@@ -39,10 +40,11 @@ class SpecialSurfaceRenderer final {
         return cage;
     }
     HdrConvexGeometryCache diamondCache_;
+    FractureOptics fractureOptics_;
     TransmissionBuffer transmissionBuffer_;
     bool gemBackground_=false;
 public:
-    void reset(){diamondCache_={};gemBackground_=false;}
+    void reset(){fractureOptics_.clear();diamondCache_={};gemBackground_=false;}
     void beginTransparent(){gemBackground_=false;}
     const std::vector<glm::vec4>* diamondPlanes(const SceneMeshDraw& draw,bool pbr,bool rayTracing){
         const auto& mesh=*draw.mesh;
@@ -79,26 +81,32 @@ public:
         const auto& settings=*draw.settings;
         auto& shader=material.shader();
         const auto* planes=diamondPlanes(draw,pbr,rayTracing);
+        material.clearTexture("diamondTree");
+        int tree=0;
+        if(!planes&&pbr&&!rayTracing&&draw.object&&draw.object->fractureOrigin&&
+           MaterialShading::diamond(settings,bool(draw.object->softBody))&&!draw.mesh->skinned()&&rayTransformInvertible(draw.matrix))
+            tree=fractureOptics_.bind(material,*draw.mesh);
+        const bool gem=planes||tree;
         // Adjacent gems read the same opaque background, without mip generation.
-        if(pbr&&!settings.unlit&&settings.transmission>0&&!(planes&&gemBackground_))
-            transmissionBuffer_.capture(material,viewProjection,width,height,!planes);
-        gemBackground_=planes!=nullptr;
-        material.set("diamondCount",planes?static_cast<int>(planes->size()):0);
-        if(planes){
+        if(pbr&&!settings.unlit&&settings.transmission>0&&!(gem&&gemBackground_))
+            transmissionBuffer_.capture(material,viewProjection,width,height,!gem);
+        gemBackground_=gem;
+        material.set("diamondCount",planes?static_cast<int>(planes->size()):-tree);
+        if(gem){
             material.set("diamondInverse",glm::inverse(draw.matrix));
             if(shader.supportsSurfaces())shader.useSurface(SurfaceProgram::Diamond);
             else shader.usePass("Lit");
             const auto loc=gl::GetUniformLocation(shader.id(),"diamondPlanes[0]");
-            if(loc>=0)gl::Uniform4fv(loc,static_cast<GLsizei>(planes->size()),glm::value_ptr(planes->front()));
+            if(planes&&loc>=0)gl::Uniform4fv(loc,static_cast<GLsizei>(planes->size()),glm::value_ptr(planes->front()));
         }
         restore.apply(settings);
-        textures.apply(material,settings,draw.color,pbr,planes!=nullptr);
+        textures.apply(material,settings,draw.color,pbr,gem);
         if(pbr&&!settings.unlit&&settings.transmission>0)material.set("thicknessScale",std::max({glm::length(glm::vec3(draw.matrix[0])),glm::length(glm::vec3(draw.matrix[1])),glm::length(glm::vec3(draw.matrix[2]))}));
         if(pbr&&settings.useJelly()){
             if(!JellyGpuFrame::available(*draw.mesh))material.set("jellyFromWorld",glm::inverse(jellyFrame(draw)));
         }
         // Non-box glass needs its own rear depth, including clear non-scattering shells.
-        const bool measureGlass=!analyticBox&&!settings.diamond&&!settings.useBubble();
+        const bool measureGlass=!analyticBox&&!gem&&!settings.useBubble();
         if(pbr&&!settings.unlit&&settings.transmission>0&&(measureGlass||settings.volumeScatter>0||settings.useJelly())&&
            settings.thickness>0&&settings.metallic<1) {
             captureThickness();

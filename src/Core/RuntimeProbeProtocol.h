@@ -120,6 +120,10 @@ inline void validate(const Json& r){
  }
  if(p.contains("blast_test")){
     const auto& t=p.at("blast_test");
+    if(t.contains("surface"))require(t.at("target")=="Cube"&&(t.at("surface")=="diamond"||
+        t.at("surface")=="glass"||t.at("surface")=="multi"),"Invalid fracture surface");
+    if(t.contains("freeze_step"))require(t.contains("surface")&&t.at("freeze_step").is_number_unsigned()&&
+        t.at("freeze_step")>0&&t.at("freeze_step")<=600,"Invalid freeze step");
     if(t.contains("history"))require(t.at("history").is_boolean(),"Invalid Blast history test");
     require(p.at("variants").size()==1&&!p.contains("particle_test")&&!p.contains("surface_test")&&!p.contains("physics_mode")&&
         !p.contains("temporary_generator")&&!p.contains("placement_test")&&!p.contains("cloth_stack")&&!p.contains("cloth_drop")&&

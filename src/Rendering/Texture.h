@@ -172,6 +172,19 @@ public:
         glPixelStorei(GL_UNPACK_ALIGNMENT,alignment); glBindTexture(GL_TEXTURE_2D,static_cast<GLuint>(binding));
         swap(replacement);
     }
+    // Nearest-only data texture for GLSL 3.30 geometry traversal.
+    void uploadFloatTable(int width,int height,const float* rgba){
+        if(!rgba||width<=0||height<=0||width>maxDimension()||height>maxDimension())
+            throw std::invalid_argument("Invalid geometry texture");
+        Texture replacement;replacement.width_=width;replacement.height_=height;
+        GLint binding=0;glGetIntegerv(GL_TEXTURE_BINDING_2D,&binding);
+        glGenTextures(1,&replacement.id_);replacement.identity_=++nextIdentity_;
+        glBindTexture(GL_TEXTURE_2D,replacement.id_);
+        glTexImage2D(GL_TEXTURE_2D,0,0x8814,width,height,0,GL_RGBA,GL_FLOAT,rgba);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
+        glBindTexture(GL_TEXTURE_2D,static_cast<GLuint>(binding));swap(replacement);
+    }
     void bind(unsigned int unit=0) const {
         gl::requireContext();
         if (!id_) throw std::logic_error("Texture has no image.");

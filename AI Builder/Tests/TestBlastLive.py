@@ -112,6 +112,36 @@ def verify_history(report):
         raise RuntimeError('Unexpected debris created during undo')
 
 
+def verify_surfaces(report, fixture):
+    """Validate actual fragment slots, including both stored history cycles."""
+    verify_history(report)
+    expected = {
+        'material.checkerboard': ['checker.png', '', ''],
+        'material.marble.grid': ['albedo.png', 'normal.png', 'roughness.png']
+    }
+    def check(surfaces):
+        seen = set()
+        for surface in surfaces:
+            if fixture == 'multi':
+                parts = surface.get('parts', [])
+                if not parts or len(parts) != len(surface['slots']) or sum(parts) != surface['triangles']:
+                    raise RuntimeError('Fragment has no matching material ranges')
+                for name, *textures in surface['slots']:
+                    if expected.get(name) != textures:
+                        raise RuntimeError('Missing texture or wrong slot')
+                    seen.add(name)
+            else:
+                gem = fixture == 'diamond'
+                if (surface['id'] != ('material.diamond' if gem else 'material.glass.clear') or
+                        surface['gem'] != gem or surface['transmission'] != 1):
+                    raise RuntimeError('Transmission material lost')
+        if fixture == 'multi' and seen != set(expected):
+            raise RuntimeError('An exterior material disappeared')
+    check([item['surface'] for item in report['pieces']])
+    for state in report['history']['undo'] + report['history']['redo']:
+        check([item[3] for item in state.values()])
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--pid', required=True, type=int)
@@ -120,6 +150,7 @@ def main():
     modes.add_argument('--grab', action='store_true', help='Drag Cube and both fragment sizes into the floor')
     modes.add_argument('--continuous', action='store_true', help='Exercise follow-up hits, fatigue and branch splits')
     parser.add_argument('--history', action='store_true', help='Replay the temporary target edits twice')
+    modes.add_argument('--surfaces', action='store_true', help='Impact diamond, clear glass and a two-slot textured model')
     opts = parser.parse_args()
     status = live.select_endpoint(opts.pid)
     if status['scene'] != 'Default' or status['busy']:
@@ -175,6 +206,16 @@ def main():
                         shots=4, lift=float(case), branch=case != '2.3')
             profile.update(camera=dict(position=[10, 1.45, 5.1], yaw=-90, pitch=-2, fov=61),
                            sample_frames=3000, warmup_seconds=.65)
+        if opts.surfaces:
+            fixture = case.split('-')[0]
+            gem = fixture == 'diamond'
+            repeat = case.endswith('-seq')
+            test.update(surface=fixture, history=True, position=[30, .85 if gem else .58, 0],
+                        offset=[.18, 1.58, 0], velocity=[0, -8, 0], shots=4 if repeat else 1,
+                        freeze_step=139 if repeat else 15)
+            profile.update(camera=dict(position=[31.32, 1.75, 2.37] if gem else [31.04, 1.46, 1.95],
+                                       yaw=-119, pitch=-21, fov=45),
+                           sample_frames=1950 if repeat else 480, warmup_seconds=1.05)
         folder = opts.output / name
         path = folder.with_suffix('.json')
         path.write_text(json.dumps(profile), encoding='utf8')
@@ -182,7 +223,11 @@ def main():
         data = json.loads((folder / 'result.json').read_text(encoding='utf8'))['variants'][0]
         report = data['blast']
         pieces = report['pieces']
-        if test.get('history') and pieces:
+        if opts.surfaces:
+            verify_surfaces(report, fixture)
+            if report['steps'] < test['freeze_step'] or len(report['shots']) != test['shots']:
+                raise RuntimeError('Impact sequence incomplete')
+        elif test.get('history') and pieces:
             verify_history(report)
         expected = 0 if not enabled or case.startswith('idle') or case == 'miss' else (1 if car else None)
         # A hit may leave a connected remnant of the 16 authored chunks.
@@ -218,7 +263,11 @@ def main():
             writer.writerows(rows)
         return report
 
-    if opts.grab:
+    if opts.surfaces:
+        for fixture in ('diamond', 'glass', 'multi'):
+            for suffix in ('', '-seq'):
+                run('Cube', True, fixture + suffix)
+    elif opts.grab:
         reports = [run('Cube', True, height) for height in ('2.45', '2.5', '2.3', '2.6')]
     elif opts.continuous:
         for model in ('Cube', 'Sphere'):
@@ -250,7 +299,7 @@ def main():
         raise RuntimeError('Scene object IDs changed')
     if opts.grab:
         verify_grabs(reports)
-    if not all(r['ok'] for r in rows) or len(rows) != (4 if opts.grab else 9 if opts.continuous else 20):
+    if not all(r['ok'] for r in rows) or len(rows) != (6 if opts.surfaces else 4 if opts.grab else 9 if opts.continuous else 20):
         raise RuntimeError('Check measurements.csv and the individual reports')
 
 
