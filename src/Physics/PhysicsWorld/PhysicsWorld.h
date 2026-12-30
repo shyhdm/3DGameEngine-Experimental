@@ -49,7 +49,7 @@ struct PhysicsSettings {
     ParticleJet jets[2]={{},{20,5000,.5f,particles::Species::Sand,particles::defaultMaterial(true).radius}};
     int particleType=0;
     int projectileKind=0;
-    int projectile=0,projectileType=0; // Object model and rigid/soft type.
+    int projectile=0,projectileType=0; // Object model and type: 0 rigid, 1 volume soft, 2 fracture.
     float launchSpeed=20.0f,launchSize=1.0f,launchMass=10.0f;
     std::string error;
 };

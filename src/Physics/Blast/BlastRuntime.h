@@ -13,7 +13,7 @@ namespace engine::fracture {
 struct Face {unsigned slot;int cut;};
 struct Piece {
     std::vector<Face> faces;
-    std::shared_ptr<ModelData> mesh;glm::vec3 center{};float volume=0;};
+    std::shared_ptr<ModelData> mesh;glm::vec3 center{};float volume=0,shellDepth=0;};
 struct Asset {
     std::vector<Piece> pieces;
     std::vector<BlastEdge> edges;
@@ -35,7 +35,7 @@ struct Asset {
         for(unsigned i=0;i<data.parts;i++){
             auto first=data.ends[i],end=data.ends[i+1];
             if(!seen[i]||end>data.outputLimit||end<=first||(end-first)%3)throw std::runtime_error("Disconnected Blast asset");
-            Piece p;p.mesh=std::make_shared<ModelData>();
+            Piece p;p.shellDepth=data.shellDepth;p.mesh=std::make_shared<ModelData>();
             glm::dvec3 sum(0);double volume=0;
             std::map<unsigned,double> exteriorArea;
             for(auto j=first;j<end;j++){
@@ -47,7 +47,8 @@ struct Asset {
                 if(m.vertices.size()%3==0){
                     auto* tri=&m.vertices[m.vertices.size()-3];
                     glm::dvec3 x=tri[0].position,y=tri[1].position,z=tri[2].position;
-                    double dv=glm::dot(x,glm::cross(y,z))/6.;volume+=dv;sum+=(x+y+z)*(dv/4.);
+                    double dv=p.shellDepth>0?.5*glm::length(glm::cross(y-x,z-x))*p.shellDepth:glm::dot(x,glm::cross(y,z))/6.;
+                    volume+=dv;sum+=(x+y+z)*(dv/(p.shellDepth>0?3.:4.));
                     auto normal=glm::cross(y-x,z-x);
                     auto& face=p.faces.emplace_back(Face{data.slots[j/3],data.cuts[j/3]});
                     if(face.slot!=UINT32_MAX)exteriorArea[face.slot]+=glm::length(normal);
@@ -174,7 +175,7 @@ public:
                     if(GetTickCount64()-started<5000)return;
                     throw std::runtime_error("预切割超时");
                 }
-                if(!GetExitCodeProcess(process,&exitCode)||exitCode)throw std::runtime_error("预切割失败，需封闭且朝向一致的网格");
+                if(!GetExitCodeProcess(process,&exitCode)||exitCode)throw std::runtime_error("预切割失败，检查网格退化或切割预算");
                 current->read(*data);close();
             }
             if(entries.size()>12)std::erase_if(entries,[](auto& e){return e.asset.use_count()==1;});
@@ -216,6 +217,12 @@ struct Family {
         }
         for(auto& x:chunks[0].centroid)x/=chunks[0].volume;
         cellSize=std::cbrt(chunks[0].volume/n);
+        if(solid&&solid->pieces.front().shellDepth>0){
+            // The damage radius follows spacing along the surface, not wall thickness.
+            float length=0;
+            for(auto& e:edges)length+=glm::length((centers[e.a]-centers[e.b])*scale);
+            if(!edges.empty())cellSize=std::max(cellSize,length/float(edges.size()));
+        }
         std::vector<NvBlastBondDesc> bonds;
         for(auto e:edges){
             NvBlastBondDesc b{};b.chunkIndices[0]=e.a+1;b.chunkIndices[1]=e.b+1;

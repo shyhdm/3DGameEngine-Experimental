@@ -5,6 +5,7 @@
 #include "Physics/SoftBody/SoftContactRecovery.h"
 #include "Editor/SceneArchiveCodec.h"
 #include "Editor/EditorHistory.h"
+#include "Physics/DebugTools/PhysicsLauncher.h"
 #include "Imgui/ObjectPanels.h"
 #include "Rendering/Preview/PrefabPreviewRenderer.h"
 #include "Rendering/TerrainSurfaceLibrary.h"
@@ -805,8 +806,20 @@ public:
     auto pos=vec(t.at("position")),velocity=vec(t.at("velocity"));
     auto previous=scene.selectionItems();
     auto surface=t.value("surface",std::string{});
-    auto* target=scene.spawnPrefab(surface=="diamond"?std::string("大钻石"):t.at("target").get<std::string>(),pos,1.f,true);
-    probe::require(target&&target->body,"Missing test target");previewIds_.push_back(target->id());
+    Object* target=nullptr;
+    if(t.contains("launch_model")){
+        // Exercise the real launch path without recording a user creation command.
+        PhysicsSettings s;
+        s.middleLaunch=true;s.projectileType=2;s.projectile=t.at("launch_model").get<int>();
+        s.launchSpeed=glm::length(velocity);s.launchMass=t.value("mass",10.f);
+        probe::require(scene.camera()&&s.launchSpeed>0,"Invalid launcher camera or velocity");
+        scene.camera()->position=pos;scene.camera()->lookAt(pos+velocity);
+        PhysicsLauncher launcher;
+        probe::require(launcher.fireObject(scene,s),"Projectile launch failed");
+        target=scene.objects().back().get();previewIds_.push_back(target->id());
+        probe::require(target->body&&scene.physicalType(*target)==2,"Projectile is not breakable");
+    }else target=scene.spawnPrefab(surface=="diamond"?std::string("大钻石"):t.at("target").get<std::string>(),pos,1.f,true);
+    probe::require(target&&target->body,"Missing test target");if(!t.contains("launch_model"))previewIds_.push_back(target->id());
     if(surface=="glass"||surface=="multi"){
         auto& r=*target->meshRenderer;
         if(surface=="glass"){
@@ -832,13 +845,15 @@ public:
     if(t.contains("material_id")&&target->meshRenderer)
         target->meshRenderer->material.id=t.at("material_id").get<std::string>();
     if(grabTest())grabSelection_=previous;
-    scene.setPhysicsStatic(*target,!grabTest());
-    scene.choosePhysics(*target,t.at("enabled").get<bool>()?2:0,t.value("node",Scene::noNode));
+    if(!t.contains("launch_model")){
+        scene.setPhysicsStatic(*target,!grabTest());
+        scene.choosePhysics(*target,t.at("enabled").get<bool>()?2:0,t.value("node",Scene::noNode));
+    }
     if(t.value("inspector",false)){
         try{exerciseInspector(scene,target->id());}catch(...){scene.selectHierarchyItems(previous);throw;}
     }
     scene.selectHierarchyItems(previous);
-    if(glm::length(velocity)>0){
+    if(!t.contains("launch_model")&&glm::length(velocity)>0){
         auto* shot=scene.spawnPrefab("Sphere",pos+vec(t.at("offset")),.55f,true);
         probe::require(shot&&shot->body,"Missing impactor");
         previewIds_.push_back(shot->id());
@@ -1079,6 +1094,15 @@ public:
             auto* root=scene.findObject(previewIds_[0]);
             auto* aim=root;
 #ifdef ENGINE_BLAST
+            const bool follow=root&&!impactLog_.empty()&&test.value("branch",false);
+            if(follow){
+                Object* released=nullptr;
+                for(auto& o:scene.objects())if(o->fractureOrigin==previewIds_[0]&&o->body&&!o->assembly&&scene.breakable(*o)){
+                    if(!released||o->body->GetProperties().mass>released->body->GetProperties().mass)released=o.get();
+                }
+                if(released)aim=released;
+                else for(auto& o:scene.objects())if(o->fractureOrigin==previewIds_[0]&&o->assembly){aim=o.get();break;}
+            }
             if(!root&&test.value("branch",false)){
                 for(auto& o:scene.objects())if(o->fractureOrigin==previewIds_[0]&&o->body&&scene.breakable(*o)){
                     if(!aim||o->body->GetProperties().mass<aim->body->GetProperties().mass)aim=o.get();
@@ -1105,7 +1129,16 @@ public:
                 }
                 auto pos=aim->transform().position;
                 auto offset=vec(test.at("offset")),v=vec(test.at("velocity"));
-                if(test.at("target")=="CarConcept"){
+                if(root&&aim!=root){
+                    auto box=aim->body->GetActor()->getWorldBounds(1.f);
+                    if(aim->assembly)for(auto& part:aim->assembly->parts()){
+                        auto bounds=part.body->GetActor()->getWorldBounds(1.f);
+                        if(box.isEmpty()||bounds.getExtents().magnitude()>box.getExtents().magnitude())box=bounds;
+                    }
+                    auto c=box.getCenter();pos={c.x,c.y,c.z};
+                    offset=-glm::normalize(v)*(.75f+box.getExtents().magnitude());
+                    v+=aim->body->GetProperties().velocity;
+                }else if(test.at("target")=="CarConcept"){
                     pos=vec(test.at("position"));
                     offset.z+=impactLog_.size()%2?1.15f:-.75f;
                 }else if(!root){
@@ -1137,7 +1170,9 @@ public:
             auto* actor=o->body->GetActor()->is<physx::PxRigidDynamic>();
             if(!actor||!actor->getScene())continue;
             const auto p=actor->getGlobalPose().p,v=actor->getLinearVelocity();
-            const auto bounds=actor->getWorldBounds(1.f);
+            auto bounds=actor->getWorldBounds(1.f);
+            if(o->assembly)for(auto& part:o->assembly->parts())
+                bounds.include(part.body->GetActor()->getWorldBounds(1.f));
             debrisSamples_.push_back({o->id(),tick-impactStart_,p.x,p.y,p.z,bounds.minimum.y,bounds.maximum.y,v.x,v.y,v.z,actor->isSleeping()});
         }
     }
@@ -1264,10 +1299,15 @@ public:
         auto bounds=o->body->GetActor()->getWorldBounds(1.f);
         item["min_y"]=bounds.minimum.y;item["max_y"]=bounds.maximum.y;
      }
+     if(o->assembly&&profile_.at("blast_test").value("branch",false)){
+         item["id"]=o->id();
+         for(size_t i=0;i<o->assembly->parts().size();++i)
+             item["member_types"][o->assembly->parts()[i].name]=scene.physicalType(*o,i);
+     }
      if(o->id()==target&&o->assembly){
          for(auto& part:o->assembly->parts())item["parts"].push_back(part.name);
      }
-     if(profile_.at("blast_test").contains("surface"))item["surface"]=fractureSurface(*o);
+     if(profile_.at("blast_test").contains("surface")||profile_.at("blast_test").value("branch",false))item["surface"]=fractureSurface(*o);
      if(o->id()==target)report["target"]=item;
      else if(o->fractureOrigin==target)report["pieces"].push_back(item);
      else report["shot"]=item;
@@ -1284,7 +1324,20 @@ public:
                auto& entry=items[std::to_string(obj->id())];
                entry={scene.physicalType(*obj),
                    obj->assembly?obj->assembly->parts().size():0,actor?NvBlastActorGetGraphNodeCount(actor,nullptr):0};
-               if(profile_.at("blast_test").contains("surface"))entry.push_back(fractureSurface(*obj));
+               if(profile_.at("blast_test").contains("surface")||profile_.at("blast_test").value("branch",false))entry.push_back(fractureSurface(*obj));
+               if(obj->assembly&&profile_.at("blast_test").value("branch",false)){
+                   Json parts=Json::object();
+                   for(size_t i=0;i<obj->assembly->parts().size();++i){
+                       auto& part=obj->assembly->parts()[i];
+                       size_t remaining=0;
+                       if(it!=scene.fractureStates.end()){
+                           auto m=it->second.members.find(part.node);
+                           if(m!=it->second.members.end()&&m->second.fragment)remaining=m->second.fragment->nodes.size();
+                       }
+                       parts[part.name]={scene.physicalType(*obj,i),remaining};
+                   }
+                   entry.push_back(std::move(parts));
+               }
            }
            return items;
        };

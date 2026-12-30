@@ -218,6 +218,20 @@ public:
         if(!simulationActor()->getScene())result->SetSceneEnabled(false);
         return result;
     }
+    // Keep the existing actor and joint frames while replacing a fractured skin.
+    void replaceFractureHulls(ConvexDecomposition::Result hulls,float fraction){
+        auto d=sourceDesc_;auto current=GetProperties();
+        d.isStatic=current.isStatic;d.position=current.position;
+        auto q=actor_->getGlobalPose().q;d.rotation={q.w,q.x,q.y,q.z};
+        d.staticFriction=current.staticFriction;d.dynamicFriction=current.dynamicFriction;d.restitution=current.restitution;
+        d.shape=BodyShape::ConvexMesh;d.generation.mode=CollisionMode::Authored;
+        d.triangleCollision=false;d.primitiveCollision=false;
+        d.collisionVertices.clear();d.collisionIndices.clear();
+        d.generatedHulls=d.authoredHulls=std::move(hulls);
+        replaceGeometry(std::move(d));
+        if(!current.isStatic)SetMass(std::max(.001f,current.mass*fraction));
+        impactActor_=nullptr;
+    }
     void SetStatic(bool value) {
         if(value==GetProperties().isStatic)return;
         auto next=replacement(value);*this=std::move(*next);

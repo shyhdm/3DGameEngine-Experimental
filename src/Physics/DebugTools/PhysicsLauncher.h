@@ -49,8 +49,9 @@ public:
         catch(const std::exception& e){error_=e.what();firing_=false;return false;}
     }
 private:
+    friend class RuntimeProbe;
     bool fireObject(Scene& scene,const PhysicsSettings& settings) {
-        if(settings.projectile<0||settings.projectile>=static_cast<int>(ModelType::Imported)||
+        if(settings.projectileType<0||settings.projectileType>2||settings.projectile<0||settings.projectile>=static_cast<int>(ModelType::Imported)||
            !std::isfinite(settings.launchSize)||settings.launchSize<.1f||settings.launchSize>10||
            !std::isfinite(settings.launchMass)||settings.launchMass<=0||!std::isfinite(settings.launchSpeed)||settings.launchSpeed<0)
             throw std::invalid_argument("Invalid projectile settings.");
@@ -74,7 +75,18 @@ private:
         const auto direction=scene.camera()->forward();
         auto* projectile=scene.spawnPrefab(prefab->name,scene.camera()->position+direction*(radius+.25f),settings.launchSize);
         if(!projectile||!projectile->body)return false;
-        projectile->body->SetMass(settings.launchMass);projectile->body->SetVelocity(direction*settings.launchSpeed);
+        const auto id=projectile->id();
+        const auto selected=scene.selectionItems();
+        try{
+            if(settings.projectileType==2){
+                scene.choosePhysics(*projectile,2);
+                scene.selectHierarchyItems(selected);
+            }
+            projectile->body->SetMass(settings.launchMass);
+            projectile->body->SetVelocity(direction*settings.launchSpeed);
+        }catch(...){
+            scene.destroyObject(id);scene.selectHierarchyItems(selected);throw;
+        }
         firing_=true;
         nextShot_=glfwGetTime()+std::clamp((radius*2.f+.25f)/std::max(settings.launchSpeed,1.f),.15f,.2f);
         return true;

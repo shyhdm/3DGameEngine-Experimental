@@ -131,10 +131,13 @@ inline void validate(const Json& r){
     require(p.at("variants").size()==1&&!p.contains("particle_test")&&!p.contains("surface_test")&&!p.contains("physics_mode")&&
         !p.contains("temporary_generator")&&!p.contains("placement_test")&&!p.contains("cloth_stack")&&!p.contains("cloth_drop")&&
         scene=="Default"&&t.is_object()&&!p.value("pause_simulation",true)&&!p.contains("temporary_prefabs")&&!p.contains("preview_prefab")&&
-        (t.at("target")=="Cube"||t.at("target")=="Sphere"||t.at("target")=="CarConcept"||t.at("target")=="Pineapple_House")&&t.at("enabled").is_boolean(),"Invalid rigid impact test");
+        (t.at("target")=="Cube"||t.at("target")=="Sphere"||t.at("target")=="CarConcept"||t.at("target")=="Pineapple_House"||t.at("target")=="Rock_House")&&t.at("enabled").is_boolean(),"Invalid rigid impact test");
     vector3(t.at("position"));vector3(t.at("offset"));vector3(t.at("velocity"));
     for(auto& x:t.at("velocity"))number(x,-50,50);
     if(t.contains("mass"))number(t.at("mass"),.01,100);
+    if(t.contains("launch_model"))require(t.at("launch_model").is_number_unsigned()&&t.at("launch_model")<8&&
+        t.at("enabled")==true&&!t.contains("grab")&&!t.contains("surface")&&!t.contains("inspector")&&
+        !t.contains("node")&&t.at("target")=="Cube","Invalid middle launch test");
     if(t.contains("material_id"))require(t.at("target")=="Cube"&&(t.at("material_id")=="material.glass.clear"||
         t.at("material_id")=="material.standard"||t.at("material_id")=="material.metal.aluminum"),"Invalid test material");
     if(t.contains("grab")){

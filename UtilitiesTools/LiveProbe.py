@@ -130,7 +130,7 @@ def validate_profile(profile):
         if type(t.get('shots',1)) is not int or not 1<=t.get('shots',1)<=12 or type(t.get('branch',False)) is not bool or type(t.get('cycle',False)) is not bool:
             raise ValueError('Invalid impact series')
         if (profile.get('scene')!='Default' or profile.get('pause_simulation',True)
-                or t['target'] not in ('Cube','Sphere','CarConcept','Pineapple_House') or type(t['enabled']) is not bool
+                or t['target'] not in ('Cube','Sphere','CarConcept','Pineapple_House','Rock_House') or type(t['enabled']) is not bool
                 or set(profile)&{'temporary_prefabs','preview_prefab','temporary_generator','particle_test','physics_mode','surface_test'}
                 or len(profile['variants'])!=1):
             raise ValueError('Invalid rigid impact test')
@@ -325,7 +325,12 @@ def compare(result, report_dir):
     return dict(status='passed' if signal and stable is not False else 'inconclusive',effect_mae_8bit=effect,repeat_reference_mae_8bit=control,effect_detected=signal,repeated_control_stable=stable,scope='Configured image assertions only; performance is separate',performance=performance,interpretation='Evidence for this experiment, not automatic proof of root cause or visual correctness')
 
 def select_endpoint(pid=None):
-    candidates=[s for s in discover() if pid is None or s['pid']==pid]
+    # An explicit PID may be between two status-file publications.
+    # Retry discovery only, never replay an already submitted command.
+    for _ in range(5):
+        candidates=[s for s in discover() if pid is None or s['pid']==pid]
+        if candidates or pid is None:break
+        time.sleep(.04)
     if len(candidates)!=1:raise ValueError('Expected one live engine endpoint; use --pid. Found: '+str([s['pid'] for s in candidates]))
     return candidates[0]
 

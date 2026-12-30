@@ -5,6 +5,113 @@
 #include <string>
 #include "BlastSurface.h"
 
+#include <glm/glm.hpp>
+#include <bit>
+#include <array>
+
+// Open skins have no well-defined inside. Clip the authored surfaces, never
+// boolean-fill their windows or infer volume from a signed tetrahedron sum.
+namespace skin {
+using V=glm::vec3;
+V pos(const BlastPoint& p){return {p.x,p.y,p.z};}
+BlastPoint mixPoint(BlastPoint a,BlastPoint b,float t){
+    using Fields=std::array<float,20>;
+    auto x=std::bit_cast<Fields>(a),y=std::bit_cast<Fields>(b);
+    for(unsigned i=0;i<x.size();++i)x[i]+=t*(y[i]-x[i]);
+    auto v=std::bit_cast<BlastPoint>(x);
+    v.tw=t<.5f?a.tw:b.tw;
+    return v;
+}
+struct Triangle {BlastPoint a,b,c;unsigned slot;};
+struct Cell {
+    std::vector<Triangle> faces;
+    V sum{0};float area=0;
+    void append(BlastPoint a,BlastPoint b,BlastPoint c,unsigned slot){
+        float w=.5f*glm::length(glm::cross(pos(b)-pos(a),pos(c)-pos(a)));
+        if(!(w>1.e-12f))return;
+        sum+=(pos(a)+pos(b)+pos(c))*(w/3.f);area+=w;
+        faces.push_back({a,b,c,slot});
+    }
+};
+int cut(BlastPacket& p){
+    V lo(1e9f),hi(-1e9f);
+    for(unsigned i=0;i<p.count;i++){
+        auto v=pos(p.points[i]);
+        if(!std::isfinite(v.x)||!std::isfinite(v.y)||!std::isfinite(v.z)||glm::any(glm::greaterThan(glm::abs(v),V(1e6f))))return 2;
+        lo=glm::min(lo,v);hi=glm::max(hi,v);
+    }
+    V span=hi-lo;glm::ivec3 count(1);
+    for(int n=0;n<4;n++){
+        V d=span/V(count);
+        int axis=d.x>=d.y&&d.x>=d.z?0:d.y>=d.z?1:2;
+        count[axis]*=2;
+    }
+    V step=glm::max(span/V(count),V(1.e-8f));
+    p.shellDepth=.012f*glm::length(span);
+    Cell cells[16];
+    auto bin=[&](V x){return glm::clamp(glm::ivec3((x-lo)/step),glm::ivec3(0),count-1);};
+    auto key=[&](glm::ivec3 i){return i.x+count.x*(i.y+count.y*i.z);};
+    for(unsigned j=0;j<p.count;j+=3){
+        auto* t=p.points+j;
+        auto first=bin(glm::min(pos(t[0]),glm::min(pos(t[1]),pos(t[2]))));
+        auto last=bin(glm::max(pos(t[0]),glm::max(pos(t[1]),pos(t[2]))));
+        for(int z=first.z;z<=last.z;z++)for(int y=first.y;y<=last.y;y++)for(int x=first.x;x<=last.x;x++){
+            glm::ivec3 i(x,y,z);
+            std::vector<BlastPoint> a(t,t+3),b;
+            for(int k=0;k<3;k++)for(int side=0;side<2&&!a.empty();side++){
+                if(side?i[k]==last[k]:i[k]==first[k])continue;
+                float plane=lo[k]+step[k]*(i[k]+side);
+                auto distance=[&](BlastPoint v){return (pos(v)[k]-plane)*(side?-1.f:1.f);};
+                b.clear();auto prev=a.back();
+                for(auto v:a){
+                    float u=distance(prev),w=distance(v);
+                    if((u<0)!=(w<0))b.push_back(mixPoint(prev,v,u/(u-w)));
+                    if(w>=0)b.push_back(v);
+                    prev=v;
+                }
+                a.swap(b);
+            }
+            for(size_t k=2;k<a.size();k++)cells[key(i)].append(a[0],a[k-1],a[k],p.slots[j/3]);
+        }
+    }
+    unsigned n=0;p.parts=p.edges=p.ends[0]=0;
+    V centers[16];glm::ivec3 coords[16];
+    for(int i=0;i<16;i++){
+        auto& c=cells[i];if(c.faces.empty())continue;
+        centers[p.parts]=c.sum/c.area;
+        coords[p.parts]={i%count.x,(i/count.x)%count.y,i/(count.x*count.y)};
+        for(auto& f:c.faces){
+            if(n+3>p.outputLimit)return 6;
+            p.slots[n/3]=f.slot;p.cuts[n/3]=0;
+            p.points[n++]=f.a;p.points[n++]=f.b;p.points[n++]=f.c;
+        }
+        p.ends[++p.parts]=n;
+    }
+    if(p.parts<2)return 4;
+    // Link face neighbors, bridging disconnected islands only at their closest pair.
+    unsigned component[16];for(unsigned i=0;i<p.parts;i++)component[i]=i;
+    auto link=[&](unsigned i,unsigned j){
+        auto d=centers[j]-centers[i],mid=(centers[j]+centers[i])*.5f;
+        V normal=glm::length(d)>1.e-8f?glm::normalize(d):V(0,1,0);
+        auto& e=p.links[p.edges++];e={i,j,p.shellDepth*glm::length(step)};
+        for(int k=0;k<3;k++){e.center[k]=mid[k];e.normal[k]=normal[k];}
+        unsigned old=component[j];
+        for(unsigned k=0;k<p.parts;k++)if(component[k]==old)component[k]=component[i];
+    };
+    for(unsigned i=0;i<p.parts;i++)for(unsigned j=0;j<i;j++){
+        auto d=glm::abs(coords[i]-coords[j]);if(d.x+d.y+d.z==1)link(i,j);
+    }
+    for(;;){
+        float best=1e10f;unsigned a=0,b=0;
+        for(unsigned i=0;i<p.parts;i++)for(unsigned j=0;j<i;j++)if(component[i]!=component[j]){
+            float d=glm::length(centers[i]-centers[j]);if(d<best){best=d;a=i;b=j;}
+        }
+        if(a==b)break;
+        link(a,b);
+    }
+    return 0;
+}
+}
 // Malformed/non-manifold meshes never enter the native boolean cutter.
 static int cook(BlastPacket& packet){
     ModelData data;
@@ -71,7 +178,7 @@ int wmain(int argc,wchar_t** argv){
     if(!mapping)return 1;
     auto* packet=static_cast<BlastPacket*>(MapViewOfFile(mapping,FILE_MAP_ALL_ACCESS,0,0,sizeof(BlastPacket)));
     int status=7;
-    try{if(packet)status=cook(*packet);}catch(...){}
+    try{if(packet){packet->shellDepth=0;status=cook(*packet);if(status==3)status=skin::cut(*packet);}}catch(...){}
     if(packet)UnmapViewOfFile(packet);
     CloseHandle(mapping);return status;
 }

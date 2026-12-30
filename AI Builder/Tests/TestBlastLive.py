@@ -151,6 +151,7 @@ def main():
     modes.add_argument('--continuous', action='store_true', help='Exercise follow-up hits, fatigue and branch splits')
     parser.add_argument('--history', action='store_true', help='Replay the temporary target edits twice')
     modes.add_argument('--surfaces', action='store_true', help='Impact diamond, clear glass and a two-slot textured model')
+    modes.add_argument('--hybrid', action='store_true', help='Impact fixed skins and track released parts')
     modes.add_argument('--inspector', action='store_true', help='Rebuild child 2 and parent, detach and replay on two assemblies')
     opts = parser.parse_args()
     status = live.select_endpoint(opts.pid)
@@ -217,13 +218,32 @@ def main():
             profile.update(camera=dict(position=[31.32, 1.75, 2.37] if gem else [31.04, 1.46, 1.95],
                                        yaw=-119, pitch=-21, fov=45),
                            sample_frames=1950 if repeat else 480, warmup_seconds=1.05)
-        if opts.inspector:
+        if opts.inspector or opts.hybrid:
             test.update(inspector=True, history=True, position=[30, 2 if car else .25, 0],
                         offset=[5, 1.18, -.32] if car else [6, 3.7, 0],
                         velocity=[-18, 0, 0], shots=3 if car else 1)
             profile.update(camera=dict(position=[34, 4.1, 5] if car else [38, 6.5, 13],
                                        yaw=-128 if car else -121, pitch=-15 if car else -9, fov=49),
                            sample_frames=720 if car else 500, warmup_seconds=.65, timeout_seconds=100)
+        if opts.hybrid:
+            test.pop('inspector')
+            test.update(branch=True, shots=1 if case=='skin' else 3)
+            if case=='skin':
+                test['mass']=8
+            elif not car:
+                test.update(offset=[0,1.25,5],velocity=[0,0,-18])
+            profile.update(sample_frames=920)
+            if model=='Rock_House':
+                test.update(position=[30,0,0],offset=[7,1.6,0],velocity=[-18,0,0],
+                            mass={'release':.25,'skin':8,'arrow':8,'follow':.87}[case],
+                            shots=3 if case=='follow' else 1)
+                if case=='follow':
+                    # First free the hinge as a group, then strike its rock again.
+                    profile['sample_frames']=1050
+                    test.update(offset=[7,2.85,2.2],velocity=[-18,-3,-5])
+                if case=='arrow':
+                    test.update(offset=[0,7,0],velocity=[0,-18,0])
+                profile['camera'].update(position=[38,5,10],pitch=-14,yaw=-129)
         folder = opts.output / name
         path = folder.with_suffix('.json')
         path.write_text(json.dumps(profile), encoding='utf8')
@@ -245,8 +265,35 @@ def main():
         if opts.grab:
             ok = (not report.get('error') and not report['editing'] and bool(report['grabs'])
                   and len(pieces) <= 16)
+        roots = {piece['name'].split(' · ')[0] for piece in pieces}
+        # A partial fracture still has a named member on the parent.
+        retained = set(report['target'].get('parts', []))
+        detached = roots - retained
         if car:
-            ok &= report['target']['nodes'] + len(pieces) == 97
+            ok &= report['target']['nodes'] + len(detached) == 97
+        if opts.hybrid:
+            original = next(iter(report['history']['undo'][-1].values()))[3]['slots']
+            ok = (not report['editing'] and len(pieces)>len(roots)
+                  and report['target']['nodes']+len(detached)==(97 if car else 5)
+                  and len(report['shots'])==test['shots']
+                  and all(o['surface']['slots'] and all(slot in original for slot in o['surface']['slots']) for o in pieces))
+            if model=='Rock_House':
+                groups = [p['member_types'] for p in pieces if p.get('member_types')]
+                ok = (not report['editing'] and not report.get('error') and len(report['shots'])==test['shots']
+                      and all(p['surface']['slots'] and all(s in original for s in p['surface']['slots']) for p in pieces))
+                if case=='release':
+                    ok &= any(g.get('Rock_Hinge')==g.get('Wood_Arrow')==2 for g in groups)
+                else:
+                    expected_part = 'Wood_Arrow' if case=='arrow' else 'Rock_Hinge'
+                    ok &= any(p['name'].startswith(expected_part+' · ') for p in pieces)
+                    if case=='follow':
+                        hits=report['shots']
+                        released={o['id'] for o in pieces if o.get('member_types',{}).get('Rock_Hinge')==2}
+                        ok &= (hits[1]['pieces']==1 and hits[1]['target'] in released
+                               and hits[2]['pieces']>hits[1]['pieces'])
+            elif case=='follow':
+                ok &= any(hit['target']!=report['shots'][0]['target'] and
+                          str(hit['target']) not in report['history']['initial'] for hit in report['shots'][1:])
         if opts.inspector:
             actions = report['inspector']
             sequence = [(node, op) for node in (2, -1)
@@ -255,11 +302,11 @@ def main():
                 raise RuntimeError('Incomplete inspector replay')
             ok = (not report['editing'] and not report['error'] and len(pieces) >= 1
                   and len(report['shots']) == test['shots']
-                  and report['target']['nodes'] + len(pieces) == actions[0]['before'][0])
+                  and report['target']['nodes'] + len(detached) == actions[0]['before'][0])
         if case in ('slide', 'hood'):
             ok &= settled_debris(folder, len(pieces))
         if case == 'child':
-            ok &= bool(pieces) and pieces[0]['name'] == 'BodyDoorLColor1'
+            ok &= bool(pieces) and roots == {'BodyDoorLColor1'}
         if case == 'miss':
             ok &= report['target']['type'] == -1
         if case.startswith('idle') and enabled:
@@ -280,7 +327,13 @@ def main():
             writer.writerows(rows)
         return report
 
-    if opts.inspector:
+    if opts.hybrid:
+        for case in ('release','skin','arrow','follow'):
+            run('Rock_House', True, case)
+        for model in ('Pineapple_House','CarConcept'):
+            for mode in ('skin','follow'):
+                run(model, True, mode)
+    elif opts.inspector:
         for model in ('Pineapple_House', 'CarConcept'):
             run(model, True, 'inspector')
     elif opts.surfaces:
@@ -319,7 +372,7 @@ def main():
         raise RuntimeError('Scene object IDs changed')
     if opts.grab:
         verify_grabs(reports)
-    if not all(r['ok'] for r in rows) or len(rows) != (2 if opts.inspector else 6 if opts.surfaces else 4 if opts.grab else 9 if opts.continuous else 20):
+    if not all(r['ok'] for r in rows) or len(rows) != (8 if opts.hybrid else 2 if opts.inspector else 6 if opts.surfaces else 4 if opts.grab else 9 if opts.continuous else 20):
         raise RuntimeError('Check measurements.csv and the individual reports')
 
 

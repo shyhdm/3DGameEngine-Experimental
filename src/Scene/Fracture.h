@@ -178,11 +178,47 @@ inline void Scene::prepareFractures(){
     }
     fractureCache.tick();
 }
-inline void Scene::splitBody(Object& o,const fracture::Asset& asset,const fracture::Impact& hit){
-    auto& body=*o.body;auto p=body.GetProperties();
+inline void Scene::queueMember(Object& o,size_t index,const fracture::Impact& hit){
+    auto& part=o.assembly->parts()[index];
+    auto& local=fractureStates[o.id()].members[part.node];
+    if(local.exhausted)return;
+    if(!local.asset){
+        const auto& model=*o.meshRenderer->importedModel;
+        auto source=std::make_shared<ModelData>();
+        auto& mesh=*model.nodes.at(part.node).mesh;
+        source->vertices=mesh.vertices;source->indices=mesh.indices;
+        bakePartGeometry(*source,part.meshTransform);
+        for(auto& draw:model.parts)if(draw.node==part.node)source->parts.push_back(draw);
+        local.asset=fractureCache.request(ModelType::Imported,source);
+    }
+    auto pose=part.body->GetActor()->getGlobalPose();
+    if(hit.energy()>local.pending.energy()){
+        local.pending=hit;
+        local.pending.point=pose.transformInv(hit.point);
+        local.pending.impulse=pose.q.rotateInv(hit.impulse);
+    }
+}
+inline void Scene::splitBody(Object& o,const fracture::Asset& asset,const fracture::Impact& hit,size_t memberIndex){
+    auto* member=memberIndex==noNode?nullptr:&o.assembly->parts().at(memberIndex);
+    auto& body=member?*member->body:*o.body;auto p=body.GetProperties();
     auto pose=body.GetActor()->getGlobalPose();auto pt=pose.transformInv(hit.point);
     glm::vec3 point(pt.x,pt.y,pt.z);
-    auto& state=fractureStates.at(o.id());
+    auto& owner=fractureStates.at(o.id());
+    BreakState work;
+    auto& state=member?work:owner;
+    auto* local=member?&owner.members.at(member->node):nullptr;
+    if(local){
+        work.asset=local->asset;work.fragment=local->fragment;
+        if(work.fragment)work.generation=work.fragment->generation;
+        if(local->saved){
+            work.family=std::make_shared<fracture::Family>(*local->saved);
+            work.actor=work.family->first;
+        }
+    }
+    // Capture the lazy graph transition too. On a detached part the previous
+    // history entry has no native actor until the first damage arrives.
+    const bool activating=!member&&o.fractureOrigin&&!state.family;
+    auto commit=activating?beginFractureEdit(o):std::function<void()>{};
     if(!state.family){
         std::vector<glm::vec3> centers;
         for(auto& part:asset.pieces)centers.push_back(part.center);
@@ -190,9 +226,13 @@ inline void Scene::splitBody(Object& o,const fracture::Asset& asset,const fractu
         state.actor=state.family->first;
     }
     unsigned nearest=0;float nearestDistance=FLT_MAX;
-    auto commit=beginFractureEdit(o);
+    if(!activating)commit=beginFractureEdit(o);
     auto actors=fracture::impact(*state.family,state.actor,point,state.origin,p.scale,hit.energy(),o.meshRenderer->material.id);
-    if(actors.empty())return;
+    if(actors.empty()){
+        if(local)local->saved=std::make_shared<fracture::Family::Snapshot>(state.family->save(state.actor));
+        if(activating&&commit)commit();
+        return;
+    }
     std::vector<std::vector<unsigned>> groups;
     float total=0;
     for(auto* actor:actors){
@@ -200,8 +240,8 @@ inline void Scene::splitBody(Object& o,const fracture::Asset& asset,const fractu
         if(group.empty())throw std::runtime_error("Empty Blast actor");
         for(auto i:group){
             total+=asset.pieces.at(i).volume;
-            // Only used to transfer recoil to the struck part after a static body splits.
-            if(p.isStatic){
+            // Locate the contact island for recoil and dynamic impulse redistribution.
+            if(p.isStatic||member){
                 auto delta=(asset.pieces[i].center-state.origin)*p.scale-point;
                 auto distance=glm::dot(delta,delta);
                 if(distance<nearestDistance){nearestDistance=distance;nearest=i;}
@@ -213,10 +253,34 @@ inline void Scene::splitBody(Object& o,const fracture::Asset& asset,const fractu
     glm::quat q(pose.q.w,pose.q.x,pose.q.y,pose.q.z);
     auto com=pose.p;
     if(auto* d=body.GetActor()->is<physx::PxRigidDynamic>())com=pose.transform(d->getCMassLocalPose().p);
+    const bool supported=p.isStatic&&o.specialData.at("fracture").value("supported",false);
+    auto support=groups.end();
+    if(member){
+        // Keep the largest island on the existing hinge/fixed actor.
+        support=std::max_element(groups.begin(),groups.end(),[&](const auto& a,const auto& b){
+            auto volumeOf=[&](const auto& g){float v=0;for(auto i:g)v+=asset.pieces[i].volume;return v;};
+            return volumeOf(a)<volumeOf(b);
+        });
+        // Publish the retained mesh only after all siblings have read the old slots.
+        std::swap(actors.at(support-groups.begin()),actors.back());
+        std::iter_swap(support,groups.end()-1);support=groups.end()-1;
+    }else if(supported){
+        float best=0;
+        for(auto it=groups.begin();it!=groups.end();++it){
+            if(std::find(it->begin(),it->end(),nearest)!=it->end())continue;
+            float size=0;
+            for(auto i:*it)size+=asset.pieces[i].volume;
+            if(it->size()>1&&size>best){support=it;best=size;}
+        }
+    }
+    glm::vec3 transferred(0);
+    float retainedMass=0;
+    if(member&&!p.isStatic)for(auto i:*support)retainedMass+=p.mass*(asset.pieces[i].volume/total);
     for(auto& group:groups){
         float volume=0;glm::vec3 center(0);
         for(auto i:group){auto& part=asset.pieces.at(i);volume+=part.volume;center+=part.center*part.volume;}
-        center/=volume;
+        const bool keep=member&& &group==&*support;
+        if(keep)center=glm::vec3(0);else center/=volume;
         auto model=std::make_shared<ModelData>();auto hulls=std::make_shared<ConvexDecomposition::Hulls>();
         const auto& source=*o.meshRenderer;
         const bool slots=source.importedModel&&!source.importedModel->parts.empty();
@@ -228,7 +292,11 @@ inline void Scene::splitBody(Object& o,const fracture::Asset& asset,const fractu
             auto& hull=hulls->emplace_back();auto& piece=asset.pieces.at(i);
             auto& vertices=piece.mesh->vertices;
             hull.reserve(vertices.size());
-            for(const auto& v:vertices)hull.push_back(v.position-center);
+            for(const auto& v:vertices){
+                hull.push_back(v.position-center);
+                if(piece.shellDepth>0&&glm::length(v.normal)>.1f)
+                    hull.push_back(v.position-center-glm::normalize(v.normal)*piece.shellDepth);
+            }
             for(size_t j=0;j<piece.faces.size();++j){
                 auto f=piece.faces[j];
                 if(f.cut&&cuts.contains(-f.cut))continue;
@@ -249,6 +317,12 @@ inline void Scene::splitBody(Object& o,const fracture::Asset& asset,const fractu
                     const auto& ids=state.fragment->slotIds;
                     index=std::find(ids.begin(),ids.end(),key)-ids.begin();
                 }
+                if(member){
+                    auto& draws=source.importedModel->parts;
+                    size_t ordinal=0,k=0;
+                    for(;k<draws.size();++k)if(draws[k].node==member->node&&ordinal++==index)break;
+                    index=k;
+                }
                 const auto& part=source.importedModel->parts.at(index);
                 auto slot=index<source.materialSlots.size()?source.materialSlots[index]:MaterialSlot{part.material,part.color,source.surface};
                 slotIds.push_back(key);materials.push_back(slot);
@@ -261,11 +335,54 @@ inline void Scene::splitBody(Object& o,const fracture::Asset& asset,const fractu
             auto& node=model->nodes.emplace_back();node.name=o.name;node.mesh=std::make_shared<ModelData>();
             node.mesh->vertices=model->vertices;node.mesh->indices=model->indices;
         }
+        if(keep){
+            // Store in the original node space. Other parts retain their slot overrides.
+            auto& renderer=*o.meshRenderer;
+            auto copy=std::make_shared<ModelData>(*renderer.importedModel);
+            auto inverse=glm::inverse(member->meshTransform);
+            auto& node=copy->nodes.at(member->node);
+            node.mesh=model->nodes.front().mesh;
+            bakePartGeometry(*node.mesh,inverse);
+            node.collisionHulls=*hulls;
+            for(auto& hull:node.collisionHulls)for(auto& v:hull)v=glm::vec3(inverse*glm::vec4(v,1));
+            std::vector<MaterialSlot> slotsOut;
+            auto old=std::move(copy->parts);copy->parts.clear();
+            for(size_t j=0;j<old.size();++j)if(old[j].node!=member->node){
+                auto& draw=old[j];
+                slotsOut.push_back(j<renderer.materialSlots.size()?renderer.materialSlots[j]:MaterialSlot{draw.material,draw.color,renderer.surface});
+                copy->parts.push_back(draw);
+            }
+            for(auto& draw:model->parts){
+                draw.node=member->node;draw.transform=node.transform;
+                bakePartGeometry(*std::const_pointer_cast<ModelData>(draw.mesh),inverse);copy->parts.push_back(draw);
+            }
+            slotsOut.insert(slotsOut.end(),materials.begin(),materials.end());
+            body.replaceFractureHulls(hulls,volume/total);
+            if(!p.isStatic){
+                auto* actor=body.GetActor()->is<physx::PxRigidDynamic>();
+                auto shift=pose.transform(actor->getCMassLocalPose().p)-com;
+                body.SetVelocity(p.velocity+glm::cross(p.angularVelocity,glm::vec3(shift.x,shift.y,shift.z))
+                                 -transferred/std::max(.001f,retainedMass));
+            }
+            if(o.separatingFromParent){
+                auto* parent=findObject(o.fractureOrigin);
+                if(parent&&parent->assembly&&!parent->assembly->parts().empty()){
+                    auto family=parent->assembly->parts().front().body->collisionFamily();
+                    if(family)body.applyFamilyFilter(family,true);
+                }
+            }
+            renderer.importedModel=copy;renderer.materialSlots=std::move(slotsOut);
+            local->exhausted=group.size()==1;
+            local->fragment=std::make_shared<fracture::Fragment>(
+                fracture::Fragment{state.asset,group,center,state.generation+1,std::move(slotIds)});
+            local->saved=std::make_shared<fracture::Family::Snapshot>(state.family->save(actors.at(&group-groups.data())));
+            continue;
+        }
         RigidBodyDesc desc;desc.shape=BodyShape::ConvexMesh;desc.rotation=q;desc.size=p.scale;
         desc.position=p.position+q*((center-state.origin)*p.scale);
         desc.staticFriction=p.staticFriction;desc.dynamicFriction=p.dynamicFriction;desc.restitution=p.restitution;
         desc.generation.mode=CollisionMode::Authored;desc.generatedHulls=hulls;
-        auto obj=std::make_unique<Object>(*editorPhysicsWorld(),desc,ModelType::Imported,o.meshRenderer->color,o.name+" · "+std::to_string(group.front()+1));
+        auto obj=std::make_unique<Object>(*editorPhysicsWorld(),desc,ModelType::Imported,o.meshRenderer->color,(member?member->name:o.name)+" · "+std::to_string(group.front()+1));
         auto& mesh=*obj->meshRenderer;mesh.material=o.meshRenderer->material;mesh.surface=o.meshRenderer->surface;
         mesh.importedModel=model;mesh.materialSlots=std::move(materials);
         mesh.modelLabel=source.modelLabel;
@@ -273,8 +390,23 @@ inline void Scene::splitBody(Object& o,const fracture::Asset& asset,const fractu
         if(!p.isStatic)rb.SetMass(p.mass*(volume/total));
         rb.SetDamping(p.linearDamping,p.angularDamping);
         glm::vec3 velocity=p.velocity+glm::cross(p.angularVelocity,desc.position-glm::vec3(com.x,com.y,com.z));
-        if(p.isStatic&&std::find(group.begin(),group.end(),nearest)!=group.end()){
-            velocity+=fracture::releaseVelocity(hit,rb.GetProperties().mass);
+        if((p.isStatic||member)&&std::find(group.begin(),group.end(),nearest)!=group.end()){
+            const float mass=rb.GetProperties().mass;
+            if(p.isStatic)velocity+=fracture::releaseVelocity(hit,mass);
+            else if(retainedMass>0&&mass>0&&hit.impulse.magnitude()>0){
+                // PhysX already applied the whole contact impulse. Transfer a bounded
+                // share to the hit island and subtract exactly that from the support.
+                // Budget at most 25% of impact energy for relative translation.
+                const float reduced=mass*retainedMass/(mass+retainedMass);
+                const float impulse=std::min(hit.impulse.magnitude()*retainedMass/(mass+retainedMass),
+                                             std::sqrt(.5f*hit.energy()*reduced));
+                const auto direction=hit.impulse.getNormalized();
+                glm::vec3 axis(direction.x,direction.y,direction.z);
+                const float along=glm::dot(velocity-p.velocity,axis);
+                const float correction=std::max(0.f,along)*reduced;
+                transferred=axis*(std::min(impulse,std::hypot(impulse,correction)-correction));
+                velocity+=transferred/mass;
+            }
         }
         fracture::protectDebris(rb);
         rb.SetVelocity(velocity);rb.SetAngularVelocity(p.angularVelocity);
@@ -282,20 +414,34 @@ inline void Scene::splitBody(Object& o,const fracture::Asset& asset,const fractu
         if(group.size()>1){
             auto& next=children.emplace_back(obj->id(),BreakState{}).second;
             next.type=mesh.model;next.source=model.get();next.asset=state.asset;
-            next.family=state.family;next.actor=actors.at(debris.size());
+            next.family=state.family;next.actor=actors.at(&group-groups.data());
             next.origin=center;next.generation=state.generation+1;
             mesh.fractureSource=std::make_shared<fracture::Fragment>(
                 fracture::Fragment{state.asset,group,center,next.generation,std::move(slotIds)});
             next.fragment=mesh.fractureSource;
             obj->specialData["fracture"]["body"]=true;
         }
+        if(support!=groups.end()&& &group==&*support){
+            rb.SetStatic(true);
+            if(group.size()>1)obj->specialData["fracture"]["supported"]=true;
+        }else if(member&&body.collisionFamily()){
+            rb.applyFamilyFilter(body.collisionFamily(),true);obj->separatingFromParent=true;
+        }else if(o.separatingFromParent){
+            if(auto* parent=findObject(obj->fractureOrigin);parent&&parent->assembly&&!parent->assembly->parts().empty()){
+                auto family=parent->assembly->parts().front().body->collisionFamily();
+                if(family){rb.applyFamilyFilter(family,true);obj->separatingFromParent=true;}
+            }
+        }
         debris.push_back(std::move(obj));
     }
     objects_.reserve(objects_.size()+debris.size());
     auto id=o.id();
-    for(auto& child:objects_)if(child->parentId()==id)detachObject(*child);
-    consumeFractureDrag(id);
-    destroyObject(id);
+    if(member)++objectRevision_;
+    if(!member){
+        for(auto& child:objects_)if(child->parentId()==id)detachObject(*child);
+        consumeFractureDrag(id);
+        destroyObject(id);
+    }
     for(auto& piece:debris)addObject(std::move(piece));
     for(auto& [child,next]:children)fractureStates.insert_or_assign(child,std::move(next));
     if(commit)commit();
@@ -314,7 +460,12 @@ inline void Scene::applyFractures(){
     };
     std::vector<Object::Id> ids;
     if(!events.empty()){for(auto& obj:objects_)if(obj->specialData.contains("fracture"))ids.push_back(obj->id());}
-    if(events.empty()&&(!defer||held))for(auto& [id,state]:fractureStates)if(state.pending.speed&&state.asset&&state.asset->ready)ids.push_back(id);
+    if(events.empty()&&(!defer||held))for(auto& [id,state]:fractureStates){
+        if(state.pending.speed&&state.asset&&state.asset->ready)ids.push_back(id);
+        else for(auto& [key,m]:state.members)if(m.pending.speed&&m.asset&&(m.asset->ready||!m.asset->error.empty())){
+            ids.push_back(id);break;
+        }
+    }
     for(auto id:ids)try{
         auto* o=findObject(id);
         if(!o||!o->body||!o->specialData.contains("fracture"))continue;
@@ -324,13 +475,31 @@ inline void Scene::applyFractures(){
             fracture::Impact impact;size_t index=noNode;
             for(size_t i=0;i<parts.size();i++){
                 auto h=read(*parts[i].body);
-                if(h.speed>impact.speed){impact=h;index=i;}
+                if(h.speed&&breakable(*o,i))queueMember(*o,i,h);
+                if(h.energy()>impact.energy()){impact=h;index=i;}
+            }
+            // Local fracture does not depend on a parent bond, even for the
+            // root of a previously released subtree. Reproject delayed impacts.
+            auto current=fractureStates.find(id);
+            if(current==fractureStates.end())continue;
+            for(auto& [key,m]:current->second.members){
+                if(!m.pending.speed||!m.asset)continue;
+                auto it=std::find_if(parts.begin(),parts.end(),[&](auto& part){return part.node==key;});
+                if(it==parts.end()||it->soft||!breakable(*o,it-parts.begin())){m.pending={};continue;}
+                if(!m.asset->error.empty()){
+                    fractureErrorOwner=id;fractureError=it->name+": "+m.asset->error;m.pending={};continue;
+                }
+                if(!m.asset->ready)continue;
+                auto hit=m.pending;m.pending={};
+                auto pose=it->body->GetActor()->getGlobalPose();
+                hit.point=pose.transform(hit.point);hit.impulse=pose.q.rotate(hit.impulse);
+                splitBody(*o,*m.asset,hit,it-parts.begin());
             }
             if(index==noNode)continue;
             // Stable asset node numbers survive compaction of the assembly's part vector.
             auto& state=fractureStates[id];
             if(!state.family||state.partNodes.size()!=parts.size()||!state.partNodes.contains(parts[index].node)){
-                state={};
+                auto members=std::move(state.members);state={};state.members=std::move(members);
                 std::vector<glm::vec3> centers{o->transform().position};
                 std::vector<BlastEdge> edges;
                 std::unordered_map<std::string,unsigned> names;
@@ -350,7 +519,15 @@ inline void Scene::applyFractures(){
             unsigned node=state.partNodes.at(parts[index].node);
             auto edge=state.parents.find(node);
             if(edge==state.parents.end())continue;
-            std::vector<NvBlastBondFractureData> hits{{0,edge->second,node,fracture::attachmentDamage(impact.energy(),o->meshRenderer->material.id)}};
+            // Broad fixed supports distribute joint load over the panel. The
+            // internal graph above still receives the localized contact.
+            auto& struck=parts[index];
+            float support=1.f;
+            if(!struck.hinge&&struck.fixedParent.empty()){
+                auto e=struck.body->GetActor()->getWorldBounds(1.f).getDimensions();
+                support=std::max(1.f,std::max({e.x*e.y,e.y*e.z,e.z*e.x}));
+            }
+            std::vector<NvBlastBondFractureData> hits{{0,edge->second,node,fracture::attachmentDamage(impact.energy()/support,o->meshRenderer->material.id)}};
             auto commit=beginFractureEdit(*o);
             auto actors=fracture::Family::damage(state.actor,hits);
             if(actors.size()!=2)continue;
@@ -361,25 +538,45 @@ inline void Scene::applyFractures(){
             branch.family=state.family;branch.actor=actors[1];
             for(auto k:o->assembly->attachedGroup(index)){
                 auto key=parts[k].node;auto child=state.partNodes.at(key);
+                if(auto member=state.members.extract(key);!member.empty())branch.members.insert(std::move(member));
                 branch.partNodes.emplace(key,child);state.partNodes.erase(key);
                 if(child!=node)branch.parents.emplace(child,state.parents.at(child));
                 state.parents.erase(child);
             }
             auto previous=selectionItems_;
             auto family=parts[index].body->collisionFamily();
+            const auto releasedKey=parts[index].node;
             auto& detached=detachNode(*o,index);
             detached.fractureOrigin=o->fractureOrigin?o->fractureOrigin:id;
             auto& config=o->specialData["fracture"];
             for(auto [original,child]:branch.partNodes){
                 auto name=std::to_string(original);
-                if(detached.assembly&&child!=node&&(config.value("all",false)||config.contains(name)))
+                if(detached.assembly&&(config.value("all",false)||config.contains(name)))
                     detached.specialData["fracture"][name]=true;
                 config.erase(name);
             }
             if(detached.assembly)fractureStates.insert_or_assign(detached.id(),std::move(branch));
-            if(!o->assembly||o->specialData["fracture"].empty())o->specialData.erase("fracture");
+            if(!o->assembly||o->specialData["fracture"].empty()){
+                // The virtual anchor is not a live component once its final part leaves.
+                o->specialData.erase("fracture");fractureStates.erase(id);
+            }
             for(auto& item:previous)if(item.id==id)item.node=noNode;
             selectHierarchyItems(previous);
+            if(!detached.assembly&&detached.meshRenderer&&detached.meshRenderer->importedModel){
+                auto& mesh=*detached.meshRenderer;
+                auto& m=branch.members[releasedKey];
+                if(!m.exhausted){
+                    detached.specialData["fracture"]["body"]=true;
+                    auto& piece=fractureStates[detached.id()];
+                    piece.type=mesh.model;piece.source=mesh.importedModel.get();
+                    piece.pending=m.pending;piece.asset=m.asset?m.asset:fractureCache.request(mesh.model,mesh.importedModel);
+                    mesh.fractureSource=piece.fragment=m.fragment;
+                    if(m.fragment)piece.generation=m.fragment->generation;
+                    if(m.saved){
+                        piece.family=std::make_shared<fracture::Family>(*m.saved);piece.actor=piece.family->first;
+                    }
+                }
+            }
             if(detached.body->GetProperties().isStatic){
                 setPhysicsStatic(detached,false);
                 float mass=0;
@@ -389,7 +586,7 @@ inline void Scene::applyFractures(){
                 if(detached.assembly)detached.body->SetVelocity(velocity);
             }
             detached.forEachCollisionBody([&](RigidBody& body){
-                fracture::protectDebris(body);
+                if(!body.GetProperties().isStatic)fracture::protectDebris(body);
                 body.watchImpacts(false);
                 if(family)body.applyFamilyFilter(family,true);
             });

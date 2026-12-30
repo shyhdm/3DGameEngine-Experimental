@@ -201,11 +201,12 @@ public:
         bool changed=false;
         for(auto id:ids) {
             const auto ai=before.objects.find(id),bi=after.objects.find(id);
-            if(ai!=before.objects.end()&&bi!=after.objects.end()&&ai->second.key==bi->second.key)continue;
+            // A lazy Blast actor can receive damage before a visible split.
+            if(id!=fracture&&ai!=before.objects.end()&&bi!=after.objects.end()&&ai->second.key==bi->second.key)continue;
             std::optional<EditorState::ObjectData> a,b;
             if(auto it=before.objects.find(id);it!=before.objects.end())a=it->second;
             if(auto it=after.objects.find(id);it!=after.objects.end())b=it->second;
-            if(a&&b&&a->key==b->key)continue;
+            if(id!=fracture&&a&&b&&a->key==b->key)continue;
             const bool structural=!a||!b||bool(a->assembly)!=bool(b->assembly)||
                 (a->assembly&&b->assembly&&a->assembly->parts.size()!=b->assembly->parts.size());
             changed=true;record("object:"+std::to_string(id),a,b,[&scene,id](const auto& value){EditorState::restoreObject(scene,id,value,true);},10,structural);

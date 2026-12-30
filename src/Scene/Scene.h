@@ -325,7 +325,17 @@ public:
     void choosePhysics(Object& object,int type,std::size_t node=noNode);
 #ifdef ENGINE_BLAST
     fracture::Cache fractureCache;
+    // Indexed by the imported node, never by its compacted assembly index.
+    // Immutable actor snapshots survive history copies and subtree transfers.
+    struct MemberDamage {
+        std::shared_ptr<fracture::Asset> asset;
+        std::shared_ptr<const fracture::Family::Snapshot> saved;
+        std::shared_ptr<const fracture::Fragment> fragment;
+        fracture::Impact pending;
+        bool exhausted=false;
+    };
     struct BreakState {
+        std::map<size_t,MemberDamage> members;
         std::shared_ptr<fracture::Asset> asset;
         const ModelData* source=nullptr;
         ModelType type=ModelType::Count;
@@ -351,7 +361,8 @@ public:
     // The editor commits only successful topology changes, never every contact.
     virtual std::function<void()> beginFractureEdit(Object&){return {};}
     void applyFractures();
-    void splitBody(Object&,const fracture::Asset&,const fracture::Impact&);
+    void splitBody(Object&,const fracture::Asset&,const fracture::Impact&,size_t=noNode);
+    void queueMember(Object&,size_t,const fracture::Impact&);
 #endif
     void makeRigid(Object& object,std::unique_ptr<RigidBody> preserved={});
     void makeSoft(Object& object);

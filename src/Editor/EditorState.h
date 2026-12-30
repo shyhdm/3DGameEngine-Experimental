@@ -88,6 +88,8 @@ public:
         explicit Damage(const Scene::BreakState& live):state(live){
             if(live.actor&&live.family)native=live.family->save(live.actor);
             state.actor=nullptr;state.family.reset();state.pending={};
+            // Replaying an edit must not inject the impact that produced it again.
+            for(auto& [node,member]:state.members)member.pending={};
         }
         Scene::BreakState restore()const{
             auto copy=state;

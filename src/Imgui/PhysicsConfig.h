@@ -17,7 +17,7 @@ public:
             ImGui::TableSetupColumn("Options",ImGuiTableColumnFlags_WidthStretch,1.f);
             const auto row=[&]{ImGui::TableNextRow();ImGui::TableNextColumn();ImGui::SetNextItemWidth(std::max(EditorPresentation::number("presentation/PhysicsConfig/SetNextItemWidth/layout/width/1",50.f)*scale,ImGui::GetContentRegionAvail().x-EditorPresentation::number("presentation/PhysicsConfig/SetNextItemWidth/layout/width/2",40.f)*scale));};
             row();int compute=settings.useGpu?1:0;
-            if(ParameterReset::edit(compute,int(defaults.useGpu),ImGui::Combo(EditorPresentation::label("presentation/PhysicsConfig/text/计算","计算").c_str(),&compute,"CPU\0GPU\0"))){settings.useGpu=compute==1;if(!settings.useGpu)settings.projectileType=0;}
+            if(ParameterReset::edit(compute,int(defaults.useGpu),ImGui::Combo(EditorPresentation::label("presentation/PhysicsConfig/text/计算","计算").c_str(),&compute,"CPU\0GPU\0"))){settings.useGpu=compute==1;if(!settings.useGpu&&settings.projectileType==1)settings.projectileType=0;}
             if(ImGui::IsItemHovered()) ImGui::SetTooltip("%s",EditorPresentation::text("presentation/PhysicsConfig/text/切换将重新加载当前场景并清除发射物；软体需要 GPU","切换将重新加载当前场景并清除发射物；软体需要 GPU").c_str());
             ImGui::TableNextColumn();ImGui::BeginDisabled(renderWireframe);ParameterReset::edit(settings.collisionGrid,defaults.collisionGrid,ImGui::Checkbox(EditorPresentation::label("presentation/PhysicsConfig/text/碰撞网格","碰撞网格").c_str(),&settings.collisionGrid));ImGui::EndDisabled();
             row();
@@ -66,7 +66,12 @@ public:
                 ParameterReset::edit(jet.rate,defaults.jets[settings.particleType].rate,ImGui::DragFloat("每秒粒子数",&jet.rate,50,1,1000000,"%.0f",ImGuiSliderFlags_AlwaysClamp));
                 ParameterReset::edit(jet.radius,defaults.jets[settings.particleType].radius,ImGui::DragFloat("喷口半径",&jet.radius,.01f,.1f,5,"%.2f",ImGuiSliderFlags_AlwaysClamp));
             }else{
-            if(ParameterReset::edit(settings.projectileType,defaults.projectileType,ImGui::Combo(EditorPresentation::label("presentation/PhysicsConfig/text/类型","类型").c_str(),&settings.projectileType,"刚体\0体积软体\0"))&&settings.projectileType==1)settings.useGpu=true;
+            static constexpr char objectTypes[]="刚体\0体积软体\0"
+#ifdef ENGINE_BLAST
+                "碎裂刚体\0"
+#endif
+                ;
+            if(ParameterReset::edit(settings.projectileType,defaults.projectileType,ImGui::Combo(EditorPresentation::label("presentation/PhysicsConfig/text/类型","类型").c_str(),&settings.projectileType,objectTypes))&&settings.projectileType==1)settings.useGpu=true;
             ParameterReset::edit(settings.projectile,defaults.projectile,ImGui::Combo(EditorPresentation::label("presentation/PhysicsConfig/text/模型","模型").c_str(),&settings.projectile,"方块\0平面\0球体\0圆柱\0圆锥\0胶囊\0圆环\0三棱柱\0"));
             ParameterReset::edit(settings.launchSpeed,defaults.launchSpeed,ImGui::DragFloat(EditorPresentation::label("presentation/PhysicsConfig/text/速度","速度").c_str(),&settings.launchSpeed,EditorPresentation::number<float>("presentation/PhysicsConfig/DragFloat/速度/speed/1",.25f),EditorPresentation::number<float>("presentation/PhysicsConfig/DragFloat/速度/minimum/1",0),EditorPresentation::number<float>("presentation/PhysicsConfig/DragFloat/速度/maximum/1",100),"%.3f",ImGuiSliderFlags_AlwaysClamp));
             ParameterReset::edit(settings.launchSize,defaults.launchSize,ImGui::DragFloat(EditorPresentation::label("presentation/PhysicsConfig/text/发射大小","发射大小").c_str(),&settings.launchSize,EditorPresentation::number<float>("presentation/PhysicsConfig/DragFloat/发射大小/speed/1",.05f),EditorPresentation::number<float>("presentation/PhysicsConfig/DragFloat/发射大小/minimum/1",.1f),EditorPresentation::number<float>("presentation/PhysicsConfig/DragFloat/发射大小/maximum/1",10),"%.3f",ImGuiSliderFlags_AlwaysClamp));
