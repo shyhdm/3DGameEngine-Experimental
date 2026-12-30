@@ -5,6 +5,7 @@
 #include "Physics/SoftBody/SoftContactRecovery.h"
 #include "Editor/SceneArchiveCodec.h"
 #include "Editor/EditorHistory.h"
+#include "Imgui/ObjectPanels.h"
 #include "Rendering/Preview/PrefabPreviewRenderer.h"
 #include "Rendering/TerrainSurfaceLibrary.h"
 #include "Rendering/TerrainSurfaceGpu.h"
@@ -196,7 +197,73 @@ class RuntimeProbe final {
     bool asleep;
  };
  std::vector<DebrisSample> debrisSamples_;
- Json impactLog_;
+ Json impactLog_,inspectorLog_;
+ // Inject a command at the actual ImGui control boundary. No synthetic input
+ // goes to another window. Always resolve the selection anew after replay.
+ void exerciseInspector(Scene& scene,Object::Id id){
+    using Request=ObjectPanels::Request;
+    inspectorLog_=Json::array();
+    int pass=0;
+    ImGui::SetNextWindowPos(ImVec2(-4096,-4096));
+    ImGui::SetNextWindowSize(ImVec2(480,960));
+    ImGui::Begin("##BlastInspectorProbe",nullptr,ImGuiWindowFlags_NoInputs|ImGuiWindowFlags_NoSavedSettings|ImGuiWindowFlags_NoFocusOnAppearing);
+    struct WindowEnd {~WindowEnd(){ImGui::End();}} windowEnd;
+    auto draw=[&](Request r){
+        ImGui::PushID(++pass);
+        struct Pop {~Pop(){ImGui::PopID();}} pop;
+        auto* o=scene.selectedObject();probe::require(o!=nullptr,"Inspector lost selection");
+        EditorHistory::ObjectEdit edit(o);
+        InspectorTarget target(scene,*o);
+        probe::require(target.current(),"Invalid current inspector");
+        ObjectPanels::inspect(target,nullptr,r);
+        if(r==Request::None&&target.rigid){
+            probe::require(target.current(),"Inspector changed during read");
+            auto p=target.rigid->GetProperties();
+            probe::require(std::isfinite(p.position.x+p.position.y+p.position.z),"Invalid inspector pose");
+        }
+    };
+    auto* initial=scene.findObject(id);
+    probe::require(initial&&initial->assembly&&initial->assembly->parts().size()>2,"Missing child 2");
+    const auto count=initial->assembly->parts().size();
+    const auto total=scene.objectCount();
+    auto state=[&](size_t node){
+        auto* o=scene.findObject(id);probe::require(o&&o->assembly,"Lost test assembly");
+        return Json::array({o->assembly->parts().size(),scene.objectCount(),
+            scene.physicsStaticState(*o,node),scene.physicalType(*o,node)});
+    };
+    auto run=[&](size_t node,Request command,const char* name){
+        scene.selectHierarchyObjects({id},node);
+        const auto before=state(node);
+        EditorHistory history;
+        history.beginFrame(&scene);
+        try{draw(command);}catch(...){history.endFrame();throw;}
+        history.endFrame();
+        const auto after=state(node);
+        auto* selected=scene.selectedObject();
+        auto detached=command==Request::Detach&&selected&&selected->id()!=id?selected->id():0;
+        if(detached)previewIds_.push_back(detached);
+        draw(Request::None);
+        if(command==Request::Detach)
+            probe::require(detached&&after[0]<count&&scene.objectCount()==total+1,"Detach failed");
+        else if(command==Request::ToggleStatic)
+            probe::require(after[2]==(before[2]==1?0:1),"Static switch failed");
+        else probe::require(after[3]==(command==Request::Rigid?0:2),"Type switch failed");
+        probe::require(history.undo()&&state(node)==before,"Inspector undo failed");
+        draw(Request::None);
+        probe::require(history.redo()&&state(node)==after,"Inspector redo failed");
+        draw(Request::None);
+        if(detached){
+            probe::require(history.undo()&&state(node)==before&&!scene.findObject(detached),"Detach undo failed");
+            previewIds_.pop_back();draw(Request::None);
+        }
+        inspectorLog_.push_back({{"node",node==Scene::noNode?-1:int(node)},{"action",name},{"before",before},{"after",after}});
+    };
+    for(size_t node:{size_t(2),size_t(Scene::noNode)}){
+        for(int k=0;k<4;++k)run(node,Request::ToggleStatic,"static");
+        run(node,Request::Rigid,"rigid");run(node,Request::Fracture,"fracture");
+    }
+    run(2,Request::Detach,"detach");
+ }
  std::vector<Scene::SelectionItem> grabSelection_;
  Object::Id grip_=0;
  glm::vec3 grabPoint_{};
@@ -767,6 +834,9 @@ public:
     if(grabTest())grabSelection_=previous;
     scene.setPhysicsStatic(*target,!grabTest());
     scene.choosePhysics(*target,t.at("enabled").get<bool>()?2:0,t.value("node",Scene::noNode));
+    if(t.value("inspector",false)){
+        try{exerciseInspector(scene,target->id());}catch(...){scene.selectHierarchyItems(previous);throw;}
+    }
     scene.selectHierarchyItems(previous);
     if(glm::length(velocity)>0){
         auto* shot=scene.spawnPrefab("Sphere",pos+vec(t.at("offset")),.55f,true);
@@ -1166,6 +1236,7 @@ public:
   if(profile_.contains("blast_test")&&!previewIds_.empty()){
    auto& scene=*scenes.current();auto target=previewIds_.front();auto& report=results_.back()["blast"];
    report["editing"]=scene.editing();report["pieces"]=Json::array();
+   if(profile_.at("blast_test").value("inspector",false))report["inspector"]=inspectorLog_;
    if(grabTest()){
        report["grabs"]=impactLog_;
        report["steps"]=impactLast_-impactStart_;

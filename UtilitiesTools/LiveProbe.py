@@ -130,7 +130,7 @@ def validate_profile(profile):
         if type(t.get('shots',1)) is not int or not 1<=t.get('shots',1)<=12 or type(t.get('branch',False)) is not bool or type(t.get('cycle',False)) is not bool:
             raise ValueError('Invalid impact series')
         if (profile.get('scene')!='Default' or profile.get('pause_simulation',True)
-                or t['target'] not in ('Cube','Sphere','CarConcept') or type(t['enabled']) is not bool
+                or t['target'] not in ('Cube','Sphere','CarConcept','Pineapple_House') or type(t['enabled']) is not bool
                 or set(profile)&{'temporary_prefabs','preview_prefab','temporary_generator','particle_test','physics_mode','surface_test'}
                 or len(profile['variants'])!=1):
             raise ValueError('Invalid rigid impact test')

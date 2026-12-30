@@ -27,6 +27,9 @@
 namespace engine {
 // Content for the peer hierarchy/properties tabs; selection stays in the scene.
 class ObjectPanels final : private PropertyWidgets {
+    friend class RuntimeProbe;
+    // Probe requests use the same control handlers and frame boundaries as ImGui.
+    enum class Request { None, ToggleStatic, Rigid, Fracture, Detach };
 public:
     static void beginSoftScaleFrame(){for(auto& edit:softScaleEdits_)edit.renewed=false;}
     static void endSoftScaleFrame(Scene* scene){
@@ -219,7 +222,7 @@ private:
         const auto selected=SelectionGroup::objects(scene);if(selected.empty())return;
         const bool childSelection=hasSelectedChildren(scene);
         ImGui::Text(childSelection?"已选中 %zu 个子对象":"已选中 %zu 个对象",scene.selectionCount());
-        if(childSelection){detachControl(scene);if(!hasSelectedChildren(scene))return;}
+        if(childSelection&&(detachControl(scene)||!hasSelectedChildren(scene)))return;
         bool transformControlsOpen=false;
         ImGui::BeginDisabled(scene.manipulatingObject());
         try {
@@ -231,7 +234,7 @@ private:
             if(hasBody) {
                 bool value=anyStatic&&!anyDynamic;if(anyStatic&&anyDynamic)ImGui::PushItemFlag(ImGuiItemFlags_MixedValue,true);
                 const bool changed=EditWidgets::parameter(value,false,ImGui::Checkbox(EditorPresentation::label("presentation/ObjectPanels/text/静态","静态").c_str(),&value))||(anyStatic&&anyDynamic&&EditWidgets::resetRequested());if(anyStatic&&anyDynamic)ImGui::PopItemFlag();
-                if(changed)SelectionGroup::setStatic(scene,value);
+                if(changed){SelectionGroup::setStatic(scene,value);ImGui::EndDisabled();return;}
             }
             ImGui::BeginDisabled(childSelection);transformControlsOpen=true;
             const auto axes=SelectionGroup::basis(scene);const auto center=SelectionGroup::center(selected);
@@ -411,7 +414,7 @@ private:
         const auto& mesh=*object.meshRenderer;
         readOnlyText("模型",mesh.modelLabel.empty()?Object::ModelName(mesh.model):mesh.modelLabel.c_str());
     }
-    static bool physicsTypeControl(Scene& scene,Object& object) {
+    static bool physicsTypeControl(Scene& scene,Object& object,Request request=Request::None) {
         const int type=scene.physicalType(object,scene.selectedNode());if(type==-2)return false;
         int choice=type;bool changed=false;
         ImGui::BeginDisabled(scene.manipulatingObject()||(object.meshRenderer&&object.meshRenderer->groundSlab));
@@ -425,11 +428,16 @@ private:
         }
         changed|=EditWidgets::resetOnRightClick(choice,0);
         ImGui::EndDisabled();
+        if(request==Request::Rigid||request==Request::Fracture){
+            choice=request==Request::Rigid?0:2;changed=choice!=type;
+        }
         if(changed) {
             auto before=EditorState::scene(scene);
             EditorHistory::touch(&object);for(auto* child:scene.descendants(object.id()))EditorHistory::touch(child);
             try{scene.choosePhysics(object,choice,scene.selectedNode());conversionError_.clear();}
             catch(const std::exception& e){conversionError_=e.what();EditorState::restoreScene(scene,before);}
+            // Even rollback replaces the owner. Defer error display to the next frame.
+            return true;
         }
 #ifdef ENGINE_BLAST
         if(scene.fractureErrorOwner==object.id()&&!scene.fractureError.empty())ImGui::TextWrapped("%s",scene.fractureError.c_str());
@@ -437,7 +445,7 @@ private:
         if(!conversionError_.empty())ImGui::TextWrapped("%s",conversionError_.c_str());
         return changed;
     }
-    static bool physicsControls(const InspectorTarget& target) {
+    static bool physicsControls(const InspectorTarget& target,Request request) {
         auto* scene=&target.scene;
         auto* object=&target.owner;
         const auto node=target.node;
@@ -447,7 +455,7 @@ private:
         const int staticState=scene->physicsStaticState(*object,child?node:Scene::noNode);
         bool value=staticState==1;
         readOnlyText("类型",group?(object->groupKind()==Object::GroupKind::Assembly?"预置件组":"对象组"):soft?(value?"静态体积软体":"动态体积软体"):(value?"静态刚体":"动态刚体"));
-        if(physicsTypeControl(*scene,*object))return true;
+        if(physicsTypeControl(*scene,*object,request))return true;
         if(!child)modelControl(*object);
         CheckboxFlow flags;flags.next("禁止多选");multiSelectionControl(scene,*object);
         if(staticState==-2)return false;
@@ -456,7 +464,9 @@ private:
         if(staticState==-1)ImGui::PushItemFlag(ImGuiItemFlags_MixedValue,true);
         const bool staticChanged=EditWidgets::parameter(value,false,EditWidgets::Checkbox(EditorPresentation::label("presentation/ObjectPanels/text/静态","静态").c_str(),&value));
         if(staticState==-1)ImGui::PopItemFlag();
-        if(staticChanged||(staticState==-1&&EditWidgets::resetRequested())) {
+        const bool rebuild=staticChanged||(staticState==-1&&EditWidgets::resetRequested())||request==Request::ToggleStatic;
+        if(request==Request::ToggleStatic)value=staticState!=1;
+        if(rebuild) {
             try {
                 EditorHistory::touch(object);if(!child)for(auto* descendant:scene->descendants(object->id()))EditorHistory::touch(descendant);
                 scene->setPhysicsStatic(*object,value,child?node:Scene::noNode);
@@ -465,7 +475,9 @@ private:
         }
         ImGui::EndDisabled();
         if(!staticError_.empty())ImGui::TextWrapped("%s",staticError_.c_str());
-        return false;
+        // setNodeStatic replaces all rigid wrappers, including the selected one.
+        // Do not access the old target even if the operation threw mid-rebuild.
+        return rebuild;
     }
     static void groupTransform(Scene& scene,Object& root){
         auto pose=root.transform();
@@ -631,7 +643,7 @@ private:
         }
         ~InspectorScope(){ImGui::PopItemWidth();ImGui::PopID();}
     };
-    static bool identityControls(const InspectorTarget& t){
+    static bool identityControls(const InspectorTarget& t,Request request){
         auto& o=t.owner;
         EditWidgets::InputText(EditorPresentation::label("presentation/ObjectPanels/text/名称","名称").c_str(),&t.name());
         if(t.part)readOnlyText("所属对象",o.name.c_str());
@@ -657,8 +669,9 @@ private:
             }
         }
         // Detach and physics conversion can replace the selected object or its part.
+        if(t.attached()&&request==Request::Detach){detachSelected(t.scene);return false;}
         if(t.attached()&&detachControl(t.scene))return false;
-        if(t.physics())return !physicsControls(t);
+        if(t.physics())return !physicsControls(t,request);
         if(!t.generator()&&!t.surface)multiSelectionControl(&t.scene,o);
         return true;
     }
@@ -694,19 +707,19 @@ private:
             const bool open=t.part?RigidBodyProperties::draw(*t.rigid,scaleError_,false):
                 RigidBodyProperties::draw(*t.rigid,scaleError_,true,false,&o,
                     scene.manipulatingObject()&&scene.mouseTool()==Scene::MouseTool::Scale,&scene,terrainPomShadows);
-            if(open){
+            if(open&&t.current()){
                 if(!t.part&&o.softSource)HingeProperties::draw(*o.softSource);
                 if(t.collision()){
                     if(t.part)CollisionEditor::body(*t.rigid,&scene,o.id(),t.part->node);
                     else CollisionEditor::body(*t.rigid,&scene,o.id());
                 }
-                if(t.part)HingeProperties::draw(*t.part);
+                if(t.current()&&t.part)HingeProperties::draw(*t.part);
             }
         }
-        if(t.soft){
+        if(t.soft&&t.current()){
             const bool open=t.part?SoftBodyProperties::drawBody(*t.soft,scaleError_,[&]{holdSoftScaleBody(scene,t.part->softCache);}):
                 SoftBodyProperties::draw(scene,o,scaleError_,holdSoftScale);
-            if(open){
+            if(open&&t.current()){
                 if(t.part)HingeProperties::draw(*t.part);
                 else HingeProperties::draw(*t.soft);
             }
@@ -714,13 +727,17 @@ private:
     }
     // Compose the existing controls in display order. A component that owns a pose
     // draws its own editor (including its original limits and manipulation guards).
-    static void inspect(const InspectorTarget& t,bool* terrainPomShadows){
+    static void inspect(const InspectorTarget& t,bool* terrainPomShadows,Request request=Request::None){
         InspectorScope scope(t);
-        if(!identityControls(t))return;
+        if(!identityControls(t,request)||!t.current())return;
         auto& o=t.owner;
         if(t.group)groupTransform(t.scene,o);
         if(t.surface)surfaceProperties(t.scene,o);
-        if(t.rigid||t.soft)bodyControls(t,terrainPomShadows);
+        if(!t.current())return;
+        if(t.rigid||t.soft){
+            bodyControls(t,terrainPomShadows);
+            if(!t.current())return;
+        }
         if(t.camera())CameraProperties::draw(t.scene,o);
         if(t.player()){
             try{MeshProperties::transformControls(o,&t.scene);}catch(const std::exception& e){playerError_=e.what();}

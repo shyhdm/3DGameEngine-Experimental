@@ -124,11 +124,14 @@ inline void validate(const Json& r){
         t.at("surface")=="glass"||t.at("surface")=="multi"),"Invalid fracture surface");
     if(t.contains("freeze_step"))require(t.contains("surface")&&t.at("freeze_step").is_number_unsigned()&&
         t.at("freeze_step")>0&&t.at("freeze_step")<=600,"Invalid freeze step");
+    if(t.contains("inspector"))require(t.at("inspector")==true&&
+        (t.at("target")=="Pineapple_House"||t.at("target")=="CarConcept")&&t.at("enabled")==true&&
+        !t.contains("node")&&!t.contains("grab"),"Invalid assembly inspector test");
     if(t.contains("history"))require(t.at("history").is_boolean(),"Invalid Blast history test");
     require(p.at("variants").size()==1&&!p.contains("particle_test")&&!p.contains("surface_test")&&!p.contains("physics_mode")&&
         !p.contains("temporary_generator")&&!p.contains("placement_test")&&!p.contains("cloth_stack")&&!p.contains("cloth_drop")&&
         scene=="Default"&&t.is_object()&&!p.value("pause_simulation",true)&&!p.contains("temporary_prefabs")&&!p.contains("preview_prefab")&&
-        (t.at("target")=="Cube"||t.at("target")=="Sphere"||t.at("target")=="CarConcept")&&t.at("enabled").is_boolean(),"Invalid rigid impact test");
+        (t.at("target")=="Cube"||t.at("target")=="Sphere"||t.at("target")=="CarConcept"||t.at("target")=="Pineapple_House")&&t.at("enabled").is_boolean(),"Invalid rigid impact test");
     vector3(t.at("position"));vector3(t.at("offset"));vector3(t.at("velocity"));
     for(auto& x:t.at("velocity"))number(x,-50,50);
     if(t.contains("mass"))number(t.at("mass"),.01,100);

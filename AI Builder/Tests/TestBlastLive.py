@@ -151,6 +151,7 @@ def main():
     modes.add_argument('--continuous', action='store_true', help='Exercise follow-up hits, fatigue and branch splits')
     parser.add_argument('--history', action='store_true', help='Replay the temporary target edits twice')
     modes.add_argument('--surfaces', action='store_true', help='Impact diamond, clear glass and a two-slot textured model')
+    modes.add_argument('--inspector', action='store_true', help='Rebuild child 2 and parent, detach and replay on two assemblies')
     opts = parser.parse_args()
     status = live.select_endpoint(opts.pid)
     if status['scene'] != 'Default' or status['busy']:
@@ -216,6 +217,13 @@ def main():
             profile.update(camera=dict(position=[31.32, 1.75, 2.37] if gem else [31.04, 1.46, 1.95],
                                        yaw=-119, pitch=-21, fov=45),
                            sample_frames=1950 if repeat else 480, warmup_seconds=1.05)
+        if opts.inspector:
+            test.update(inspector=True, history=True, position=[30, 2 if car else .25, 0],
+                        offset=[5, 1.18, -.32] if car else [6, 3.7, 0],
+                        velocity=[-18, 0, 0], shots=3 if car else 1)
+            profile.update(camera=dict(position=[34, 4.1, 5] if car else [38, 6.5, 13],
+                                       yaw=-128 if car else -121, pitch=-15 if car else -9, fov=49),
+                           sample_frames=720 if car else 500, warmup_seconds=.65, timeout_seconds=100)
         folder = opts.output / name
         path = folder.with_suffix('.json')
         path.write_text(json.dumps(profile), encoding='utf8')
@@ -239,6 +247,15 @@ def main():
                   and len(pieces) <= 16)
         if car:
             ok &= report['target']['nodes'] + len(pieces) == 97
+        if opts.inspector:
+            actions = report['inspector']
+            sequence = [(node, op) for node in (2, -1)
+                        for op in (['static']*4 + ['rigid', 'fracture'])] + [(2, 'detach')]
+            if sequence != [(r['node'], r['action']) for r in actions]:
+                raise RuntimeError('Incomplete inspector replay')
+            ok = (not report['editing'] and not report['error'] and len(pieces) >= 1
+                  and len(report['shots']) == test['shots']
+                  and report['target']['nodes'] + len(pieces) == actions[0]['before'][0])
         if case in ('slide', 'hood'):
             ok &= settled_debris(folder, len(pieces))
         if case == 'child':
@@ -263,7 +280,10 @@ def main():
             writer.writerows(rows)
         return report
 
-    if opts.surfaces:
+    if opts.inspector:
+        for model in ('Pineapple_House', 'CarConcept'):
+            run(model, True, 'inspector')
+    elif opts.surfaces:
         for fixture in ('diamond', 'glass', 'multi'):
             for suffix in ('', '-seq'):
                 run('Cube', True, fixture + suffix)
@@ -299,7 +319,7 @@ def main():
         raise RuntimeError('Scene object IDs changed')
     if opts.grab:
         verify_grabs(reports)
-    if not all(r['ok'] for r in rows) or len(rows) != (6 if opts.surfaces else 4 if opts.grab else 9 if opts.continuous else 20):
+    if not all(r['ok'] for r in rows) or len(rows) != (2 if opts.inspector else 6 if opts.surfaces else 4 if opts.grab else 9 if opts.continuous else 20):
         raise RuntimeError('Check measurements.csv and the individual reports')
 
 

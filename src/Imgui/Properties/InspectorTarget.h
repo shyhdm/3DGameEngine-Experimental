@@ -7,6 +7,8 @@ namespace engine {
 struct InspectorTarget {
     Scene& scene;
     Object& owner;
+    const Object::Id ownerId;
+    const std::uint64_t objectRevision,selectionRevision;
     const std::size_t node;
     PrefabAssembly::Part* const part;
     const bool group;
@@ -17,13 +19,28 @@ struct InspectorTarget {
     SoftBody* const soft;
 
     InspectorTarget(Scene& s,Object& o)
-        :scene(s),owner(o),node(s.selectedNode()),
+        :scene(s),owner(o),ownerId(o.id()),objectRevision(s.objectRevision()),
+         selectionRevision(s.selectionRevision()),node(s.selectedNode()),
          part(o.assembly&&node<o.assembly->parts().size()?&o.assembly->parts()[node]:nullptr),
          group(!part&&o.isGroup()),surface(!part&&o.hasSurface()),
          batch(!part&&o.batchGenerator.has_value()),extension(!part&&o.hasTypeDefinition()),
          rigid(part?(part->soft?nullptr:part->body.get()):(group?nullptr:o.body.get())),
          soft(part?(part->soft?part->softCache.get():nullptr):(group?nullptr:o.softBody.get())){
         if(part)o.assembly->sync();
+    }
+
+    // Assembly rebuilds can replace every part body without changing the
+    // object ID, selection or part count. Resolve through the scene first.
+    bool current()const{
+        if(scene.objectRevision()!=objectRevision||scene.selectionRevision()!=selectionRevision||
+           scene.selectedNode()!=node)return false;
+        auto* live=scene.findObject(ownerId);
+        if(!live||live!=scene.selectedObject())return false;
+        const auto* p=live->assembly&&node<live->assembly->parts().size()?&live->assembly->parts()[node]:nullptr;
+        if(p!=part)return false;
+        const auto* body=p?(p->soft?nullptr:p->body.get()):(group?nullptr:live->body.get());
+        const auto* deformable=p?(p->soft?p->softCache.get():nullptr):live->softBody.get();
+        return body==rigid&&deformable==soft;
     }
 
     bool attached()const{return part||owner.parentId();}
