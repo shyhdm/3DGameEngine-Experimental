@@ -6,6 +6,7 @@
 #include "Physics/RigidBody/CollisionLibrary.h"
 #include "Physics/SoftBody/SoftMeshLibrary.h"
 #include <PxPhysicsAPI.h>
+#include "Physics/Blast/BlastContacts.h"
 #include <characterkinematic/PxControllerManager.h>
 #include <extensions/PxDefaultCpuDispatcher.h>
 #include <gpu/PxGpu.h>
@@ -156,6 +157,8 @@ inline physx::PxFilterFlags Filter(physx::PxFilterObjectAttributes a,physx::PxFi
         // FEM contacts must stay on the GPU or the terrain pair has no solver response.
         if(!deformable){
             if(fa.word3==HeightFieldCollision::filterTag||fb.word3==HeightFieldCollision::filterTag)flags|=physx::PxPairFlag::eMODIFY_CONTACTS;
+            if(fracture::watched(fa.word3)||fracture::watched(fb.word3))
+                flags|=physx::PxPairFlag::eNOTIFY_TOUCH_FOUND|physx::PxPairFlag::eNOTIFY_TOUCH_CCD|physx::PxPairFlag::eNOTIFY_CONTACT_POINTS;
             flags|=physx::PxPairFlag::eDETECT_CCD_CONTACT;
         }
     }
@@ -173,6 +176,7 @@ struct WorldState {
     void returnSoftMaterial(physx::PxDeformableVolumeMaterial* value)noexcept{context->returnSoftMaterial(value);}
     Owner<physx::PxDefaultCpuDispatcher> dispatcher{Require(physx::PxDefaultCpuDispatcherCreate(2))};
     TerrainContacts terrainContacts;
+    fracture::Contacts impacts;
     Owner<physx::PxScene> scene;
     Owner<physx::PxControllerManager> controllers;
     physx::PxControllerManager& playerControllers(){if(!controllers)controllers.reset(Require(PxCreateControllerManager(*scene)));return *controllers;}
@@ -181,6 +185,7 @@ struct WorldState {
         physx::PxSceneDesc desc(context->physics->getTolerancesScale());
         desc.gravity={0,PhysicsDefaults::gravity,0};
         desc.cpuDispatcher=dispatcher.get();
+        desc.simulationEventCallback=&impacts;
         desc.filterShader=Filter;desc.contactModifyCallback=&terrainContacts;
         desc.flags|=physx::PxSceneFlag::eENABLE_CCD;
         desc.solverType=resolveSolver(solver);
@@ -214,6 +219,7 @@ public:
     [[nodiscard]] bool UsesGpu() const noexcept {
         return state_->scene->getFlags().isSet(physx::PxSceneFlag::eENABLE_GPU_DYNAMICS);
     }
+    auto& impactEvents(){return state_->impacts.hits;}
     [[nodiscard]] physx::PxScene& GetScene() noexcept { return *state_->scene; }
     [[nodiscard]] physx::PxPhysics& GetPhysics() noexcept { return *state_->context->physics; }
     std::uint64_t SimulationRevision()const noexcept{return state_->revision;}

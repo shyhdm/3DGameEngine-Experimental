@@ -415,9 +415,12 @@ private:
         const int type=scene.physicalType(object,scene.selectedNode());if(type==-2)return false;
         int choice=type;bool changed=false;
         ImGui::BeginDisabled(scene.manipulatingObject()||(object.meshRenderer&&object.meshRenderer->groundSlab));
-        if(ImGui::BeginCombo(EditorPresentation::label("presentation/ObjectPanels/text/物理类型","物理类型").c_str(),type<0?"混合":type==1?"体积软体":"刚体")) {
+        if(ImGui::BeginCombo(EditorPresentation::label("presentation/ObjectPanels/text/物理类型","物理类型").c_str(),type<0?"混合":type==2?"碎裂刚体":type==1?"体积软体":"刚体")) {
             if(ImGui::Selectable(EditorPresentation::label("presentation/ObjectPanels/text/刚体","刚体").c_str(),type==0)){choice=0;changed=type!=0;}
             if(ImGui::Selectable("体积软体",type==1)){choice=1;changed=type!=1;}
+#ifdef ENGINE_BLAST
+            if(ImGui::Selectable("碎裂刚体",type==2)){choice=2;changed=type!=2;}
+#endif
             ImGui::EndCombo();
         }
         changed|=EditWidgets::resetOnRightClick(choice,0);
@@ -425,9 +428,12 @@ private:
         if(changed) {
             auto before=EditorState::scene(scene);
             EditorHistory::touch(&object);for(auto* child:scene.descendants(object.id()))EditorHistory::touch(child);
-            try{scene.setPhysicsType(object,choice==1,scene.selectedNode());conversionError_.clear();}
+            try{scene.choosePhysics(object,choice,scene.selectedNode());conversionError_.clear();}
             catch(const std::exception& e){conversionError_=e.what();EditorState::restoreScene(scene,before);}
         }
+#ifdef ENGINE_BLAST
+        if(scene.fractureErrorOwner==object.id()&&!scene.fractureError.empty())ImGui::TextWrapped("%s",scene.fractureError.c_str());
+#endif
         if(!conversionError_.empty())ImGui::TextWrapped("%s",conversionError_.c_str());
         return changed;
     }

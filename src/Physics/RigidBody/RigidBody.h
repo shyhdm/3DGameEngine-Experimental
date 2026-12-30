@@ -115,6 +115,7 @@ public:
     RigidBody& operator=(RigidBody&& other) {
         if(this!=&other) {
             disconnectJoints();other.disconnectJoints();
+            impactActor_=nullptr;
             if(actorChange)actorChange(0);
             actor_.reset();
             state_=std::move(other.state_); size_=other.size_;
@@ -130,6 +131,28 @@ public:
     }
     [[nodiscard]] const physx::PxRigidActor* GetActor() const noexcept { return actor_.get(); }
     const physx::PxRigidActor* simulationActor()const noexcept{return compoundRoot_?compoundRoot_:actor_.get();}
+    const physx::PxRigidActor* impactActor_=nullptr;
+    bool impactEnabled_=false;
+    unsigned impactTag_=fracture::tag;
+    void watchImpacts(bool enable,bool fragment=false){
+        auto* active=simulationActor();
+        const auto kind=fragment&&!compoundRoot_?fracture::fragmentTag:fracture::tag;
+        if(enable==impactEnabled_&&(!enable||(active==impactActor_&&kind==impactTag_)))return;
+        impactTag_=kind;
+        impactActor_=active;impactEnabled_=enable;
+        visitImpactShapes([&](physx::PxShape* s){
+            auto f=s->getSimulationFilterData();
+            if(f.word3&&!fracture::watched(f.word3))return;
+            f.word3=enable?impactTag_:0;s->setSimulationFilterData(f);
+        });
+    }
+    template<class F> void visitImpactShapes(F f)const{
+        if(compoundRoot_&&!compoundShapes_.empty()){
+            for(auto* s:compoundShapes_)f(const_cast<physx::PxShape*>(s));
+        }else for(unsigned i=0;i<actor_->getNbShapes();i++){
+            physx::PxShape* s=nullptr;if(actor_->getShapes(&s,1,i))f(s);
+        }
+    }
     const auto& compoundShapes()const noexcept{return compoundShapes_;}
     [[nodiscard]] glm::vec3 GetPosition() const {
         const auto p=actor_->getGlobalPose().p;
@@ -267,7 +290,7 @@ public:
     void applyFamilyFilter(std::uint64_t family,bool exclude) {
         for(physx::PxU32 i=0;i<actor_->getNbShapes();++i) {
             physx::PxShape* shape=nullptr;actor_->getShapes(&shape,1,i);
-            shape->setSimulationFilterData(physx::PxFilterData(static_cast<physx::PxU32>(family),static_cast<physx::PxU32>(family>>32),exclude?1u:0u,sourceDesc_.terrain?HeightFieldCollision::filterTag:0));
+            shape->setSimulationFilterData(physx::PxFilterData(static_cast<physx::PxU32>(family),static_cast<physx::PxU32>(family>>32),exclude?1u:0u,sourceDesc_.terrain?HeightFieldCollision::filterTag:impactEnabled_?impactTag_:0));
         }
         if(actor_->getScene())actor_->getScene()->resetFiltering(*actor_);
     }

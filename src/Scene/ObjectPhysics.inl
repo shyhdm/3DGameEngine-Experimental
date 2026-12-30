@@ -19,9 +19,9 @@ inline void Scene::setPhysicsStatic(Object& source,bool value,std::size_t node) 
     syncFixedJoints();
 }
 inline int Scene::physicalType(const Object& source,std::size_t node) const {
-    if(source.assembly&&node<source.assembly->parts().size())return source.assembly->parts()[node].soft?1:0;
+    if(source.assembly&&node<source.assembly->parts().size())return source.assembly->parts()[node].soft?1:breakable(source,node)?2:0;
     int result=-2;const auto include=[&](int value){if(value==-2)return;if(result==-2)result=value;else if(result!=value)result=-1;};
-    const auto collect=[&](const Object& object){if(object.assembly){for(const auto& part:object.assembly->parts())include(part.soft?1:0);}else include(object.softBody?1:object.body?0:-2);};
+    const auto collect=[&](const Object& object){if(object.assembly){for(std::size_t i=0;i<object.assembly->parts().size();i++)include(object.assembly->parts()[i].soft?1:breakable(object,i)?2:0);}else include(object.softBody?1:object.body?(breakable(object)?2:0):-2);};
     collect(source);for(auto* child:descendants(source.id()))collect(*child);
     return result;
 }
@@ -125,6 +125,11 @@ inline void Scene::setPhysicsType(Object& source,bool soft,std::size_t node) {
             for(std::size_t i=0;i<count;++i)if(node!=noNode&&i!=node)source.assembly->setPartSoft(i,false,true);
         }else for(std::size_t i=0;i<count;++i)if(node==noNode||i==node)source.assembly->setPartSoft(i,soft);
         source.assembly->rebindSoftCaches();
+        if(node==noNode)source.specialData.erase("fracture");
+        else if(source.specialData.contains("fracture")){
+            auto& cfg=source.specialData["fracture"];cfg.erase("all");cfg.erase(std::to_string(source.assembly->parts()[node].node));
+            if(cfg.empty())source.specialData.erase("fracture");
+        }
         selectHierarchyObjects({source.id()},node);return;
     }
     auto targets=descendants(source.id());targets.insert(targets.begin(),&source);
@@ -134,7 +139,10 @@ inline void Scene::setPhysicsType(Object& source,bool soft,std::size_t node) {
         if(target->meshRenderer->importedModel&&target->meshRenderer->importedModel->animation)throw std::runtime_error("Animated meshes cannot be soft bodies.");
     }
     const auto selected=source.id();
-    for(auto* target:targets)if(target->assembly)setPhysicsType(*target,soft);else if(soft)makeSoft(*target);else makeRigid(*target);
+    for(auto* target:targets)if(target->assembly)setPhysicsType(*target,soft);else {
+        if(soft)makeSoft(*target);else makeRigid(*target);
+        target->specialData.erase("fracture");
+    }
     selectHierarchyObjects({selected});
 }
 } // namespace engine

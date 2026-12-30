@@ -183,6 +183,9 @@ public:
         for(const auto& object:objects_)if(object->assembly)object->assembly->sync();
         for(const auto& object:objects_)object->forEachCollisionBody([](RigidBody& body){body.pollCollision();});
         syncFixedJoints();
+#ifdef ENGINE_BLAST
+        prepareFractures();
+#endif
         if(paused()!=physicsPaused_) {
             interaction_.releasePhysicsDrag();
             for(const auto& object:objects_)object->forEachSoftBody([&](SoftBody& body){body.StopDrag();});
@@ -203,7 +206,12 @@ public:
             gas_.applyRigidForces(*this,physics_->GetScene(),step);
             particles_.step(*this,step);
             for(auto* surface:surfaces)surface->submit();
-            for(const auto& object:objects_)if(object->player)object->player->simulate(step);
+            for(const auto& object:objects_){
+                if(object->player)object->player->simulate(step);
+#ifdef ENGINE_BLAST
+                if(object->fractureOrigin)object->forEachCollisionBody([&](RigidBody& body){fracture::sweepDebris(body,step,*physics_);});
+#endif
+            }
             for(const auto& object:objects_)object->forEachSoftBody([&](SoftBody& body){if(body.IsDragging())body.UpdateDrag(step);});
         },[&surfaces]{
             for(auto* surface:surfaces)if(!surface->ready())return false;
@@ -219,6 +227,9 @@ public:
             std::vector<SoftBody*> softBodies;for(const auto& object:objects_)object->forEachSoftBody([&](SoftBody& body){softBodies.push_back(&body);});
             softContactRecovery_.update(*physics_,softBodies);
         }
+#ifdef ENGINE_BLAST
+        if(!paused())applyFractures();
+#endif
         gas_.update(*this,physics_->GetScene(),paused()?0.f:dt);
         placement_.update(*physics_);
         std::vector<Object::Id> invalid;
@@ -340,6 +351,20 @@ public:
     void cancelPrefabPreview() noexcept override { placement_.cancel(); }
     bool previewPrefab(std::string_view name,float x,float y,int w,int h) override { return placement_.preview(*physics_,name,x,y,w,h); }
     bool dropPrefab(std::string_view name,float x,float y,int w,int h) override { return placement_.drop(*physics_,name,x,y,w,h); }
+#ifdef ENGINE_BLAST
+    void consumeFractureDrag(Object::Id id)override{interaction_.consumeFractureDrag(id);}
+    std::function<void()> beginFractureEdit(Object& object)override{
+        // Preserve the pre-grab pose. Destruction releases the picker; its
+        // partial movement entry is superseded by the whole split below.
+        auto id=object.id();
+        auto* drag=interaction_.heldBefore(id);
+        auto before=drag?*drag:EditorHistory::captureInteraction(*this,object);
+        return [this,id,grab=drag!=nullptr,count=objectCount(),before=std::move(before)]()mutable{
+            EditorHistory::finishFracture(*this,std::move(before),id,count,grab);
+        };
+    }
+#endif
+    Object::Id heldRigid()const noexcept override{return interaction_.heldRigid();}
     bool manipulatingObject() const noexcept override { return interaction_.active()||terrainInteraction_.active(); }
     void surfacePointer(Object::Id id,glm::vec3 origin,glm::vec3 direction,bool press,bool down)override{
         if(!down){interaction_.releasePhysicsDrag();return;}

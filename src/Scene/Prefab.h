@@ -79,12 +79,13 @@ struct Prefab {
             if(!object.surfaceBody)throw std::runtime_error(object.surfaceError);
             return;
         }
-        bool any=physics.soft;for(const auto& node:nodePhysics)any|=node.soft;
+        bool any=physics.type()!=0;for(const auto& node:nodePhysics)any|=node.type()!=0;
         if(!any)return;
         if(object.assembly) {
-            for(std::size_t i=0;i<object.assembly->parts().size();++i){const auto node=object.assembly->parts()[i].node;if(node<nodePhysics.size()?nodePhysics[node].soft:physics.soft)scene.setPhysicsType(object,true,i);}
-        } else if(nodePhysics.empty()?physics.soft:nodePhysics.front().soft){
-            scene.setPhysicsType(object,true);
+            for(std::size_t i=0;i<object.assembly->parts().size();++i){const auto node=object.assembly->parts()[i].node;const int type=node<nodePhysics.size()?nodePhysics[node].type():physics.type();if(type)scene.choosePhysics(object,type,i);}
+        } else {
+            int type=nodePhysics.empty()?physics.type():nodePhysics.front().type();
+            if(type)scene.choosePhysics(object,type);
             if(softMaterial&&object.softBody){
                 softMaterial->apply(*object.softBody);
                 object.softRestState=std::make_shared<SoftBody::Snapshot>(object.softBody->capture());
@@ -331,7 +332,7 @@ private:
             if(shape>=std::size(shapes)) throw std::runtime_error("Invalid collision shape.");
             out<<"  { templateId="<<quote(p.templateId)<<", name="<<quote(p.name)<<", model="<<quote(p.modelName)<<", collision="<<quote(shapes[shape])
                <<(p.softMaterial?", softMaterial="+quote(p.softMaterial->name):"")
-               <<", physicsType="<<quote(p.deformableSurface?"Surface":p.physics.soft?"Soft":"Rigid");
+               <<", physicsType="<<quote(p.deformableSurface?"Surface":p.physics.soft?"Soft":p.physics.fracture?"Blast":"Rigid");
             if(p.cloth){
                 out<<", cloth="<<quote(p.cloth->id);
                 for(const auto& f:clothFields)out<<", "<<f.key<<"="<<p.fabric.*f.member;
@@ -478,8 +479,8 @@ private:
                 lua_getfield(L,-1,"physicsType");
                 if(!lua_isnil(L,-1)) {
                     const std::string type=lua_type(L,-1)==LUA_TSTRING?lua_tostring(L,-1):"";
-                    if(type!="Rigid"&&type!="Soft"&&type!="Surface")throw std::runtime_error("Expected Rigid, Soft or Surface.");
-                    entry.physics.soft=type=="Soft";
+                    if(type!="Rigid"&&type!="Soft"&&type!="Blast"&&type!="Surface")throw std::runtime_error("Expected Rigid, Soft, Blast or Surface.");
+                    entry.physics.setType(type=="Soft"?1:type=="Blast"?2:0);
                     entry.deformableSurface=type=="Surface";
                 }
                 lua_pop(L,1);

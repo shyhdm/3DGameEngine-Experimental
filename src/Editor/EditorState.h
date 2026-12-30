@@ -27,7 +27,7 @@ public:
     }
     static Json slot(const MaterialSlot& s){return Json::array({material(s.material),vector(s.color),vector(s.surface)});}
     static Json physics(const PrefabPhysics& p) {
-        return Json::array({p.isStatic,p.soft,collision(p.collision),p.density,p.mass,p.staticFriction,p.dynamicFriction,p.restitution,p.linearDamping,p.angularDamping,vector(p.velocity),vector(p.angularVelocity),p.lowerDegrees,p.upperDegrees});
+        return Json::array({p.isStatic,p.soft,p.fracture,collision(p.collision),p.density,p.mass,p.staticFriction,p.dynamicFriction,p.restitution,p.linearDamping,p.angularDamping,vector(p.velocity),vector(p.angularVelocity),p.lowerDegrees,p.upperDegrees});
     }
     static Json prefab(const Prefab& p) {
         Json nodes=Json::array(),slots=Json::array();for(const auto& n:p.nodePhysics)nodes.push_back(physics(n));for(const auto& s:p.materialSlots)slots.push_back(slot(s));
@@ -81,7 +81,30 @@ public:
         std::shared_ptr<SoftBody> softCache;std::shared_ptr<const SoftBody::Snapshot> softRest;std::optional<SoftBody::Snapshot> softState;bool soft=false;
     };
     struct Assembly {PhysicsWorld* world=nullptr;std::vector<Part> parts;std::shared_ptr<SoftBody> anchor;std::optional<SoftBody::Snapshot> anchorState;};
+#ifdef ENGINE_BLAST
+    struct Damage {
+        Scene::BreakState state;
+        std::optional<fracture::Family::Snapshot> native;
+        explicit Damage(const Scene::BreakState& live):state(live){
+            if(live.actor&&live.family)native=live.family->save(live.actor);
+            state.actor=nullptr;state.family.reset();state.pending={};
+        }
+        Scene::BreakState restore()const{
+            auto copy=state;
+            if(native){
+                copy.family=std::make_shared<fracture::Family>(*native);
+                copy.actor=copy.family->first;
+            }
+            return copy;
+        }
+    };
+#endif
     struct ObjectData {
+        Object::Id fractureOrigin=0;
+        bool separating=false;
+#ifdef ENGINE_BLAST
+        std::shared_ptr<const Damage> damage;
+#endif
         Object::Id id=0,parentId=0,fixedBaseId=0;std::size_t index=0;std::string name,persistentId,specialType,particleGenerator;Transform transform;bool disableMultiSelection=false;
         Json specialData=Json::object();bool specialBox=false;
         std::optional<BatchGeneratorSettings> batchGenerator;
@@ -103,8 +126,15 @@ public:
         std::optional<Assembly> assembly;
         Json key;
     };
-    static ObjectData object(const Object& o,std::size_t index=0,bool buildKey=true) {
+    static ObjectData object(const Object& o,std::size_t index=0,bool buildKey=true,const Scene* history=nullptr) {
         ObjectData r;r.parentId=o.parentId_;r.fixedBaseId=o.fixedBaseId;r.id=o.id();r.index=index;r.name=o.name;r.persistentId=o.persistentId;r.transform=o.transform_;r.disableMultiSelection=o.disableMultiSelection_;
+        r.fractureOrigin=o.fractureOrigin;r.separating=o.separatingFromParent;
+#ifdef ENGINE_BLAST
+        if(history&&o.specialData.contains("fracture")){
+            auto it=history->fractureStates.find(o.id());
+            if(it!=history->fractureStates.end())r.damage=std::make_shared<Damage>(it->second);
+        }
+#endif
         r.batchGenerator=o.batchGenerator;r.specialType=o.specialType;r.particleGenerator=o.particleGenerator;r.specialData=o.specialData;r.specialBox=o.specialBox;
         Json mesh=nullptr,camera=nullptr,light=nullptr,parts=Json::array();
         if(o.meshRenderer) {
@@ -181,6 +211,12 @@ public:
     static void restoreObject(Scene& scene,Object::Id id,const std::optional<ObjectData>& s,bool preserveParticles=false) {
         if(!s){scene.destroyObject(id);return;}
         auto next=instantiateObject(scene,*s,id);
+        next->fractureOrigin=s->fractureOrigin;next->separatingFromParent=s->separating;
+#ifdef ENGINE_BLAST
+        std::optional<Scene::BreakState> damage;
+        if(s->damage)damage=s->damage->restore();
+        if(next->fractureOrigin)next->forEachCollisionBody([](RigidBody& body){fracture::protectDebris(body);});
+#endif
         // End interaction before releasing any actors referenced by the editor.
         scene.selectObject(nullptr);
         Object* restored=nullptr;
@@ -193,6 +229,17 @@ public:
         } else {
             const auto pos=std::min(s->index,scene.objects_.size());restored=next.get();scene.objects_.insert(scene.objects_.begin()+pos,std::move(next));
         }
+#ifdef ENGINE_BLAST
+        if(damage)scene.fractureStates.insert_or_assign(id,std::move(*damage));
+        else scene.fractureStates.erase(id);
+        if(restored->separatingFromParent){
+            auto* parent=scene.findObject(restored->fractureOrigin);
+            if(parent&&parent->assembly&&!parent->assembly->parts().empty()){
+                auto family=parent->assembly->parts().front().body->collisionFamily();
+                if(family)restored->forEachCollisionBody([&](RigidBody& body){body.applyFamilyFilter(family,true);});
+            }
+        }
+#endif
         restoreSoftAssembly(*restored,*s);
         scene.resolveParents();if(restored->softSource){restored->softSource->SetSceneEnabled(false);restored->softSource->SetRigidReplacement(restored->body.get(),true);}restored->setSceneEnabled(true);scene.restoreSpecialObject(*restored);
     }

@@ -1,0 +1,258 @@
+"""Manual regression in a running Default test scene. Never starts an engine."""
+import argparse
+import csv
+import json
+import math
+from pathlib import Path
+import sys
+import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'UtilitiesTools'))
+import LiveProbe as live
+
+
+def settled_debris(folder, count):
+    """Validate the 60 Hz floor test using simulation steps, not rendered frames."""
+    tracks = {}
+    with (folder / 'debris.csv').open(encoding='utf8') as stream:
+        for row in csv.DictReader(stream):
+            item = {key: float(value) for key, value in row.items()}
+            if not all(math.isfinite(v) for v in item.values()) or item['max_y'] < 0:
+                return False
+            tracks.setdefault(item['id'], []).append(item)
+    if len(tracks) != count:
+        return False
+    for track in tracks.values():
+        first = next((i for i, r in enumerate(track) if r['min_y'] <= .005), None)
+        if first is None or len(track) <= first + 180:
+            return False
+        end = track[first + 180]
+        if end['step'] != track[first]['step'] + 180:
+            return False
+        if math.hypot(end['vx'], end['vz']) > .05 or not track[-1]['sleeping']:
+            return False
+    return True
+
+
+def continuous_ok(folder, case, report):
+    shots = report.get('shots', [])
+    if len(shots) != 5 or report['steps'] < shots[-1]['step'] + 20:
+        return False
+    counts = [s['pieces'] for s in shots[1:]] + [len(report['pieces'])]
+    if counts != sorted(counts):
+        return False
+    if case == 'series-car':
+        return counts[0] > 0 and counts[-1] > counts[0]
+    if case == 'series-cycle':
+        # The same object must regain an actor from its own subset, not a fresh 16-piece cut.
+        restored = any(s['target'] == shots[1]['target'] and 1 < s.get('chunks', 0) < 16
+                       and s.get('generation', 0) > 0 for s in shots[2:])
+        if not restored and shots[1]['target'] in {piece['id'] for piece in report['pieces']}:
+            return False
+    if case == 'series-weak':
+        # Broken bonds can still leave a connected graph. Require partial damage
+        # before separation and decreasing health while the original actor survives.
+        first = next((i for i, count in enumerate(counts) if count), -1)
+        health = [s.get('min_health', -1) for s in shots[1:first+1]]
+        return (first >= 1 and 2 <= counts[first] <= counts[-1] <= 16
+                and 0 < health[0] < 1 and all(0 <= b <= a for a, b in zip(health, health[1:]))
+                and (first == 1 or health[-1] < health[0]))
+    with (folder / 'debris.csv').open(encoding='utf8') as stream:
+        data = list(csv.DictReader(stream))
+    if not data or not all(all(math.isfinite(float(v)) for v in row.values())
+                           and float(row['max_y']) >= 0 for row in data):
+        return False
+    # The targeted actor must vanish, not just a different object nearby.
+    retired = any(1 < s.get('chunks', 0) <= (8 if case == 'series-branch' else 16)
+                  and s.get('generation', 0) > 0
+                  and s['target'] not in {piece['id'] for piece in report['pieces']}
+                  for s in shots[1:])
+    if case == 'series-cycle':
+        retired = shots[1]['target'] not in {piece['id'] for piece in report['pieces']}
+    return retired and 1 < counts[0] < counts[-1] <= 16
+
+
+def verify_grabs(reports):
+    # Require evidence on the exact object held, not just a rising total.
+    coverage = set()
+    for report in reports:
+        if report.get('error') or report['editing']:
+            raise RuntimeError('Grab failed or ran in edit mode')
+        survivors = {piece['id'] for piece in report['pieces']}
+        for grip in report['grabs']:
+            if not grip.get('held_split') or not grip.get('split'):
+                continue
+            if grip['id'] in survivors or grip['down'] <= 0 or grip['after'] <= grip['before']:
+                raise RuntimeError('No matching fracture for held object')
+            if grip['generation'] == 0:
+                coverage.add('initial')
+            elif grip['chunks'] > 8:
+                coverage.add('main')
+            elif grip['chunks'] > 1:
+                coverage.add('branch')
+    missing = {'initial', 'main', 'branch'} - coverage
+    if missing:
+        raise RuntimeError('Missing held fracture coverage: ' + str(missing))
+
+
+def verify_history(report):
+    """Compare identities, physical types, assembly and Blast graph sizes, not only counts."""
+    log = report['history']
+    undo, redo = log.get('undo', []), log.get('redo', [])
+    n = len(undo) // 2
+    if report.get('error') or not n or len(undo) != 2*n or len(redo) != 2*n:
+        raise RuntimeError('Incomplete history replay')
+    if undo[:n] != undo[n:] or redo[:n] != redo[n:]:
+        raise RuntimeError('Repeated replay changed the result')
+    if len(undo[n-1]) != 1 or next(iter(undo[n-1].values()))[0] != 2:
+        raise RuntimeError('Undo did not recover exactly one breakable source')
+    if redo[:n] != list(reversed(undo[:n-1])) + [log['initial']]:
+        raise RuntimeError('Redo changed the object IDs or topology')
+    if any(len(a) < len(b) for a, b in zip([log['initial']] + undo[:n-1], undo[:n])):
+        raise RuntimeError('Unexpected debris created during undo')
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--pid', required=True, type=int)
+    parser.add_argument('--output', required=True, type=Path)
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument('--grab', action='store_true', help='Drag Cube and both fragment sizes into the floor')
+    modes.add_argument('--continuous', action='store_true', help='Exercise follow-up hits, fatigue and branch splits')
+    parser.add_argument('--history', action='store_true', help='Replay the temporary target edits twice')
+    opts = parser.parse_args()
+    status = live.select_endpoint(opts.pid)
+    if status['scene'] != 'Default' or status['busy']:
+        raise RuntimeError('Expected idle Default test window')
+    initial = live.inspect_scene(opts.pid)['snapshot']
+    if initial['physics']['paused']:
+        raise RuntimeError('Expected unpaused simulation')
+    opts.output.mkdir(parents=True, exist_ok=False)
+    rows = []
+
+    def run(model, enabled, case, node=None):
+        time.sleep(.55)
+        state = live.select_endpoint(opts.pid)
+        if state['session'] != status['session'] or state['scene'] != 'Default':
+            raise RuntimeError('Engine session changed')
+        car = model == 'CarConcept'
+        name = f"{model}-{int(enabled)}-{case}"
+        offset = {'door': [5, 1.18, -.32], 'wheel': [5, .65, 1.52],
+                  'hood': [.5, 5, 1.65]}.get(case, [5, .85, 0] if car else [0, .25, 5])
+        if case in ('child','miss'):
+            offset = [5, 1.18, -.32]
+        velocity = [0, 0, 0] if case.startswith('idle') else (
+            [0, -18, 0] if case == 'hood' else ([-18, 0, 0] if car else [0, 0, -18]))
+        if case == 'slide':
+            offset, velocity = [5, .24, 0], [-20, 0, 0]
+        test = dict(target=model, enabled=enabled, position=[10, 2 if car else 3, 0],
+                    offset=offset, velocity=velocity)
+        if opts.history and enabled and not case.startswith('idle') and case != 'miss':
+            test['history'] = True
+        series = case.startswith('series-')
+        if series:
+            test.update(shots=5, branch=case == 'series-branch', cycle=case == 'series-cycle')
+            if car:
+                test['offset'] = [5, 1.18, -.32]
+            else:
+                speed = {'series-weak': 2.1, 'series-branch': 8.5}.get(case, 5.6)
+                test.update(position=[10, .58, 0], offset=[.14, 1.14, 0], velocity=[0, -speed, 0])
+        if node is not None:
+            test['node'] = node
+        camera = dict(position=[14, 5, 7] if car else [12, 4, 5],
+                      yaw=-120 if car else -112, pitch=-18 if car else -14, fov=50)
+        profile = dict(scene='Default', camera=camera, pause_simulation=False,
+                       blast_test=test, require_stable_image=False,
+                       sample_frames={'slide': 3000, 'hood': 1350}.get(case, 240 if car else 450),
+                       warmup_frames=45, warmup_seconds=.5,
+                       timeout_seconds=60, variants=[dict(name='impact')])
+        if series:
+            profile['sample_frames'] = 1050 if car else 2500
+            profile['camera'] = dict(position=[14, 4.1, 5] if car else [11.8, 3.4, 3.7],
+                                     yaw=-128 if car else -116, pitch=-15 if car else -32, fov=49)
+        if opts.grab:
+            test.update(grab=True, position=[10, .53, 0], offset=[0, 0, 0], velocity=[0, 0, 0],
+                        shots=4, lift=float(case), branch=case != '2.3')
+            profile.update(camera=dict(position=[10, 1.45, 5.1], yaw=-90, pitch=-2, fov=61),
+                           sample_frames=3000, warmup_seconds=.65)
+        folder = opts.output / name
+        path = folder.with_suffix('.json')
+        path.write_text(json.dumps(profile), encoding='utf8')
+        live.run_profile(path, folder, opts.pid)
+        data = json.loads((folder / 'result.json').read_text(encoding='utf8'))['variants'][0]
+        report = data['blast']
+        pieces = report['pieces']
+        if test.get('history') and pieces:
+            verify_history(report)
+        expected = 0 if not enabled or case.startswith('idle') or case == 'miss' else (1 if car else None)
+        # A hit may leave a connected remnant of the 16 authored chunks.
+        count_ok = len(pieces) == expected if expected is not None else 2 <= len(pieces) <= 16
+        ok = (not report['editing'] and report.get('error') == '' and
+              (continuous_ok(folder, case, report) if series else count_ok))
+        if opts.grab:
+            ok = (not report.get('error') and not report['editing'] and bool(report['grabs'])
+                  and len(pieces) <= 16)
+        if car:
+            ok &= report['target']['nodes'] + len(pieces) == 97
+        if case in ('slide', 'hood'):
+            ok &= settled_debris(folder, len(pieces))
+        if case == 'child':
+            ok &= bool(pieces) and pieces[0]['name'] == 'BodyDoorLColor1'
+        if case == 'miss':
+            ok &= report['target']['type'] == -1
+        if case.startswith('idle') and enabled:
+            ok &= report['target']['type'] == 2 and (car or report.get('ready', False))
+        for item in pieces:
+            ok &= all(math.isfinite(v) for v in item['position']) and item.get('max_y', 0) >= -.05
+        timing = data['timings']
+        row = dict(case=name, ok=ok, count=len(pieces),
+                   part=pieces[0]['name'] if car and pieces else '',
+                   frame_ms=timing['frame']['mean_ms'], p95_ms=timing['frame']['p95_ms'],
+                   max_ms=timing['frame']['max_ms'], update_ms=timing['scene_update']['mean_ms'],
+                   gpu_ms=timing['scene_gpu']['mean_ms'])
+        print(row, flush=True)
+        rows.append(row)
+        with (opts.output / 'measurements.csv').open('w', newline='', encoding='utf-8-sig') as f:
+            writer = csv.DictWriter(f, fieldnames=list(row))
+            writer.writeheader()
+            writer.writerows(rows)
+        return report
+
+    if opts.grab:
+        reports = [run('Cube', True, height) for height in ('2.45', '2.5', '2.3', '2.6')]
+    elif opts.continuous:
+        for model in ('Cube', 'Sphere'):
+            for case in ('series-main', 'series-weak', 'series-branch', 'series-cycle'):
+                run(model, True, case)
+        run('CarConcept', True, 'series-car')
+    else:
+        run('Cube', True, 'slide')
+        run('CarConcept', True, 'hood')
+        base = run('CarConcept', False, 'side')
+        hit = run('CarConcept', True, 'side')
+        parts = base['target']['parts']
+        if hit['pieces']:
+            node = parts.index('BodyDoorLColor1')
+            run('CarConcept', True, 'child', node)
+            run('CarConcept', True, 'miss', parts.index('BodyHood'))
+        for case in ('door', 'wheel'):
+            run('CarConcept', True, case)
+        for model in ('Cube', 'Sphere'):
+            for enabled in (False, True):
+                run(model, enabled, 'shot')
+        for model in ('Cube', 'CarConcept'):
+            for i in range(2):
+                for enabled in (bool(i), not bool(i)):
+                    run(model, enabled, 'idle'+str(i))
+    time.sleep(.6)
+    final = live.inspect_scene(opts.pid)['snapshot']
+    if {o['id'] for o in initial['objects']} != {o['id'] for o in final['objects']}:
+        raise RuntimeError('Scene object IDs changed')
+    if opts.grab:
+        verify_grabs(reports)
+    if not all(r['ok'] for r in rows) or len(rows) != (4 if opts.grab else 9 if opts.continuous else 20):
+        raise RuntimeError('Check measurements.csv and the individual reports')
+
+
+if __name__ == '__main__':
+    main()

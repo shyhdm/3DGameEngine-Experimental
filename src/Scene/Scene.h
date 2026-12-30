@@ -2,6 +2,9 @@
 #include "Rendering/Graphics/RenderCommon.h"
 #include "Physics/PhysicsWorld/PhysicsWorld.h"
 #include "Scene/Object.h"
+#ifdef ENGINE_BLAST
+#include "Physics/Blast/BlastRuntime.h"
+#endif
 #include "Scene/SpecialObjectType.h"
 #include "Diagnostics/RasterDiagnostics.h"
 #include "Rendering/TerrainRaycast.h"
@@ -78,6 +81,7 @@ public:
     virtual RasterDiagnostics::Sample rasterDebugFrame()const noexcept{return {}; }
     virtual std::string rayTracingDebugText()const{return "光追调试信息不可用";}
     virtual std::string rayTracingStatus()const{return {};}
+    virtual Object::Id heldRigid()const noexcept{return 0;}
     virtual bool manipulatingObject() const noexcept { return false; }
     void setTerrainPomShadowsDefault(bool enabled) { renderOverrides_["terrainPomShadows"]=enabled; }
     bool terrainPomShadowsDefault() const { return renderOverrides_.value("terrainPomShadows",false); }
@@ -235,9 +239,7 @@ public:
             auto data=std::make_shared<ModelData>();std::vector<MaterialSlot> materials;
             const auto append=[&](const ImportedPart& original,const glm::mat4& transform,const MaterialSlot& material){
                 auto mesh=std::make_shared<ModelData>(*original.mesh);mesh->parts.clear();mesh->nodes.clear();mesh->animation.reset();
-                const auto normal=glm::transpose(glm::inverse(glm::mat3(transform)));
-                for(auto& v:mesh->vertices){v.position=glm::vec3(transform*glm::vec4(v.position,1));v.normal=glm::normalize(normal*v.normal);if(glm::length(glm::vec3(v.tangent))>0)v.tangent=glm::vec4(glm::normalize(glm::mat3(transform)*glm::vec3(v.tangent)),v.tangent.w);}
-                if(glm::determinant(glm::mat3(transform))<0)for(std::size_t i=0;i<mesh->indices.size();i+=3)std::swap(mesh->indices[i+1],mesh->indices[i+2]);
+                bakePartGeometry(*mesh,transform);
                 const auto base=static_cast<std::uint32_t>(data->vertices.size());data->vertices.insert(data->vertices.end(),mesh->vertices.begin(),mesh->vertices.end());for(auto i:mesh->indices)data->indices.push_back(i+base);
                 auto copy=original;copy.mesh=mesh;copy.transform=glm::mat4(1);copy.node=0;copy.skin=-1;data->parts.push_back(std::move(copy));materials.push_back(material);
             };
@@ -313,6 +315,44 @@ public:
     void setPhysicsStatic(Object& source,bool value,std::size_t node=static_cast<std::size_t>(-1));
     int physicalType(const Object& source,std::size_t node=static_cast<std::size_t>(-1)) const;
     virtual void setPhysicsType(Object& source,bool soft,std::size_t node=static_cast<std::size_t>(-1));
+    static bool breakable(const Object& o,std::size_t node=noNode){
+        if(!o.specialData.contains("fracture"))return false;
+        const auto& cfg=o.specialData.at("fracture");
+        if(node==noNode)return cfg.value("body",false);
+        if(!o.assembly||node>=o.assembly->parts().size())return false;
+        return cfg.contains(std::to_string(o.assembly->parts()[node].node));
+    }
+    void choosePhysics(Object& object,int type,std::size_t node=noNode);
+#ifdef ENGINE_BLAST
+    fracture::Cache fractureCache;
+    struct BreakState {
+        std::shared_ptr<fracture::Asset> asset;
+        const ModelData* source=nullptr;
+        ModelType type=ModelType::Count;
+        fracture::Impact pending;
+        std::shared_ptr<const fracture::Fragment> fragment;
+        std::shared_ptr<fracture::Family> family;
+        NvBlastActor* actor=nullptr;
+        glm::vec3 origin{0};
+        std::unordered_map<std::size_t,unsigned> partNodes;
+        std::unordered_map<unsigned,unsigned> parents;
+        float attachmentDamage=0;
+        unsigned generation=0;
+        void begin(const std::vector<glm::vec3>& centers,const std::vector<BlastEdge>& edges){
+            family=std::make_shared<fracture::Family>(centers,edges);
+            actor=family->first;
+        }
+    };
+    std::unordered_map<Object::Id,BreakState> fractureStates;
+    std::string fractureError;
+    Object::Id fractureErrorOwner=0;
+    void prepareFractures();
+    virtual void consumeFractureDrag(Object::Id){}
+    // The editor commits only successful topology changes, never every contact.
+    virtual std::function<void()> beginFractureEdit(Object&){return {};}
+    void applyFractures();
+    void splitBody(Object&,const fracture::Asset&,const fracture::Impact&);
+#endif
     void makeRigid(Object& object,std::unique_ptr<RigidBody> preserved={});
     void makeSoft(Object& object);
 
@@ -546,7 +586,7 @@ public:
         if(grouped)detached->nodes=source.importedModel->nodes;
         detached->vertices=source.importedModel->nodes.at(part.node).mesh->vertices;
         detached->indices=source.importedModel->nodes.at(part.node).mesh->indices;
-        for(auto& v:detached->vertices)v.position=glm::vec3(part.meshTransform*glm::vec4(v.position,1));
+        bakePartGeometry(*detached,part.meshTransform);
         auto object=std::make_unique<Object>(part.name);
         object->meshRenderer=std::make_unique<MeshRenderer>(source);
         auto& mesh=*object->meshRenderer;mesh.materialSlots.clear();
@@ -607,6 +647,9 @@ public:
         if(activeCameraId_==id)activeCameraId_=0;
         if(activeLightId_==id)activeLightId_=0;
         if(auto* parent=findObject((*it)->parentId());parent&&parent->childCount_)--parent->childCount_;
+#ifdef ENGINE_BLAST
+        fractureStates.erase(id);
+#endif
         objectIndex_.erase(id);objects_.erase(it);++objectRevision_;return true;
     }
     virtual void relocateScript(const std::filesystem::path&) {}
@@ -643,6 +686,22 @@ protected:
     std::vector<Object::Id> selectedIds_;
     std::vector<SelectionItem> selectionItems_;bool hierarchySelection_=false;
 private:
+    // Only bake flattened copies. Drawable imported parts still carry their local transform.
+    static void bakePartGeometry(ModelData& mesh,const glm::mat4& transform){
+        const glm::mat3 linear(transform);
+        const float det=glm::determinant(linear);
+        const auto normals=det!=0?glm::transpose(glm::inverse(linear)):glm::mat3(1);
+        for(auto& v:mesh.vertices){
+            v.position=glm::vec3(transform*glm::vec4(v.position,1));
+            auto normal=normals*v.normal;
+            if(glm::dot(normal,normal)>0)v.normal=glm::normalize(normal);
+            auto t=linear*glm::vec3(v.tangent);
+            t-=v.normal*glm::dot(t,v.normal);
+            v.tangent=glm::dot(t,t)>1e-20f?glm::vec4(glm::normalize(t),det<0?-v.tangent.w:v.tangent.w):glm::vec4(0);
+        }
+        if(det<0)for(std::size_t i=0;i+2<mesh.indices.size();i+=3)
+            std::swap(mesh.indices[i+1],mesh.indices[i+2]);
+    }
     std::unordered_map<Object::Id,Object*> objectIndex_;
     std::uint64_t objectRevision_=0;
     inline static std::uint64_t nextEditorIdentity_=0;
@@ -662,3 +721,4 @@ private:
 } // namespace engine
 
 #include "Scene/ObjectPhysics.inl"
+#include "Scene/Fracture.h"

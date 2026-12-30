@@ -168,6 +168,7 @@ target_link_libraries(3DGameEngineDemo PRIVATE 3DGameEngine::Engine)
 # Scene-owned type headers are discovered directly; no per-scene umbrella entry.
 file(GLOB_RECURSE ENGINE_SCENE_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Scripts/Scene/*.h")
 target_sources(3DGameEngineDemo PRIVATE ${ENGINE_SCENE_SOURCES})
+include(cmake/Blast.cmake)
 include(cmake/RayTracing.cmake)
 include(cmake/Nrd.cmake)
 engine_copy_physx_runtime(3DGameEngineDemo)

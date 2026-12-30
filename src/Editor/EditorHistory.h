@@ -9,7 +9,7 @@ namespace engine {
 // One shared timeline for editor parameters and scene lifecycle changes.
 class EditorHistory final {
 public:
-    struct Change {std::string key;std::function<void()> undo,redo;int priority=10;bool isolated=false;bool persistent=false;};
+    struct Change {std::string key;std::function<void()> undo,redo;int priority=10;bool isolated=false;bool persistent=false;Object::Id spawned=0;std::uint64_t birthStep=0;};
     void beginFrame(Scene* scene) {
         const auto identity=scene?scene->editorIdentity():0;
         if(scene!=scene_||identity!=sceneIdentity_){clearScene();scene_=scene;sceneIdentity_=identity;}
@@ -20,10 +20,37 @@ public:
         // processing shortcuts or new panel edits on the following frame.
         auto pending=std::move(pending_);pending_.clear();
         for(auto& edit:pending)if(scene&&edit.identity==identity){
-            recordScene(*scene,edit.before,edit.after);
+            recordScene(*scene,edit.before,edit.after,edit.source,edit.step);
             for(auto& change:frame_)change.isolated=true;
-            endFrame();current_=this;
+            // Merge only a newly spawned piece breaking again in the immediate
+            // collision cascade. A new grab or intervening edit is a boundary.
+            bool cascade=false;
+            if(edit.source&&!edit.grab&&cursor_==entries_.size()&&!entries_.empty()){
+                for(const auto& change:entries_.back())
+                    if(change.spawned==edit.source&&edit.step>=change.birthStep&&edit.step-change.birthStep<=12){
+                        cascade=true;break;
+                    }
+            }
+            endFrame(cascade);current_=this;
         }
+    }
+    // Consume only this probe object's queued edits, never user history.
+    void collectProbe(Scene& scene,Object::Id root,bool replay){
+        scene_=&scene;sceneIdentity_=scene.editorIdentity();
+        auto belongs=[root](const auto& data){
+            return !data.objects.empty()&&std::all_of(data.objects.begin(),data.objects.end(),[root](const auto& item){
+                return item.first==root||item.second.fractureOrigin==root;
+            });
+        };
+        std::vector<PendingInteraction> edits;
+        std::erase_if(pending_,[&](auto& edit){
+            if(edit.identity!=sceneIdentity_||!belongs(edit.before))return false;
+            if(replay)edits.push_back(std::move(edit));
+            return true;
+        });
+        if(edits.empty())return;
+        auto other=std::move(pending_);pending_=std::move(edits);
+        beginFrame(&scene);endFrame();pending_=std::move(other);
     }
     void shortcuts(bool blocked=false,int nativeCommand=-1) {
         constexpr auto flags=ImGuiInputFlags_RouteGlobal|ImGuiInputFlags_RouteOverActive|ImGuiInputFlags_RouteOverFocused;
@@ -39,12 +66,12 @@ public:
             mergeId_=0;if(redoKey)redo();else undo();resetSceneTracking();
         }
     }
-    void endFrame() {
+    void endFrame(bool cascade=false) {
         if(scene_) {
             auto before=selectionBefore_,after=selection(*scene_);
             before.objects=std::move(touched_);
-            for(const auto& [id,state]:before.objects)if(auto* o=scene_->findObject(id))after.objects.emplace(id,EditorState::object(*o,indexOf(*scene_,id)));
-            for(const auto& o:scene_->objects())if(!std::binary_search(initialIds_.begin(),initialIds_.end(),o->id())&&(!terrainResize_||!o->meshRenderer||o->meshRenderer->terrainOwner!=terrainResize_->owner))after.objects.emplace(o->id(),EditorState::object(*o,indexOf(*scene_,o->id())));
+            for(const auto& [id,state]:before.objects)if(auto* o=scene_->findObject(id))after.objects.emplace(id,EditorState::object(*o,indexOf(*scene_,id),true,scene_));
+            for(const auto& o:scene_->objects())if(!std::binary_search(initialIds_.begin(),initialIds_.end(),o->id())&&(!terrainResize_||!o->meshRenderer||o->meshRenderer->terrainOwner!=terrainResize_->owner))after.objects.emplace(o->id(),EditorState::object(*o,indexOf(*scene_,o->id()),true,scene_));
             if(!before.objects.empty()||!after.objects.empty())recordScene(*scene_,before,after);
             if(terrainResize_&&(!ImGui::GetActiveID()||ImGui::GetActiveID()!=terrainResize_->control))finishTerrainResize();
         }
@@ -53,7 +80,7 @@ public:
             if(cursor_<entries_.size())entries_.erase(entries_.begin()+cursor_,entries_.end());
             const bool isolated=std::any_of(frame_.begin(),frame_.end(),[](const auto& c){return c.isolated;});
             const bool previousIsolated=!entries_.empty()&&std::any_of(entries_.back().begin(),entries_.back().end(),[](const auto& c){return c.isolated;});
-            const bool merge=!isolated&&!previousIsolated&&editId&&mergeId_==editId&&cursor_==entries_.size()&&!entries_.empty();
+            const bool merge=cascade||(!isolated&&!previousIsolated&&editId&&mergeId_==editId&&cursor_==entries_.size()&&!entries_.empty());
             if(!merge)entries_.push_back({});
             auto& changes=entries_.back();
             for(auto& change:frame_) {
@@ -71,8 +98,8 @@ public:
     }
     static EditorState::SceneData captureInteraction(Scene& scene,Object& object){
         auto result=EditorState::selection(scene);
-        result.objects.emplace(object.id(),EditorState::object(object,indexOf(scene,object.id())));
-        for(auto* child:scene.descendants(object.id()))result.objects.emplace(child->id(),EditorState::object(*child,indexOf(scene,child->id())));
+        result.objects.emplace(object.id(),EditorState::object(object,indexOf(scene,object.id()),true,&scene));
+        for(auto* child:scene.descendants(object.id()))result.objects.emplace(child->id(),EditorState::object(*child,indexOf(scene,child->id()),true,&scene));
         return result;
     }
     static void beginTerrainResize(Object& root) {
@@ -97,10 +124,23 @@ public:
         }
         if(!after.objects.empty())pending_.push_back({scene.editorIdentity(),std::move(before),std::move(after)});
     }
+    static void finishFracture(Scene& scene,EditorState::SceneData before,Object::Id source,size_t count,bool grab){
+        auto after=EditorState::selection(scene);
+        // A split replaces its source; an assembly detachment keeps it.
+        const auto first=count-(scene.findObject(source)?0:1);
+        size_t index=0;
+        for(const auto& o:scene.objects()){
+            if(index>=first||before.objects.contains(o->id()))
+                after.objects.emplace(o->id(),EditorState::object(*o,index,true,&scene));
+            ++index;
+        }
+        pending_.push_back({scene.editorIdentity(),std::move(before),std::move(after),source,
+                            scene.editorPhysicsWorld()->SimulationRevision(),grab});
+    }
     static void finishInteraction(Scene& scene,EditorState::SceneData before){
         if(before.objects.empty())return;
         auto after=EditorState::selection(scene);bool changed=false;
-        for(const auto& [id,state]:before.objects)if(auto* object=scene.findObject(id)){auto value=EditorState::object(*object,indexOf(scene,id));changed|=state.key!=value.key;after.objects.emplace(id,std::move(value));}
+        for(const auto& [id,state]:before.objects)if(auto* object=scene.findObject(id)){auto value=EditorState::object(*object,indexOf(scene,id),true,&scene);changed|=state.key!=value.key;after.objects.emplace(id,std::move(value));}
         if(changed)pending_.push_back({scene.editorIdentity(),std::move(before),std::move(after)});
     }
     class ObjectEdit final {
@@ -122,7 +162,7 @@ public:
         auto* h=current_;if(!h||h->applying_||!h->scene_)return;
         if(!object)object=editing_;if(!object||h->touched_.contains(object->id()))return;
         if(!std::binary_search(h->initialIds_.begin(),h->initialIds_.end(),object->id()))return;
-        h->touched_.emplace(object->id(),EditorState::object(*object,indexOf(*h->scene_,object->id())));
+        h->touched_.emplace(object->id(),EditorState::object(*object,indexOf(*h->scene_,object->id()),true,h->scene_));
     }
     static bool recording(const Scene& scene)noexcept{
         return current_&&!current_->applying_&&current_->scene_==&scene;
@@ -156,7 +196,7 @@ public:
         });
         object.camera.get()->*member=value;
     }
-    static void recordScene(Scene& scene,const EditorState::SceneData& before,const EditorState::SceneData& after) {
+    static void recordScene(Scene& scene,const EditorState::SceneData& before,const EditorState::SceneData& after,Object::Id fracture=0,std::uint64_t step=0) {
         std::vector<Object::Id> ids;for(const auto& [id,o]:before.objects)ids.push_back(id);for(const auto& [id,o]:after.objects)if(!before.objects.contains(id))ids.push_back(id);
         bool changed=false;
         for(auto id:ids) {
@@ -169,6 +209,10 @@ public:
             const bool structural=!a||!b||bool(a->assembly)!=bool(b->assembly)||
                 (a->assembly&&b->assembly&&a->assembly->parts.size()!=b->assembly->parts.size());
             changed=true;record("object:"+std::to_string(id),a,b,[&scene,id](const auto& value){EditorState::restoreObject(scene,id,value,true);},10,structural);
+            if(fracture&&!a&&b&&current_&&!current_->applying_){
+                auto& change=current_->frame_.back();
+                change.spawned=id;change.birthStep=step;
+            }
         }
         if(changed) {
             EditorState::SceneData a,b;
@@ -214,7 +258,7 @@ private:
             EditorState::restoreSelection(*scene,*state);
         },10,true);
     }
-    struct PendingInteraction {std::uint64_t identity;EditorState::SceneData before,after;};
+    struct PendingInteraction {std::uint64_t identity;EditorState::SceneData before,after;Object::Id source=0;std::uint64_t step=0;bool grab=false;};
     inline static std::vector<PendingInteraction> pending_;
     inline static EditorHistory* current_=nullptr;
     inline static Object* editing_=nullptr;

@@ -11,11 +11,16 @@ class SceneInteraction final {
 public:
     explicit SceneInteraction(Scene& scene):scene_(scene){}
     bool active() const noexcept { return boxActive_||gizmo_.active()||transformGizmo_.active()||picker_.IsDragging()||softDrag_!=0; }
+    Object::Id heldRigid()const noexcept{return picker_.IsDragging()?rigidDrag_:0;}
     void releasePhysicsDrag() noexcept { finishDrag(); }
     void clear() noexcept {boxActive_=false;finishMove();finishDrag();picker_.Clear();leftWasDown_=true;}
+    void consumeFractureDrag(Object::Id id){if(heldBefore(id))dragBefore_={};}
+    const EditorState::SceneData* heldBefore(Object::Id id)const{
+        return rigidDrag_==id&&dragBefore_.objects.contains(id)?&dragBefore_:nullptr;
+    }
     void forget(const Object& object) noexcept {
         if(movingId_==object.id()||moveBefore_.objects.contains(object.id())||object.camera)finishMove();
-        if(dragBefore_.objects.contains(object.id()))finishDrag();
+        if(rigidDrag_==object.id()||dragBefore_.objects.contains(object.id()))finishDrag();
         if(softDrag_==object.id())finishDrag();
         if(object.player)picker_.Forget(object.player->actor());
         if(object.body)picker_.Forget(object.body->GetActor());

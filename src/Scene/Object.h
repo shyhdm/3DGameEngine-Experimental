@@ -217,6 +217,8 @@ public:
     std::string particleGenerator;
     std::string specialType;
     bool hasTypeDefinition()const noexcept{return !particleGenerator.empty()||!specialType.empty();}
+    Id fractureOrigin=0;
+    bool separatingFromParent=false;
     nlohmann::json specialData=nlohmann::json::object();
     bool specialBox=false;
     std::shared_ptr<SpecialObjectRuntime> specialRuntime;

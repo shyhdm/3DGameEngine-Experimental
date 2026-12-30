@@ -52,7 +52,7 @@ inline Json pathCamera(const Json& points,double time){
 inline void validate(const Json& r){
  require(r.is_object(),"Request must be object");require(validId(r.at("id").get<std::string>()),"Invalid request id");require(r.at("session").is_string(),"Missing session");
  const auto command=r.at("command").get<std::string>();require(command=="run"||command=="cancel"||command=="inspect","Unsupported command");if(command!="run")return;
- const auto& p=r.at("profile");const std::set<std::string> fields={"scene","camera","settings","settings_base","objects","sample_frames","warmup_frames","warmup_seconds","timeout_seconds","variants","comparison","fixed_time","pause_simulation","require_stable_image","sample_luma","preview_prefab","temporary_prefabs","temporary_generator","surface_test","cloth_drag","cloth_throw","cloth_fold","cloth_stack","cloth_tuning","cloth_drop","placement_test","physics_mode","cuda_diagnostics","particle_test","jet"};for(auto i=p.begin();i!=p.end();++i)require(fields.contains(i.key()),"Unsupported profile field");const auto scene=p.at("scene").get<std::string>();require(!scene.empty()&&scene.size()<128,"Invalid scene");camera(p.at("camera"));
+ const auto& p=r.at("profile");const std::set<std::string> fields={"scene","camera","settings","settings_base","objects","sample_frames","warmup_frames","warmup_seconds","timeout_seconds","variants","comparison","fixed_time","pause_simulation","require_stable_image","sample_luma","preview_prefab","temporary_prefabs","temporary_generator","surface_test","cloth_drag","cloth_throw","cloth_fold","cloth_stack","cloth_tuning","cloth_drop","placement_test","physics_mode","cuda_diagnostics","particle_test","jet","blast_test"};for(auto i=p.begin();i!=p.end();++i)require(fields.contains(i.key()),"Unsupported profile field");const auto scene=p.at("scene").get<std::string>();require(!scene.empty()&&scene.size()<128,"Invalid scene");camera(p.at("camera"));
  require(p.at("sample_frames").is_number_integer(),"sample_frames must be integer");number(p.at("sample_frames"),16,3000);require(p.at("warmup_frames").is_number_integer(),"warmup_frames must be integer");number(p.at("warmup_frames"),8,3000);number(p.at("warmup_seconds"),.1,10);number(p.at("timeout_seconds"),2,180);
  if(p.contains("settings"))settings(p.at("settings"));if(p.contains("objects"))materials(p.at("objects"));
  if(p.contains("particle_test")){
@@ -117,6 +117,28 @@ inline void validate(const Json& r){
     if(t.contains("launch"))number(t.at("launch"),0,5);
     if(t.contains("tension"))number(t.at("tension"),.005,.09);
     number(t.at("count"),0,16);number(t.at("pressure"),0,6);number(t.at("volume"),0,1);
+ }
+ if(p.contains("blast_test")){
+    const auto& t=p.at("blast_test");
+    if(t.contains("history"))require(t.at("history").is_boolean(),"Invalid Blast history test");
+    require(p.at("variants").size()==1&&!p.contains("particle_test")&&!p.contains("surface_test")&&!p.contains("physics_mode")&&
+        !p.contains("temporary_generator")&&!p.contains("placement_test")&&!p.contains("cloth_stack")&&!p.contains("cloth_drop")&&
+        scene=="Default"&&t.is_object()&&!p.value("pause_simulation",true)&&!p.contains("temporary_prefabs")&&!p.contains("preview_prefab")&&
+        (t.at("target")=="Cube"||t.at("target")=="Sphere"||t.at("target")=="CarConcept")&&t.at("enabled").is_boolean(),"Invalid rigid impact test");
+    vector3(t.at("position"));vector3(t.at("offset"));vector3(t.at("velocity"));
+    for(auto& x:t.at("velocity"))number(x,-50,50);
+    if(t.contains("mass"))number(t.at("mass"),.01,100);
+    if(t.contains("material_id"))require(t.at("target")=="Cube"&&(t.at("material_id")=="material.glass.clear"||
+        t.at("material_id")=="material.standard"||t.at("material_id")=="material.metal.aluminum"),"Invalid test material");
+    if(t.contains("grab")){
+        require(t.at("grab")==true&&t.at("target")=="Cube"&&t.at("enabled")==true&&
+            t.at("velocity")==Json::array({0,0,0})&&!t.contains("node"),"Invalid mouse fracture test");
+        if(t.contains("lift"))number(t.at("lift"),1,3.5);
+    }
+    if(t.contains("cycle"))require(t.at("cycle").is_boolean(),"Invalid fracture restore test");
+    if(t.contains("branch"))require(t.at("branch").is_boolean(),"Invalid branch test");
+    if(t.contains("shots"))require(t.at("shots").is_number_unsigned()&&t.at("shots")>=1&&t.at("shots")<=12,"Invalid shot count");
+    if(t.contains("node"))require(t.at("node").is_number_unsigned(),"Invalid fracture node");
  }
  if(p.contains("temporary_generator")){
     const auto& g=p.at("temporary_generator");

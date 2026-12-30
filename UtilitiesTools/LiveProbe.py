@@ -120,7 +120,23 @@ def validate_objects(objects):
 
 def validate_profile(profile):
     if not isinstance(profile,dict):raise ValueError('Profile must be object')
-    fields={'scene','camera','settings','settings_base','objects','sample_frames','warmup_frames','warmup_seconds','timeout_seconds','variants','comparison','fixed_time','pause_simulation','require_stable_image','sample_luma','preview_prefab','temporary_prefabs','temporary_generator','surface_test','cloth_drag','cloth_throw','cloth_fold','cloth_stack','cloth_tuning','cloth_drop','placement_test','physics_mode','cuda_diagnostics','particle_test','jet'}
+    fields={'scene','camera','settings','settings_base','objects','sample_frames','warmup_frames','warmup_seconds','timeout_seconds','variants','comparison','fixed_time','pause_simulation','require_stable_image','sample_luma','preview_prefab','temporary_prefabs','temporary_generator','surface_test','cloth_drag','cloth_throw','cloth_fold','cloth_stack','cloth_tuning','cloth_drop','placement_test','physics_mode','cuda_diagnostics','particle_test','jet','blast_test'}
+    if 'blast_test' in profile:
+        t=profile['blast_test']
+        if 'grab' in t and (t['grab'] is not True or t.get('target') != 'Cube'
+                            or not t.get('enabled') or t.get('velocity') != [0,0,0]
+                            or 'node' in t or not 1 <= t.get('lift',2.3) <= 3.5):
+            raise ValueError('Invalid mouse fracture test')
+        if type(t.get('shots',1)) is not int or not 1<=t.get('shots',1)<=12 or type(t.get('branch',False)) is not bool or type(t.get('cycle',False)) is not bool:
+            raise ValueError('Invalid impact series')
+        if (profile.get('scene')!='Default' or profile.get('pause_simulation',True)
+                or t['target'] not in ('Cube','Sphere','CarConcept') or type(t['enabled']) is not bool
+                or set(profile)&{'temporary_prefabs','preview_prefab','temporary_generator','particle_test','physics_mode','surface_test'}
+                or len(profile['variants'])!=1):
+            raise ValueError('Invalid rigid impact test')
+        for key in ('position','offset','velocity'):
+            if len(t[key])!=3:raise ValueError('Expected 3-vector')
+            for x in t[key]:bounded(x,-50,50)
     if 'physics_mode' in profile:
         mode=profile['physics_mode']
         if (mode not in ('CPU_PGS','CPU_TGS','GPU_PGS','GPU_TGS')
@@ -389,6 +405,8 @@ def run_profile(profile_path, report_dir, pid=None):
             if profile.get('preview_prefab',{}).get('panel'):
                 panel = source/(str(i)+'-panel.ppm')
                 png(report_dir/(str(i)+'-panel.png'),*read_ppm(panel))
+        if 'blast_test' in profile and (source/'debris.csv').is_file():
+            shutil.copyfile(source/'debris.csv', report_dir/'debris.csv')
         if result.get('takeover_image')=='takeover.ppm':
             shutil.copyfile(source/'takeover.ppm',report_dir/'takeover.ppm')
             png(report_dir/'takeover.png',*read_ppm(report_dir/'takeover.ppm'))

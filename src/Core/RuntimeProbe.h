@@ -4,6 +4,7 @@
 #include "Physics/Particle/ParticleManager.h"
 #include "Physics/SoftBody/SoftContactRecovery.h"
 #include "Editor/SceneArchiveCodec.h"
+#include "Editor/EditorHistory.h"
 #include "Rendering/Preview/PrefabPreviewRenderer.h"
 #include "Rendering/TerrainSurfaceLibrary.h"
 #include "Rendering/TerrainSurfaceGpu.h"
@@ -11,6 +12,7 @@
 #include "Rendering/Graphics/RenderSettings.h"
 #include "Diagnostics/DrawCalls.h"
 #include "Tools/Camera.h"
+#include "Physics/DebugTools/MousePicker.h"
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -187,6 +189,22 @@ class RuntimeProbe final {
     restoreSelection();collisionChecks_.push_back(std::move(result));
  }
  std::vector<Object::Id> previewIds_;
+ struct DebrisSample {
+    Object::Id id;
+    std::uint64_t step;
+    float x,y,z,low,high,vx,vy,vz;
+    bool asleep;
+ };
+ std::vector<DebrisSample> debrisSamples_;
+ Json impactLog_;
+ std::vector<Scene::SelectionItem> grabSelection_;
+ Object::Id grip_=0;
+ glm::vec3 grabPoint_{};
+ std::uint64_t grabStart_=0;
+ bool grabHeld_=false;
+ bool grabTest()const{return profile_.contains("blast_test")&&profile_.at("blast_test").value("grab",false);}
+#include "../../AI Builder/Tests/BlastGrab.h"
+ std::uint64_t impactStart_=0,impactLast_=0;
  std::map<Object::Id,glm::vec3> staticPositions_;
  void resetStaticPositions(Scene& scene){
   for(const auto& [id,pos]:staticPositions_)if(auto* o=scene.findObject(id)){
@@ -250,8 +268,19 @@ class RuntimeProbe final {
   CudaDiagnostics::reset();
   if(pressed_&&!released_&&(profile_.contains("cloth_drag")||profile_.contains("cloth_stack"))&&scenes.current()&&scenes.activationRevision()==activation_)
     scenes.current()->surfacePointer({}, {}, {},false,false);
-  if(scenes.current()&&scenes.activationRevision()==activation_)
+  if(scenes.current()&&scenes.activationRevision()==activation_){
+   if(profile_.contains("blast_test")&&!previewIds_.empty()){
+    if(grabTest()){
+        if(grabHeld_)scenes.current()->surfacePointer(0,{},{},false,false);
+        grip_=0;grabHeld_=false;
+        scenes.current()->selectHierarchyItems(grabSelection_);grabSelection_.clear();
+    }
+    auto target=previewIds_.front();
+    EditorHistory{}.collectProbe(*scenes.current(),target,false);
+    for(auto& o:scenes.current()->objects())if(o->fractureOrigin==target)previewIds_.push_back(o->id());
+   }
    for(auto id:previewIds_)scenes.current()->destroyObject(id);
+  }
   previewIds_.clear();
   if(scenes.current()&&scenes.activationRevision()==activation_)resetStaticPositions(*scenes.current());
   staticPositions_.clear();
@@ -688,6 +717,26 @@ public:
     }catch(...){while(scene.objectCount()>first)scene.destroyObject(scene.objectAt(scene.objectCount()-1)->id());throw;}
     for(auto i=first;i<scene.objectCount();++i)previewIds_.push_back(scene.objectAt(i)->id());
    }
+   if(profile_.contains("blast_test")){
+    const auto& t=profile_.at("blast_test");
+    auto vec=[](const Json& v){return glm::vec3(v[0].get<float>(),v[1].get<float>(),v[2].get<float>());};
+    auto pos=vec(t.at("position")),velocity=vec(t.at("velocity"));
+    auto previous=scene.selectionItems();
+    auto* target=scene.spawnPrefab(t.at("target").get<std::string>(),pos,1.f,true);
+    probe::require(target&&target->body,"Missing test target");previewIds_.push_back(target->id());
+    if(t.contains("material_id")&&target->meshRenderer)
+        target->meshRenderer->material.id=t.at("material_id").get<std::string>();
+    if(grabTest())grabSelection_=previous;
+    scene.setPhysicsStatic(*target,!grabTest());
+    scene.choosePhysics(*target,t.at("enabled").get<bool>()?2:0,t.value("node",Scene::noNode));
+    scene.selectHierarchyItems(previous);
+    if(glm::length(velocity)>0){
+        auto* shot=scene.spawnPrefab("Sphere",pos+vec(t.at("offset")),.55f,true);
+        probe::require(shot&&shot->body,"Missing impactor");
+        previewIds_.push_back(shot->id());
+        scene.setPhysicsStatic(*shot,true);
+    }
+   }
    if(profile_.contains("temporary_prefabs")){
     previewIds_.reserve(profile_.at("temporary_prefabs").size());
     for(const auto& item:profile_.at("temporary_prefabs"))spawn(item);
@@ -890,7 +939,99 @@ public:
    const auto image=pixels(width,height);std::vector<unsigned char> thumb;thumb.reserve(32*24*3);for(int y=0;y<24;++y)for(int x=0;x<32;++x){const auto offset=(std::size_t(y*height/24)*width+x*width/32)*3;thumb.insert(thumb.end(),image.begin()+offset,image.begin()+offset+3);}
    double change=0;if(thumb.size()==thumbnail_.size()){for(std::size_t i=0;i<thumb.size();++i)change+=std::abs(int(thumb[i])-int(thumbnail_[i]));change/=thumb.size();}else change=255;thumbnail_=std::move(thumb);++warmFrames_;stableFrames_=change<=.1?stableFrames_+1:0;
    SoftBody::resetReadbackStats();
-   ready_=warmFrames_>=profile_.at("warmup_frames").get<int>()&&(!profile_.value("require_stable_image",true)||stableFrames_>=8)&&std::chrono::duration<double>(Clock::now()-phaseStart_).count()>=profile_.at("warmup_seconds").get<double>();return;
+   ready_=warmFrames_>=profile_.at("warmup_frames").get<int>()&&(!profile_.value("require_stable_image",true)||stableFrames_>=8)&&std::chrono::duration<double>(Clock::now()-phaseStart_).count()>=profile_.at("warmup_seconds").get<double>();
+   if(ready_&&grabTest()){
+       impactStart_=impactLast_=scenes.current()->editorPhysicsWorld()->SimulationRevision();
+       impactLog_=Json::array();grip_=0;grabHeld_=false;debrisSamples_.clear();
+   }
+   if(ready_&&profile_.contains("blast_test")&&previewIds_.size()==2){
+       auto& scene=*scenes.current();auto* shot=scene.findObject(previewIds_[1]);
+       probe::require(shot&&shot->body,"Missing impactor");
+       impactStart_=impactLast_=scene.editorPhysicsWorld()->SimulationRevision();
+       debrisSamples_.clear();
+       impactLog_=Json::array({{{"step",0},{"target",previewIds_.front()},{"pieces",0}}});
+       const auto& v=profile_.at("blast_test").at("velocity");
+       scene.setPhysicsStatic(*shot,false);
+       if(profile_.at("blast_test").contains("mass"))shot->body->SetMass(profile_.at("blast_test").at("mass").get<float>());
+       impactLog_.back()["mass"]=shot->body->GetProperties().mass;
+       shot->body->SetVelocity({v[0].get<float>(),v[1].get<float>(),v[2].get<float>()});
+   }
+   return;
+  }
+  if(grabTest()&&ready_)driveGrab(*scenes.current(),width,height);
+  if(profile_.contains("blast_test")&&previewIds_.size()==2){
+    auto& scene=*scenes.current();const auto tick=scene.editorPhysicsWorld()->SimulationRevision();
+    if(tick!=impactLast_){
+        impactLast_=tick;
+        const auto& test=profile_.at("blast_test");
+        if(impactLog_.size()<test.value("shots",1u)&&tick-impactStart_>=impactLog_.size()*38){
+            // Reuse the same physical projectile. Track the largest remaining body after a split.
+            auto* shot=scene.findObject(previewIds_[1]);
+            auto* root=scene.findObject(previewIds_[0]);
+            auto* aim=root;
+#ifdef ENGINE_BLAST
+            if(!root&&test.value("branch",false)){
+                for(auto& o:scene.objects())if(o->fractureOrigin==previewIds_[0]&&o->body&&scene.breakable(*o)){
+                    if(!aim||o->body->GetProperties().mass<aim->body->GetProperties().mass)aim=o.get();
+                }
+            }
+#endif
+            const bool selectedBranch=aim!=nullptr;
+            unsigned pieces=0;
+            for(auto& o:scene.objects())if(o->fractureOrigin==previewIds_[0]&&o->body){
+                ++pieces;
+                if(!selectedBranch&&(!aim||o->body->GetProperties().mass>aim->body->GetProperties().mass))aim=o.get();
+            }
+            if(aim&&shot&&shot->body){
+                auto vec=[](const Json& v){return glm::vec3(v[0].get<float>(),v[1].get<float>(),v[2].get<float>());};
+                if(impactLog_.size()==1&&!root&&test.value("cycle",false)){
+                    auto previous=scene.selectionItems();
+                    scene.choosePhysics(*aim,0);
+#ifdef ENGINE_BLAST
+                    // Simulate loss of the transient scene entry, as after an editor restore.
+                    scene.fractureStates.erase(aim->id());
+#endif
+                    scene.choosePhysics(*aim,2);
+                    scene.selectHierarchyItems(previous);
+                }
+                auto pos=aim->transform().position;
+                auto offset=vec(test.at("offset")),v=vec(test.at("velocity"));
+                if(test.at("target")=="CarConcept"){
+                    pos=vec(test.at("position"));
+                    offset.z+=impactLog_.size()%2?1.15f:-.75f;
+                }else if(!root){
+                    auto box=aim->body->GetActor()->getWorldBounds(1.f);
+                    auto c=box.getCenter();pos={c.x,box.maximum.y-.5f,c.z};
+                    offset.x=0;offset.z=0;
+                    v+=aim->body->GetProperties().velocity;
+                }
+                shot->body->SetPose(pos+offset,glm::vec3(0));
+                shot->body->SetAngularVelocity(glm::vec3(0));
+                shot->body->SetVelocity(v);
+                impactLog_.push_back({{"step",tick-impactStart_},{"target",aim->id()},{"pieces",pieces}});
+#ifdef ENGINE_BLAST
+                auto entry=scene.fractureStates.find(aim->id());
+                if(entry!=scene.fractureStates.end()&&entry->second.actor){
+                    auto& s=entry->second;
+                    impactLog_.back()["generation"]=s.generation;
+                    impactLog_.back()["chunks"]=NvBlastActorGetGraphNodeCount(s.actor,nullptr);
+                    if(s.asset){
+                        auto* health=NvBlastActorGetBondHealths(s.actor,nullptr);
+                        if(health&&!s.generation&&!s.asset->edges.empty())
+                            impactLog_.back()["min_health"]=*std::min_element(health,health+s.asset->edges.size());
+                    }
+                }
+#endif
+            }
+        }
+        for(const auto& o:scene.objects())if(o->fractureOrigin==previewIds_.front()&&o->body){
+            auto* actor=o->body->GetActor()->is<physx::PxRigidDynamic>();
+            if(!actor||!actor->getScene())continue;
+            const auto p=actor->getGlobalPose().p,v=actor->getLinearVelocity();
+            const auto bounds=actor->getWorldBounds(1.f);
+            debrisSamples_.push_back({o->id(),tick-impactStart_,p.x,p.y,p.z,bounds.minimum.y,bounds.maximum.y,v.x,v.y,v.z,actor->isSleeping()});
+        }
+    }
   }
   // Opt-in diagnostic only: synchronous readback invalidates throughput timings.
   if(!skipSample_&&!captured_&&profile_.value("sample_luma",false)&&samples_.size()<profile_.at("sample_frames").get<std::size_t>()){
@@ -983,6 +1124,71 @@ public:
     results_.back()["placement_crossings"]=a->surfaceBody->pairCrossings(*b->surfaceBody);
   }
   if(dropTrace_)results_.back()["cloth_drop"]=dropSamples_;
+  if(profile_.contains("blast_test")&&!previewIds_.empty()){
+   auto& scene=*scenes.current();auto target=previewIds_.front();auto& report=results_.back()["blast"];
+   report["editing"]=scene.editing();report["pieces"]=Json::array();
+   if(grabTest()){
+       report["grabs"]=impactLog_;
+       report["steps"]=impactLast_-impactStart_;
+   }
+   if(previewIds_.size()==2){
+     report["shots"]=impactLog_;
+     report["steps"]=impactLast_-impactStart_;
+     std::ofstream stream(run_/"debris.csv");
+     stream.precision(9);
+     stream<<"id,step,x,y,z,min_y,max_y,vx,vy,vz,sleeping\n";
+     for(auto& s:debrisSamples_)stream<<s.id<<','<<s.step<<','<<s.x<<','<<s.y<<','<<s.z<<','<<s.low<<','<<s.high<<','<<s.vx<<','<<s.vy<<','<<s.vz<<','<<s.asleep<<'\n';
+   }
+#ifdef ENGINE_BLAST
+   report["error"]=scene.fractureError;
+   if(auto i=scene.fractureStates.find(target);i!=scene.fractureStates.end()&&i->second.asset)report["ready"]=i->second.asset->ready;
+#endif
+   for(auto& o:scene.objects())if(o->id()==target||o->fractureOrigin==target||(previewIds_.size()>1&&o->id()==previewIds_[1])){
+     auto p=o->transform().position;
+     Json item={{"name",o->name},{"position",{p.x,p.y,p.z}},{"type",scene.physicalType(*o)},{"nodes",o->assembly?o->assembly->parts().size():0}};
+     if(o->body&&!o->assembly){
+        item["id"]=o->id();
+        auto props=o->body->GetProperties();
+        item["friction"]={props.staticFriction,props.dynamicFriction};
+        item["sleeping"]=props.sleeping;
+        auto bounds=o->body->GetActor()->getWorldBounds(1.f);
+        item["min_y"]=bounds.minimum.y;item["max_y"]=bounds.maximum.y;
+     }
+     if(o->id()==target&&o->assembly){
+         for(auto& part:o->assembly->parts())item["parts"].push_back(part.name);
+     }
+     if(o->id()==target)report["target"]=item;
+     else if(o->fractureOrigin==target)report["pieces"].push_back(item);
+     else report["shot"]=item;
+   }
+#ifdef ENGINE_BLAST
+   if(profile_.at("blast_test").value("history",false)){
+       EditorHistory timeline;
+       timeline.collectProbe(scene,target,true);
+       auto snapshot=[&](){
+           Json items=Json::object();
+           for(auto& obj:scene.objects())if(obj->id()==target||obj->fractureOrigin==target){
+               auto it=scene.fractureStates.find(obj->id());
+               auto* actor=it==scene.fractureStates.end()?nullptr:it->second.actor;
+               items[std::to_string(obj->id())]={scene.physicalType(*obj),
+                   obj->assembly?obj->assembly->parts().size():0,actor?NvBlastActorGetGraphNodeCount(actor,nullptr):0};
+           }
+           return items;
+       };
+       auto& log=report["history"];log["initial"]=snapshot();
+       for(int i=0;i<2;i++){
+           while(timeline.canUndo()){
+               if(!timeline.undo())throw std::runtime_error(timeline.error());
+               log["undo"].push_back(snapshot());
+           }
+           while(timeline.canRedo()){
+               if(!timeline.redo())throw std::runtime_error(timeline.error());
+               log["redo"].push_back(snapshot());
+           }
+       }
+   }
+#endif
+  }
   if(physicsConfigured_)results_.back()["physics"]=physicsResult(*scenes.current());
   results_.back()["fog_status"]=scenes.current()->volumetricFogStatus();
   if(profile_.contains("cloth_stack")){

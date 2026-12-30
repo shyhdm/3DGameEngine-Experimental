@@ -9,6 +9,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 namespace engine {
+namespace fracture { struct Fragment; }
 // 可选的可视网格组件；不要求对象同时拥有刚体。
 struct MaterialSlot {
     bool operator==(const MaterialSlot&)const=default;
@@ -26,6 +27,9 @@ struct MeshRenderer {
     std::string modelLabel;
     std::filesystem::path terrainSourceFile;
     std::shared_ptr<const ModelData> importedModel;
+    // Stored with the local mesh so editor copies and rigid/soft round trips
+    // can recover the source topology without sharing a mutable actor.
+    std::shared_ptr<const fracture::Fragment> fractureSource;
     std::vector<MaterialSlot> materialSlots; // Instance-owned; imported resources remain shared and immutable.
     // Derived geometry is per instance, never written back to the shared imported resource.
     std::shared_ptr<const ModelData> roadSource,roadDerived;

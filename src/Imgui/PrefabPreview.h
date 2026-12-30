@@ -186,21 +186,24 @@ public:
                             field(draft_.isSheet()?"杨氏模量 (kPa)":"薄膜刚度 (kPa)",draft_.filmStiffness,defaults_.filmStiffness,.05f,500);
                         }
                     }else if(assembly&&selectedNode_<0) {
-                        int type=draft_.nodePhysics.empty()?int(draft_.physics.soft):int(draft_.nodePhysics.front().soft);
-                        for(const auto& node:draft_.nodePhysics)if(int(node.soft)!=type){type=-1;break;}
-                        if(ImGui::BeginCombo(EditorPresentation::label("presentation/PrefabPreview/text/物理类型","物理类型").c_str(),type<0?"混合":type?"体积软体":"刚体")) {
-                            for(int i=0;i<2;++i)if(ImGui::Selectable(i?"体积软体":"刚体",type==i)){EditorHistory::touch();draft_.physics.soft=i!=0;for(auto& node:draft_.nodePhysics)node.soft=i!=0;}
+                        int type=draft_.nodePhysics.empty()?draft_.physics.type():draft_.nodePhysics.front().type();
+                        for(const auto& node:draft_.nodePhysics)if(node.type()!=type){type=-1;break;}
+                        if(ImGui::BeginCombo(EditorPresentation::label("presentation/PrefabPreview/text/物理类型","物理类型").c_str(),type<0?"混合":type==2?"碎裂刚体":type?"体积软体":"刚体")) {
+                            for(int i=0;i<physicsTypeCount;i++)if(ImGui::Selectable(i==2?"碎裂刚体":i?"体积软体":"刚体",type==i)){
+                                EditorHistory::touch();draft_.physics.setType(i);for(auto& node:draft_.nodePhysics)node.setType(i);
+                            }
                             ImGui::EndCombo();
                         }else if(EditWidgets::resetRequested()){
-                            EditorHistory::touch();draft_.physics.soft=defaults_.physics.soft;
-                            for(int i=0;i<int(draft_.nodePhysics.size());++i)draft_.nodePhysics[i].soft=physicsDefaults(i).soft;
+                            EditorHistory::touch();draft_.physics.setType(defaults_.physics.type());
+                            for(int i=0;i<int(draft_.nodePhysics.size());++i)draft_.nodePhysics[i].setType(physicsDefaults(i).type());
                         }
-                    } else if(assembly) {
-                        auto& physics=draft_.nodePhysics[selectedNode_];
-                        int type=physics.soft?1:0;if(EditWidgets::parameter(type,int(physicsDefaults(selectedNode_).soft),EditWidgets::Combo(EditorPresentation::label("presentation/PrefabPreview/text/物理类型","物理类型").c_str(),&type,"刚体\0体积软体\0")))physics.soft=type==1;
                     } else {
-                        int type=draft_.physics.soft?1:0;ImGui::BeginDisabled(draft_.groundSlab);
-                        if(EditWidgets::parameter(type,int(physicsDefaults(selectedNode_).soft),EditWidgets::Combo(EditorPresentation::label("presentation/PrefabPreview/text/物理类型","物理类型").c_str(),&type,"刚体\0体积软体\0")))draft_.physics.soft=type==1;
+                        auto& physics=assembly?draft_.nodePhysics[selectedNode_]:draft_.physics;
+                        int type=physics.type();ImGui::BeginDisabled(draft_.groundSlab);
+                        if(EditWidgets::parameter(type,physicsDefaults(selectedNode_).type(),EditWidgets::Combo(EditorPresentation::label("presentation/PrefabPreview/text/物理类型","物理类型").c_str(),&type,physicsTypes))){
+                            physics.setType(type);
+                            if(!assembly)for(auto& node:draft_.nodePhysics)node.setType(type);
+                        }
                         ImGui::EndDisabled();
                     }
                     if(!draft_.deformableSurface&&(selectedNode_<0||!assembly)) {
@@ -332,6 +335,13 @@ private:
         return false;
     }
     int selectedNode_=-1;
+#ifdef ENGINE_BLAST
+    static constexpr int physicsTypeCount=3;
+    static constexpr const char* physicsTypes="刚体\0体积软体\0碎裂刚体\0";
+#else
+    static constexpr int physicsTypeCount=2;
+    static constexpr const char* physicsTypes="刚体\0体积软体\0";
+#endif
     const PrefabPhysics& physicsDefaults(int node) const {
         return node>=0&&std::size_t(node)<defaults_.nodePhysics.size()?defaults_.nodePhysics[node]:defaults_.physics;
     }
